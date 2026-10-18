@@ -56,3 +56,10 @@
   and the anti-aligned touch rule are handled. A-cells whose sample lies inside
   the coincident B face are dropped by the shared-patch rule, not by PIS
   (which would report OnBoundary).
+- **Viewer payloads are plain Python dicts.** `Path2D.to_payload()` exposes
+  segment types and control points so the JS renderer can emit analytic SVG
+  (`A`/`Q`/`C` commands). Mesh payloads use the existing `Mesh` getters; no
+  numpy. This keeps anywidget serialization portable and offline.
+- **The 2D-canvas MeshViewer uses painter sorting, not a z-buffer.** Adequate
+  for inspection and avoids WebGL/three.js; the manual checklist is the only
+  visual acceptance.

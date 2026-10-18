@@ -242,6 +242,58 @@ impl PyPath2D {
         Ok(Self::from_data(data))
     }
 
+    /// Full geometric payload for the Path2D viewer.
+    fn to_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
+        let contours = PyList::empty(py);
+        for c in &data.contours {
+            let d = PyDict::new(py);
+            d.set_item("closed", c.closed)?;
+            let segs = PyList::empty(py);
+            for seg in &c.segments {
+                let sd = PyDict::new(py);
+                match seg {
+                    crate::geom::Curve2::Line(l) => {
+                        sd.set_item("type", "line")?;
+                        sd.set_item("p0", (l.p0.u, l.p0.v))?;
+                        sd.set_item("p1", (l.p1.u, l.p1.v))?;
+                    }
+                    crate::geom::Curve2::Arc(a) => {
+                        sd.set_item("type", "arc")?;
+                        sd.set_item("center", (a.center.u, a.center.v))?;
+                        sd.set_item("radius", a.radius)?;
+                        sd.set_item("t0", a.t0)?;
+                        sd.set_item("t1", a.t1)?;
+                    }
+                    crate::geom::Curve2::Quad(q) => {
+                        sd.set_item("type", "quad")?;
+                        sd.set_item("p0", (q.p0.u, q.p0.v))?;
+                        sd.set_item("p1", (q.p1.u, q.p1.v))?;
+                        sd.set_item("p2", (q.p2.u, q.p2.v))?;
+                    }
+                    crate::geom::Curve2::Cubic(c) => {
+                        sd.set_item("type", "cubic")?;
+                        sd.set_item("p0", (c.p0.u, c.p0.v))?;
+                        sd.set_item("p1", (c.p1.u, c.p1.v))?;
+                        sd.set_item("p2", (c.p2.u, c.p2.v))?;
+                        sd.set_item("p3", (c.p3.u, c.p3.v))?;
+                    }
+                }
+                segs.append(sd)?;
+            }
+            d.set_item("segments", segs)?;
+            contours.append(d)?;
+        }
+        let bounds = with_path(self.id, |p| p.bounds()).map_err(to_pyerr)?;
+        let payload = PyDict::new(py);
+        payload.set_item("contours", contours)?;
+        payload.set_item(
+            "bounds",
+            ((bounds.0.u, bounds.0.v), (bounds.1.u, bounds.1.v)),
+        )?;
+        Ok(payload.into())
+    }
+
     fn contours(&self, py: Python<'_>) -> PyResult<PyObject> {
         let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
         let list = PyList::empty(py);

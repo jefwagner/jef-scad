@@ -14,7 +14,7 @@
 | M1 walking skeleton | done | pending | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
 | M2 planar boolean | done | pending | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
 | M3 ruled/font/dice — **Tier 1** | done | pending | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
-| M4 | todo | | | | |
+| M4 viewers | done (present) | pending | $0.3824 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
 | M5 | todo | | | | |
 | M6 | todo | | | | |
 
@@ -85,7 +85,21 @@
 
 **Tier 1 is met** (M0–M3 acceptance green).
 
+## M4 details
+
+- `python/jefscad/viewers.py`: `Path2DViewer` builds inline SVG from the
+  `Path2D.to_payload()` segment list; `MeshViewer` paints triangles on a 2D
+  canvas with painter sorting, orbit (drag), zoom (wheel), reset (double-click)
+  and a wireframe toggle. Both are offline anywidgets; no CDN/fetch.
+- Automated: payload contours/vertices/triangles match the kernel objects,
+  payloads are JSON-serializable, `node --check` accepts both ES modules,
+  `marimo.ui.anywidget(MeshViewer(...))` constructs.
+- **Manual checklist not performed** (no browser/notebook front end in the
+  unsupervised container): visual hole rendering, orbit/zoom feel, and
+  Jupyter/marimo display are unverified. Per `acceptance.md` this keeps Tier 1.5
+  from being *accepted*, so the declared tier remains Tier 1.
+
 ## Next action
 
-M4 (Tier 1.5): offline `Path2DViewer` (SVG) and `MeshViewer` (canvas) anywidgets,
-then M5 curved surfaces if budget/context allow.
+Stop and report: Tier 1 accepted, M4 present but not accepted. Write the run
+summary, commit, push the branch, and email jef.
