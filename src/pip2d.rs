@@ -17,15 +17,16 @@ pub enum Containment {
     OnBoundary,
 }
 
+const S: f64 = std::f64::consts::FRAC_1_SQRT_2;
 pub const RAY_DIRS: [(f64, f64); 8] = [
     (1.0, 0.0),
-    (0.707_106_78, 0.707_106_78),
+    (S, S),
     (0.0, 1.0),
-    (-0.707_106_78, 0.707_106_78),
+    (-S, S),
     (-1.0, 0.0),
-    (-0.707_106_78, -0.707_106_78),
+    (-S, -S),
     (0.0, -1.0),
-    (0.707_106_78, -0.707_106_78),
+    (S, -S),
 ];
 
 /// Classify a point against a `PathData` contour set.

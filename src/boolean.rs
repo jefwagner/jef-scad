@@ -196,13 +196,7 @@ pub fn boolean(
                 }
             }
             BoolOp::Union => !inside,
-            BoolOp::Intersection => {
-                if c.from_b {
-                    inside
-                } else {
-                    inside
-                }
-            }
+            BoolOp::Intersection => inside,
         };
         if !keep {
             continue;
@@ -1243,7 +1237,7 @@ fn reassemble(
     for (shell, _bbox, _vol) in &outers {
         let mut voids = Vec::new();
         for (inner, ibbox, _) in &inners {
-            if bbox_contains(&_bbox, ibbox) {
+            if bbox_contains(_bbox, ibbox) {
                 voids.push(*inner);
             }
         }

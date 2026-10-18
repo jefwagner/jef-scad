@@ -7,15 +7,18 @@ use crate::pip2d::Containment;
 use crate::raycast::{face_contains_uv, face_outward_normal, ray_face};
 use crate::tolerance::Tolerance;
 
+// sqrt(3) still has no stable standard-library constant.
+#[allow(clippy::approx_constant)]
+const SQRT_3: f64 = 1.732_050_807_568_877_2;
 const RAY_DIRS: [(f64, f64, f64); 8] = [
-    (1.0, 1.414_213_562_373_095_1, 1.732_050_807_568_877_2),
-    (1.0, -1.414_213_562_373_095_1, 1.732_050_807_568_877_2),
-    (-1.0, 1.414_213_562_373_095_1, -1.732_050_807_568_877_2),
-    (-1.0, -1.414_213_562_373_095_1, -1.732_050_807_568_877_2),
-    (1.732_050_807_568_877_2, 1.0, 1.414_213_562_373_095_1),
-    (-1.732_050_807_568_877_2, 1.0, -1.414_213_562_373_095_1),
-    (1.414_213_562_373_095_1, -1.732_050_807_568_877_2, 1.0),
-    (-1.414_213_562_373_095_1, -1.732_050_807_568_877_2, -1.0),
+    (1.0, std::f64::consts::SQRT_2, SQRT_3),
+    (1.0, -std::f64::consts::SQRT_2, SQRT_3),
+    (-1.0, std::f64::consts::SQRT_2, -SQRT_3),
+    (-1.0, -std::f64::consts::SQRT_2, -SQRT_3),
+    (SQRT_3, 1.0, std::f64::consts::SQRT_2),
+    (-SQRT_3, 1.0, -std::f64::consts::SQRT_2),
+    (std::f64::consts::SQRT_2, -SQRT_3, 1.0),
+    (-std::f64::consts::SQRT_2, -SQRT_3, -1.0),
 ];
 
 /// Classify a point against one solid.

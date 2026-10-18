@@ -10,11 +10,11 @@
 | Milestone | State | Commit | Spend | Tests | Notes |
 |---|---|---|---|---|---|
 | Preflight | done | `5b6960f` | $0.0130 | — | devcontainer, tools, font, branch confirmed |
-| M0 skeleton | done | pending | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
-| M1 walking skeleton | done | pending | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
-| M2 planar boolean | done | pending | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
-| M3 ruled/font/dice — **Tier 1** | done | pending | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
-| M4 viewers | done (present) | pending | $0.3824 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
+| M0 skeleton | done | `cf67226` | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
+| M1 walking skeleton | done | `13d1668` | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
+| M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
+| M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
+| M4 viewers | done (present) | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
 | M5 | todo | | | | |
 | M6 | todo | | | | |
 
