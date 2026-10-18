@@ -1,0 +1,20 @@
+[package]
+name = "jefscad2"
+version = "0.1.0"
+edition = "2024"
+description = "Analytic b-rep CSG kernel with a Python authoring API"
+license = "MIT"
+
+[lib]
+name = "_jefscad"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ttf-parser = "0.25"
+pyo3 = { version = "0.27", optional = true, features = ["extension-module"] }
+
+[features]
+extension-module = ["dep:pyo3"]
+
+[profile.release]
+lto = "thin"
