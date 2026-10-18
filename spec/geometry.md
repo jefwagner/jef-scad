@@ -1,0 +1,349 @@
+# Geometry
+
+All geometry is `f64`. This page fixes parameterizations so the b-rep invariants
+and STEP mapping are unambiguous. Every surface/curve exposes the natural domain
+stated here.
+
+## 1. Points and matrices
+
+```rust
+pub struct Point2 { pub u: f64, pub v: f64 }
+pub struct Point3 { pub x: f64, pub y: f64, pub z: f64 }
+```
+
+`Point3` supports `+`, `-`, scalar `*`, `dot`, `cross`, `length`, `normalize`
+(returns `Option` when length is zero), and `distance`.
+
+`Mat4` is a column-major affine transform:
+
+```rust
+pub struct Mat4(pub [f64; 16]);
+```
+
+- `identity()`
+- `translation(dx, dy, dz)`
+- `rotation_x/y/z(angle_rad)`, `rotation_axis(axis, angle_rad)`
+- `scaling(sx, sy, sz)`
+- `transform_point(Point3)`, `transform_vector(Point3)`
+- `inverse() -> Option<Mat4>`
+- `a * b` means “apply `b`, then `a`”.
+
+## 2. Curves
+
+### 2.1 2D curves
+
+| Type | Fields | Parameter | `eval(t)` | Domain |
+|---|---|---|---|---|
+| `Line2` | `p0, p1` | `t` | `p0 + t(p1-p0)` | `[0,1]` |
+| `Arc2` | `center, radius, t0, t1` | angle | `center + r(cos t, sin t)` | `[t0,t1]`, `0 < t1-t0 <= 2π` |
+| `QuadBezier2` | `p0, p1, p2` | `t` | de Casteljau | `[0,1]` |
+| `CubicBezier2` | `p0, p1, p2, p3` | `t` | de Casteljau | `[0,1]` |
+
+All provide `eval(t)`, `dt(t)`, `bbox()`, `length_estimate()`, and
+`closest_point(p) -> (t, distance)`. Bezier `dt` is the analytic derivative.
+Arc `t` is the angle in radians; `dt = r(-sin t, cos t)`.
+
+A full circle is two arcs (`[0,π]`, `[π,2π]`) or an arc with `t1-t0=2π`; the
+kernel MUST handle both. Loops never cross the `0/2π` seam: curves are split at
+the seam when built.
+
+`Polyline2` is a builder convenience, not a geometric curve. It is expanded into
+`Line2` segments before entering a b-rep.
+
+### 2.2 3D curves
+
+| Type | Fields | `eval(t)` | Domain |
+|---|---|---|---|
+| `Line3` | `p0, p1` | `p0 + t(p1-p0)` | `[0,1]` |
+| `Arc3` | `center, ref_dir, axis, radius, t0, t1` | `c + r(cos t·ref + sin t·(axis×ref))` | `[t0,t1]` |
+| `QuadBezier3` | `p0, p1, p2` | de Casteljau | `[0,1]` |
+| `CubicBezier3` | `p0, p1, p2, p3` | de Casteljau | `[0,1]` |
+| `SsiCurve3` | kernel-produced evaluator | see §6 | inherited |
+
+`Arc3` requires `axis` unit, `ref_dir` unit and perpendicular to `axis`. A
+`SsiCurve3` is never authored by the user; it wraps a surface–surface
+intersection evaluator (see `boolean-ops.md`).
+
+### 2.3 Curve-global t
+
+An `Edge` stores `(curve, t0, t1)` and start/end vertices at those parameters.
+One curve may back many edges. A coedge’s pcurve uses the **same** t-domain:
+`surface.eval(pcurve.eval(t)) == curve.eval(t)`.
+
+## 3. Surfaces
+
+All surfaces have `eval(u,v)`, `du`, `dv`, `normal` (unit, `Option` at
+degeneracy), and a natural domain. Periodic directions are marked.
+
+### 3.1 Plane
+
+```rust
+pub struct Plane { pub p0: Point3, pub u_dir: Point3, pub v_dir: Point3 }
+```
+
+`u_dir`, `v_dir` are unit and perpendicular. `normal = u_dir × v_dir`.
+`eval(u,v) = p0 + u·u_dir + v·v_dir`. Domain: all of `R²`. STEP: `plane`.
+
+### 3.2 Cylinder
+
+```rust
+pub struct Cylinder { pub p0: Point3, pub axis: Point3, pub ref_dir: Point3, pub radius: f64 }
+```
+
+`axis` and `ref_dir` unit, perpendicular; `perp = axis × ref_dir`.
+`eval(u,v) = p0 + r(cos u·ref_dir + sin u·perp) + v·axis`.
+Domain: `u` periodic `[0,2π)`, `v ∈ R`. `normal = cos u·ref_dir + sin u·perp`
+(outward for `r > 0`). STEP: `cylindrical_surface`.
+
+### 3.3 Cone
+
+```rust
+pub struct Cone { pub apex: Point3, pub axis: Point3, pub ref_dir: Point3,
+                  pub half_angle: f64 }
+```
+
+`axis` points from apex toward the base; `0 < half_angle < π/2`; `perp = axis ×
+ref_dir`; `k = tan(half_angle)`.
+`eval(u,v) = apex + v·axis + v·k(cos u·ref_dir + sin u·perp)`, `v > 0`, `u`
+periodic. `du = v·k(-sin u·ref + cos u·perp)`;
+`dv = axis + k(cos u·ref + sin u·perp)`; `normal = normalize(du × dv)` (outward
+for the positive-v side). STEP: `conical_surface`.
+
+### 3.4 Sphere
+
+```rust
+pub struct Sphere { pub center: Point3, pub axis: Point3, pub ref_dir: Point3,
+                    pub radius: f64 }
+```
+
+`axis` is the north pole; `perp = axis × ref_dir`.
+`eval(u,v) = center + r(cos v(cos u·ref_dir + sin u·perp) + sin v·axis)`.
+Domain: `u` periodic `[0,2π)`, `v ∈ [-π/2, π/2]`. `normal = (eval-center)/r`.
+Poles (`v = ±π/2`) are degenerate: `du` is zero there; the normal is still
+defined by the limit. Degenerate edges with constant 3D curves and full-uv
+pcurves represent the poles. STEP: `spherical_surface`.
+
+### 3.5 Torus (Tier 3)
+
+```rust
+pub struct Torus { pub center: Point3, pub axis: Point3, pub ref_dir: Point3,
+                   pub major_radius: f64, pub minor_radius: f64 }
+```
+
+`eval(u,v) = center + (R + r cos v)(cos u·ref + sin u·perp) + r sin v·axis`.
+`u,v` periodic. `normal` from `du × dv`. STEP: `toroidal_surface`.
+
+### 3.6 Linear extrusion / ruled surface
+
+```rust
+pub struct Extrusion {
+    pub profile: Curve2Id,     // closed or open; author's uv profile
+    pub origin: Point3,        // profile (0,0) in 3D
+    pub u_dir: Point3,         // profile x axis
+    pub v_dir: Point3,         // profile y axis
+    pub dir: Point3,           // extrusion direction (unit)
+    pub height: f64,           // extrusion length along dir
+}
+```
+
+`u_dir`, `v_dir` are unit and perpendicular. `point2(x,y) = origin + x·u_dir +
+y·v_dir`. `eval(s,t) = point2(profile.eval(s)) + t·dir`, with `s` the profile’s
+curve-global parameter and `t ∈ [0, height]`. `du = profile.dt(s)` mapped to 3D;
+`dv = dir`. `normal = normalize(du × dv)` for a CCW profile and `dir = u_dir ×
+v_dir`; otherwise orient per the face sense. STEP: `surface_of_linear_extrusion`.
+
+This one surface covers:
+- any extrusion of a line/arc/bezier contour set;
+- an **elliptic cylinder** (extrusion of an ellipse), which is how non-uniformly
+  scaled cylinders are represented (Tier 3);
+- the lateral walls of a glyph engraving (Tier 1).
+
+### 3.7 Revolution
+
+```rust
+pub struct Revolution {
+    pub profile: Curve2Id,       // (r,z) in the half-plane r >= 0
+    pub axis_origin: Point3,
+    pub axis: Point3,            // unit
+    pub ref_dir: Point3,         // unit, perpendicular to axis, r direction at θ=0
+    pub angle: f64,              // sweep, (0, 2π]
+}
+```
+
+`perp = axis × ref_dir`. For profile point `(r,z)`:
+`P(r,z,θ) = axis_origin + r cos θ·ref_dir + r sin θ·perp + z·axis`.
+`eval(s,θ) = P(profile.eval(s).x, profile.eval(s).y, θ)`. Domain: `s` from the
+profile curve, `θ ∈ [0, angle]`. `normal` from `du × dv` with the face sense.
+STEP: `surface_of_revolution`.
+
+## 4. Pcurves
+
+A pcurve is the 2D image of an edge in its face’s surface domain. Parameterization
+MUST match the 3D curve’s t exactly:
+
+| Surface | pcurve coordinates |
+|---|---|
+| Plane | `(u,v)` in the plane basis |
+| Cylinder | `(u = angle, v = axial height)` |
+| Cone | `(u = angle, v = axial distance from apex)` |
+| Sphere | `(u = longitude, v = latitude)` |
+| Extrusion | `(u = profile t, v = height along dir)` |
+| Revolution | `(u = profile t, v = angle)` |
+| Torus | `(u = major angle, v = minor angle)` |
+
+For a plane, constructing a pcurve from a 3D edge is a projection:
+`u = (p - p0)·u_dir`, `v = (p - p0)·v_dir`.
+
+## 5. Transforms and surface substitution
+
+A `Transform` node accumulates a `Mat4` and applies it when compiling a
+primitive. The compiler MUST preserve analytic types where the design allows:
+
+| Input | Rigid + uniform scale | Non-uniform scale |
+|---|---|---|
+| Plane, line, bezier, extrusion | transform control points/basis | same (still analytic) |
+| Arc | remains arc, radius scaled | **Unsupported before Tier 3**; Tier 3 converts to rational NURBS |
+| Cylinder | axis/ref/radius transformed | axis-preserving xy scale → `Extrusion` of an ellipse (Tier 3); otherwise NURBS fallback (Tier 3) |
+| Cone | axis/ref/angle transformed | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+| Sphere | center/radius transformed | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+| Revolution | rigid/uniform only | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+
+Before Tier 3, applying a breaking transform MUST return
+`Unsupported("non-uniform scale of <surface>")` rather than silently
+approximating. The dice path needs only translation, rotation, and uniform scale
+of cuboids and extrusions.
+
+## 6. Surface–surface intersection curve type
+
+An SSI curve is a kernel-produced `Curve3` variant:
+
+```rust
+pub struct SsiCurve3 {
+    pub kind: SsiKind,
+    pub t0: f64,
+    pub t1: f64,
+    // analytic data sufficient to eval/dt without consulting the original faces
+}
+
+pub enum SsiKind {
+    Line(Line3),
+    Arc(Arc3),
+    IsolineOnExtrusion { profile: Curve3Id, height: f64 }, // plane parallel to profile plane
+    BezierOnExtrusion { profile: Curve3Id, height_fn: [f64; 4] }, // t = polynomial(s)
+    Polyline(Vec<Point3>),              // Tier 2/3 fallback for hard cases
+}
+```
+
+The exact variants required per tier are in `boolean-ops.md`. The curve MUST
+support `eval(t)` and `dt(t)` over `[t0,t1]`, plus pcurve construction on both
+participating surfaces. A fallback `Polyline` SSI is allowed only where the spec
+says so; it must be refined enough that the resulting faces mesh within
+deflection.
+
+## 7. Tolerance
+
+```rust
+pub struct Tolerance { pub eps_rel: f64, pub abs_floor: f64 }
+
+impl Default for Tolerance {
+    fn default() -> Self { Self { eps_rel: 1e-10, abs_floor: 1e-12 } }
+}
+
+pub fn fuzzy_eq(a: f64, b: f64, ref_scale: f64, tol: &Tolerance) -> bool {
+    (a - b).abs() <= tol.eps_rel * ref_scale.max(tol.abs_floor)
+}
+```
+
+- `abs_floor` is a **minimum reference scale** (a denormal/underflow guard), not
+  a minimum snap distance. The effective minimum comparison distance is
+  `eps_rel * abs_floor`.
+- One `eps_rel` covers positions and orientations.
+- Angular comparison uses the well-conditioned angle
+  `atan2(|u×v|, u·v) ∈ [0,π]`, unit vectors, `ref_scale = 1.0`, so the threshold
+  is `eps_rel` radians. Never use `acos(u·v)` near alignment.
+- `fuzzy_angle_eq(u, v, tol)` returns false if either vector has near-zero
+  length; that is degeneracy, handled explicitly, not by tolerance.
+
+### 7.1 `ref_scale` conventions
+
+`ref_scale` is a local feature size, derived inside the algorithm:
+
+| Context | `ref_scale` |
+|---|---|
+| `pip2d` | contour-set bbox diagonal |
+| ray–surface, PIS | solid bbox diagonal |
+| DCEL/arrangement | face uv-domain bbox diagonal |
+| edge split / snap | max(edge chord length, bbox diagonal) |
+| volume/area comparisons | expected magnitude of the quantity |
+
+Never add a per-entity tolerance. Never pass a raw coordinate magnitude as
+`ref_scale`; use a size that reflects the local feature.
+
+## 8. Predicates
+
+```rust
+pub enum Sign { Neg, Zero, Pos }
+pub fn sign_of(x: f64) -> Sign;
+pub fn orient2d(a: Point2, b: Point2, c: Point2) -> Sign;
+pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Sign;
+```
+
+- `orient2d` returns the sign of the signed area of `(b-a, c-a)`.
+- `orient3d` returns the sign of `det[b-a, c-a, d-a]`.
+- Implementation now: naive `f64` determinant. `Zero` only when the computed
+  determinant is exactly `0.0`.
+- **No tolerance inside a predicate.** Callers that need “too close to call”
+  measure distance separately and then snap/retry.
+- The signatures are the seam for a later adaptive-exact implementation. No
+  caller may read a magnitude from a predicate.
+
+## 9. `pip2d` — 2D point-in-polygon-with-holes
+
+```rust
+pub enum Containment { Inside, Outside, OnBoundary }
+
+pub fn classify(point: Point2, path: &PathData, tol: &Tolerance)
+    -> Result<Containment, JefscadError>;
+pub fn contains(point: Point2, path: &PathData, tol: &Tolerance) -> bool;
+```
+
+- Even-odd rule over all contours (outer + holes). `PathData` is the immutable
+  contour-set value (the Python `Path2D` handle resolves to one); `pip2d` does not
+  know about the authoring arena.
+- `ref_scale` = path bbox diagonal.
+- **On-boundary** is checked first: distance from the point to any contour
+  segment <= `eps_rel * ref_scale`. For a bezier, use the closest-point solve
+  (§10). If on-boundary, return `OnBoundary` immediately.
+- Otherwise cast a ray from the point in a fixed direction and count crossings
+  with each contour:
+  - line/arc: analytic.
+  - quadratic/cubic bezier: solve the ray–bezier polynomial, keep roots in the
+    segment’s t-range on the correct ray half-line.
+- Fixed direction sequence (deterministic, no PRNG):
+  `[(1,0), (0.70710678,0.70710678), (0,1), (-0.70710678,0.70710678),
+    (-1,0), (-0.70710678,-0.70710678), (0,-1), (0.70710678,-0.70710678)]`.
+- Degeneracy detection: crossing at a contour vertex, crossing tangent to a
+  segment, or a crossing parameter within tolerance of a segment endpoint.
+  Retry the next direction. If all eight are degenerate, return
+  `Degenerate("pip2d: no non-degenerate ray")`.
+- Crossing parity: even = `Outside`, odd = `Inside`.
+
+## 10. Root finding and closest point
+
+Implement in `geom.rs`:
+
+- `roots_quadratic(a,b,c) -> Vec<f64>` — real roots, deduped within
+  `eps_rel * scale`.
+- `roots_cubic(a,b,c,d) -> Vec<f64>` — real roots via the trigonometric/Cardano
+  method, deduped.
+- `segment_ray_intersection` for line and arc.
+- `bezier_ray_intersections` — form the polynomial `cross(ray_dir, B(t)-origin)`
+  and solve; keep `t ∈ [0,1]` and ray parameter `s > 0`.
+- `closest_point_on_curve(curve, p)` — analytic for line/arc; for beziers, sample
+  at 16–32 points, then refine the best interval by golden-section/Newton on
+  squared distance. Return `(t, distance)` with the best `t` clamped to the
+  domain. Accuracy target: `1e-9 * ref_scale` for tolerance decisions.
+- `curve_bbox(curve)` — control-point hull for beziers, exact for line/arc.
+
+These helpers are shared by `pip2d`, `raycast`, `pis`, and the boolean clipping.
+They are unit-tested directly, not only through higher layers.

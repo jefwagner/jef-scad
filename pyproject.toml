@@ -1,0 +1,17 @@
+[project]
+name = "workspace"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "anywidget",
+    "click",
+    "ipykernel",
+    "jupyter",
+    "marimo",
+    "matplotlib",
+    "maturin",
+    "numpy",
+    "plotly",
+    "pytest",
+    "scipy",
+]
