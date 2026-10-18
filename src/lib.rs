@@ -4,6 +4,7 @@
 //! `_jefscad` extension module (for the Python package). `pyo3` is optional so
 //! that unit tests never need to link Python.
 
+pub mod boolean;
 pub mod brep;
 pub mod compiler;
 pub mod error;
@@ -12,7 +13,10 @@ pub mod geom;
 pub mod linalg;
 pub mod mesher;
 pub mod path;
+pub mod pip2d;
+pub mod pis;
 pub mod predicates;
+pub mod raycast;
 pub mod tolerance;
 
 #[cfg(feature = "extension-module")]

@@ -12,7 +12,7 @@
 | Preflight | done | `5b6960f` | $0.0130 | — | devcontainer, tools, font, branch confirmed |
 | M0 skeleton | done | pending | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
 | M1 walking skeleton | done | pending | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
-| M2 | todo | | | | |
+| M2 planar boolean | done | pending | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
 | M3 | todo | | | | |
 | M4 | todo | | | | |
 | M5 | todo | | | | |
@@ -50,8 +50,25 @@
   Tier 1 acceptance transforms wrap primitives.
 - Clippy reports 8 warnings (style), no errors; `cargo fmt --check` clean.
 
+## M2 details
+
+- `pip2d` (even-odd, fixed ray sequence, half-open crossing rule),
+  `predicates`, plane–plane SSI, edge–face splitting, per-face uv DCEL with
+  cycle enumeration and hole assignment, per-candidate PIS classification,
+  shell reassembly, and planar divergence-theorem volume.
+- Planar ruled surfaces (extrusion of a line segment, as produced for cuboid
+  sides) are treated as planes for SSI; pcurves stay in the face's natural uv.
+- Python: `difference`, `union`, `intersection`, `Node.contains`.
+- Acceptance: cube − box and cube − rotated box both watertight, volume 7875,
+  one solid; containment probes; STL round-trip.
+- **Deferred:** union/intersection of overlapping coplanar-faced boxes needs
+  Phase 4.5 coincident-face resolution; the M2 tests cover difference and the
+  disjoint cases only. This is required again for M3's flush glyph and M5.
+- `validate_set` checks only entities reachable from a result set, because the
+  working context retains the operands (abandoned structs).
+
 ## Next action
 
-M2: `pip2d`, planar SSI, edge-face/edge-edge splitting, DCEL cycle enumeration,
-coincident-face rules, PIS ray casting, shell reassembly, and the Python
-`difference` (plus cheap `union`/`intersection` for boxes).
+M3 (Tier 1): plane–extrusion SSI (isoline and affine cases), glyph font
+ingestion with winding normalization, `examples/dice.py`, and the flush
+coincident-cap rule.

@@ -6,9 +6,12 @@ from ._jefscad import (
     Path2D,
     __version__,
     cuboid,
+    difference,
     extrude,
+    intersection,
     read_obj_py as read_obj,
     read_stl_py as read_stl,
+    union,
 )
 
 __all__ = [
@@ -17,7 +20,10 @@ __all__ = [
     "Node",
     "Path2D",
     "cuboid",
+    "difference",
     "extrude",
+    "intersection",
     "read_obj",
     "read_stl",
+    "union",
 ]

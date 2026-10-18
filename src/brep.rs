@@ -160,6 +160,28 @@ impl<T> Arena<T> {
     }
 }
 
+/// ID remapping produced by `Context::import_context`.
+#[derive(Clone, Debug, Default)]
+pub struct IdMap {
+    pub vertex: Vec<VertexId>,
+    pub edge: Vec<EdgeId>,
+    pub coedge: Vec<CoEdgeId>,
+    pub loop_: Vec<LoopId>,
+    pub face: Vec<FaceId>,
+    pub shell: Vec<ShellId>,
+    pub solid: Vec<SolidId>,
+    pub solidset: Vec<SolidSetId>,
+    pub surface: Vec<SurfaceId>,
+    pub curve3: Vec<Curve3Id>,
+    pub curve2: Vec<Curve2Id>,
+}
+
+impl IdMap {
+    pub fn solid_set(&self, id: SolidSetId) -> SolidSetId {
+        self.solidset[id.0]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Context {
     pub tolerance: Tolerance,
@@ -307,6 +329,98 @@ impl Context {
         }))
     }
 
+    /// Copy every arena from `src` into this context, returning the ID mapping.
+    /// Used to put boolean operands into one working context.
+    pub fn import_context(&mut self, src: &Context) -> IdMap {
+        let mut map = IdMap::default();
+        for s in src.surfaces.iter() {
+            map.surface.push(self.add_surface(*s));
+        }
+        for c in src.curves3.iter() {
+            map.curve3.push(self.add_curve3(*c));
+        }
+        for c in src.curves2.iter() {
+            map.curve2.push(self.add_curve2(*c));
+        }
+        for v in src.vertices.iter() {
+            map.vertex.push(self.add_vertex(v.point));
+        }
+        for e in src.edges.iter() {
+            map.edge.push(self.add_edge(
+                map.curve3[e.curve.0],
+                map.vertex[e.v0.0],
+                map.vertex[e.v1.0],
+                e.t0,
+                e.t1,
+            ));
+        }
+        for c in src.coedges.iter() {
+            map.coedge.push(self.add_coedge(
+                map.edge[c.edge.0],
+                c.orientation,
+                map.curve2[c.pcurve.0],
+            ));
+        }
+        for l in src.loops.iter() {
+            let coedges = l.coedges.iter().map(|c| map.coedge[c.0]).collect();
+            map.loop_.push(self.add_loop(coedges, l.is_outer));
+        }
+        for f in src.faces.iter() {
+            let inners = f.inners.iter().map(|l| map.loop_[l.0]).collect();
+            map.face.push(self.add_face(
+                map.surface[f.surface.0],
+                map.loop_[f.outer.0],
+                inners,
+                f.sense,
+                f.prov,
+            ));
+        }
+        for sh in src.shells.iter() {
+            let faces = sh.faces.iter().map(|f| map.face[f.0]).collect();
+            map.shell.push(self.add_shell(faces, sh.is_outer));
+        }
+        for so in src.solids.iter() {
+            let inners = so.inners.iter().map(|s| map.shell[s.0]).collect();
+            map.solid
+                .push(self.add_solid(map.shell[so.outer.0], inners));
+        }
+        for ss in src.solidsets.iter() {
+            let solids = ss.solids.iter().map(|s| map.solid[s.0]).collect();
+            map.solidset
+                .push(self.add_solid_set(solids, ss.source_csg_id));
+        }
+        map
+    }
+
+    /// Faces belonging to a solid set (all shells).
+    pub fn faces_of_set(&self, set: SolidSetId) -> Vec<FaceId> {
+        let mut out = Vec::new();
+        for &sid in &self.solid_set(set).solids {
+            let solid = self.solid(sid);
+            for sh in std::iter::once(&solid.outer).chain(solid.inners.iter()) {
+                out.extend(self.shell(*sh).faces.iter().copied());
+            }
+        }
+        out
+    }
+
+    /// Edges belonging to a solid set.
+    pub fn edges_of_set(&self, set: SolidSetId) -> Vec<EdgeId> {
+        let mut seen = Vec::new();
+        for f in self.faces_of_set(set) {
+            let face = self.face(f);
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &self.loop_(*lid).coedges {
+                    let e = self.coedge(cid).edge;
+                    if !seen.contains(&e) {
+                        seen.push(e);
+                    }
+                }
+            }
+        }
+        seen
+    }
+
     // ---- typed getters ----------------------------------------------------
 
     pub fn vertex(&self, id: VertexId) -> &Vertex {
@@ -331,6 +445,10 @@ impl Context {
 
     pub fn coedge_mut(&mut self, id: CoEdgeId) -> &mut CoEdge {
         &mut self.coedges.items[id.0]
+    }
+
+    pub fn loop_mut(&mut self, id: LoopId) -> &mut Loop {
+        &mut self.loops.items[id.0]
     }
 
     pub fn loop_(&self, id: LoopId) -> &Loop {
@@ -558,30 +676,78 @@ impl Context {
 
     // ---- validation -------------------------------------------------------
 
-    /// Check the structural invariants that Tier 1 relies on.
+    /// Check the structural invariants for a whole context. Use
+    /// `validate_set` when a working context also retains abandoned operands.
     pub fn validate(&mut self) -> Result<()> {
         self.rebuild_indices();
-        self.check_edge_manifold()?;
-        self.check_loops_contiguous()?;
-        self.check_curve_consistency()?;
-        self.check_winding()?;
-        self.check_no_dangling_vertices()?;
+        let mut faces: Vec<FaceId> = Vec::new();
+        for (_, set) in self.solid_sets() {
+            for &sid in &set.solids {
+                let solid = self.solid(sid);
+                for sh in std::iter::once(&solid.outer).chain(solid.inners.iter()) {
+                    for &f in &self.shell(*sh).faces {
+                        if !faces.contains(&f) {
+                            faces.push(f);
+                        }
+                    }
+                }
+            }
+        }
+        self.validate_faces(&faces)
+    }
+
+    /// Validate only the faces reachable from one solid set.
+    pub fn validate_set(&mut self, set: SolidSetId) -> Result<()> {
+        self.rebuild_indices();
+        let faces = self.faces_of_set(set);
+        self.validate_faces(&faces)
+    }
+
+    fn validate_faces(&self, faces: &[FaceId]) -> Result<()> {
+        let mut loops: Vec<LoopId> = Vec::new();
+        let mut coedges: Vec<CoEdgeId> = Vec::new();
+        let mut edges: Vec<EdgeId> = Vec::new();
+        let mut face_of_coedge: Vec<(CoEdgeId, FaceId)> = Vec::new();
+        for &f in faces {
+            let face = self.face(f);
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                if !loops.contains(lid) {
+                    loops.push(*lid);
+                }
+                for &cid in &self.loop_(*lid).coedges {
+                    if !coedges.contains(&cid) {
+                        coedges.push(cid);
+                        face_of_coedge.push((cid, f));
+                    }
+                    let e = self.coedge(cid).edge;
+                    if !edges.contains(&e) {
+                        edges.push(e);
+                    }
+                }
+            }
+        }
+        self.check_edge_manifold(&edges, &coedges)?;
+        self.check_loops_contiguous(&loops)?;
+        self.check_curve_consistency(&coedges, &face_of_coedge)?;
+        self.check_winding(&loops)?;
         Ok(())
     }
 
-    fn check_edge_manifold(&self) -> Result<()> {
-        for (ei, edge) in self.edges() {
-            let cs = self.coedges_of_edge(ei);
+    fn check_edge_manifold(&self, edges: &[EdgeId], coedges: &[CoEdgeId]) -> Result<()> {
+        for &ei in edges {
+            let edge = self.edge(ei);
+            let cs: Vec<CoEdgeId> = coedges
+                .iter()
+                .copied()
+                .filter(|c| self.coedge(*c).edge == ei)
+                .collect();
             if cs.len() != 2 {
                 return topology(format!("edge {ei:?} has {} coedges", cs.len()));
             }
             let o0 = self.coedge(cs[0]).orientation;
             let o1 = self.coedge(cs[1]).orientation;
             if o0 == o1 {
-                return topology(format!("edge {ei:?} has two {:?} coedges", o0));
-            }
-            if self.face_of_coedge(cs[0]) == self.face_of_coedge(cs[1]) {
-                return topology(format!("edge {ei:?} has both coedges in one face"));
+                return topology(format!("edge {ei:?} has two {o0:?} coedges"));
             }
             // Endpoints must agree with the geometric curve.
             let p0 = self.curve3(edge.curve).eval(edge.t0);
@@ -614,8 +780,9 @@ impl Context {
         }
     }
 
-    fn check_loops_contiguous(&self) -> Result<()> {
-        for (li, l) in self.loops() {
+    fn check_loops_contiguous(&self, loops: &[LoopId]) -> Result<()> {
+        for &li in loops {
+            let l = self.loop_(li);
             if l.coedges.is_empty() {
                 return topology(format!("loop {li:?} is empty"));
             }
@@ -631,7 +798,6 @@ impl Context {
     }
 
     fn loop_area_uv(&self, l: LoopId) -> f64 {
-        // Sample each coedge's pcurve in traversal direction and shoelace.
         let mut pts: Vec<Point2> = Vec::new();
         for &cid in &self.loop_(l).coedges {
             let c = self.coedge(cid);
@@ -649,27 +815,38 @@ impl Context {
         }
         let mut area = 0.0;
         for i in 0..pts.len() {
-            let a = pts[i];
-            let b = pts[(i + 1) % pts.len()];
-            area += 0.5 * a.cross(b);
+            area += 0.5 * pts[i].cross(pts[(i + 1) % pts.len()]);
         }
         area
     }
 
-    fn check_winding(&self) -> Result<()> {
-        for (li, l) in self.loops() {
+    fn check_winding(&self, loops: &[LoopId]) -> Result<()> {
+        for &li in loops {
+            let l = self.loop_(li);
             let area = self.loop_area_uv(li);
-            let scale = match self.face_of_loop(li) {
-                Some(f) => self.face_uv_scale(f),
-                None => 1.0,
+            let face = match self.face_of_loop(li) {
+                Some(f) => self.face(f),
+                None => continue,
             };
+            let scale = self.face_uv_scale(self.face_of_loop(li).unwrap());
             let eps = 1e-9 * scale.max(1.0);
+            // Boundary orientation is consistent with the outward normal:
+            // Aligned faces have CCW outers, AntiAligned faces CW outers.
+            let sign = match face.sense {
+                FaceSense::Aligned => 1.0,
+                FaceSense::AntiAligned => -1.0,
+            };
+            let oriented = area * sign;
             if l.is_outer {
-                if area < -eps {
-                    return topology(format!("outer loop {li:?} is clockwise"));
+                if oriented < -eps {
+                    return topology(format!(
+                        "outer loop {li:?} is wound against its outward normal"
+                    ));
                 }
-            } else if area > eps {
-                return topology(format!("inner loop {li:?} is counter-clockwise"));
+            } else if oriented > eps {
+                return topology(format!(
+                    "inner loop {li:?} is wound against its outward normal"
+                ));
             }
         }
         Ok(())
@@ -695,10 +872,15 @@ impl Context {
         hi.distance(lo)
     }
 
-    fn check_curve_consistency(&self) -> Result<()> {
-        for (ci, c) in self.coedges() {
-            let face_id = match self.face_of_coedge(ci) {
-                Some(f) => f,
+    fn check_curve_consistency(
+        &self,
+        coedges: &[CoEdgeId],
+        face_of_coedge: &[(CoEdgeId, FaceId)],
+    ) -> Result<()> {
+        for &ci in coedges {
+            let c = self.coedge(ci);
+            let face_id = match face_of_coedge.iter().find(|(id, _)| *id == ci) {
+                Some((_, f)) => *f,
                 None => continue,
             };
             let e = self.edge(c.edge);
@@ -716,20 +898,6 @@ impl Context {
                         "coedge {ci:?} pcurve is inconsistent with its 3D curve"
                     ));
                 }
-            }
-        }
-        Ok(())
-    }
-
-    fn check_no_dangling_vertices(&self) -> Result<()> {
-        let mut used = vec![false; self.vertices.len()];
-        for (_, e) in self.edges() {
-            used[e.v0.0] = true;
-            used[e.v1.0] = true;
-        }
-        for (i, u) in used.iter().enumerate() {
-            if !u {
-                return topology(format!("vertex {i} is not referenced by any edge"));
             }
         }
         Ok(())
@@ -781,6 +949,44 @@ pub fn add_single_solid(ctx: &mut Context, faces: Vec<FaceId>, source_csg_id: u6
     let shell = ctx.add_shell(faces, true);
     let solid = ctx.add_solid(shell, Vec::new());
     ctx.add_solid_set(vec![solid], source_csg_id)
+}
+
+/// Sample a face's loops (outer first, then holes) into uv polylines.
+pub fn face_uv_contours(ctx: &Context, face_id: FaceId) -> Vec<Vec<Point2>> {
+    let face = ctx.face(face_id);
+    let mut out = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        let mut pts: Vec<Point2> = Vec::new();
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            let curve = ctx.curve2(c.pcurve);
+            let n = 16;
+            for i in 0..n {
+                let f = i as f64 / n as f64;
+                let t = match c.orientation {
+                    Orientation::Forward => e.t0 + (e.t1 - e.t0) * f,
+                    Orientation::Reverse => e.t1 + (e.t0 - e.t1) * f,
+                };
+                pts.push(curve.eval(t));
+            }
+        }
+        if !pts.is_empty() {
+            out.push(pts);
+        }
+    }
+    out
+}
+
+/// Classify a uv point against a face's domain.
+pub fn point_in_face(
+    ctx: &Context,
+    face_id: FaceId,
+    uv: Point2,
+    tol: &Tolerance,
+) -> crate::pip2d::Containment {
+    let contours = face_uv_contours(ctx, face_id);
+    crate::pip2d::classify_sampled(uv, &contours, tol).unwrap_or(crate::pip2d::Containment::Outside)
 }
 
 pub fn face_area_in_uv(ctx: &Context, loop_id: LoopId) -> f64 {

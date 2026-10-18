@@ -1,0 +1,158 @@
+//! Point-in-solid by ray casting with a deterministic direction sequence.
+
+use crate::brep::{Context, FaceId, SolidId, SolidSetId};
+use crate::error::{JefscadError, Result};
+use crate::linalg::{Point3, Point3 as V3};
+use crate::pip2d::Containment;
+use crate::raycast::{face_contains_uv, face_outward_normal, ray_face};
+use crate::tolerance::Tolerance;
+
+const RAY_DIRS: [(f64, f64, f64); 8] = [
+    (1.0, 1.414_213_562_373_095_1, 1.732_050_807_568_877_2),
+    (1.0, -1.414_213_562_373_095_1, 1.732_050_807_568_877_2),
+    (-1.0, 1.414_213_562_373_095_1, -1.732_050_807_568_877_2),
+    (-1.0, -1.414_213_562_373_095_1, -1.732_050_807_568_877_2),
+    (1.732_050_807_568_877_2, 1.0, 1.414_213_562_373_095_1),
+    (-1.732_050_807_568_877_2, 1.0, -1.414_213_562_373_095_1),
+    (1.414_213_562_373_095_1, -1.732_050_807_568_877_2, 1.0),
+    (-1.414_213_562_373_095_1, -1.732_050_807_568_877_2, -1.0),
+];
+
+/// Classify a point against one solid.
+pub fn classify(
+    point: Point3,
+    ctx: &Context,
+    solid: SolidId,
+    tol: &Tolerance,
+) -> Result<Containment> {
+    let faces = faces_of_solid(ctx, solid);
+    classify_faces(point, ctx, &faces, tol)
+}
+
+/// Classify a point against every solid in a set. A point inside more than one
+/// solid is still `Inside`.
+pub fn classify_set(
+    point: Point3,
+    ctx: &Context,
+    set: SolidSetId,
+    tol: &Tolerance,
+) -> Result<Containment> {
+    let mut any_inside = false;
+    for &solid in &ctx.solid_set(set).solids {
+        let faces = faces_of_solid(ctx, solid);
+        match classify_faces(point, ctx, &faces, tol)? {
+            Containment::OnBoundary => return Ok(Containment::OnBoundary),
+            Containment::Inside => any_inside = true,
+            Containment::Outside => {}
+        }
+    }
+    Ok(if any_inside {
+        Containment::Inside
+    } else {
+        Containment::Outside
+    })
+}
+
+pub fn contains_set(point: Point3, ctx: &Context, set: SolidSetId, tol: &Tolerance) -> bool {
+    matches!(
+        classify_set(point, ctx, set, tol),
+        Ok(Containment::Inside) | Ok(Containment::OnBoundary)
+    )
+}
+
+fn faces_of_solid(ctx: &Context, solid: SolidId) -> Vec<FaceId> {
+    let s = ctx.solid(solid);
+    let mut faces = Vec::new();
+    for sh in std::iter::once(&s.outer).chain(s.inners.iter()) {
+        faces.extend(ctx.shell(*sh).faces.iter().copied());
+    }
+    faces
+}
+
+fn bbox_scale(ctx: &Context, faces: &[FaceId]) -> f64 {
+    let mut b = crate::linalg::Aabb::empty();
+    for &f in faces {
+        b = b.union(&ctx.face_bbox(f));
+    }
+    b.diagonal().max(1.0)
+}
+
+fn classify_faces(
+    point: Point3,
+    ctx: &Context,
+    faces: &[FaceId],
+    tol: &Tolerance,
+) -> Result<Containment> {
+    let scale = bbox_scale(ctx, faces);
+    let eps = tol.eps_rel * scale;
+
+    // On-boundary first: plane distance plus uv containment.
+    for &f in faces {
+        if let Some(d) = distance_to_face_surface(ctx, f, point) {
+            if d <= eps && face_contains_uv(ctx, f, project_uv(ctx, f, point), tol) {
+                return Ok(Containment::OnBoundary);
+            }
+        }
+    }
+
+    for dir in RAY_DIRS {
+        let d = match (V3::new(dir.0, dir.1, dir.2)).normalize() {
+            Some(d) => d,
+            None => continue,
+        };
+        let mut hits: Vec<Point3> = Vec::new();
+        let mut degenerate = false;
+        for &f in faces {
+            for h in ray_face(ctx, f, point, d) {
+                if hits.iter().any(|p| p.distance(h.point) <= eps) {
+                    degenerate = true;
+                    break;
+                }
+                hits.push(h.point);
+            }
+            if degenerate {
+                break;
+            }
+        }
+        if degenerate {
+            continue;
+        }
+        return Ok(if hits.len() % 2 == 0 {
+            Containment::Outside
+        } else {
+            Containment::Inside
+        });
+    }
+    Err(JefscadError::Degenerate(
+        "pis: no non-degenerate ray".into(),
+    ))
+}
+
+fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
+    use crate::linalg::Point2;
+    let face = ctx.face(f);
+    match ctx.surface(face.surface) {
+        crate::geom::Surface::Plane(pl) => {
+            Point2::new((p - pl.p0).dot(pl.u_dir), (p - pl.p0).dot(pl.v_dir))
+        }
+        crate::geom::Surface::Extrusion(e) => {
+            let h = (p - e.origin).dot(e.dir);
+            Point2::new(0.0, h)
+        }
+    }
+}
+
+fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> {
+    let face = ctx.face(f);
+    match ctx.surface(face.surface) {
+        crate::geom::Surface::Plane(pl) => Some((p - pl.p0).dot(pl.normal()).abs()),
+        // Closest-point to a ruled surface is not needed for Tier 1 PIS;
+        // classification samples are away from the boundary.
+        crate::geom::Surface::Extrusion(_) => None,
+    }
+}
+
+/// Convenience for selection: outward normal at a face sample.
+pub fn normal_at(ctx: &Context, f: FaceId, u: f64, v: f64) -> Option<Point3> {
+    face_outward_normal(ctx, f, u, v)
+}

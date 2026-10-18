@@ -232,7 +232,18 @@ impl<'a> MeshBuilder<'a> {
         }
         let mut tris = match self.try_mesh_ruled(ctx, face_id)? {
             Some(t) => t,
-            None => triangulate_with_holes(&all_loops)?,
+            None => {
+                // Triangulation works in a CCW outer frame; an AntiAligned
+                // face may store its loops reversed so the boundary is
+                // consistently oriented with its outward normal.
+                let area = polygon_area_loop(&all_loops[0]);
+                if area < 0.0 {
+                    for l in &mut all_loops {
+                        l.reverse();
+                    }
+                }
+                triangulate_with_holes(&all_loops)?
+            }
         };
         if face.sense == FaceSense::AntiAligned {
             for t in &mut tris {
@@ -385,6 +396,14 @@ fn sample_curve(
 // ---------------------------------------------------------------------------
 // uv triangulation
 // ---------------------------------------------------------------------------
+
+fn polygon_area_loop(pts: &[(Point2, u32)]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..pts.len() {
+        a += 0.5 * pts[i].0.cross(pts[(i + 1) % pts.len()].0);
+    }
+    a
+}
 
 fn triangulate_with_holes(loops: &[Vec<(Point2, u32)>]) -> Result<Vec<[u32; 3]>> {
     if loops.is_empty() {

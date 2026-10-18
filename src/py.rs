@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
+use crate::boolean::{BoolOp, boolean};
 use crate::brep::Context;
 use crate::compiler::{build_cuboid, build_extrusion};
 use crate::error::{JefscadError, Result};
@@ -14,6 +15,7 @@ use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::linalg::{Mat4, Point3};
 use crate::mesher::{Mesh, MeshParams, mesh_solid_set};
 use crate::path::PathData;
+use crate::pis;
 use crate::tolerance::Tolerance;
 
 // ---------------------------------------------------------------------------
@@ -30,6 +32,7 @@ enum Primitive {
 enum NodeData {
     Primitive(Primitive),
     Transform { child: usize, xform: Mat4 },
+    Boolean { op: BoolOp, children: Vec<usize> },
 }
 
 #[derive(Default)]
@@ -123,13 +126,36 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                 }
             };
             ctx.rebuild_indices();
-            ctx.validate()?;
+            ctx.validate_set(set)?;
             Ok(CompiledNode { model: ctx, set })
         }
         NodeData::Transform {
             child,
             xform: inner,
         } => compile_node(child, xform * inner),
+        NodeData::Boolean { op, children } => {
+            if xform != Mat4::identity() {
+                return Err(JefscadError::Unsupported(
+                    "transform of a boolean result is not implemented".into(),
+                ));
+            }
+            let mut ctx = Context::new(Tolerance::default());
+            let mut sets = Vec::with_capacity(children.len());
+            for child in children {
+                let compiled = compile_node(child, Mat4::identity())?;
+                let map = ctx.import_context(&compiled.model);
+                sets.push(map.solid_set(compiled.set));
+            }
+            let mut set = sets[0];
+            for next in sets.into_iter().skip(1) {
+                let (new_ctx, new_set) = boolean(ctx, set, next, op)?;
+                ctx = new_ctx;
+                set = new_set;
+            }
+            ctx.rebuild_indices();
+            ctx.validate_set(set)?;
+            Ok(CompiledNode { model: ctx, set })
+        }
     }
 }
 
@@ -322,6 +348,17 @@ impl PyNode {
         Ok(PyMesh { mesh })
     }
 
+    fn contains(&self, point: (f64, f64, f64)) -> PyResult<bool> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let p = Point3::new(point.0, point.1, point.2);
+        Ok(pis::contains_set(
+            p,
+            &compiled.model,
+            compiled.set,
+            &compiled.model.tolerance,
+        ))
+    }
+
     fn num_solids(&self) -> PyResult<usize> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         Ok(compiled.model.solid_set(compiled.set).solids.len())
@@ -446,6 +483,45 @@ fn extrude(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (base, *subtractors))]
+fn difference(base: &PyNode, subtractors: Vec<PyNode>) -> PyNode {
+    if subtractors.is_empty() {
+        return *base;
+    }
+    let mut children = vec![base.id];
+    children.extend(subtractors.iter().map(|n| n.id));
+    PyNode::wrap(push_node(NodeData::Boolean {
+        op: BoolOp::Difference,
+        children,
+    }))
+}
+
+#[pyfunction]
+#[pyo3(signature = (*nodes))]
+fn union(nodes: Vec<PyNode>) -> PyResult<PyNode> {
+    fold_boolean(nodes, BoolOp::Union)
+}
+
+#[pyfunction]
+#[pyo3(signature = (*nodes))]
+fn intersection(nodes: Vec<PyNode>) -> PyResult<PyNode> {
+    fold_boolean(nodes, BoolOp::Intersection)
+}
+
+fn fold_boolean(nodes: Vec<PyNode>, op: BoolOp) -> PyResult<PyNode> {
+    if nodes.is_empty() {
+        return Err(PyValueError::new_err("at least one node is required"));
+    }
+    if nodes.len() == 1 {
+        return Ok(nodes[0]);
+    }
+    Ok(PyNode::wrap(push_node(NodeData::Boolean {
+        op,
+        children: nodes.iter().map(|n| n.id).collect(),
+    })))
+}
+
+#[pyfunction]
 fn read_stl_py(path: String) -> PyResult<PyMesh> {
     let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
     Ok(PyMesh { mesh })
@@ -466,6 +542,9 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMesh>()?;
     m.add_function(wrap_pyfunction!(cuboid, m)?)?;
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
+    m.add_function(wrap_pyfunction!(difference, m)?)?;
+    m.add_function(wrap_pyfunction!(union, m)?)?;
+    m.add_function(wrap_pyfunction!(intersection, m)?)?;
     m.add_function(wrap_pyfunction!(read_stl_py, m)?)?;
     m.add_function(wrap_pyfunction!(read_obj_py, m)?)?;
     Ok(())

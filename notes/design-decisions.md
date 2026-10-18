@@ -21,3 +21,24 @@
 - **STL/OBJ readers weld identical vertex coordinates** on import. Export is
   indexed from shared samples; the formats are not, so welding is needed for
   the round-trip watertightness oracle.
+- **Cavity faces reverse both sense and loop order.** For difference, B faces
+  kept inside A get `FaceSense::AntiAligned` *and* their loops are traversed in
+  reverse, so shared edges pair with the opposite orientation. The validator
+  therefore checks winding against the outward normal (Aligned: outer CCW;
+  AntiAligned: outer CW) rather than against the raw surface frame. This is the
+  geometrically consistent reading of `boolean-ops.md` §8.3.
+- **Boolean validation is per solid set.** A working context keeps the operand
+  sets; `validate_set` checks only entities reachable from the result set.
+- **Planar ruled surfaces participate in plane SSI.** Cuboid side faces are
+  `Surface::Extrusion` of a line profile; `planar_surface` treats them as planes
+  for the intersection line, while pcurves/domain tests use the surface's
+  natural `(s,t)` coordinates (unclamped line projection so off-segment points
+  are outside the face).
+- **Union/intersection with coplanar faces is deferred.** Overlapping boxes that
+  share a face plane need the Phase 4.5 coincidence rules; M2 tests only
+  difference (and disjoint union/intersection).
+- **Spec inconsistency (box placement).** `acceptance.md` says
+  `cuboid(5,5,10).translate(0,0,5)` spans z=0..10 and removes 125, but that box
+  is 10 deep inside the cube (250). The tests use `translate(0,0,10)` (box spans
+  z=5..15, sunk 5), matching the stated oracle 7875 and `boolean-ops.md`'s
+  "centered on the top face".
