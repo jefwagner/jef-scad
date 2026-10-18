@@ -1,0 +1,84 @@
+{
+  "name": "rust-py-dev",
+
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+
+  "remoteUser": "vscode",
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+
+  "mounts": [
+    "source=${localEnv:HOME}/.config/lab-bot/pat,target=/home/vscode/.lab-bot-pat,type=bind,readonly",
+    "source=${localEnv:HOME}/.msmtprc,target=/home/vscode/.msmtprc,type=bind,readonly",
+    "source=${localEnv:HOME}/tools/spend.py,target=/home/vscode/tools/spend.py,type=bind,readonly",
+    "source=${localEnv:HOME}/tools/llm-instructions,target=/home/vscode/tools/llm-instructions,type=bind,readonly",
+    "source=${localEnv:HOME}/tools,target=/home/vscode/host-tools,type=bind,readonly",
+    "source=${localEnv:HOME}/wiki,target=/home/vscode/wiki,type=bind,readonly",
+    "source=${localEnv:HOME}/.config/lab-bot/pi-auth.json,target=/home/vscode/.pi/agent/auth.json,type=bind,readonly"
+  ],
+
+  "runArgs": [
+    "--memory=8g",
+    "--cpus=4",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges:true"
+  ],
+
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "installDockerCompose": true
+    }
+  },
+
+  "remoteEnv": {
+    "UV_LINK_MODE": "copy",
+    "UV_COMPILE_BYTECODE": "1",
+    "UV_PROJECT_ENVIRONMENT": "/workspace/.venv",
+    "CARGO_HOME": "/home/vscode/.cargo",
+    "RUSTUP_HOME": "/home/vscode/.rustup",
+    "PATH": "${containerEnv:PATH}:/home/vscode/.cargo/bin:/workspace/.venv/bin",
+    "SHELL": "/bin/bash",
+    "GIT_ASKPASS": "/workspace/.devcontainer/git-askpass.sh",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_AUTHOR_NAME": "jefwagner-bot",
+    "GIT_AUTHOR_EMAIL": "jefwagner-bot@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "jefwagner-bot",
+    "GIT_COMMITTER_EMAIL": "jefwagner-bot@users.noreply.github.com"
+  },
+
+  "postCreateCommand": "bash .devcontainer/setup-python.sh",
+
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "[rust]": {
+          "editor.defaultFormatter": "rust-lang.rust-analyzer",
+          "editor.formatOnSave": true
+        },
+        "[python]": {
+          "editor.defaultFormatter": "charliermarsh.ruff",
+          "editor.formatOnSave": true
+        },
+        "files.exclude": {
+          "**/.venv": true
+        }
+      },
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "vadimcn.vscode-lldb",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff",
+        "ms-toolsai.jupyter",
+        "ms-toolsai.jupyter-keymap",
+        "ms-toolsai.vscode-jupyter-cell-tags",
+        "ms-toolsai.jupyter-renderers",
+        "github.vscode-github-actions"
+      ]
+    }
+  }
+}
