@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|
 | Preflight | done | `5b6960f` | $0.0130 | — | devcontainer, tools, font, branch confirmed |
 | M0 skeleton | done | pending | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
-| M1 | todo | | | | |
+| M1 walking skeleton | done | pending | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
 | M2 | todo | | | | |
 | M3 | todo | | | | |
 | M4 | todo | | | | |
@@ -30,8 +30,28 @@
   `cargo test` (1 passed), `uv run maturin develop --features extension-module`,
   `uv run pytest -v` (1 passed), `python -c "import jefscad"`.
 
+## M1 details
+
+- Modules: `linalg`, `tolerance`, `predicates`, `geom`, `path`, `brep`,
+  `compiler`, `mesher`, `export`, `py`.
+- B-rep topology with side-tables, `validate()`, persistent `PathData` builder,
+  extrusion topology (caps + one ruled face per profile segment), edge-sample
+  reuse for watertight meshing, ear clipping with hole bridging, ruled strip
+  triangulation, STL binary/ASCII + OBJ writers and readers (with import weld).
+- Python: `Path2D`, `Node` (translate/rotate/scale/mesh/export/num_solids),
+  `Mesh`, `cuboid`, `extrude`, `read_stl`, `read_obj`.
+- Acceptance: cube 8000, prism 500, annulus 420; STL/OBJ round-trip; exact
+  `Path2D` value-semantics test from `acceptance.md`.
+- Decision: arc profile segments in extrusions are `Unsupported` in Tier 1
+  because the mirrored bottom-cap pcurve needs a parameter-reversing arc
+  representation. Lines/quadratics/cubics are supported. Recorded in
+  `notes/design-decisions.md`.
+- Decision: transform of a boolean/select node is `Unsupported` before M2; the
+  Tier 1 acceptance transforms wrap primitives.
+- Clippy reports 8 warnings (style), no errors; `cargo fmt --check` clean.
+
 ## Next action
 
-M1: `linalg` (Point2/Point3/Mat4), `tolerance`, `geom` curves, `path`
-persistent builder, `brep` topology + cuboid/extrusion, `mesher`, `export`,
-and the Python API surface for cuboid/Path2D/extrude/transforms.
+M2: `pip2d`, planar SSI, edge-face/edge-edge splitting, DCEL cycle enumeration,
+coincident-face rules, PIS ray casting, shell reassembly, and the Python
+`difference` (plus cheap `union`/`intersection` for boxes).

@@ -1,11 +1,472 @@
-//! PyO3 bindings. Python sees only this module (through the thin
-//! `python/jefscad/` wrapper), never the kernel internals.
+//! PyO3 bindings: immutable authoring handles over a hidden append-only arena.
 
+use std::path::Path as FsPath;
+use std::sync::{Mutex, OnceLock};
+
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+
+use crate::brep::Context;
+use crate::compiler::{build_cuboid, build_extrusion};
+use crate::error::{JefscadError, Result};
+use crate::export::{export_obj, export_stl, read_obj, read_stl};
+use crate::linalg::{Mat4, Point3};
+use crate::mesher::{Mesh, MeshParams, mesh_solid_set};
+use crate::path::PathData;
+use crate::tolerance::Tolerance;
+
+// ---------------------------------------------------------------------------
+// Authoring arena
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Primitive {
+    Cuboid { dx: f64, dy: f64, dz: f64 },
+    Extrude { path: usize, height: f64 },
+}
+
+#[derive(Clone, Debug)]
+enum NodeData {
+    Primitive(Primitive),
+    Transform { child: usize, xform: Mat4 },
+}
+
+#[derive(Default)]
+struct AuthoringArena {
+    nodes: Vec<NodeData>,
+    paths: Vec<PathData>,
+}
+
+fn arena() -> &'static Mutex<AuthoringArena> {
+    static ARENA: OnceLock<Mutex<AuthoringArena>> = OnceLock::new();
+    ARENA.get_or_init(|| Mutex::new(AuthoringArena::default()))
+}
+
+fn push_node(node: NodeData) -> usize {
+    let mut a = arena().lock().expect("authoring arena poisoned");
+    a.nodes.push(node);
+    a.nodes.len() - 1
+}
+
+fn with_path<T>(id: usize, f: impl FnOnce(&PathData) -> Result<T>) -> Result<T> {
+    let a = arena().lock().expect("authoring arena poisoned");
+    let path = a
+        .paths
+        .get(id)
+        .ok_or_else(|| JefscadError::InvalidInput("unknown Path2D handle".into()))?;
+    f(path)
+}
+
+fn store_path(path: PathData) -> usize {
+    let mut a = arena().lock().expect("authoring arena poisoned");
+    a.paths.push(path);
+    a.paths.len() - 1
+}
+
+/// Builder-state errors are `RuntimeError` per `python-api.md`; validation
+/// errors (`arc start mismatch`, `zero area`) remain `ValueError`.
+fn to_pyerr_path(e: JefscadError) -> PyErr {
+    match &e {
+        JefscadError::InvalidInput(m)
+            if m.contains("previous contour is not closed")
+                || m.contains("no open contour")
+                || m.contains("path has open contours")
+                || m.contains("is not closed") =>
+        {
+            PyRuntimeError::new_err(m.clone())
+        }
+        _ => to_pyerr(e),
+    }
+}
+
+fn to_pyerr(e: JefscadError) -> PyErr {
+    match e {
+        JefscadError::InvalidInput(m) | JefscadError::Unsupported(m) => PyValueError::new_err(m),
+        JefscadError::Degenerate(m) | JefscadError::Topology(m) | JefscadError::Io(m) => {
+            PyRuntimeError::new_err(m)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compilation
+// ---------------------------------------------------------------------------
+
+struct CompiledNode {
+    model: Context,
+    set: crate::brep::SolidSetId,
+}
+
+fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
+    let node = {
+        let a = arena().lock().expect("authoring arena poisoned");
+        a.nodes
+            .get(id)
+            .cloned()
+            .ok_or_else(|| JefscadError::InvalidInput("unknown Node handle".into()))?
+    };
+    match node {
+        NodeData::Primitive(p) => {
+            let mut ctx = Context::new(Tolerance::default());
+            let set = match p {
+                Primitive::Cuboid { dx, dy, dz } => build_cuboid(&mut ctx, dx, dy, dz, xform)?,
+                Primitive::Extrude { path, height } => {
+                    let data = {
+                        let a = arena().lock().expect("authoring arena poisoned");
+                        a.paths
+                            .get(path)
+                            .cloned()
+                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                    };
+                    build_extrusion(&mut ctx, &data, height, xform)?
+                }
+            };
+            ctx.rebuild_indices();
+            ctx.validate()?;
+            Ok(CompiledNode { model: ctx, set })
+        }
+        NodeData::Transform {
+            child,
+            xform: inner,
+        } => compile_node(child, xform * inner),
+    }
+}
+
+fn compile(id: usize) -> Result<CompiledNode> {
+    compile_node(id, Mat4::identity())
+}
+
+// ---------------------------------------------------------------------------
+// Path2D
+// ---------------------------------------------------------------------------
+
+#[pyclass(name = "Path2D", module = "jefscad._jefscad")]
+#[derive(Clone, Copy)]
+pub struct PyPath2D {
+    id: usize,
+}
+
+impl PyPath2D {
+    fn from_data(data: PathData) -> Self {
+        Self {
+            id: store_path(data),
+        }
+    }
+}
+
+#[pymethods]
+impl PyPath2D {
+    #[new]
+    fn new() -> Self {
+        Self::from_data(PathData::new())
+    }
+
+    fn start_contour(&self, x: f64, y: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.start_contour(x, y)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn line_to(&self, x: f64, y: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.line_to(x, y)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn quad_to(&self, cx: f64, cy: f64, x: f64, y: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.quad_to(cx, cy, x, y)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn cubic_to(&self, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) -> PyResult<Self> {
+        let data =
+            with_path(self.id, |p| p.cubic_to(c1x, c1y, c2x, c2y, x, y)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    #[pyo3(signature = (cx, cy, r, start_deg, end_deg))]
+    fn arc_to(&self, cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.arc_to(cx, cy, r, start_deg, end_deg))
+            .map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn close(&self) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.close()).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn finish(&self) -> PyResult<Self> {
+        with_path(self.id, |p| p.clone().finish()).map_err(to_pyerr)?;
+        Ok(*self)
+    }
+
+    fn area(&self) -> PyResult<f64> {
+        with_path(self.id, |p| p.area()).map_err(to_pyerr_path)
+    }
+
+    fn bounds(&self) -> PyResult<((f64, f64), (f64, f64))> {
+        let (lo, hi) = with_path(self.id, |p| p.bounds()).map_err(to_pyerr)?;
+        Ok(((lo.u, lo.v), (hi.u, hi.v)))
+    }
+
+    fn reverse(&self, contour_index: usize) -> PyResult<Self> {
+        let data =
+            with_path(self.id, |p| p.reverse_contour(contour_index)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn contours(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
+        let list = PyList::empty(py);
+        for c in &data.contours {
+            let d = PyDict::new(py);
+            let segs = PyList::empty(py);
+            for s in &c.segments {
+                segs.append(s.type_name())?;
+            }
+            d.set_item("segments", segs)?;
+            d.set_item("closed", c.closed)?;
+            d.set_item("signed_area", c.signed_area())?;
+            list.append(d)?;
+        }
+        Ok(list.into())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Path2D(id={})", self.id)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Node
+// ---------------------------------------------------------------------------
+
+#[pyclass(name = "Node", module = "jefscad._jefscad")]
+#[derive(Clone, Copy)]
+pub struct PyNode {
+    id: usize,
+}
+
+impl PyNode {
+    fn wrap(id: usize) -> Self {
+        Self { id }
+    }
+}
+
+#[pymethods]
+impl PyNode {
+    fn translate(&self, dx: f64, dy: f64, dz: f64) -> Self {
+        Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: Mat4::translation(dx, dy, dz),
+        }))
+    }
+
+    fn rotate_x(&self, degrees: f64) -> Self {
+        Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: Mat4::rotation_x(degrees.to_radians()),
+        }))
+    }
+
+    fn rotate_y(&self, degrees: f64) -> Self {
+        Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: Mat4::rotation_y(degrees.to_radians()),
+        }))
+    }
+
+    fn rotate_z(&self, degrees: f64) -> Self {
+        Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: Mat4::rotation_z(degrees.to_radians()),
+        }))
+    }
+
+    fn rotate(&self, axis: (f64, f64, f64), degrees: f64) -> PyResult<Self> {
+        let axis = Point3::new(axis.0, axis.1, axis.2);
+        let m = Mat4::rotation_axis(axis, degrees.to_radians())
+            .ok_or_else(|| PyValueError::new_err("rotation axis must be non-zero"))?;
+        Ok(Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: m,
+        })))
+    }
+
+    #[pyo3(signature = (sx, sy=None, sz=None))]
+    fn scale(&self, sx: f64, sy: Option<f64>, sz: Option<f64>) -> Self {
+        let sy = sy.unwrap_or(sx);
+        let sz = sz.unwrap_or(sx);
+        Self::wrap(push_node(NodeData::Transform {
+            child: self.id,
+            xform: Mat4::scaling(sx, sy, sz),
+        }))
+    }
+
+    #[pyo3(signature = (linear_deflection=None, angular_deflection=None))]
+    fn mesh(
+        &self,
+        linear_deflection: Option<f64>,
+        angular_deflection: Option<f64>,
+    ) -> PyResult<PyMesh> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let bbox = compiled.model.solid_set_bbox(compiled.set);
+        let mut params = MeshParams::defaults_for(&bbox);
+        if let Some(l) = linear_deflection {
+            params.linear_deflection = l;
+        }
+        if let Some(a) = angular_deflection {
+            params.angular_deflection = a.to_radians();
+        }
+        let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
+        Ok(PyMesh { mesh })
+    }
+
+    fn num_solids(&self) -> PyResult<usize> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        Ok(compiled.model.solid_set(compiled.set).solids.len())
+    }
+
+    #[pyo3(signature = (path, binary=true))]
+    fn export_stl(&self, path: String, binary: bool) -> PyResult<()> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let bbox = compiled.model.solid_set_bbox(compiled.set);
+        let params = MeshParams::defaults_for(&bbox);
+        let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
+        export_stl(&mesh, FsPath::new(&path), binary).map_err(to_pyerr)
+    }
+
+    fn export_obj(&self, path: String) -> PyResult<()> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let bbox = compiled.model.solid_set_bbox(compiled.set);
+        let params = MeshParams::defaults_for(&bbox);
+        let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
+        export_obj(&mesh, FsPath::new(&path)).map_err(to_pyerr)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Node(id={})", self.id)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mesh
+// ---------------------------------------------------------------------------
+
+#[pyclass(name = "Mesh", module = "jefscad._jefscad")]
+pub struct PyMesh {
+    mesh: Mesh,
+}
+
+#[pymethods]
+impl PyMesh {
+    #[getter]
+    fn vertices(&self) -> Vec<(f64, f64, f64)> {
+        self.mesh.vertices.iter().map(|p| (p.x, p.y, p.z)).collect()
+    }
+
+    #[getter]
+    fn triangles(&self) -> Vec<(u32, u32, u32)> {
+        self.mesh
+            .triangles
+            .iter()
+            .map(|t| (t[0], t[1], t[2]))
+            .collect()
+    }
+
+    #[getter]
+    fn normals(&self) -> Option<Vec<(f64, f64, f64)>> {
+        self.mesh
+            .normals
+            .as_ref()
+            .map(|ns| ns.iter().map(|n| (n.x, n.y, n.z)).collect())
+    }
+
+    fn volume(&self) -> f64 {
+        self.mesh.volume()
+    }
+
+    fn signed_volume(&self) -> f64 {
+        self.mesh.signed_volume()
+    }
+
+    fn is_watertight(&self) -> bool {
+        self.mesh.is_watertight()
+    }
+
+    fn is_manifold(&self) -> bool {
+        self.mesh.is_manifold()
+    }
+
+    fn bounds(&self) -> ((f64, f64, f64), (f64, f64, f64)) {
+        let b = self.mesh.bbox();
+        ((b.min.x, b.min.y, b.min.z), (b.max.x, b.max.y, b.max.z))
+    }
+
+    #[pyo3(signature = (path, binary=true))]
+    fn export_stl(&self, path: String, binary: bool) -> PyResult<()> {
+        export_stl(&self.mesh, FsPath::new(&path), binary).map_err(to_pyerr)
+    }
+
+    fn export_obj(&self, path: String) -> PyResult<()> {
+        export_obj(&self.mesh, FsPath::new(&path)).map_err(to_pyerr)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Mesh(vertices={}, triangles={})",
+            self.mesh.vertices.len(),
+            self.mesh.triangles.len()
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Module functions
+// ---------------------------------------------------------------------------
+
+#[pyfunction]
+fn cuboid(dx: f64, dy: f64, dz: f64) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Primitive(Primitive::Cuboid {
+        dx,
+        dy,
+        dz,
+    })))
+}
+
+#[pyfunction]
+fn extrude(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
+    with_path(path.id, |p| p.clone().finish()).map_err(to_pyerr)?;
+    Ok(PyNode::wrap(push_node(NodeData::Primitive(
+        Primitive::Extrude {
+            path: path.id,
+            height,
+        },
+    ))))
+}
+
+#[pyfunction]
+fn read_stl_py(path: String) -> PyResult<PyMesh> {
+    let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
+    Ok(PyMesh { mesh })
+}
+
+#[pyfunction]
+fn read_obj_py(path: String) -> PyResult<PyMesh> {
+    let mesh = read_obj(FsPath::new(&path)).map_err(to_pyerr)?;
+    Ok(PyMesh { mesh })
+}
 
 /// The `jefscad._jefscad` extension module.
 #[pymodule]
 fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", crate::VERSION)?;
+    m.add_class::<PyPath2D>()?;
+    m.add_class::<PyNode>()?;
+    m.add_class::<PyMesh>()?;
+    m.add_function(wrap_pyfunction!(cuboid, m)?)?;
+    m.add_function(wrap_pyfunction!(extrude, m)?)?;
+    m.add_function(wrap_pyfunction!(read_stl_py, m)?)?;
+    m.add_function(wrap_pyfunction!(read_obj_py, m)?)?;
     Ok(())
 }

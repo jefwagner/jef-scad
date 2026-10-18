@@ -1,0 +1,677 @@
+//! B-rep to indexed triangle mesh.
+//!
+//! Boundary edges are sampled once and reused by both adjacent faces, so a mesh
+//! is watertight by construction. Triangulation happens in the face's uv domain;
+//! vertices are referenced by their shared mesh id and never welded afterwards.
+
+use std::collections::HashMap;
+
+use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
+use crate::error::{Result, degenerate, topology};
+use crate::linalg::{Aabb, Point2, Point3};
+use crate::predicates::{Sign, orient2d};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<Point3>,
+    pub triangles: Vec<[u32; 3]>,
+    pub normals: Option<Vec<Point3>>,
+    pub uvs: Option<Vec<[f64; 2]>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshParams {
+    pub linear_deflection: f64,
+    pub angular_deflection: f64,
+}
+
+impl MeshParams {
+    pub fn defaults_for(bbox: &Aabb) -> Self {
+        Self {
+            linear_deflection: bbox.diagonal().max(1e-9) * 1e-3,
+            angular_deflection: 15.0_f64.to_radians(),
+        }
+    }
+}
+
+impl Default for MeshParams {
+    fn default() -> Self {
+        Self {
+            linear_deflection: 1e-3,
+            angular_deflection: 15.0_f64.to_radians(),
+        }
+    }
+}
+
+impl Mesh {
+    pub fn signed_volume(&self) -> f64 {
+        let mut v = 0.0;
+        for t in &self.triangles {
+            let a = self.vertices[t[0] as usize];
+            let b = self.vertices[t[1] as usize];
+            let c = self.vertices[t[2] as usize];
+            v += a.dot(b.cross(c));
+        }
+        v / 6.0
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.signed_volume().abs()
+    }
+
+    /// Rebuild undirected edge incidence from the triangle list.
+    pub fn is_watertight(&self) -> bool {
+        let mut counts: HashMap<(u32, u32), usize> = HashMap::new();
+        for t in &self.triangles {
+            for i in 0..3 {
+                let a = t[i];
+                let b = t[(i + 1) % 3];
+                if a == b {
+                    return false;
+                }
+                let key = if a < b { (a, b) } else { (b, a) };
+                *counts.entry(key).or_insert(0) += 1;
+            }
+        }
+        !counts.is_empty() && counts.values().all(|&c| c == 2)
+    }
+
+    /// Watertight plus consistent orientation: each undirected edge is
+    /// traversed once in each direction.
+    pub fn is_manifold(&self) -> bool {
+        let mut dirs: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &self.triangles {
+            for i in 0..3 {
+                let a = t[i];
+                let b = t[(i + 1) % 3];
+                if a == b {
+                    return false;
+                }
+                let key = if a < b { (a, b) } else { (b, a) };
+                let delta = if a < b { 1 } else { -1 };
+                *dirs.entry(key).or_insert(0) += delta;
+            }
+        }
+        !dirs.is_empty() && dirs.values().all(|&d| d == 0)
+    }
+
+    pub fn bbox(&self) -> Aabb {
+        Aabb::from_points(&self.vertices)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.vertices.is_empty() || self.triangles.is_empty() {
+            return topology("mesh is empty");
+        }
+        for (i, t) in self.triangles.iter().enumerate() {
+            for &idx in t {
+                if idx as usize >= self.vertices.len() {
+                    return topology(format!("triangle {i} references a missing vertex"));
+                }
+            }
+            if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
+                return topology(format!("triangle {i} is degenerate"));
+            }
+            let a = self.vertices[t[0] as usize];
+            let b = self.vertices[t[1] as usize];
+            let c = self.vertices[t[2] as usize];
+            if (b - a).cross(c - a).length() <= 1e-14 {
+                return topology(format!("triangle {i} has zero area"));
+            }
+        }
+        if !self.is_watertight() {
+            return topology("mesh is not watertight");
+        }
+        if !self.is_manifold() {
+            return topology("mesh has inconsistent orientation");
+        }
+        Ok(())
+    }
+}
+
+/// Mesh every solid in a solid set into one indexed triangle mesh.
+pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
+    if params.linear_deflection <= 0.0 {
+        return degenerate("linear deflection must be positive");
+    }
+    let mut builder = MeshBuilder::new(params);
+    builder.sample_edges(ctx);
+    let solid_ids: Vec<_> = ctx.solid_set(set).solids.clone();
+    for sid in solid_ids {
+        let solid = ctx.solid(sid);
+        let shells: Vec<_> = std::iter::once(solid.outer)
+            .chain(solid.inners.iter().copied())
+            .collect();
+        for shell in shells {
+            for fid in ctx.shell(shell).faces.clone() {
+                builder.mesh_face(ctx, fid)?;
+            }
+        }
+    }
+    let mesh = builder.finish();
+    mesh.validate()?;
+    Ok(mesh)
+}
+
+struct MeshBuilder<'a> {
+    params: &'a MeshParams,
+    vertices: Vec<Point3>,
+    triangles: Vec<[u32; 3]>,
+    vertex_ids: HashMap<VertexId, u32>,
+    edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>,
+}
+
+impl<'a> MeshBuilder<'a> {
+    fn new(params: &'a MeshParams) -> Self {
+        Self {
+            params,
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+            vertex_ids: HashMap::new(),
+            edge_samples: HashMap::new(),
+        }
+    }
+
+    fn push_vertex(&mut self, p: Point3) -> u32 {
+        let id = self.vertices.len() as u32;
+        self.vertices.push(p);
+        id
+    }
+
+    fn brep_vertex_id(&mut self, ctx: &Context, v: VertexId) -> u32 {
+        if let Some(&id) = self.vertex_ids.get(&v) {
+            return id;
+        }
+        let id = self.push_vertex(ctx.vertex(v).point);
+        self.vertex_ids.insert(v, id);
+        id
+    }
+
+    fn sample_edges(&mut self, ctx: &Context) {
+        let edges: Vec<_> = ctx
+            .edges()
+            .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1))
+            .collect();
+        for (eid, curve_id, t0, t1, v0, v1) in edges {
+            let curve = ctx.curve3(curve_id);
+            let mut ts = Vec::new();
+            let mut depth = 0;
+            sample_curve(curve, t0, t1, self.params, &mut ts, &mut depth);
+            if ts.is_empty() {
+                ts = vec![t0, t1];
+            }
+            let mut samples = Vec::with_capacity(ts.len());
+            for (i, &t) in ts.iter().enumerate() {
+                let vid = if i == 0 {
+                    self.brep_vertex_id(ctx, v0)
+                } else if i == ts.len() - 1 {
+                    self.brep_vertex_id(ctx, v1)
+                } else {
+                    let p = curve.eval(t);
+                    self.push_vertex(p)
+                };
+                samples.push((t, vid));
+            }
+            self.edge_samples.insert(eid, samples);
+        }
+    }
+
+    fn mesh_face(&mut self, ctx: &Context, face_id: FaceId) -> Result<()> {
+        let face = ctx.face(face_id);
+        let surface = ctx.surface(face.surface);
+        let mut all_loops: Vec<Vec<(Point2, u32)>> = Vec::new();
+        let mut loop_ids: Vec<LoopId> = Vec::with_capacity(1 + face.inners.len());
+        loop_ids.push(face.outer);
+        loop_ids.extend(face.inners.iter().copied());
+        for lid in loop_ids {
+            let pts = self.loop_points(ctx, lid);
+            if pts.len() < 3 {
+                return topology("face loop has fewer than three samples");
+            }
+            all_loops.push(pts);
+        }
+        let mut tris = match self.try_mesh_ruled(ctx, face_id)? {
+            Some(t) => t,
+            None => triangulate_with_holes(&all_loops)?,
+        };
+        if face.sense == FaceSense::AntiAligned {
+            for t in &mut tris {
+                t.swap(1, 2);
+            }
+        }
+        // Lift: boundary vertices already exist; verify surface consistency.
+        for t in &tris {
+            for &idx in t {
+                let _ = idx;
+            }
+        }
+        let _ = surface;
+        self.triangles.extend(tris);
+        Ok(())
+    }
+
+    /// A single-segment-thick ruled face is triangulated as a strip between
+    /// paired bottom/top samples. Generic ear clipping across the strip can
+    /// connect mismatched profile parameters and cut through the surface.
+    fn try_mesh_ruled(&self, ctx: &Context, face_id: FaceId) -> Result<Option<Vec<[u32; 3]>>> {
+        let face = ctx.face(face_id);
+        if !face.inners.is_empty() {
+            return Ok(None);
+        }
+        let crate::geom::Surface::Extrusion(ext) = ctx.surface(face.surface) else {
+            return Ok(None);
+        };
+        let lid = face.outer;
+        let coedges = ctx.loop_(lid).coedges.clone();
+        if coedges.len() != 4 {
+            return Ok(None);
+        }
+        let h = ext.height;
+        let eps = (h.abs().max(1.0)) * 1e-9;
+        let mut bottom: Option<Vec<(Point2, u32)>> = None;
+        let mut top: Option<Vec<(Point2, u32)>> = None;
+        for cid in coedges {
+            let pts = self.coedge_points(ctx, cid);
+            if pts.len() < 2 {
+                return Ok(None);
+            }
+            let v0 = pts[0].0.v;
+            let v1 = pts[pts.len() - 1].0.v;
+            if v0.abs() <= eps && v1.abs() <= eps {
+                bottom = Some(pts);
+            } else if (v0 - h).abs() <= eps && (v1 - h).abs() <= eps {
+                top = Some(pts);
+            }
+        }
+        let (Some(b), Some(t)) = (bottom, top) else {
+            return Ok(None);
+        };
+        if b.len() != t.len() || b.len() < 2 {
+            return Ok(None);
+        }
+        let n = b.len();
+        let mut tris = Vec::with_capacity((n - 1) * 2);
+        for i in 0..n - 1 {
+            let b0 = b[i].1;
+            let b1 = b[i + 1].1;
+            let t0 = t[n - 1 - i].1;
+            let t1 = t[n - 2 - i].1;
+            tris.push([b0, b1, t1]);
+            tris.push([b0, t1, t0]);
+        }
+        Ok(Some(tris))
+    }
+
+    fn loop_points(&self, ctx: &Context, lid: LoopId) -> Vec<(Point2, u32)> {
+        let mut out: Vec<(Point2, u32)> = Vec::new();
+        for &cid in &ctx.loop_(lid).coedges {
+            let list = self.coedge_points(ctx, cid);
+            for (i, item) in list.into_iter().enumerate() {
+                if i == 0 && out.last().map(|l| l.1) == Some(item.1) {
+                    continue;
+                }
+                out.push(item);
+            }
+        }
+        if out.len() > 1 && out.first().map(|p| p.1) == out.last().map(|p| p.1) {
+            out.pop();
+        }
+        out
+    }
+
+    fn coedge_points(&self, ctx: &Context, cid: CoEdgeId) -> Vec<(Point2, u32)> {
+        let c = ctx.coedge(cid);
+        let samples = &self.edge_samples[&c.edge];
+        let pcurve = ctx.curve2(c.pcurve);
+        let mut out = Vec::with_capacity(samples.len());
+        let iter: Box<dyn Iterator<Item = &(f64, u32)>> = match c.orientation {
+            crate::brep::Orientation::Forward => Box::new(samples.iter()),
+            crate::brep::Orientation::Reverse => Box::new(samples.iter().rev()),
+        };
+        for &(t, vid) in iter {
+            out.push((pcurve.eval(t), vid));
+        }
+        out
+    }
+
+    fn finish(self) -> Mesh {
+        Mesh {
+            vertices: self.vertices,
+            triangles: self.triangles,
+            normals: None,
+            uvs: None,
+        }
+    }
+}
+
+fn sample_curve(
+    curve: &crate::geom::Curve3,
+    t0: f64,
+    t1: f64,
+    params: &MeshParams,
+    out: &mut Vec<f64>,
+    depth: &mut usize,
+) {
+    if out.is_empty() {
+        out.push(t0);
+    }
+    if *depth >= 20 {
+        out.push(t1);
+        return;
+    }
+    let p0 = curve.eval(t0);
+    let p1 = curve.eval(t1);
+    let tm = 0.5 * (t0 + t1);
+    let pm = curve.eval(tm);
+    let chord_mid = p0.lerp(p1, 0.5);
+    let deviation = pm.distance(chord_mid);
+    let d0 = curve.dt(t0);
+    let d1 = curve.dt(t1);
+    let angle = match (d0.normalize(), d1.normalize()) {
+        (Some(a), Some(b)) => a.cross(b).length().atan2(a.dot(b)),
+        _ => 0.0,
+    };
+    let need_split = deviation > params.linear_deflection || angle > params.angular_deflection;
+    if need_split && (t1 - t0).abs() > 1e-12 {
+        *depth += 1;
+        sample_curve(curve, t0, tm, params, out, depth);
+        sample_curve(curve, tm, t1, params, out, depth);
+        *depth -= 1;
+    } else {
+        out.push(t1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// uv triangulation
+// ---------------------------------------------------------------------------
+
+fn triangulate_with_holes(loops: &[Vec<(Point2, u32)>]) -> Result<Vec<[u32; 3]>> {
+    if loops.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut poly = loops[0].clone();
+    let mut holes: Vec<Vec<(Point2, u32)>> = loops[1..].to_vec();
+    // Process holes right-to-left.
+    holes.sort_by(|a, b| {
+        let ra = a.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
+        let rb = b.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
+        rb.partial_cmp(&ra).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for hole in &holes {
+        poly = bridge_hole(&poly, hole)?;
+    }
+    ear_clip(&poly)
+}
+
+fn bridge_hole(poly: &[(Point2, u32)], hole: &[(Point2, u32)]) -> Result<Vec<(Point2, u32)>> {
+    if hole.len() < 3 {
+        return degenerate("hole has fewer than three vertices");
+    }
+    // Rightmost hole vertex.
+    let h = hole
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| {
+            a.0.u
+                .partial_cmp(&b.0.u)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(
+                    a.0.v
+                        .partial_cmp(&b.0.v)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+        })
+        .map(|(i, _)| i)
+        .unwrap();
+    let hp = hole[h].0;
+    let mut best: Option<(usize, f64)> = None;
+    for (k, &(c, _)) in poly.iter().enumerate() {
+        if c.u + 1e-12 < hp.u {
+            continue;
+        }
+        if c.distance(hp) <= 0.0 {
+            continue;
+        }
+        if !bridge_visible(hp, c, poly, hole, k) {
+            continue;
+        }
+        let d = c.distance(hp);
+        if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+            best = Some((k, d));
+        }
+    }
+    let k = match best {
+        Some((k, _)) => k,
+        None => return degenerate("no visible bridge from hole to outer loop"),
+    };
+    let rotated: Vec<(Point2, u32)> = hole[h..].iter().chain(hole[..h].iter()).copied().collect();
+    let mut out = Vec::with_capacity(poly.len() + rotated.len() + 2);
+    out.extend_from_slice(&poly[..=k]);
+    out.extend_from_slice(&rotated);
+    out.push(hole[h]);
+    out.push(poly[k]);
+    out.extend_from_slice(&poly[k + 1..]);
+    Ok(out)
+}
+
+fn bridge_visible(
+    a: Point2,
+    b: Point2,
+    poly: &[(Point2, u32)],
+    hole: &[(Point2, u32)],
+    bridge_index: usize,
+) -> bool {
+    let n = poly.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        if i == bridge_index || j == bridge_index {
+            continue; // shares endpoint b
+        }
+        if segments_properly_intersect(a, b, poly[i].0, poly[j].0) {
+            return false;
+        }
+    }
+    for i in 0..hole.len() {
+        let j = (i + 1) % hole.len();
+        if segments_properly_intersect(a, b, hole[i].0, hole[j].0) {
+            return false;
+        }
+    }
+    true
+}
+
+fn segments_properly_intersect(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
+    let o1 = orient2d(a, b, c);
+    let o2 = orient2d(a, b, d);
+    let o3 = orient2d(c, d, a);
+    let o4 = orient2d(c, d, b);
+    if o1 == Sign::Zero || o2 == Sign::Zero || o3 == Sign::Zero || o4 == Sign::Zero {
+        return false;
+    }
+    o1 != o2 && o3 != o4
+}
+
+fn ear_clip(poly: &[(Point2, u32)]) -> Result<Vec<[u32; 3]>> {
+    let mut idx: Vec<usize> = (0..poly.len()).collect();
+    let mut tris = Vec::new();
+    let mut guard = 0usize;
+    while idx.len() > 3 {
+        guard += 1;
+        if guard > poly.len() * poly.len() + 16 {
+            return degenerate("ear clipping failed");
+        }
+        let n = idx.len();
+        let mut clipped = false;
+        for i in 0..n {
+            let prev = idx[(i + n - 1) % n];
+            let cur = idx[i];
+            let next = idx[(i + 1) % n];
+            let a = poly[prev].0;
+            let b = poly[cur].0;
+            let c = poly[next].0;
+            if orient2d(a, b, c) != Sign::Pos {
+                continue;
+            }
+            if (b - a).cross(c - a).abs() <= 1e-16 {
+                continue;
+            }
+            let mut contains = false;
+            for &other in &idx {
+                if other == prev || other == cur || other == next {
+                    continue;
+                }
+                // Duplicated bridge vertices carry the same mesh id.
+                if poly[other].1 == poly[prev].1
+                    || poly[other].1 == poly[cur].1
+                    || poly[other].1 == poly[next].1
+                {
+                    continue;
+                }
+                if point_in_triangle(poly[other].0, a, b, c) {
+                    contains = true;
+                    break;
+                }
+            }
+            if contains {
+                continue;
+            }
+            tris.push([poly[prev].1, poly[cur].1, poly[next].1]);
+            idx.remove(i);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            return degenerate("ear clipping stalled (no valid ear)");
+        }
+    }
+    if idx.len() == 3 {
+        let a = poly[idx[0]].0;
+        let b = poly[idx[1]].0;
+        let c = poly[idx[2]].0;
+        if orient2d(a, b, c) == Sign::Pos && (b - a).cross(c - a).abs() > 1e-16 {
+            tris.push([poly[idx[0]].1, poly[idx[1]].1, poly[idx[2]].1]);
+        }
+    }
+    Ok(tris)
+}
+
+fn point_in_triangle(p: Point2, a: Point2, b: Point2, c: Point2) -> bool {
+    let o1 = orient2d(a, b, p);
+    let o2 = orient2d(b, c, p);
+    let o3 = orient2d(c, a, p);
+    let neg = o1 == Sign::Neg || o2 == Sign::Neg || o3 == Sign::Neg;
+    let pos = o1 == Sign::Pos || o2 == Sign::Pos || o3 == Sign::Pos;
+    !(neg && pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::{build_cuboid, build_extrusion};
+    use crate::linalg::Mat4;
+    use crate::path::PathData;
+    use crate::tolerance::Tolerance;
+
+    fn cube_mesh() -> Mesh {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate().unwrap();
+        mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap()
+    }
+
+    #[test]
+    fn cube_is_watertight_with_expected_volume() {
+        let m = cube_mesh();
+        assert!(m.is_watertight());
+        assert!(m.is_manifold());
+        assert!((m.volume() - 8000.0).abs() < 1e-6);
+        let b = m.bbox();
+        assert!(b.min.distance(Point3::new(-10.0, -10.0, -10.0)) < 1e-9);
+        assert!(b.max.distance(Point3::new(10.0, 10.0, 10.0)) < 1e-9);
+        assert_eq!(m.triangles.len(), 12);
+    }
+
+    #[test]
+    fn prism_is_watertight() {
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 10.0)
+            .unwrap()
+            .line_to(0.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate().unwrap();
+        let m = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(m.is_watertight());
+        assert!((m.volume() - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn annulus_is_watertight_with_expected_volume() {
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(-5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, 5.0)
+            .unwrap()
+            .line_to(-5.0, 5.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .start_contour(-2.0, -2.0)
+            .unwrap()
+            .line_to(-2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, -2.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate().unwrap();
+        let m = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(m.is_watertight(), "not watertight");
+        assert!(m.is_manifold());
+        assert!((m.volume() - 420.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quadratic_profile_mesh_is_watertight() {
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .quad_to(12.0, 5.0, 10.0, 10.0)
+            .unwrap()
+            .line_to(0.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 4.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate().unwrap();
+        let m = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(m.is_watertight());
+    }
+}

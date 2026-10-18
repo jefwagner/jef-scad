@@ -4,10 +4,21 @@
 //! `_jefscad` extension module (for the Python package). `pyo3` is optional so
 //! that unit tests never need to link Python.
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod brep;
+pub mod compiler;
+pub mod error;
+pub mod export;
+pub mod geom;
+pub mod linalg;
+pub mod mesher;
+pub mod path;
+pub mod predicates;
+pub mod tolerance;
 
 #[cfg(feature = "extension-module")]
 pub mod py;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Smoke check used by the M0 harness: the crate version is non-empty.
 pub fn version() -> &'static str {

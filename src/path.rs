@@ -1,0 +1,612 @@
+//! Persistent contour-set value and its builder operations.
+//!
+//! `PathData` is immutable; every builder method clones and returns a new value.
+//! The authoring arena in `py.rs` stores these snapshots behind `PathId` handles.
+
+use crate::error::{JefscadError, Result, invalid, unsupported};
+use crate::geom::Curve2;
+use crate::linalg::Point2;
+use crate::tolerance::Tolerance;
+
+/// One closed or open contour. `start` is the first point; segments are
+/// contiguous and the last segment ends at `start` when `closed`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contour {
+    pub start: Point2,
+    pub segments: Vec<Curve2>,
+    pub closed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PathData {
+    pub contours: Vec<Contour>,
+}
+
+impl Contour {
+    pub fn new(start: Point2) -> Self {
+        Self {
+            start,
+            segments: Vec::new(),
+            closed: false,
+        }
+    }
+
+    pub fn current_point(&self) -> Point2 {
+        self.segments
+            .last()
+            .map(|s| s.eval(s.domain().1))
+            .unwrap_or(self.start)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty() && !self.closed
+    }
+
+    pub fn signed_area(&self) -> f64 {
+        self.segments.iter().map(|s| s.signed_area()).sum()
+    }
+
+    pub fn append(&mut self, curve: Curve2) {
+        self.segments.push(curve);
+    }
+}
+
+impl PathData {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.contours.is_empty()
+    }
+
+    pub fn has_open_contour(&self) -> bool {
+        self.contours.iter().any(|c| !c.closed)
+    }
+
+    /// Start a new open contour. The previous contour must be closed.
+    pub fn start_contour(&self, x: f64, y: f64) -> Result<Self> {
+        if let Some(last) = self.contours.last()
+            && !last.closed
+        {
+            return Err(JefscadError::InvalidInput(
+                "previous contour is not closed".into(),
+            ));
+        }
+        let mut next = self.clone();
+        next.contours.push(Contour::new(Point2::new(x, y)));
+        Ok(next)
+    }
+
+    fn with_open_contour_mut<T>(
+        &self,
+        f: impl FnOnce(&mut Contour) -> Result<T>,
+    ) -> Result<(Self, T)> {
+        let mut next = self.clone();
+        let contour = next
+            .contours
+            .last_mut()
+            .ok_or_else(|| JefscadError::InvalidInput("no open contour".into()))?;
+        if contour.closed {
+            return Err(JefscadError::InvalidInput("no open contour".into()));
+        }
+        let out = f(contour)?;
+        Ok((next, out))
+    }
+
+    pub fn line_to(&self, x: f64, y: f64) -> Result<Self> {
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let from = c.current_point();
+            c.append(Curve2::line(from, Point2::new(x, y)));
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    pub fn quad_to(&self, cx: f64, cy: f64, x: f64, y: f64) -> Result<Self> {
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let from = c.current_point();
+            c.append(Curve2::Quad(crate::geom::QuadBezier2 {
+                p0: from,
+                p1: Point2::new(cx, cy),
+                p2: Point2::new(x, y),
+            }));
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    pub fn cubic_to(&self, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) -> Result<Self> {
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let from = c.current_point();
+            c.append(Curve2::Cubic(crate::geom::CubicBezier2 {
+                p0: from,
+                p1: Point2::new(c1x, c1y),
+                p2: Point2::new(c2x, c2y),
+                p3: Point2::new(x, y),
+            }));
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    /// Append an arc sweeping CCW from `start_deg` to `end_deg`. The current
+    /// point must already equal the arc start.
+    pub fn arc_to(&self, cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64) -> Result<Self> {
+        if !(r > 0.0) {
+            return invalid("arc radius must be positive");
+        }
+        let sweep = (end_deg - start_deg).rem_euclid(360.0);
+        let sweep = if sweep == 0.0 && end_deg > start_deg {
+            360.0
+        } else {
+            sweep
+        };
+        if !(sweep > 0.0 && sweep <= 360.0) {
+            return invalid("arc sweep must be in (0, 360] degrees");
+        }
+        let t0 = start_deg.to_radians();
+        let t1 = end_deg.to_radians();
+        let center = Point2::new(cx, cy);
+        let arc_start = center + Point2::new(r * t0.cos(), r * t0.sin());
+        let tol = Tolerance::default();
+        let scale = r.max(1.0);
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let from = c.current_point();
+            if !tol.close(from.u, arc_start.u, scale) || !tol.close(from.v, arc_start.v, scale) {
+                return invalid("arc start does not match current point");
+            }
+            c.append(Curve2::Arc(crate::geom::Arc2 {
+                center,
+                radius: r,
+                t0,
+                t1: if sweep == 360.0 {
+                    t0 + std::f64::consts::TAU
+                } else {
+                    t1
+                },
+            }));
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    /// Close the open contour with a straight segment if needed.
+    pub fn close(&self) -> Result<Self> {
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let cur = c.current_point();
+            if cur.distance(c.start) > 0.0 {
+                c.append(Curve2::line(cur, c.start));
+            }
+            c.closed = true;
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    /// Validate that every contour is closed and has non-zero signed area.
+    /// Returns the same value on success (no allocation).
+    pub fn finish(self) -> Result<Self> {
+        for (i, c) in self.contours.iter().enumerate() {
+            if !c.closed {
+                return invalid(format!("contour {i} is not closed"));
+            }
+            if c.signed_area().abs() <= 0.0 {
+                return invalid(format!("contour {i} has zero area"));
+            }
+        }
+        Ok(self)
+    }
+
+    pub fn area(&self) -> Result<f64> {
+        if self.has_open_contour() {
+            return invalid("path has open contours");
+        }
+        Ok(self.contours.iter().map(|c| c.signed_area()).sum())
+    }
+
+    pub fn bounds(&self) -> Result<(Point2, Point2)> {
+        if self.contours.is_empty() {
+            return invalid("empty path");
+        }
+        let mut lo = Point2::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for c in &self.contours {
+            for s in &c.segments {
+                let (a, b) = s.bbox();
+                lo = Point2::new(lo.u.min(a.u), lo.v.min(a.v));
+                hi = Point2::new(hi.u.max(b.u), hi.v.max(b.v));
+            }
+        }
+        Ok((lo, hi))
+    }
+
+    pub fn bbox_diagonal(&self) -> f64 {
+        self.bounds().map(|(lo, hi)| hi.distance(lo)).unwrap_or(0.0)
+    }
+
+    /// Reverse one contour's orientation.
+    pub fn reverse_contour(&self, index: usize) -> Result<Self> {
+        let contour = self
+            .contours
+            .get(index)
+            .ok_or_else(|| JefscadError::InvalidInput(format!("no contour {index}")))?;
+        let mut rev = Contour::new(contour.current_point());
+        for seg in contour.segments.iter().rev() {
+            rev.append(reverse_curve(seg));
+        }
+        rev.closed = contour.closed;
+        let mut next = self.clone();
+        next.contours[index] = rev;
+        Ok(next)
+    }
+
+    /// Scale the whole path uniformly about the origin.
+    pub fn scaled(&self, s: f64) -> Self {
+        let mut next = self.clone();
+        for c in &mut next.contours {
+            c.start = c.start * s;
+            for seg in &mut c.segments {
+                *seg = scale_curve(seg, s);
+            }
+        }
+        next
+    }
+
+    pub fn translated(&self, du: f64, dv: f64) -> Self {
+        let mut next = self.clone();
+        for c in &mut next.contours {
+            c.start = c.start + Point2::new(du, dv);
+            for seg in &mut c.segments {
+                *seg = translate_curve(seg, du, dv);
+            }
+        }
+        next
+    }
+
+    /// Approximate even-odd point-in-path test over sampled contours.
+    /// Used only for nesting classification and winding validation.
+    pub fn contains_point_approx(&self, p: Point2) -> bool {
+        let mut inside = false;
+        for c in &self.contours {
+            if point_in_contour_approx(p, c) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Nesting depth (number of other contours containing a representative
+    /// interior point) and the winding sign of each contour.
+    pub fn nesting(&self) -> Result<Vec<ContourNesting>> {
+        let diag = self.bbox_diagonal().max(1.0);
+        let tol = Tolerance::default();
+        let mut reps = Vec::with_capacity(self.contours.len());
+        for c in &self.contours {
+            reps.push(representative_point(c, diag, &tol)?);
+        }
+        let mut out = Vec::with_capacity(self.contours.len());
+        for (i, rep) in reps.iter().enumerate() {
+            let mut depth = 0usize;
+            for (j, other) in self.contours.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                if point_in_contour_approx(*rep, other) {
+                    depth += 1;
+                }
+            }
+            out.push(ContourNesting {
+                depth,
+                is_outer: depth % 2 == 0,
+                signed_area: self.contours[i].signed_area(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Validate outer CCW / hole CW against nesting depth.
+    pub fn validate_winding(&self) -> Result<Vec<ContourNesting>> {
+        let nesting = self.nesting()?;
+        for (i, n) in nesting.iter().enumerate() {
+            let ok = if n.is_outer {
+                n.signed_area > 0.0
+            } else {
+                n.signed_area < 0.0
+            };
+            if !ok {
+                return invalid(format!(
+                    "contour {i} winding does not match nesting (outer={})",
+                    n.is_outer
+                ));
+            }
+        }
+        Ok(nesting)
+    }
+
+    /// Require exactly one outer contour (Tier 1 extrusion).
+    pub fn single_outer(&self) -> Result<usize> {
+        let nesting = self.validate_winding()?;
+        let outers: Vec<usize> = nesting
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.is_outer)
+            .map(|(i, _)| i)
+            .collect();
+        if outers.len() != 1 {
+            return unsupported("multi-outer extrusion is not implemented in Tier 1");
+        }
+        Ok(outers[0])
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ContourNesting {
+    pub depth: usize,
+    pub is_outer: bool,
+    pub signed_area: f64,
+}
+
+fn representative_point(c: &Contour, diag: f64, tol: &Tolerance) -> Result<Point2> {
+    let seg = c
+        .segments
+        .first()
+        .ok_or_else(|| JefscadError::InvalidInput("contour has no segments".into()))?;
+    let (t0, _) = seg.domain();
+    let p = seg.eval(t0);
+    let d = seg.dt(t0);
+    let n = d
+        .normalize()
+        .ok_or_else(|| JefscadError::InvalidInput("degenerate contour segment".into()))?;
+    let area = c.signed_area();
+    // Left normal for CCW contours, right normal for CW.
+    let inward = if area >= 0.0 { n.perp() } else { -n.perp() };
+    let offset = (tol.eps_rel * diag).max(1e-9 * diag);
+    Ok(p + inward * offset)
+}
+
+fn point_in_contour_approx(p: Point2, c: &Contour) -> bool {
+    // Even-odd ray cast along +u over a 32-sample polyline per segment.
+    let mut inside = false;
+    for seg in &c.segments {
+        let (t0, t1) = seg.domain();
+        let n = 32;
+        let mut prev = seg.eval(t0);
+        for i in 1..=n {
+            let t = t0 + (t1 - t0) * i as f64 / n as f64;
+            let cur = seg.eval(t);
+            if crosses_ray(p, prev, cur) {
+                inside = !inside;
+            }
+            prev = cur;
+        }
+    }
+    inside
+}
+
+fn crosses_ray(p: Point2, a: Point2, b: Point2) -> bool {
+    // Ray from p along +u; count crossings strictly above p.v on one side.
+    let (y0, y1) = (a.v, b.v);
+    if (y0 > p.v) == (y1 > p.v) {
+        return false;
+    }
+    let x = a.u + (p.v - y0) / (y1 - y0) * (b.u - a.u);
+    x > p.u
+}
+
+fn reverse_curve(c: &Curve2) -> Curve2 {
+    match *c {
+        Curve2::Line(l) => Curve2::line(l.p1, l.p0),
+        Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
+            center: a.center,
+            radius: a.radius,
+            t0: a.t1,
+            t1: a.t0,
+        }),
+        Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
+            p0: q.p2,
+            p1: q.p1,
+            p2: q.p0,
+        }),
+        Curve2::Cubic(cu) => Curve2::Cubic(crate::geom::CubicBezier2 {
+            p0: cu.p3,
+            p1: cu.p2,
+            p2: cu.p1,
+            p3: cu.p0,
+        }),
+    }
+}
+
+fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
+    match *c {
+        Curve2::Line(l) => Curve2::line(l.p0 * s, l.p1 * s),
+        Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
+            center: a.center * s,
+            radius: a.radius * s,
+            t0: a.t0,
+            t1: a.t1,
+        }),
+        Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
+            p0: q.p0 * s,
+            p1: q.p1 * s,
+            p2: q.p2 * s,
+        }),
+        Curve2::Cubic(cu) => Curve2::Cubic(crate::geom::CubicBezier2 {
+            p0: cu.p0 * s,
+            p1: cu.p1 * s,
+            p2: cu.p2 * s,
+            p3: cu.p3 * s,
+        }),
+    }
+}
+
+fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
+    let d = Point2::new(du, dv);
+    match *c {
+        Curve2::Line(l) => Curve2::line(l.p0 + d, l.p1 + d),
+        Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
+            center: a.center + d,
+            radius: a.radius,
+            t0: a.t0,
+            t1: a.t1,
+        }),
+        Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
+            p0: q.p0 + d,
+            p1: q.p1 + d,
+            p2: q.p2 + d,
+        }),
+        Curve2::Cubic(cu) => Curve2::Cubic(crate::geom::CubicBezier2 {
+            p0: cu.p0 + d,
+            p1: cu.p1 + d,
+            p2: cu.p2 + d,
+            p3: cu.p3 + d,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square() -> PathData {
+        PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 10.0)
+            .unwrap()
+            .line_to(0.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+    }
+
+    #[test]
+    fn value_semantics_of_builder() {
+        let p0 = PathData::new();
+        let p1 = p0.start_contour(0.0, 0.0).unwrap();
+        let p2 = p1.line_to(10.0, 0.0).unwrap();
+        let p3 = p2.line_to(10.0, 10.0).unwrap();
+        let p4 = p3.line_to(0.0, 10.0).unwrap();
+        assert!(p0.contours.is_empty());
+        assert_eq!(p1.contours.len(), 1);
+        assert!(!p1.contours[0].closed);
+        assert_eq!(p2.contours[0].segments.len(), 1);
+        assert!(p1.start_contour(0.0, 0.0).is_err());
+        assert!(p2.area().is_err());
+        let p5 = p4.close().unwrap().finish().unwrap();
+        assert!((p5.area().unwrap() - 100.0).abs() < 1e-12);
+        assert!(!p4.contours[0].closed);
+    }
+
+    #[test]
+    fn finish_rejects_open_and_zero_area() {
+        let open = PathData::new().start_contour(0.0, 0.0).unwrap();
+        assert!(open.finish().is_err());
+        let zero = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(1.0, 0.0)
+            .unwrap()
+            .line_to(2.0, 0.0)
+            .unwrap()
+            .close()
+            .unwrap();
+        assert!(zero.finish().is_err());
+    }
+
+    #[test]
+    fn signed_area_of_square() {
+        let p = square().finish().unwrap();
+        assert!((p.area().unwrap() - 100.0).abs() < 1e-12);
+        let (lo, hi) = p.bounds().unwrap();
+        assert_eq!(lo, Point2::new(0.0, 0.0));
+        assert_eq!(hi, Point2::new(10.0, 10.0));
+    }
+
+    #[test]
+    fn arc_segment_area_is_exact() {
+        // Quarter disc: square corner plus arc.
+        let p = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(2.0, 0.0)
+            .unwrap()
+            .arc_to(0.0, 0.0, 2.0, 0.0, 90.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let expected = std::f64::consts::PI; // quarter of pi*r^2 with r=2
+        assert!((p.area().unwrap() - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn quadratic_winding_area() {
+        // A "lens" formed by a line and a quadratic bulge: area is exact.
+        let p = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(2.0, 0.0)
+            .unwrap()
+            .quad_to(1.0, 2.0, 0.0, 0.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        // Integral for the quad returning to the start via control (1,2):
+        // area = 2/3 * base * height with base 2, height 1 (apex of quad at t=.5
+        // is (1,1)); area = 4/3.
+        assert!((p.area().unwrap() - 4.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn nesting_and_winding_validation() {
+        let mut p = square();
+        // Add a CW hole.
+        p = p
+            .start_contour(3.0, 3.0)
+            .unwrap()
+            .line_to(3.0, 7.0)
+            .unwrap()
+            .line_to(7.0, 7.0)
+            .unwrap()
+            .line_to(7.0, 3.0)
+            .unwrap()
+            .close()
+            .unwrap();
+        let p = p.finish().unwrap();
+        let nesting = p.validate_winding().unwrap();
+        assert!(nesting[0].is_outer && nesting[0].depth == 0);
+        assert!(!nesting[1].is_outer && nesting[1].depth == 1);
+        assert!(p.single_outer().is_ok());
+    }
+
+    #[test]
+    fn wrong_hole_winding_is_rejected() {
+        let mut p = square();
+        p = p
+            .start_contour(3.0, 3.0)
+            .unwrap()
+            .line_to(7.0, 3.0)
+            .unwrap()
+            .line_to(7.0, 7.0)
+            .unwrap()
+            .line_to(3.0, 7.0)
+            .unwrap()
+            .close()
+            .unwrap();
+        let p = p.finish().unwrap();
+        assert!(p.validate_winding().is_err());
+    }
+
+    #[test]
+    fn reverse_contour_flips_area() {
+        let p = square().finish().unwrap();
+        let r = p.reverse_contour(0).unwrap();
+        assert!((r.area().unwrap() + 100.0).abs() < 1e-12);
+    }
+}
