@@ -12,6 +12,7 @@ use crate::brep::Context;
 use crate::compiler::{build_cuboid, build_extrusion};
 use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
+use crate::font::glyph_path;
 use crate::linalg::{Mat4, Point3};
 use crate::mesher::{Mesh, MeshParams, mesh_solid_set};
 use crate::path::PathData;
@@ -522,6 +523,25 @@ fn fold_boolean(nodes: Vec<PyNode>, op: BoolOp) -> PyResult<PyNode> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (font_path, character, target_size=None, margin=0.0))]
+fn font_glyph(
+    font_path: String,
+    character: String,
+    target_size: Option<f64>,
+    margin: f64,
+) -> PyResult<PyPath2D> {
+    let ch = character
+        .chars()
+        .next()
+        .ok_or_else(|| PyValueError::new_err("character must not be empty"))?;
+    let mut data = glyph_path(FsPath::new(&font_path), ch).map_err(to_pyerr)?;
+    if let Some(size) = target_size {
+        data = data.prepare_glyph(size, margin).map_err(to_pyerr)?;
+    }
+    Ok(PyPath2D::from_data(data))
+}
+
+#[pyfunction]
 fn read_stl_py(path: String) -> PyResult<PyMesh> {
     let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
     Ok(PyMesh { mesh })
@@ -542,6 +562,7 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMesh>()?;
     m.add_function(wrap_pyfunction!(cuboid, m)?)?;
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
+    m.add_function(wrap_pyfunction!(font_glyph, m)?)?;
     m.add_function(wrap_pyfunction!(difference, m)?)?;
     m.add_function(wrap_pyfunction!(union, m)?)?;
     m.add_function(wrap_pyfunction!(intersection, m)?)?;

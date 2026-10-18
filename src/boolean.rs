@@ -81,31 +81,62 @@ pub fn boolean(
             if !bbox_overlap(&ba, &bb, 1e-9 * scene_scale) {
                 continue;
             }
-            let (pa, pb) = match (plane_of(&ctx, fa), plane_of(&ctx, fb)) {
-                (Some(pa), Some(pb)) => (pa, pb),
-                _ => {
-                    return unsupported("boolean: only plane-plane SSI is implemented in M2");
-                }
-            };
-            let Some((origin, dir)) = plane_plane_line(&pa, &pb, &tol) else {
-                continue;
-            };
-            let intervals = clip_line_to_faces(&ctx, fa, fb, origin, dir, scene_scale, &tol);
-            for (ta, tb) in intervals {
-                let p0 = origin + dir * ta;
-                let p1 = origin + dir * tb;
-                if p0.distance(p1) <= snap * 1e-3 {
+            let surf_a = *ctx.surface(ctx.face(fa).surface);
+            let surf_b = *ctx.surface(ctx.face(fb).surface);
+            if let (Some(pa), Some(pb)) = (planar_surface(&surf_a), planar_surface(&surf_b)) {
+                let Some((origin, dir)) = plane_plane_line(&pa, &pb, &tol) else {
                     continue;
+                };
+                let intervals = clip_line_to_faces(&ctx, fa, fb, origin, dir, scene_scale, &tol);
+                for (ta, tb) in intervals {
+                    let p0 = origin + dir * ta;
+                    let p1 = origin + dir * tb;
+                    if p0.distance(p1) <= snap * 1e-3 {
+                        continue;
+                    }
+                    add_cut_segment(&mut ctx, fa, fb, p0, p1, snap, &tol, &mut cuts)?;
                 }
-                add_cut_segment(&mut ctx, fa, fb, p0, p1, snap, &tol, &mut cuts)?;
+            } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_a), extrusion_of(&surf_b)) {
+                plane_extrusion_cuts(&mut ctx, fa, fb, &pl, &ext, snap, &mut cuts)?;
+            } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
+                plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
+            } else {
+                return unsupported("boolean: unsupported surface pair");
             }
         }
     }
     ctx.rebuild_indices();
 
+    // 2b. Coincident planar faces (Phase 4.5). Only difference is implemented.
+    let mut coincident_b: Vec<FaceId> = Vec::new();
+    let mut coincident_a: Vec<(FaceId, FaceId, bool)> = Vec::new();
+    for &fb in &b_faces {
+        let Some(pb) = plane_of(&ctx, fb) else {
+            continue;
+        };
+        for &fa in &a_faces {
+            let Some(pa) = plane_of(&ctx, fa) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) {
+                continue;
+            }
+            if !faces_overlap(&ctx, fa, fb) {
+                continue;
+            }
+            let aligned = outward_normal(&ctx, fa).dot(outward_normal(&ctx, fb)) > 0.0;
+            coincident_b.push(fb);
+            coincident_a.push((fb, fa, aligned));
+            break;
+        }
+    }
+
     // 3. Per-face arrangements and candidate cells.
     let mut candidates: Vec<Candidate> = Vec::new();
     for &f in a_faces.iter().chain(b_faces.iter()) {
+        if coincident_b.contains(&f) {
+            continue;
+        }
         let from_b = b_faces.contains(&f);
         let face_cuts: Vec<(EdgeId, Curve2Id)> = cuts
             .iter()
@@ -122,7 +153,7 @@ pub fn boolean(
 
     // 4. Classify and keep.
     let mut kept: Vec<Candidate> = Vec::new();
-    for c in candidates {
+    'candidates: for c in candidates {
         let sample = match sample_region(&c.outer_pts, &c.hole_pts) {
             Some(s) => s,
             None => continue,
@@ -131,6 +162,21 @@ pub fn boolean(
             continue;
         }
         let p3 = surface_point(&ctx, c.parent, sample);
+        if !c.from_b {
+            for (fb, _fa, aligned) in &coincident_a {
+                if point_on_face(&ctx, *fb, p3) {
+                    match op {
+                        BoolOp::Difference if *aligned => continue 'candidates,
+                        BoolOp::Difference => {}
+                        _ => {
+                            return unsupported(
+                                "boolean: coincident faces in union/intersection are not implemented",
+                            );
+                        }
+                    }
+                }
+            }
+        }
         let (other_set, reversed) = if c.from_b {
             (a, op == BoolOp::Difference)
         } else {
@@ -364,6 +410,259 @@ fn planar_surface(surface: &Surface) -> Option<Plane> {
 
 fn plane_of(ctx: &Context, f: FaceId) -> Option<Plane> {
     planar_surface(ctx.surface(ctx.face(f).surface))
+}
+
+fn extrusion_of(surface: &Surface) -> Option<crate::geom::Extrusion> {
+    match surface {
+        Surface::Extrusion(e) => Some(*e),
+        _ => None,
+    }
+}
+
+/// Intersect a plane face with a ruled extrusion face. Emits cut edges whose
+/// curves are the analytic affine image of the profile segment.
+fn plane_extrusion_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if matches!(ext.profile, Curve2::Arc(_)) {
+        return unsupported("boolean: arc profile in plane-extrusion SSI");
+    }
+    let n = plane.normal();
+    let c = n.dot(ext.dir);
+    if c.abs() <= 1e-12 {
+        return unsupported("boolean: plane parallel to extrusion direction");
+    }
+    let d = n.dot(plane.p0);
+    let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;
+    let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
+    let seg = ext.profile;
+    let (s0, s1) = seg.domain();
+    let inside = |s: f64| {
+        let q = seg.eval(s);
+        let t = t_at(q);
+        if t < -1e-9 || t > ext.height + 1e-9 {
+            return false;
+        }
+        let uv_r = Point2::new(s, t.clamp(0.0, ext.height));
+        let p = p3_at(q);
+        let Some(uv_p) = project_to_surface(ctx.surface(ctx.face(fp).surface), p) else {
+            return false;
+        };
+        inside_face(ctx, fe, uv_r) && inside_face(ctx, fp, uv_p)
+    };
+    const N: usize = 256;
+    let mut intervals = Vec::new();
+    let mut prev_s = s0;
+    let mut prev = inside(s0);
+    let mut start = if prev { Some(s0) } else { None };
+    for i in 1..=N {
+        let s = s0 + (s1 - s0) * i as f64 / N as f64;
+        let cur = inside(s);
+        if cur != prev {
+            let mut lo = prev_s;
+            let mut hi = s;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if inside(mid) == prev {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let boundary = 0.5 * (lo + hi);
+            if cur {
+                start = Some(boundary);
+            } else if let Some(a) = start.take() {
+                intervals.push((a, boundary));
+            }
+        }
+        prev_s = s;
+        prev = cur;
+    }
+    if let Some(a) = start {
+        intervals.push((a, s1));
+    }
+    for (a, b) in intervals {
+        if (b - a).abs() <= 1e-12 {
+            continue;
+        }
+        let lo = a.min(b);
+        let hi = a.max(b);
+        let sub = seg.subcurve(lo, hi);
+        let (curve3, pc_plane, pc_ruled) =
+            build_plane_extrusion_cut(&sub, lo, hi, plane, ext, &t_at, &p3_at)?;
+        let p_start = curve3.eval(0.0);
+        let p_end = curve3.eval(1.0);
+        add_curve_cut(
+            ctx, fp, fe, curve3, pc_plane, pc_ruled, p_start, p_end, snap, cuts,
+        )?;
+    }
+    Ok(())
+}
+
+fn build_plane_extrusion_cut(
+    sub: &Curve2,
+    a: f64,
+    b: f64,
+    plane: &Plane,
+    _ext: &crate::geom::Extrusion,
+    t_at: &impl Fn(Point2) -> f64,
+    p3_at: &impl Fn(Point2) -> Point3,
+) -> Result<(Curve3, Curve2, Curve2)> {
+    let proj = |q: Point2| project_to_plane(plane, p3_at(q));
+    let mid = 0.5 * (a + b);
+    let third1 = a + (b - a) / 3.0;
+    let third2 = a + 2.0 * (b - a) / 3.0;
+    let build =
+        |c3: Curve3, pp: Vec<Point2>, pr: Vec<Point2>| -> Result<(Curve3, Curve2, Curve2)> {
+            let pc_p = match pp.as_slice() {
+                [p0, p1] => Curve2::line(*p0, *p1),
+                [p0, p1, p2] => Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                }),
+                [p0, p1, p2, p3] => Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                    p3: *p3,
+                }),
+                _ => return unsupported("boolean: unsupported profile degree"),
+            };
+            let pc_r = match pr.as_slice() {
+                [p0, p1] => Curve2::line(*p0, *p1),
+                [p0, p1, p2] => Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                }),
+                [p0, p1, p2, p3] => Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                    p3: *p3,
+                }),
+                _ => return unsupported("boolean: unsupported profile degree"),
+            };
+            Ok((c3, pc_p, pc_r))
+        };
+    match *sub {
+        Curve2::Line(l) => {
+            let c3 = Curve3::line(p3_at(l.p0), p3_at(l.p1));
+            build(
+                c3,
+                vec![proj(l.p0), proj(l.p1)],
+                vec![Point2::new(a, t_at(l.p0)), Point2::new(b, t_at(l.p1))],
+            )
+        }
+        Curve2::Quad(q) => {
+            let c3 = Curve3::Quad(crate::geom::QuadBezier3 {
+                p0: p3_at(q.p0),
+                p1: p3_at(q.p1),
+                p2: p3_at(q.p2),
+            });
+            build(
+                c3,
+                vec![proj(q.p0), proj(q.p1), proj(q.p2)],
+                vec![
+                    Point2::new(a, t_at(q.p0)),
+                    Point2::new(mid, t_at(q.p1)),
+                    Point2::new(b, t_at(q.p2)),
+                ],
+            )
+        }
+        Curve2::Cubic(q) => {
+            let c3 = Curve3::Cubic(crate::geom::CubicBezier3 {
+                p0: p3_at(q.p0),
+                p1: p3_at(q.p1),
+                p2: p3_at(q.p2),
+                p3: p3_at(q.p3),
+            });
+            build(
+                c3,
+                vec![proj(q.p0), proj(q.p1), proj(q.p2), proj(q.p3)],
+                vec![
+                    Point2::new(a, t_at(q.p0)),
+                    Point2::new(third1, t_at(q.p1)),
+                    Point2::new(third2, t_at(q.p2)),
+                    Point2::new(b, t_at(q.p3)),
+                ],
+            )
+        }
+        Curve2::Arc(_) => unsupported("boolean: arc profile in plane-extrusion SSI"),
+    }
+}
+
+fn inside_face(ctx: &Context, f: FaceId, uv: Point2) -> bool {
+    matches!(
+        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+        Containment::Inside | Containment::OnBoundary
+    )
+}
+
+fn add_curve_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve3: Curve3,
+    pc_a: Curve2,
+    pc_b: Curve2,
+    p0: Point3,
+    p1: Point3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(());
+    }
+    let mid = curve3.eval(0.5);
+    let existing = ctx.edges().find_map(|(id, e)| {
+        let ends_ok = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+        if !ends_ok || (e.t0 - 0.0).abs() > 1e-9 || (e.t1 - 1.0).abs() > 1e-9 {
+            return None;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5);
+        if em.distance(mid) <= snap {
+            Some(id)
+        } else {
+            None
+        }
+    });
+    if let Some(eid) = existing {
+        let swapped = ctx.edge(eid).v0 == vb;
+        let mut face_pcurves = Vec::new();
+        for (f, pc) in [(fa, pc_a), (fb, pc_b)] {
+            if !face_has_edge(ctx, f, eid) {
+                let pc = if swapped { pc.reversed() } else { pc };
+                face_pcurves.push((f, ctx.add_curve2(pc)));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            cuts.push(CutSeg {
+                edge: eid,
+                face_pcurves,
+            });
+        }
+        return Ok(());
+    }
+    let c3 = ctx.add_curve3(curve3);
+    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0);
+    let pca = ctx.add_curve2(pc_a);
+    let pcb = ctx.add_curve2(pc_b);
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(())
 }
 
 /// Project a 3D point into a surface's natural uv coordinates.
@@ -1083,6 +1382,60 @@ fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
     None
 }
 
+fn planes_coincident(a: &Plane, b: &Plane, snap: f64) -> bool {
+    let na = a.normal();
+    let nb = b.normal();
+    let la = na.length();
+    let lb = nb.length();
+    if la <= 0.0 || lb <= 0.0 {
+        return false;
+    }
+    if na.cross(nb).length() > 1e-9 * la * lb {
+        return false;
+    }
+    let n = na / la;
+    (n.dot(b.p0 - a.p0)).abs() <= snap * 10.0
+}
+
+fn outward_normal(ctx: &Context, f: FaceId) -> Point3 {
+    let face = ctx.face(f);
+    let n = ctx
+        .surface(face.surface)
+        .normal(0.0, 0.0)
+        .unwrap_or(Point3::ZERO);
+    match face.sense {
+        FaceSense::Aligned => n,
+        FaceSense::AntiAligned => -n,
+    }
+}
+
+fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
+    for (this, other) in [(fa, fb), (fb, fa)] {
+        let contours = face_uv_contours(ctx, this);
+        let surf = ctx.surface(ctx.face(this).surface);
+        let osurf = ctx.surface(ctx.face(other).surface);
+        for c in contours {
+            for p in c.iter().step_by(4) {
+                let p3 = surf.eval(p.u, p.v);
+                if let Some(uv) = project_to_surface(osurf, p3)
+                    && inside_face(ctx, other, uv)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn point_on_face(ctx: &Context, f: FaceId, p: Point3) -> bool {
+    let surf = ctx.surface(ctx.face(f).surface);
+    match project_to_surface(surf, p) {
+        Some(uv) => inside_face(ctx, f, uv),
+        None => false,
+    }
+}
+
 fn point_in_face_domain(ctx: &Context, face: FaceId, uv: Point2) -> bool {
     matches!(
         pip2d::classify_sampled(uv, &face_uv_contours(ctx, face), &ctx.tolerance),
@@ -1180,6 +1533,54 @@ mod tests {
         assert!(mesh.is_watertight(), "not watertight");
         assert!(mesh.is_manifold());
         assert!((mesh.volume() - 7875.0).abs() < 1e-6 * 7875.0);
+    }
+
+    #[test]
+    fn cube_minus_flush_glyph() {
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'A').unwrap();
+        let path = path.prepare_glyph(20.0, 0.15).unwrap();
+        let area = path.area().unwrap().abs();
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight(), "flush glyph mesh not watertight");
+        let expected = 8000.0 - area;
+        assert!(
+            (mesh.volume() - expected).abs() < 0.01 * expected,
+            "volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cube_minus_poke_glyph() {
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'A').unwrap();
+        let path = path.prepare_glyph(20.0, 0.15).unwrap();
+        let area = path.area().unwrap().abs();
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight(), "poke glyph mesh not watertight");
+        let expected = 8000.0 - area;
+        assert!(
+            (mesh.volume() - expected).abs() < 0.01 * expected,
+            "volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
     }
 
     #[test]

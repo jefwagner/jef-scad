@@ -42,3 +42,17 @@
   is 10 deep inside the cube (250). The tests use `translate(0,0,10)` (box spans
   z=5..15, sunk 5), matching the stated oracle 7875 and `boolean-ops.md`'s
   "centered on the top face".
+- **Plane–extrusion SSI reparameterizes the clipped profile segment.** The
+  intersection curve is an affine image of the profile; after clipping we take
+  the sub-curve on [0,1] (de Casteljau) so the edge curve and both pcurves share
+  one t-domain. Ruled pcurves are built from the sub-curve's control points,
+  which an affine height map carries directly (no chord sampling).
+- **Ruled strip triangulation only for Aligned faces.** For reversed
+  (AntiAligned) ruled faces the strip pairing traverses edges opposite to the
+  stored loop, so the mesher falls back to uv ear clipping there; this keeps
+  cap/wall orientation consistent.
+- **Flush coincidence is difference-only.** Union/intersection with coincident
+  faces still returns `Unsupported`; the Tier 1 flush case (aligned difference)
+  and the anti-aligned touch rule are handled. A-cells whose sample lies inside
+  the coincident B face are dropped by the shared-patch rule, not by PIS
+  (which would report OnBoundary).

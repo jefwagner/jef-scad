@@ -193,6 +193,102 @@ impl Curve2 {
             Self::Cubic(_) => "cubic",
         }
     }
+
+    /// Reverse the parameterization.
+    pub fn reversed(&self) -> Curve2 {
+        match *self {
+            Self::Line(l) => Curve2::line(l.p1, l.p0),
+            Self::Arc(a) => Curve2::Arc(Arc2 {
+                center: a.center,
+                radius: a.radius,
+                t0: a.t1,
+                t1: a.t0,
+            }),
+            Self::Quad(q) => Curve2::Quad(QuadBezier2 {
+                p0: q.p2,
+                p1: q.p1,
+                p2: q.p0,
+            }),
+            Self::Cubic(c) => Curve2::Cubic(CubicBezier2 {
+                p0: c.p3,
+                p1: c.p2,
+                p2: c.p1,
+                p3: c.p0,
+            }),
+        }
+    }
+
+    /// Restrict this curve to `[a, b]` (fractions of its domain), returning a
+    /// curve parameterized on `[0, 1]` with the same geometry.
+    pub fn subcurve(&self, a: f64, b: f64) -> Curve2 {
+        let (t0, t1) = self.domain();
+        let span = t1 - t0;
+        let ta = t0 + span * a;
+        let tb = t0 + span * b;
+        match *self {
+            Self::Line(l) => Curve2::line(l.p0.lerp(l.p1, a), l.p0.lerp(l.p1, b)),
+            Self::Arc(arc) => Curve2::Arc(Arc2 {
+                center: arc.center,
+                radius: arc.radius,
+                t0: ta,
+                t1: tb,
+            }),
+            Self::Quad(q) => {
+                let (_, r) = split_quad(q, a);
+                let u = if a < 1.0 { (b - a) / (1.0 - a) } else { 1.0 };
+                let (left, _) = split_quad(r, u);
+                Curve2::Quad(left)
+            }
+            Self::Cubic(c) => {
+                let (_, r) = split_cubic(c, a);
+                let u = if a < 1.0 { (b - a) / (1.0 - a) } else { 1.0 };
+                let (left, _) = split_cubic(r, u);
+                Curve2::Cubic(left)
+            }
+        }
+    }
+}
+
+/// de Casteljau split of a quadratic at `u`.
+fn split_quad(q: QuadBezier2, u: f64) -> (QuadBezier2, QuadBezier2) {
+    let p01 = q.p0.lerp(q.p1, u);
+    let p12 = q.p1.lerp(q.p2, u);
+    let m = p01.lerp(p12, u);
+    (
+        QuadBezier2 {
+            p0: q.p0,
+            p1: p01,
+            p2: m,
+        },
+        QuadBezier2 {
+            p0: m,
+            p1: p12,
+            p2: q.p2,
+        },
+    )
+}
+
+fn split_cubic(c: CubicBezier2, u: f64) -> (CubicBezier2, CubicBezier2) {
+    let p01 = c.p0.lerp(c.p1, u);
+    let p12 = c.p1.lerp(c.p2, u);
+    let p23 = c.p2.lerp(c.p3, u);
+    let p012 = p01.lerp(p12, u);
+    let p123 = p12.lerp(p23, u);
+    let m = p012.lerp(p123, u);
+    (
+        CubicBezier2 {
+            p0: c.p0,
+            p1: p01,
+            p2: p012,
+            p3: m,
+        },
+        CubicBezier2 {
+            p0: m,
+            p1: p123,
+            p2: p23,
+            p3: c.p3,
+        },
+    )
 }
 
 fn quad_power(p0: f64, p1: f64, p2: f64) -> (f64, f64, f64) {

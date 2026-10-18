@@ -123,6 +123,28 @@ impl Mesh {
             return topology("mesh is not watertight");
         }
         if !self.is_manifold() {
+            #[cfg(test)]
+            {
+                let mut dirs: HashMap<(u32, u32), (i32, Vec<usize>)> = HashMap::new();
+                for (ti, t) in self.triangles.iter().enumerate() {
+                    for i in 0..3 {
+                        let a = t[i];
+                        let b = t[(i + 1) % 3];
+                        let key = if a < b { (a, b) } else { (b, a) };
+                        let e = dirs.entry(key).or_insert((0, Vec::new()));
+                        e.0 += if a < b { 1 } else { -1 };
+                        e.1.push(ti);
+                    }
+                }
+                for (k, (d, ts)) in &dirs {
+                    if *d != 0 {
+                        eprintln!(
+                            "[mesh] bad edge {:?} dir {} tris {:?} v {:?} {:?}",
+                            k, d, ts, self.vertices[k.0 as usize], self.vertices[k.1 as usize]
+                        );
+                    }
+                }
+            }
             return topology("mesh has inconsistent orientation");
         }
         Ok(())
@@ -230,7 +252,12 @@ impl<'a> MeshBuilder<'a> {
             }
             all_loops.push(pts);
         }
-        let mut tris = match self.try_mesh_ruled(ctx, face_id)? {
+        let ruled = if face.sense == FaceSense::Aligned {
+            self.try_mesh_ruled(ctx, face_id)?
+        } else {
+            None
+        };
+        let mut tris = match ruled {
             Some(t) => t,
             None => {
                 // Triangulation works in a CCW outer frame; an AntiAligned

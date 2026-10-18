@@ -324,6 +324,49 @@ impl PathData {
         Ok(nesting)
     }
 
+    /// Force outer contours CCW and holes CW based on nesting depth.
+    pub fn normalized_by_nesting(&self) -> Result<Self> {
+        let nesting = self.nesting()?;
+        let mut out = self.clone();
+        for (i, n) in nesting.iter().enumerate() {
+            let want_ccw = n.is_outer;
+            let is_ccw = n.signed_area > 0.0;
+            if want_ccw != is_ccw {
+                out = out.reverse_contour(i)?;
+            }
+        }
+        out.finish()
+    }
+
+    /// Normalize winding, uniformly scale so `max(width, height) =
+    /// target_size * (1 - 2*margin)`, and center the bbox at the origin.
+    pub fn prepare_glyph(&self, target_size: f64, margin: f64) -> Result<Self> {
+        if !(target_size > 0.0) {
+            return invalid("target_size must be positive");
+        }
+        if !(margin >= 0.0 && margin < 0.5) {
+            return invalid("margin must be in [0, 0.5)");
+        }
+        let normalized = self.normalized_by_nesting()?;
+        let (lo, hi) = normalized.bounds()?;
+        let width = hi.u - lo.u;
+        let height = hi.v - lo.v;
+        let extent = width.max(height);
+        if !(extent > 0.0) {
+            return invalid("glyph has zero extent");
+        }
+        let scale = target_size * (1.0 - 2.0 * margin) / extent;
+        let center = Point2::new(0.5 * (lo.u + hi.u), 0.5 * (lo.v + hi.v));
+        let mut out = normalized.scaled(scale);
+        for c in &mut out.contours {
+            c.start = c.start - center * scale;
+            for seg in &mut c.segments {
+                *seg = translate_curve(seg, -(center.u * scale), -(center.v * scale));
+            }
+        }
+        out.finish()
+    }
+
     /// Require exactly one outer contour (Tier 1 extrusion).
     pub fn single_outer(&self) -> Result<usize> {
         let nesting = self.validate_winding()?;

@@ -13,7 +13,7 @@
 | M0 skeleton | done | pending | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
 | M1 walking skeleton | done | pending | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
 | M2 planar boolean | done | pending | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
-| M3 | todo | | | | |
+| M3 ruled/font/dice — **Tier 1** | done | pending | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
 | M4 | todo | | | | |
 | M5 | todo | | | | |
 | M6 | todo | | | | |
@@ -67,8 +67,25 @@
 - `validate_set` checks only entities reachable from a result set, because the
   working context retains the operands (abandoned structs).
 
+## M3 details
+
+- Plane–extrusion SSI: the intersection curve is the affine image of the
+  profile segment; intervals are clipped to both face domains and the profile
+  segment is subdivided and reparameterized on [0,1] so pcurve and edge share a
+  t-domain. Ruled-face pcurves use `(profile parameter, height)`; the plane
+  pcurve is the affine image in plane uv.
+- Coincident planar faces (Phase 4.5, difference only): aligned difference
+  removes the B cap and the A cells on the shared patch; the flush glyph reuses
+  the existing top edges of the ruled walls (no duplicate sliver).
+- Font: ttf-parser outline → `PathData`, em normalization, nesting-based
+  winding normalization, scale-to-fit and centering.
+- `examples/dice.py` with `--poke-through`, explicit mesh deflection, volume
+  report. Both flush and poke produce identical watertight volumes.
+- Full suite: cargo 50, pytest 38.
+
+**Tier 1 is met** (M0–M3 acceptance green).
+
 ## Next action
 
-M3 (Tier 1): plane–extrusion SSI (isoline and affine cases), glyph font
-ingestion with winding normalization, `examples/dice.py`, and the flush
-coincident-cap rule.
+M4 (Tier 1.5): offline `Path2DViewer` (SVG) and `MeshViewer` (canvas) anywidgets,
+then M5 curved surfaces if budget/context allow.
