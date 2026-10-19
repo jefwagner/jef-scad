@@ -227,3 +227,14 @@ The oracle (two solids, 450π) is unchanged.
 - Suite after the revert: `cargo test` 58 passed / 2 ignored, `pytest` 57 passed
   / 2 xfailed, clippy clean.
 - Tier unchanged: **1.5 accepted, M5 partial.**
+
+## Run 4 (2026-10-19, fourth leg) — M5.c via the §7.4 identity table
+
+- Approved goal: `goal.md` (cap $9.50, freeze $8.00, stop $8.75, summary $7.00).
+- Starting commit: the commit that lands this record; starting spend **$4.9056**.
+- Baseline: `cargo test` 58 passed / 2 ignored; `pytest` 57 passed / 2 xfailed;
+  fmt clean; clippy warning-free.
+- Design settled in `spec/boolean-ops.md` §7.4 (patch identity): identity is
+  planned up front in a table; no post-hoc weld; provenance not pcurves.
+- Correction to the approved goal: the approval block still said "Proposed"
+  after signature; changed to "Spend cap".

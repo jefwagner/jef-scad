@@ -320,6 +320,48 @@ symmetric difference `1.0`, all with outer loops CCW. For the same squares treat
 **anti-aligned**, the intersection group must emit no face at all (area `0`),
 while union and difference behave as the table states.
 
+### 7.4 Patch identity
+
+Resolving a coplanar group means agreeing which vertex and which edge each
+boundary piece is, across two operands that were built independently. Identity
+is decided **once, up front**, in a table owned by the group pass. Nothing is
+reconciled afterwards: no post-hoc vertex snapping and no edge merge pass.
+
+Invariants:
+
+1. **One vertex per point.** Vertices are interned by 3D position within
+   tolerance, so a crossing point contributed by one operand and a corner
+   contributed by the other are the same vertex.
+2. **One edge per vertex pair.** A boundary segment is interned by its unordered
+   vertex pair, so an overlapping rim piece supplied by both operands is one
+   edge, and the faces on both sides of it share that edge.
+3. **Splits are planned, not discovered.** Member edges are registered together
+   with the crossings already computed for the group, producing one table edge
+   per piece with its exact parameter range. The b-rep edges are split once,
+   from that plan.
+4. **Provenance, not pcurves.** A table edge records the b-rep edge and its
+   parameter range. Its pcurve on the emitted face is *derived at emission* by
+   projecting the edge's curve onto the face's surface over the curve’s **full
+   parameter domain**. No pcurve is stored in the table.
+
+Why the full domain matters: `split_edges` gives sub-edges the parent curve and
+a sub-range of its parameters, and reuses the parent pcurve. A pcurve built from
+the sub-edge’s endpoints is therefore inconsistent with `curve3.eval(t)`.
+
+Scope and extension:
+
+- Tier 2 resolves **planar** groups whose member boundaries are straight lines.
+  Groups with curved boundaries keep the Phase 4.5 keep/drop rule.
+- Supporting curved coincident surfaces later does **not** change invariants
+  1–4. It needs: (a) a surface `uv` map, including a period for wrapping
+  parameters; (b) seam handling, either by requiring members to be split at the
+  seam or by a periodic arrangement; (c) polyline sampling of curved boundary
+  segments for the topology decision, with crossings refined against the exact
+  curve.
+- Because identity is keyed on 3D points and on edge provenance, the table
+  itself survives that extension unchanged. Storing pcurves in the table would
+  break that and force a rework.
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.
