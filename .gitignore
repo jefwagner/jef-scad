@@ -9,6 +9,10 @@ __pycache__/
 # Rust
 /target/
 
+# Compiled extension + local notebook caches
+*.so
+notes/__marimo__/
+
 # Secrets
 .devcontainer/.env
 .devcontainer/.pi-env

@@ -94,12 +94,23 @@
 - Automated: payload contours/vertices/triangles match the kernel objects,
   payloads are JSON-serializable, `node --check` accepts both ES modules,
   `marimo.ui.anywidget(MeshViewer(...))` constructs.
-- **Manual checklist not performed** (no browser/notebook front end in the
-  unsupervised container): visual hole rendering, orbit/zoom feel, and
-  Jupyter/marimo display are unverified. Per `acceptance.md` this keeps Tier 1.5
-  from being *accepted*, so the declared tier remains Tier 1.
+- **Manual checklist passed** in marimo on 2026-10-18 (human review by jef):
+  `Path2DViewer` shows the `A` with a visible hole; `MeshViewer` shows the
+  engraved die; margin/depth edits re-ran only downstream cells and updated both
+  widgets. Tier 1.5 is now **accepted** (human sign-off).
+
+### Known viewer issues (non-blocking, recorded for a follow-up)
+
+1. **MeshViewer depth order:** painter sorting by per-triangle average depth
+   puts a few faces/lines in the wrong order for some camera angles. Fix plan:
+   backface-cull front/back by projected winding, then sort by centroid; only
+   stroke edges as part of the same painter pass so closer fills cover them.
+2. **MeshViewer wireframe:** strokes every triangle edge, so triangulation
+   diagonals (e.g. inside the `A`/`W` glyph and on flat faces) are visible. Fix
+   plan: draw only feature edges — edges whose two adjacent face normals differ
+   by more than a threshold (hard corners) plus open/boundary edges.
 
 ## Next action
 
-Stop and report: Tier 1 accepted, M4 present but not accepted. Write the run
-summary, commit, push the branch, and email jef.
+Tier 1.5 accepted. Backlog: the two MeshViewer rendering fixes above; then M5
+(curved surfaces and general CSG) if the run continues.
