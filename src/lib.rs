@@ -23,6 +23,7 @@ pub mod font;
 pub mod geom;
 pub mod linalg;
 pub mod mesher;
+pub mod patch;
 pub mod path;
 pub mod pip2d;
 pub mod pis;
