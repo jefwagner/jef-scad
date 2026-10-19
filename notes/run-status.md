@@ -204,3 +204,12 @@ The oracle (two solids, 450π) is unchanged.
 - `cargo test`: 52 passed, 0 failed, 2 ignored (the two overlapping-cube tests).
 - `pytest`: 57 passed, 2 xfailed.
 - Tier: **1.5 accepted, M5 partial** (M5.a and M5.b green; M5.c blocked).
+
+## Run 3 (2026-10-19, third leg) — M5.c via §7.3 coplanar groups
+
+- Approved goal: `goal.md` (cap $10.00, freeze $8.50, stop $9.25, summary at $7.50).
+- Starting commit `e9055d3`; starting spend **$4.6925**.
+- Baseline: `cargo test` 52 passed / 2 ignored; `pytest` 57 passed / 2 xfailed;
+  fmt clean; clippy warning-free.
+- Correction to the approved goal: the budget line said `--cap 8` while the cap
+  is $10.00; fixed to `--cap 10` (outright error, noted here per the rules).
