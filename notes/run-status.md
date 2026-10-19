@@ -238,3 +238,17 @@ The oracle (two solids, 450π) is unchanged.
   planned up front in a table; no post-hoc weld; provenance not pcurves.
 - Correction to the approved goal: the approval block still said "Proposed"
   after signature; changed to "Spend cap".
+
+### Run 4 outcome (M5.c)
+
+- `src/patch.rs` (§7.4 identity table) + `coplanar` crossings + the group pass
+  wired into `boolean.rs`. Overlapping cubes: union 1500, intersection 500,
+  difference 500 — exact, watertight, manifold.
+- Zero `#[ignore]`d tests; one `xfail` remains: kissing-cube *union* (abutting
+  coplanar neighbours that share only an edge — recorded in
+  `notes/design-decisions.md`).
+- `cargo test` 64 passed, 0 failed, 0 ignored. `pytest` 61 passed, 1 xfailed.
+  fmt clean; clippy warning-free.
+- Tier: **2 per `spec/acceptance.md` §8** (all M5.a–M5.c acceptance green). The
+  kissing-union case was added by this run's goal and is *not* met; it is
+  reported as an open gap, not as a Tier 2 requirement.

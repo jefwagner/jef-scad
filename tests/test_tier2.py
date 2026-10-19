@@ -84,14 +84,6 @@ def test_cylinder_cut_in_two():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap (M5.c): union with partially overlapping coincident faces is "
-        "not implemented; see notes/design-decisions.md. Remove this marker when "
-        "the boundary-terminating SSI / partial-coincidence arrangement lands."
-    ),
-)
 def test_union_overlapping_cubes():
     a = js.cuboid(10.0, 10.0, 10.0)
     b = js.cuboid(10.0, 10.0, 10.0).translate(5.0, 0.0, 0.0)
@@ -103,13 +95,6 @@ def test_union_overlapping_cubes():
     assert mesh.volume() == pytest.approx(expected, rel=0.001)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap (M5.c): intersection with partially overlapping coincident "
-        "faces is not implemented; see notes/design-decisions.md."
-    ),
-)
 def test_intersection_overlapping_cubes():
     a = js.cuboid(10.0, 10.0, 10.0)
     b = js.cuboid(10.0, 10.0, 10.0).translate(5.0, 0.0, 0.0)
@@ -169,3 +154,65 @@ def test_select_largest():
     largest = js.select_largest(both)
     assert largest.num_solids() == 1
     assert largest.mesh().volume() == pytest.approx(1000.0, rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# Kissing solids (anti-aligned coincident faces)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known gap: two cubes that only abut along an edge line leave the crease "
+        "edge unshared, because the coplanar side faces are neighbours, not an "
+        "overlapping pair, so no coplanar group covers them. The contact face is "
+        "dropped correctly. See notes/design-decisions.md."
+    ),
+)
+def test_kissing_cubes_union():
+    a = js.cuboid(10.0, 10.0, 10.0)
+    b = js.cuboid(10.0, 10.0, 10.0).translate(10.0, 0.0, 0.0)
+    result = js.union(a, b)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert mesh.volume() == pytest.approx(2000.0, rel=1e-9)
+
+
+def test_kissing_cubes_intersection_is_empty():
+    a = js.cuboid(10.0, 10.0, 10.0)
+    b = js.cuboid(10.0, 10.0, 10.0).translate(10.0, 0.0, 0.0)
+    result = js.intersection(a, b)
+    assert result.num_solids() == 0
+    with pytest.raises(RuntimeError):
+        result.mesh()
+
+
+# ---------------------------------------------------------------------------
+# Contained outline: the flush-pocket shape the old rule handled
+# ---------------------------------------------------------------------------
+
+
+def test_flush_pocket_contained_outline():
+    """Cube 20^3 minus a 6x6x3 pocket whose top face is flush with the top."""
+    cube = js.cuboid(20.0, 20.0, 20.0)
+    pocket = js.cuboid(6.0, 6.0, 3.0).translate(0.0, 0.0, 8.5)
+    result = js.difference(cube, pocket)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert mesh.volume() == pytest.approx(8000.0 - 108.0, rel=1e-9)
+    assert not result.contains((0.0, 0.0, 9.0)), "pocket must be void"
+    assert result.contains((9.0, 9.0, -5.0))
+
+
+def test_union_contained_outline():
+    """Small cube sitting on the big cube's top face: they only touch."""
+    big = js.cuboid(20.0, 20.0, 20.0)
+    small = js.cuboid(6.0, 6.0, 6.0).translate(0.0, 0.0, 13.0)
+    mesh = js.union(big, small).mesh()
+    assert mesh.is_watertight()
+    assert mesh.volume() == pytest.approx(8000.0 + 216.0, rel=1e-9)

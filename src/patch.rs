@@ -362,7 +362,18 @@ fn split_edge(
         if verts[i] == verts[i + 1] {
             continue;
         }
-        chain.push(ctx.add_edge(e.curve, verts[i], verts[i + 1], bounds[i], bounds[i + 1]));
+        // Reuse an edge another group (or another face) already made between
+        // the same vertices: identity is global even though each group has its
+        // own table.
+        let existing = ctx.edges().find_map(|(id, x)| {
+            let same = (x.v0 == verts[i] && x.v1 == verts[i + 1])
+                || (x.v0 == verts[i + 1] && x.v1 == verts[i]);
+            if same { Some(id) } else { None }
+        });
+        chain.push(match existing {
+            Some(id) => id,
+            None => ctx.add_edge(e.curve, verts[i], verts[i + 1], bounds[i], bounds[i + 1]),
+        });
     }
     let refs: Vec<(LoopId, usize, CoEdge)> = ctx
         .loops()

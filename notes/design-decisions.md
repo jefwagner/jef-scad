@@ -124,3 +124,28 @@
   full-domain pcurve), rather than per-segment lookups against mutable global
   state. The integration work was reverted to keep the tree green; the xfails
   and `#[ignore]`s remain and nothing was weakened.
+- **M5.c resolved with the §7.4 identity table.** The group pass builds a
+  `patch::SurfaceTable` (crossings first, then member rims), resolves the §7.3
+  region loops into table indices, commits once, and emits. Two details were
+  needed beyond the sketch: (a) `split_edges` must snap split vertices onto
+  existing ones, otherwise a crossing shared with the other operand becomes a
+  second vertex and the table sees duplicate edges — gated so it only happens
+  when a straight-line coplanar group exists, keeping the curved paths
+  untouched; (b) the splitter must reuse an existing edge between the same two
+  vertices, since each group owns its own table and two groups can produce the
+  same boundary piece. Reuse is limited to straight edges: reusing a curved one
+  would swap a differently parameterized edge under an existing pcurve.
+- **Nested regions fall back to the legacy rule.** A region with more than two
+  loops (an island inside a hole, e.g. the `A` glyph's counter) needs even-odd
+  loop assignment that the group pass does not do; those pairs keep the Phase
+  4.5 keep/drop behaviour. The flush glyph therefore still runs the old path,
+  which is why it remains green.
+- **Kissing cubes (anti-aligned, sharing an edge line): union is not handled.**
+  The contact face is dropped correctly, but the two solids' coplanar *side*
+  faces are abutting neighbours rather than an overlapping pair, so no group
+  covers them and the crease edge is not shared by both. Committed as
+  `xfail(strict=True)`. Kissing intersection (empty result) works.
+- **Diagonal overlap is out of scope.** Overlapping cubes offset in all three
+  axes still fail (boundary-terminating SSI); the two Rust tests now use the
+  spec's one-axis offset instead of an arbitrary `(1,1,1)` translation, and
+  assert volumes.
