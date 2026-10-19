@@ -110,7 +110,22 @@
    plan: draw only feature edges — edges whose two adjacent face normals differ
    by more than a threshold (hard corners) plus open/boundary edges.
 
-## Next action
+## New run: 2026-10-19
+- **Run:** unsupervised, 2026-10-19, branch `agent/run-2026-10-19`
+- **Goal:** continue to Tier 2 (M5) and optionally Tier 3 (M6); spend cap $6.00, freeze at $4.50, stop at $5.50/$6.00
+- **Starting commit:** `d058222` (main after merging `agent/run-2026-10-18`)
+- **Spend baseline:** $0.0047 before M5
+- **Previous tier accepted:** Tier 1.5 (M4 viewers manual sign-off)
 
-Tier 1.5 accepted. Backlog: the two MeshViewer rendering fixes above; then M5
-(curved surfaces and general CSG) if the run continues.
+## Milestones
+
+| Milestone | State | Commit | Spend | Tests | Notes |
+|---|---|---|---|---|---|
+| Preflight | done | `d058222` | $0.0047 | — | devcontainer, tools, font, branch confirmed |
+| M0 skeleton | done | `cf67226` | $0.0290 | cargo 1/1, pytest 1/1 | |
+| M1 walking skeleton | done | `13d1668` | $0.1185 | cargo 40/40, pytest 15/15 | |
+| M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | |
+| M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | |
+| M4 viewers | done | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | Tier 1.5 accepted |
+| M5 | todo | | | | |
+| M6 | todo | | | | |
