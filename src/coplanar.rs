@@ -49,17 +49,30 @@ pub fn area(loops: &Loops) -> f64 {
     loops.iter().map(|l| signed_area(l)).sum()
 }
 
+/// The result of combining two footprints.
+pub struct Region {
+    /// Counter-clockwise outer loops and clockwise holes, ready to become face
+    /// loops. Empty means the group contributes no face (for example an
+    /// anti-aligned intersection).
+    pub loops: Loops,
+    /// Points where one operand's boundary met the other's. The patch identity
+    /// table seeds its vertices from these, so member edges are split exactly
+    /// where the merged region needs it.
+    pub crossings: Vec<Point2>,
+}
+
 /// Combine two footprints in one plane.
-///
-/// Returns the surviving region as loops: counter-clockwise outer loops and
-/// clockwise holes, ready to become face loops. An empty result means the group
-/// contributes no face (for example an anti-aligned intersection).
-pub fn combine(a: &Loops, b: &Loops, op: RegionOp, tol: &Tolerance) -> Result<Loops> {
+pub fn combine(a: &Loops, b: &Loops, op: RegionOp, tol: &Tolerance) -> Result<Region> {
     let ref_scale = scale_of(a).max(scale_of(b)).max(tol.abs_floor);
     let eps = 1e-9 * ref_scale;
-    let segs = collect_segments(a, b, eps);
+    let mut crossings: Vec<Point2> = Vec::new();
+    let segs = collect_segments(a, b, eps, &mut crossings);
+    dedupe_points(&mut crossings, eps);
     if segs.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Region {
+            loops: Vec::new(),
+            crossings,
+        });
     }
     let arrangement = Arrangement::build(&segs, eps);
 
@@ -89,10 +102,13 @@ pub fn combine(a: &Loops, b: &Loops, op: RegionOp, tol: &Tolerance) -> Result<Lo
         }
     }
     if boundary.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Region {
+            loops: Vec::new(),
+            crossings,
+        });
     }
     let loops = arrangement.chain(&boundary, eps)?;
-    Ok(loops)
+    Ok(Region { loops, crossings })
 }
 
 fn scale_of(loops: &Loops) -> f64 {
@@ -117,7 +133,7 @@ struct Seg {
     cuts: Vec<f64>,
 }
 
-fn collect_segments(a: &Loops, b: &Loops, eps: f64) -> Vec<Seg> {
+fn collect_segments(a: &Loops, b: &Loops, eps: f64, crossings: &mut Vec<Point2>) -> Vec<Seg> {
     let mut segs: Vec<Seg> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
     for (side, loops) in [a, b].into_iter().enumerate() {
@@ -160,6 +176,7 @@ fn collect_segments(a: &Loops, b: &Loops, eps: f64) -> Vec<Seg> {
                 if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
                     segs[i].cuts.push(t);
                     segs[j].cuts.push(u);
+                    crossings.push(segs[i].p0 + d * t);
                 }
             } else if is_collinear(segs[i].p0, d, segs[j].p0, eps) {
                 // Collinear (identical or overlapping) outlines: split at each
@@ -181,6 +198,16 @@ fn collect_segments(a: &Loops, b: &Loops, eps: f64) -> Vec<Seg> {
         }
     }
     segs
+}
+
+fn dedupe_points(points: &mut Vec<Point2>, eps: f64) {
+    let mut out: Vec<Point2> = Vec::with_capacity(points.len());
+    for p in points.drain(..) {
+        if !out.iter().any(|q| q.distance(p) <= eps) {
+            out.push(p);
+        }
+    }
+    *points = out;
 }
 
 fn cross(a: Point2, b: Point2) -> f64 {
@@ -377,20 +404,22 @@ mod tests {
         let a = rect(0.0, 0.0, 1.0, 1.0);
         let b = rect(0.5, 0.0, 1.5, 1.0);
 
-        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap();
+        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap().loops;
         assert_eq!(u.len(), 1, "union is one loop: {u:?}");
         assert!(approx(area(&u), 1.5), "union area {}", area(&u));
 
-        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap();
+        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap().loops;
         assert_eq!(i.len(), 1);
         assert!(approx(area(&i), 0.5), "intersection area {}", area(&i));
 
         // A minus B is the left half only.
-        let d = combine(&a, &b, RegionOp::Difference, &tol).unwrap();
+        let d = combine(&a, &b, RegionOp::Difference, &tol).unwrap().loops;
         assert_eq!(d.len(), 1);
         assert!(approx(area(&d), 0.5), "difference area {}", area(&d));
 
-        let s = combine(&a, &b, RegionOp::SymmetricDifference, &tol).unwrap();
+        let s = combine(&a, &b, RegionOp::SymmetricDifference, &tol)
+            .unwrap()
+            .loops;
         assert!(
             approx(area(&s), 1.0),
             "symmetric difference area {}",
@@ -406,12 +435,12 @@ mod tests {
         let tol = Tolerance::default();
         let a = rect(0.0, 0.0, 1.0, 1.0);
         let b = rect(1.0, 0.0, 2.0, 1.0);
-        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap();
+        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap().loops;
         assert!(
             i.is_empty(),
             "contact-only intersection must be empty: {i:?}"
         );
-        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap();
+        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap().loops;
         assert!(approx(area(&u), 2.0), "union area {}", area(&u));
     }
 
@@ -420,12 +449,18 @@ mod tests {
         let tol = Tolerance::default();
         let outer = rect(0.0, 0.0, 2.0, 2.0);
         let inner = rect(0.5, 0.5, 1.5, 1.5);
-        let d = combine(&outer, &inner, RegionOp::Difference, &tol).unwrap();
+        let d = combine(&outer, &inner, RegionOp::Difference, &tol)
+            .unwrap()
+            .loops;
         assert_eq!(d.len(), 2, "outer plus one hole: {d:?}");
         assert!(approx(area(&d), 3.0), "difference area {}", area(&d));
-        let u = combine(&outer, &inner, RegionOp::Union, &tol).unwrap();
+        let u = combine(&outer, &inner, RegionOp::Union, &tol)
+            .unwrap()
+            .loops;
         assert!(approx(area(&u), 4.0), "union area {}", area(&u));
-        let i = combine(&outer, &inner, RegionOp::Intersection, &tol).unwrap();
+        let i = combine(&outer, &inner, RegionOp::Intersection, &tol)
+            .unwrap()
+            .loops;
         assert!(approx(area(&i), 1.0), "intersection area {}", area(&i));
     }
 
@@ -433,12 +468,12 @@ mod tests {
     fn identical_outlines_collapse_to_one() {
         let tol = Tolerance::default();
         let a = rect(0.0, 0.0, 1.0, 1.0);
-        let u = combine(&a, &a, RegionOp::Union, &tol).unwrap();
+        let u = combine(&a, &a, RegionOp::Union, &tol).unwrap().loops;
         assert!(approx(area(&u), 1.0), "union area {}", area(&u));
         assert_eq!(u.len(), 1);
-        let i = combine(&a, &a, RegionOp::Intersection, &tol).unwrap();
+        let i = combine(&a, &a, RegionOp::Intersection, &tol).unwrap().loops;
         assert!(approx(area(&i), 1.0));
-        let d = combine(&a, &a, RegionOp::Difference, &tol).unwrap();
+        let d = combine(&a, &a, RegionOp::Difference, &tol).unwrap().loops;
         assert!(area(&d).abs() <= 1e-9, "difference of identical is empty");
     }
 
@@ -447,12 +482,12 @@ mod tests {
         let tol = Tolerance::default();
         let a = rect(0.0, 0.0, 1.0, 1.0);
         let b = rect(2.0, 0.0, 3.0, 1.0);
-        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap();
+        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap().loops;
         assert!(approx(area(&u), 2.0), "union area {}", area(&u));
         assert_eq!(u.len(), 2, "two separate outer loops");
-        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap();
+        let i = combine(&a, &b, RegionOp::Intersection, &tol).unwrap().loops;
         assert!(i.is_empty());
-        let d = combine(&a, &b, RegionOp::Difference, &tol).unwrap();
+        let d = combine(&a, &b, RegionOp::Difference, &tol).unwrap().loops;
         assert!(approx(area(&d), 1.0));
     }
 
@@ -461,7 +496,7 @@ mod tests {
         let tol = Tolerance::default();
         let a = rect(0.0, 0.0, 1.0, 1.0);
         let b = rect(1.0, 0.0, 2.0, 1.0);
-        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap();
+        let u = combine(&a, &b, RegionOp::Union, &tol).unwrap().loops;
         assert!(approx(area(&u), 2.0), "union area {}", area(&u));
         assert_eq!(u.len(), 1, "abutting union is one loop: {u:?}");
     }
