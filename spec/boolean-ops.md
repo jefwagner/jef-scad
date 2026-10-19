@@ -315,8 +315,8 @@ by PIS.
 
 Reference checks for a 2D implementation, before any 3D wiring: two unit squares
 offset by half a side in `u`, treated as **aligned** members — union area `1.5`,
-intersection `0.5`, difference `1.0` (`A` minus `B`), symmetric difference
-`1.0`, all with outer loops CCW. For the same squares treated as
+intersection `0.5`, difference `0.5` (`A` minus `B`, the left half only),
+symmetric difference `1.0`, all with outer loops CCW. For the same squares treated as
 **anti-aligned**, the intersection group must emit no face at all (area `0`),
 while union and difference behave as the table states.
 
