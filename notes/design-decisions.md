@@ -34,9 +34,11 @@
   for the intersection line, while pcurves/domain tests use the surface's
   natural `(s,t)` coordinates (unclamped line projection so off-segment points
   are outside the face).
-- **Union/intersection with coplanar faces is deferred.** Overlapping boxes that
-  share a face plane need the Phase 4.5 coincidence rules; M2 tests only
-  difference (and disjoint union/intersection).
+- **Union/intersection with coplanar faces was deferred at M2** (only difference
+  and disjoint union/intersection were tested). **Superseded 2026-10-19:**
+  `spec/boolean-ops.md` §7.1 now states the coincidence rules as outline
+  algebra and §7.3 defines the coplanar-group pass, so coplanar union and
+  intersection are in scope and are not `Unsupported` for planar groups.
 - **Spec inconsistency (box placement).** `acceptance.md` says
   `cuboid(5,5,10).translate(0,0,5)` spans z=0..10 and removes 125, but that box
   is 10 deep inside the cube (250). The tests use `translate(0,0,10)` (box spans
@@ -51,11 +53,13 @@
   (AntiAligned) ruled faces the strip pairing traverses edges opposite to the
   stored loop, so the mesher falls back to uv ear clipping there; this keeps
   cap/wall orientation consistent.
-- **Flush coincidence is difference-only.** Union/intersection with coincident
-  faces still returns `Unsupported`; the Tier 1 flush case (aligned difference)
-  and the anti-aligned touch rule are handled. A-cells whose sample lies inside
-  the coincident B face are dropped by the shared-patch rule, not by PIS
-  (which would report OnBoundary).
+- **Flush coincidence was difference-only at Tier 1** (union/intersection
+  returned `Unsupported`; the aligned-difference flush case and the
+  anti-aligned touch rule were handled, with A-cells sampled inside the
+  coincident B face dropped by the shared-patch rule rather than by PIS, which
+  would report `OnBoundary`). **Superseded 2026-10-19:** §7.1/§7.3 of
+  `boolean-ops.md` define aligned union/intersection and the anti-aligned cases
+  as outline algebra; only *non-planar* coincident groups remain `Unsupported`.
 - **Viewer payloads are plain Python dicts.** `Path2D.to_payload()` exposes
   segment types and control points so the JS renderer can emit analytic SVG
   (`A`/`Q`/`C` commands). Mesh payloads use the existing `Mesh` getters; no
@@ -63,19 +67,25 @@
 - **The 2D-canvas MeshViewer uses painter sorting, not a z-buffer.** Adequate
   for inspection and avoids WebGL/three.js; the manual checklist is the only
   visual acceptance.
-- **M5.c blocked: partial coincident patches + boundary-terminating SSI.** Union
-  and intersection of two cubes offset along one axis are not implemented. The
-  operands share four face planes over only part of their area, so the shared
-  patch must be trimmed: one side keeps the whole planar face, the other keeps
-  only its non-overlapping part. Trimming requires cuts whose endpoints land on
-  the face rim (and, for difference, cuts along lines where the partner's
-  neighbouring faces meet the plane — SSI segments that lie on a face boundary,
-  which the current clipper and arrangement do not consume). Attempts that add
-  those chords and split rim edges reduced to a single candidate cell or left
-  orphan/duplicated edges; `mesher`'s watertight check then rejected the result.
-  Both acceptance tests are committed as `xfail(strict=True)` in
-  `tests/test_tier2.py` and the two inline Rust tests remain `#[ignore]`d with
-  the same rationale. Nothing was weakened or deleted.
+- **M5.c blocked at the time: partial coincident patches + boundary-terminating
+  SSI.** Union and intersection of two cubes offset along one axis are not
+  implemented. The operands share four face planes over only part of their area,
+  so the shared patch must be trimmed: one side keeps the whole planar face, the
+  other keeps only its non-overlapping part. Trimming inside the 3D arrangement
+  requires cuts whose endpoints land on the face rim (and, for difference, cuts
+  along lines where the partner's neighbouring faces meet the plane — SSI
+  segments that lie on a face boundary). Attempts that added those chords and
+  split rim edges either collapsed to a single candidate cell or left
+  orphan/duplicated edges, and the watertight check rejected the result. The
+  underlying failure is a 2-cycle: an unsplit rim edge is not a node, so the
+  chord's half-edge steps straight back and the cycle is discarded.
+  **Resolution 2026-10-19:** rather than repairing 3D rim vertices, coincident
+  faces are resolved as a 2D §7.3 coplanar-group pass in the shared surface,
+  where crossings are exact in `uv` and the split vertex is computed once. The
+  two Python acceptance tests are committed as `xfail(strict=True)` and the two
+  inline Rust tests remain `#[ignore]`d **as temporary work items for the next
+  run**; they are to be removed when the group pass lands. Nothing was weakened
+  or deleted.
 - **Difference of faceted solids already covers the Tier 2 curved acceptance.**
   `cylinder()`/`cone()` are 64-gon extrusions/pyramids, so cube−cylinder and
   cylinder-cut-in-two are planar booleans. That meets the 1% volume oracles and

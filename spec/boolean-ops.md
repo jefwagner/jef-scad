@@ -213,13 +213,37 @@ Determine `aligned` (outward normals point the same way) or `anti_aligned`.
 
 ### 7.1 Rules
 
-| Operation | Relation | Result |
+The rules are stated as set algebra on the members’ **outlines** in the shared
+surface, where `A_outline` / `B_outline` mean the footprint of the face’s
+domain on that surface (holes subtracted). Exact coincidence, where the outlines
+are identical or one contains the other, is the special case that collapses to
+keep-one-and-drop-the-other. Partial overlap is defined by the same rules; see
+§7.3 for how the merged region is built.
+
+| Operation | Relation | Result on the shared surface |
 |---|---|---|
-| difference A−B | aligned | destroy the shared patch: B’s patch removed; A’s patch becomes a hole boundary. The hole boundary comes from the regular intersection pipeline, not from this rule. |
-| difference A−B | anti-aligned | A unchanged at the shared patch (touching only); B’s patch removed. |
-| union A∪B | anti-aligned | shared patch becomes interior: remove it from both. |
-| union A∪B | aligned | degenerate overlapping union; return `Unsupported` unless one solid contains the other, in which case return the larger. |
-| intersection A∩B | either | keep the shared patch once, with the surviving face’s orientation; do not duplicate. |
+| difference A−B | aligned | `A_outline \ B_outline`: B’s patch is removed; A keeps the part not covered by B, whose inner boundary becomes a hole. No new curve is invented: the inner boundary is B’s outline, which in the flush case is the same geometry the SSI/edge pipeline produces. |
+| difference A−B | anti-aligned | `A_outline`: A unchanged at the shared patch (touching only); B’s patch removed. |
+| union A∪B | aligned | `A_outline ∪ B_outline`: one merged face; partially overlapping members collapse into a single patch. |
+| union A∪B | anti-aligned | `A_outline △ B_outline`: the contact region becomes interior and is removed from both. |
+| intersection A∩B | aligned | `A_outline ∩ B_outline`: keep the shared patch once, with the surviving face’s orientation; do not duplicate. |
+| intersection A∩B | anti-aligned | `∅`: contact only. The two solids lie on opposite sides of the plane, so the overlap there has zero volume and must not be emitted as a face. |
+
+Notes:
+
+- Containment needs no special case. If B is entirely inside A, the merged
+  outline is A’s, and B’s non-coincident faces are discarded by classification
+  in Phase 5.
+- Planar groups are always resolvable, so `Unsupported` is no longer a legal
+  outcome for them.
+- An anti-aligned intersection group contributes no face. If the solids only
+  touch, the whole result is empty and Phase 6 emits an empty solid set; that is
+  not an error.
+- Non-planar coincident groups (identical cylinder, cone, sphere, or extrusion
+  profile/height) remain `Unsupported` in Tier 2 unless the domains are
+  identical, in which case one copy survives by the same rule.
+- The reference cases for partial overlap are the overlapping-cube union and
+  intersection in `acceptance.md` §8.
 
 ### 7.2 Dice flush case
 
@@ -252,6 +276,49 @@ For a poke-through subtractor (glyph top above the cube top), there is no
 coincidence: the top cap is outside the cube and is discarded by classification;
 the side walls are split at the top plane; the cube top face gets the outline as
 an inner loop from the split.
+
+This is the contained-outline instance of the §7.1 difference row
+(`B_outline ⊂ A_outline`); the inner loop is `A_outline \ B_outline`.
+
+### 7.3 Coplanar groups and outline algebra
+
+A **coplanar group** is the set of faces of A and B whose surfaces coincide
+within tolerance and whose domains share positive area. Groups are formed per
+coincident surface and may contain partially overlapping members; a face joins
+at most one group per operation.
+
+Resolve each group as one 2D problem in that surface’s parameter space:
+
+1. Project every loop of every member face into the surface’s `uv` frame as a
+   closed chain. Outer loops add area; inner loops subtract it.
+2. Form the region implied by the operation and relation using the §7.1 algebra:
+   union, intersection, or difference of the members’ outlines.
+3. Emit **at most one** face per group from that region: outer loops CCW, inner
+   loops CW, face sense taken from the surviving member’s outward normal. Drop
+   every original member face and its coedges.
+4. Never duplicate a patch: after the pass each boundary edge carries exactly
+   two coedges.
+
+Boundary provenance is the delicate part. The merged region’s boundary is made
+of pieces of the members’ original edges. Where two outlines cross, the crossing
+vertex is computed **once in the group’s `uv` frame** (2D segment/curve
+intersection) and shared by every incident loop; the corresponding edge is split
+at that vertex so the adjacent, non-coplanar face keeps referring to the same
+edge and vertex. Because both outlines live in one plane, this split does not
+need 3D vertex snapping: the two faces’ boundary curves are already `pcurve`s,
+and the crossing is exact in `uv`.
+
+Ordering within the pipeline: the group pass sits between Phase 4 (cycles) and
+Phase 5 (classification), replacing the face-level keep/drop of the original
+Phase 4.5. Members’ non-coincident neighbours are untouched and still classified
+by PIS.
+
+Reference checks for a 2D implementation, before any 3D wiring: two unit squares
+offset by half a side in `u`, treated as **aligned** members — union area `1.5`,
+intersection `0.5`, difference `1.0` (`A` minus `B`), symmetric difference
+`1.0`, all with outer loops CCW. For the same squares treated as
+**anti-aligned**, the intersection group must emit no face at all (area `0`),
+while union and difference behave as the table states.
 
 ## 8. Phase 5 — classification
 
