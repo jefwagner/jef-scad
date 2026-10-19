@@ -9,7 +9,7 @@ use crate::brep::{
     Context, FaceId, FaceSense, LoopId, Orientation, Provenance, SolidSetId, VertexId,
 };
 use crate::error::{Result, invalid, unsupported};
-use crate::geom::{Arc2, Arc3, CubicBezier3, Curve2, Curve3, Extrusion, QuadBezier3, Surface};
+use crate::geom::{Arc3, CubicBezier3, Curve2, Curve3, Extrusion, QuadBezier3, Surface};
 use crate::linalg::{Mat4, Point2, Point3};
 use crate::path::PathData;
 
@@ -424,14 +424,17 @@ pub fn build_pyramid(
     // Apex vertex at the average of base vertices plus height.
     let mut avg = Point3::new(0.0, 0.0, 0.0);
     for &vid in &base_verts {
-        avg = avg + ctx.vertex(vid).point;
+        avg += ctx.vertex(vid).point;
     }
     avg = avg * (1.0 / n as f64);
     let apex = ctx.add_vertex(avg + w * h);
 
     // Bottom face with all base edges.
     let bottom_plane = ctx.add_surface(Surface::plane(origin, u, -v));
-    let prov = Provenance{source_csg_id:0, geom_id:0};
+    let prov = Provenance {
+        source_csg_id: 0,
+        geom_id: 0,
+    };
     let mut bottom_cs: Vec<crate::brep::CoEdgeId> = Vec::with_capacity(n);
     let mut base_edges: Vec<crate::brep::EdgeId> = Vec::with_capacity(n);
     for (i, seg) in contour.segments.iter().enumerate() {
@@ -447,7 +450,13 @@ pub fn build_pyramid(
         bottom_cs.push(ctx.add_coedge(base_edges[i], Orientation::Reverse, pc));
     }
     let bottom_loop = ctx.add_loop(bottom_cs, true);
-    let bottom_face = ctx.add_face(bottom_plane, bottom_loop, Vec::new(), FaceSense::Aligned, prov);
+    let bottom_face = ctx.add_face(
+        bottom_plane,
+        bottom_loop,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
 
     // Seam edges from each base vertex to the apex (shared by two lateral faces).
     let mut seam_edges: Vec<crate::brep::EdgeId> = Vec::with_capacity(n);
@@ -473,9 +482,18 @@ pub fn build_pyramid(
         let v_dir = n_dir.cross(u_dir);
         let plane = ctx.add_surface(Surface::plane(p0, u_dir, v_dir));
 
-        let pc_base = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new((p1 - p0).length(), 0.0)));
-        let pc_s1 = ctx.add_curve2(Curve2::line(Point2::new((p1 - p0).length(), 0.0), Point2::new((pa - p0).dot(u_dir), (pa - p0).dot(v_dir))));
-        let pc_s0 = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new((pa - p0).dot(u_dir), (pa - p0).dot(v_dir))));
+        let pc_base = ctx.add_curve2(Curve2::line(
+            Point2::new(0.0, 0.0),
+            Point2::new((p1 - p0).length(), 0.0),
+        ));
+        let pc_s1 = ctx.add_curve2(Curve2::line(
+            Point2::new((p1 - p0).length(), 0.0),
+            Point2::new((pa - p0).dot(u_dir), (pa - p0).dot(v_dir)),
+        ));
+        let pc_s0 = ctx.add_curve2(Curve2::line(
+            Point2::new(0.0, 0.0),
+            Point2::new((pa - p0).dot(u_dir), (pa - p0).dot(v_dir)),
+        ));
 
         let c_base = ctx.add_coedge(e_base, Orientation::Forward, pc_base);
         let c_s1 = ctx.add_coedge(e_s1, Orientation::Forward, pc_s1);
@@ -499,14 +517,20 @@ pub fn build_sphere(
     xform: Mat4,
 ) -> Result<SolidSetId> {
     let phi = (1.0 + 5.0_f64.sqrt()) / 2.0;
-    let s = Point3::new(0.0, 1.0, phi);
+    let _s = Point3::new(0.0, 1.0, phi);
     let verts0: Vec<Point3> = vec![
-        Point3::new(0.0, 1.0, phi), Point3::new(0.0, -1.0, phi),
-        Point3::new(0.0, 1.0, -phi), Point3::new(0.0, -1.0, -phi),
-        Point3::new(1.0, phi, 0.0), Point3::new(-1.0, phi, 0.0),
-        Point3::new(1.0, -phi, 0.0), Point3::new(-1.0, -phi, 0.0),
-        Point3::new(phi, 0.0, 1.0), Point3::new(phi, 0.0, -1.0),
-        Point3::new(-phi, 0.0, 1.0), Point3::new(-phi, 0.0, -1.0),
+        Point3::new(0.0, 1.0, phi),
+        Point3::new(0.0, -1.0, phi),
+        Point3::new(0.0, 1.0, -phi),
+        Point3::new(0.0, -1.0, -phi),
+        Point3::new(1.0, phi, 0.0),
+        Point3::new(-1.0, phi, 0.0),
+        Point3::new(1.0, -phi, 0.0),
+        Point3::new(-1.0, -phi, 0.0),
+        Point3::new(phi, 0.0, 1.0),
+        Point3::new(phi, 0.0, -1.0),
+        Point3::new(-phi, 0.0, 1.0),
+        Point3::new(-phi, 0.0, -1.0),
     ];
     // Normalize to unit sphere, then scale and transform.
     let mut verts: Vec<Point3> = verts0
@@ -519,14 +543,31 @@ pub fn build_sphere(
         })
         .collect();
     let mut faces: Vec<[usize; 3]> = vec![
-        [0,5,4],[0,4,8],[0,8,1],[0,1,10],[0,10,5],
-        [4,5,2],[4,2,9],[4,9,8],[8,9,6],[8,6,1],
-        [1,6,7],[1,7,10],[10,7,11],[10,11,5],[5,11,2],
-        [3,9,2],[3,2,11],[3,11,7],[3,7,6],[3,6,9],
+        [0, 5, 4],
+        [0, 4, 8],
+        [0, 8, 1],
+        [0, 1, 10],
+        [0, 10, 5],
+        [4, 5, 2],
+        [4, 2, 9],
+        [4, 9, 8],
+        [8, 9, 6],
+        [8, 6, 1],
+        [1, 6, 7],
+        [1, 7, 10],
+        [10, 7, 11],
+        [10, 11, 5],
+        [5, 11, 2],
+        [3, 9, 2],
+        [3, 2, 11],
+        [3, 11, 7],
+        [3, 7, 6],
+        [3, 6, 9],
     ];
     for _ in 0..subdiv {
         let mut new_faces = Vec::with_capacity(faces.len() * 4);
-        let mut mid_cache: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+        let mut mid_cache: std::collections::HashMap<(usize, usize), usize> =
+            std::collections::HashMap::new();
         for tri in &faces {
             let a = tri[0];
             let b = tri[1];
@@ -575,12 +616,16 @@ pub fn build_sphere(
         faces = new_faces;
     }
     // Build B-rep faces as planar triangles.
-    let prov = Provenance { source_csg_id: 0, geom_id: 0 };
+    let prov = Provenance {
+        source_csg_id: 0,
+        geom_id: 0,
+    };
     let mut vert_ids: Vec<VertexId> = Vec::with_capacity(verts.len());
     for v in &verts {
         vert_ids.push(ctx.add_vertex(*v));
     }
-    let mut edge_map: std::collections::HashMap<(usize, usize), crate::brep::EdgeId> = std::collections::HashMap::new();
+    let mut edge_map: std::collections::HashMap<(usize, usize), crate::brep::EdgeId> =
+        std::collections::HashMap::new();
     let mut brep_faces: Vec<crate::brep::FaceId> = Vec::with_capacity(faces.len());
     // Each edge is shared by exactly two faces in a manifold closed surface.
     // We create edges in two passes: first pass creates all edges from first occurrence,
@@ -593,11 +638,11 @@ pub fn build_sphere(
             let min_v = i.min(j);
             let max_v = i.max(j);
             let key = (min_v, max_v);
-            if !edge_map.contains_key(&key) {
+            edge_map.entry(key).or_insert_with(|| {
                 let c3 = ctx.add_curve3(Curve3::line(verts[min_v], verts[max_v]));
-                let e = ctx.add_edge(c3, vert_ids[min_v], vert_ids[max_v], 0.0, 1.0);
-                edge_map.insert(key, e);
-            }
+
+                ctx.add_edge(c3, vert_ids[min_v], vert_ids[max_v], 0.0, 1.0)
+            });
         }
     }
     for tri in &faces {
@@ -607,7 +652,10 @@ pub fn build_sphere(
         let p0 = verts[a];
         let p1 = verts[b];
         let p2 = verts[c];
-        let n = (p1 - p0).cross(p2 - p0).normalize().unwrap_or(Point3::new(0.0, 0.0, 1.0));
+        let n = (p1 - p0)
+            .cross(p2 - p0)
+            .normalize()
+            .unwrap_or(Point3::new(0.0, 0.0, 1.0));
         // Pick u, v tangent to plane.
         let u_dir = (p1 - p0).normalize().unwrap_or(Point3::new(1.0, 0.0, 0.0));
         let v_dir = n.cross(u_dir);
@@ -638,15 +686,33 @@ pub fn build_sphere(
         } else {
             ctx.add_curve2(Curve2::line(uv_a, uv_c))
         };
-        let c_ab = ctx.add_coedge(e_ab,
-            if i_ab == a { Orientation::Forward } else { Orientation::Reverse },
-            pc_ab);
-        let c_bc = ctx.add_coedge(e_bc,
-            if i_bc == b { Orientation::Forward } else { Orientation::Reverse },
-            pc_bc);
-        let c_ca = ctx.add_coedge(e_ca,
-            if i_ca == c { Orientation::Forward } else { Orientation::Reverse },
-            pc_ca);
+        let c_ab = ctx.add_coedge(
+            e_ab,
+            if i_ab == a {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            },
+            pc_ab,
+        );
+        let c_bc = ctx.add_coedge(
+            e_bc,
+            if i_bc == b {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            },
+            pc_bc,
+        );
+        let c_ca = ctx.add_coedge(
+            e_ca,
+            if i_ca == c {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            },
+            pc_ca,
+        );
         let lid = ctx.add_loop(vec![c_ab, c_bc, c_ca], true);
         brep_faces.push(ctx.add_face(plane, lid, Vec::new(), FaceSense::Aligned, prov));
     }
@@ -666,12 +732,18 @@ mod tests {
     fn pyramid_validates() {
         let mut ctx = Context::new(Tolerance::default());
         let path = PathData::new()
-            .start_contour(3.0, 0.0).unwrap()
-            .line_to(0.0, 3.0).unwrap()
-            .line_to(-3.0, 0.0).unwrap()
-            .line_to(0.0, -3.0).unwrap()
-            .close().unwrap()
-            .finish().unwrap();
+            .start_contour(3.0, 0.0)
+            .unwrap()
+            .line_to(0.0, 3.0)
+            .unwrap()
+            .line_to(-3.0, 0.0)
+            .unwrap()
+            .line_to(0.0, -3.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
         let set = build_pyramid(&mut ctx, &path, 10.0, Mat4::identity()).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
@@ -683,11 +755,18 @@ mod tests {
         let set = build_sphere(&mut ctx, 5.0, 3, Mat4::identity()).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
-        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default()).unwrap();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
+            .unwrap();
         let expected = 4.0 / 3.0 * std::f64::consts::PI * 125.0;
         let err = (mesh.volume() - expected).abs() / expected;
-        eprintln!("sphere approx: verts={} tris={} vol={} expected={} err={:.4}%",
-            mesh.vertices.len(), mesh.triangles.len(), mesh.volume(), expected, err * 100.0);
+        eprintln!(
+            "sphere approx: verts={} tris={} vol={} expected={} err={:.4}%",
+            mesh.vertices.len(),
+            mesh.triangles.len(),
+            mesh.volume(),
+            expected,
+            err * 100.0
+        );
         assert!(mesh.is_watertight(), "mesh not watertight");
         assert!(mesh.is_manifold(), "mesh not manifold");
         assert!(err < 0.01, "volume error {}% exceeds 1%", err * 100.0);

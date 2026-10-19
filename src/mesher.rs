@@ -152,12 +152,34 @@ impl Mesh {
 }
 
 /// Mesh every solid in a solid set into one indexed triangle mesh.
+fn edges_of_set_faces(ctx: &Context, set: SolidSetId) -> std::collections::HashSet<EdgeId> {
+    let mut out = std::collections::HashSet::new();
+    for &sid in &ctx.solid_set(set).solids {
+        let solid = ctx.solid(sid);
+        for shell in std::iter::once(solid.outer).chain(solid.inners.iter().copied()) {
+            for fid in &ctx.shell(shell).faces {
+                let face = ctx.face(*fid);
+                for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                    for &cid in &ctx.loop_(*lid).coedges {
+                        out.insert(ctx.coedge(cid).edge);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
     if params.linear_deflection <= 0.0 {
         return degenerate("linear deflection must be positive");
     }
     let mut builder = MeshBuilder::new(params);
-    builder.sample_edges(ctx);
+    // Only sample edges that the selected faces actually use. Sampling every
+    // edge in the context emits vertices for geometry dropped by a boolean,
+    // which inflates the mesh bounding box (and per-solid bboxes).
+    let wanted_edges = edges_of_set_faces(ctx, set);
+    builder.sample_edges(ctx, &wanted_edges);
     let solid_ids: Vec<_> = ctx.solid_set(set).solids.clone();
     for sid in solid_ids {
         let solid = ctx.solid(sid);
@@ -209,9 +231,10 @@ impl<'a> MeshBuilder<'a> {
         id
     }
 
-    fn sample_edges(&mut self, ctx: &Context) {
+    fn sample_edges(&mut self, ctx: &Context, wanted: &std::collections::HashSet<EdgeId>) {
         let edges: Vec<_> = ctx
             .edges()
+            .filter(|(id, _)| wanted.contains(id))
             .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1))
             .collect();
         for (eid, curve_id, t0, t1, v0, v1) in edges {

@@ -197,14 +197,23 @@ fn ray_cylinder(
         let proj = cyl.p0 + c * v;
         let local = p - proj;
         let u = if local.dot(cyl.ref_dir) >= 0.0 {
-            local.dot(cyl.axis.cross(cyl.ref_dir)).atan2(local.dot(cyl.ref_dir))
+            local
+                .dot(cyl.axis.cross(cyl.ref_dir))
+                .atan2(local.dot(cyl.ref_dir))
         } else {
-            std::f64::consts::PI + (-local).dot(cyl.axis.cross(cyl.ref_dir)).atan2(-local.dot(cyl.ref_dir))
+            std::f64::consts::PI
+                + (-local)
+                    .dot(cyl.axis.cross(cyl.ref_dir))
+                    .atan2(-local.dot(cyl.ref_dir))
         };
         let u = u.rem_euclid(2.0 * std::f64::consts::PI);
         let uv = Point2::new(u, v);
         if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
-            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
         }
     }
 }
@@ -246,14 +255,23 @@ fn ray_cone(
         let proj = cone.apex + c * v;
         let local = p - proj;
         let u = if local.dot(cone.ref_dir) >= 0.0 {
-            local.dot(cone.axis.cross(cone.ref_dir)).atan2(local.dot(cone.ref_dir))
+            local
+                .dot(cone.axis.cross(cone.ref_dir))
+                .atan2(local.dot(cone.ref_dir))
         } else {
-            std::f64::consts::PI + (-local).dot(cone.axis.cross(cone.ref_dir)).atan2(-local.dot(cone.ref_dir))
+            std::f64::consts::PI
+                + (-local)
+                    .dot(cone.axis.cross(cone.ref_dir))
+                    .atan2(-local.dot(cone.ref_dir))
         };
         let u = u.rem_euclid(2.0 * std::f64::consts::PI);
         let uv = Point2::new(u, v);
         if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
-            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
         }
     }
 }
@@ -282,14 +300,23 @@ fn ray_sphere(
         let u = if cos_v.abs() < 1e-12 {
             0.0
         } else if local.dot(sph.ref_dir) >= 0.0 {
-            local.dot(sph.axis.cross(sph.ref_dir)).atan2(local.dot(sph.ref_dir))
+            local
+                .dot(sph.axis.cross(sph.ref_dir))
+                .atan2(local.dot(sph.ref_dir))
         } else {
-            std::f64::consts::PI + (-local).dot(sph.axis.cross(sph.ref_dir)).atan2(-local.dot(sph.ref_dir))
+            std::f64::consts::PI
+                + (-local)
+                    .dot(sph.axis.cross(sph.ref_dir))
+                    .atan2(-local.dot(sph.ref_dir))
         };
         let u = u.rem_euclid(2.0 * std::f64::consts::PI);
         let uv = Point2::new(u, v);
         if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
-            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
         }
     }
 }

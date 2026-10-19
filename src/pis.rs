@@ -91,10 +91,11 @@ fn classify_faces(
 
     // On-boundary first: plane distance plus uv containment.
     for &f in faces {
-        if let Some(d) = distance_to_face_surface(ctx, f, point) {
-            if d <= eps && face_contains_uv(ctx, f, project_uv(ctx, f, point), tol) {
-                return Ok(Containment::OnBoundary);
-            }
+        if let Some(d) = distance_to_face_surface(ctx, f, point)
+            && d <= eps
+            && face_contains_uv(ctx, f, project_uv(ctx, f, point), tol)
+        {
+            return Ok(Containment::OnBoundary);
         }
     }
 
@@ -120,7 +121,7 @@ fn classify_faces(
         if degenerate {
             continue;
         }
-        return Ok(if hits.len() % 2 == 0 {
+        return Ok(if hits.len().is_multiple_of(2) {
             Containment::Outside
         } else {
             Containment::Inside
@@ -147,9 +148,14 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             let v = local.dot(cyl.axis);
             let radial = local - cyl.axis * v;
             let u = if radial.dot(cyl.ref_dir) >= 0.0 {
-                radial.dot(cyl.axis.cross(cyl.ref_dir)).atan2(radial.dot(cyl.ref_dir))
+                radial
+                    .dot(cyl.axis.cross(cyl.ref_dir))
+                    .atan2(radial.dot(cyl.ref_dir))
             } else {
-                std::f64::consts::PI + (-radial).dot(cyl.axis.cross(cyl.ref_dir)).atan2(-radial.dot(cyl.ref_dir))
+                std::f64::consts::PI
+                    + (-radial)
+                        .dot(cyl.axis.cross(cyl.ref_dir))
+                        .atan2(-radial.dot(cyl.ref_dir))
             };
             Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
         }
@@ -158,9 +164,14 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             let v = local.dot(cone.axis);
             let radial = local - cone.axis * v;
             let u = if radial.dot(cone.ref_dir) >= 0.0 {
-                radial.dot(cone.axis.cross(cone.ref_dir)).atan2(radial.dot(cone.ref_dir))
+                radial
+                    .dot(cone.axis.cross(cone.ref_dir))
+                    .atan2(radial.dot(cone.ref_dir))
             } else {
-                std::f64::consts::PI + (-radial).dot(cone.axis.cross(cone.ref_dir)).atan2(-radial.dot(cone.ref_dir))
+                std::f64::consts::PI
+                    + (-radial)
+                        .dot(cone.axis.cross(cone.ref_dir))
+                        .atan2(-radial.dot(cone.ref_dir))
             };
             Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
         }
@@ -171,9 +182,14 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             let u = if cos_v.abs() < 1e-12 {
                 0.0
             } else if local.dot(sph.ref_dir) >= 0.0 {
-                local.dot(sph.axis.cross(sph.ref_dir)).atan2(local.dot(sph.ref_dir))
+                local
+                    .dot(sph.axis.cross(sph.ref_dir))
+                    .atan2(local.dot(sph.ref_dir))
             } else {
-                std::f64::consts::PI + (-local).dot(sph.axis.cross(sph.ref_dir)).atan2(-local.dot(sph.ref_dir))
+                std::f64::consts::PI
+                    + (-local)
+                        .dot(sph.axis.cross(sph.ref_dir))
+                        .atan2(-local.dot(sph.ref_dir))
             };
             Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
         }
@@ -199,9 +215,7 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
             let expected_radius = along * cone.half_angle.tan();
             Some((dist_to_axis - expected_radius).abs())
         }
-        crate::geom::Surface::Sphere(sph) => {
-            Some(((p - sph.center).length() - sph.radius).abs())
-        }
+        crate::geom::Surface::Sphere(sph) => Some(((p - sph.center).length() - sph.radius).abs()),
         crate::geom::Surface::Extrusion(_) => None,
     }
 }

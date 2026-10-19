@@ -13,6 +13,9 @@ from ._jefscad import (
     pyramid,
     read_obj_py as read_obj,
     read_stl_py as read_stl,
+    select_closest_to,
+    select_contains,
+    select_largest,
     sphere,
     union,
 )
@@ -33,6 +36,9 @@ __all__ = [
     "pyramid",
     "read_obj",
     "read_stl",
+    "select_closest_to",
+    "select_contains",
+    "select_largest",
     "sphere",
     "union",
 ]

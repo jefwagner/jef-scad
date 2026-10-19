@@ -694,9 +694,15 @@ impl Surface {
                 (f64::NEG_INFINITY, f64::INFINITY),
             ),
             Self::Extrusion(e) => (e.profile.domain(), (0.0, e.height)),
-            Self::Cylinder(_) => ((0.0, 2.0 * std::f64::consts::PI), (f64::NEG_INFINITY, f64::INFINITY)),
+            Self::Cylinder(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (f64::NEG_INFINITY, f64::INFINITY),
+            ),
             Self::Cone(_) => ((0.0, 2.0 * std::f64::consts::PI), (0.0, f64::INFINITY)),
-            Self::Sphere(_) => ((0.0, 2.0 * std::f64::consts::PI), (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)),
+            Self::Sphere(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
+            ),
         }
     }
 
@@ -715,7 +721,8 @@ impl Surface {
             }
             Self::Sphere(s) => {
                 let perp = s.axis.cross(s.ref_dir);
-                s.center + s.ref_dir * (s.radius * v.cos() * u.cos())
+                s.center
+                    + s.ref_dir * (s.radius * v.cos() * u.cos())
                     + perp * (s.radius * v.cos() * u.sin())
                     + s.axis * (s.radius * v.sin())
             }
@@ -740,8 +747,7 @@ impl Surface {
             }
             Self::Sphere(s) => {
                 let perp = s.axis.cross(s.ref_dir);
-                -s.ref_dir * (s.radius * v.cos() * u.sin())
-                    + perp * (s.radius * v.cos() * u.cos())
+                -s.ref_dir * (s.radius * v.cos() * u.sin()) + perp * (s.radius * v.cos() * u.cos())
             }
         }
     }

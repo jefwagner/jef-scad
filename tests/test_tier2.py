@@ -1,0 +1,171 @@
+"""Tier 2 (M5) acceptance tests from spec/acceptance.md section 8.
+
+These are black-box: public API only, geometry checked with independent oracles
+(triangle incidence for watertightness, divergence-theorem volume against the
+analytic value, and solid counts).
+"""
+
+import math
+
+import pytest
+
+import jefscad as js
+
+
+# ---------------------------------------------------------------------------
+# Curved primitive volumes (already green with the faceted approximations)
+# ---------------------------------------------------------------------------
+
+
+def test_sphere_volume_exact_radius():
+    mesh = js.sphere(radius=5.0).mesh()
+    assert mesh.is_watertight()
+    expected = 4.0 / 3.0 * math.pi * 125.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+
+
+# ---------------------------------------------------------------------------
+# Cube 20^3 minus a cylinder penetrating the top 5 mm
+# ---------------------------------------------------------------------------
+
+
+def test_cube_minus_cylinder_at_top_face():
+    """Cube 20^3 minus cylinder r=3 overlapping the top 5 mm.
+
+    The cylinder spans z=5..10, so its top cap is coincident with the cube's
+    top face. Removed volume is pi*9*5 = 45*pi.
+    """
+    cube = js.cuboid(20.0, 20.0, 20.0)
+    cylinder = js.cylinder(radius=3.0, height=5.0).translate(0.0, 0.0, 5.0)
+    result = js.difference(cube, cylinder)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    expected = 8000.0 - math.pi * 9.0 * 5.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+
+
+def test_cube_minus_cylinder_interior():
+    """Same removed volume with the cylinder wholly inside the cube."""
+    cube = js.cuboid(20.0, 20.0, 20.0)
+    cylinder = js.cylinder(radius=3.0, height=5.0).translate(0.0, 0.0, 2.5)
+    mesh = js.difference(cube, cylinder).mesh()
+    assert mesh.is_watertight()
+    expected = 8000.0 - math.pi * 9.0 * 5.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+
+
+# ---------------------------------------------------------------------------
+# Cylinder cut in two: multi-solid output
+# ---------------------------------------------------------------------------
+
+
+def test_cylinder_cut_in_two():
+    """Cylinder r=5,h=20 minus a block z in [-1,1] yields two solids."""
+    cylinder = js.cylinder(radius=5.0, height=20.0)
+    # The extruded cylinder spans z in [0,20]; cut it through the middle.
+    block = js.cuboid(20.0, 20.0, 2.0).translate(0.0, 0.0, 10.0)
+    result = js.difference(cylinder, block)
+    assert result.num_solids() == 2
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    expected = math.pi * 25.0 * 20.0 - math.pi * 25.0 * 2.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+    # A probe in the removed band misses; probes in each half hit.
+    assert not result.contains((0.0, 0.0, 10.0))
+    assert result.contains((0.0, 0.0, 5.0))
+    assert result.contains((0.0, 0.0, 15.0))
+
+
+# ---------------------------------------------------------------------------
+# Overlapping cubes: union and intersection
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known gap (M5.c): union with partially overlapping coincident faces is "
+        "not implemented; see notes/design-decisions.md. Remove this marker when "
+        "the boundary-terminating SSI / partial-coincidence arrangement lands."
+    ),
+)
+def test_union_overlapping_cubes():
+    a = js.cuboid(10.0, 10.0, 10.0)
+    b = js.cuboid(10.0, 10.0, 10.0).translate(5.0, 0.0, 0.0)
+    result = js.union(a, b)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert result.num_solids() == 1
+    expected = 1500.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.001)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known gap (M5.c): intersection with partially overlapping coincident "
+        "faces is not implemented; see notes/design-decisions.md."
+    ),
+)
+def test_intersection_overlapping_cubes():
+    a = js.cuboid(10.0, 10.0, 10.0)
+    b = js.cuboid(10.0, 10.0, 10.0).translate(5.0, 0.0, 0.0)
+    result = js.intersection(a, b)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    expected = 500.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.001)
+
+
+# ---------------------------------------------------------------------------
+# Selection operators
+# ---------------------------------------------------------------------------
+
+
+def _cut_cylinder():
+    cylinder = js.cylinder(radius=5.0, height=20.0)
+    block = js.cuboid(20.0, 20.0, 2.0).translate(0.0, 0.0, 10.0)
+    return js.difference(cylinder, block)
+
+
+def test_select_contains_picks_component():
+    result = _cut_cylinder()
+    assert result.num_solids() == 2
+    lower = js.select_contains(result, (0.0, 0.0, 5.0))
+    upper = js.select_contains(result, (0.0, 0.0, 15.0))
+    assert lower.num_solids() == 1
+    assert upper.num_solids() == 1
+    lower_vol = lower.mesh().volume()
+    upper_vol = upper.mesh().volume()
+    assert lower_vol == pytest.approx(upper_vol, rel=0.05)
+    # Ordering: the lower half sits nearer the origin-ish probe set.
+    assert lower.mesh().bounds()[0][2] == pytest.approx(0.0, abs=1e-6)
+    assert upper.mesh().bounds()[0][2] == pytest.approx(11.0, abs=1e-6)
+
+
+def test_select_contains_disjoint_returns_empty():
+    result = _cut_cylinder()
+    empty = js.select_contains(result, (100.0, 100.0, 100.0))
+    assert empty.num_solids() == 0
+    with pytest.raises(RuntimeError):
+        empty.mesh()
+
+
+def test_select_closest_to():
+    result = _cut_cylinder()
+    upper = js.select_closest_to(result, (0.0, 0.0, 50.0))
+    assert upper.num_solids() == 1
+    assert upper.mesh().bounds()[0][2] == pytest.approx(11.0, abs=1e-6)
+
+
+def test_select_largest():
+    small = js.cuboid(2.0, 2.0, 2.0)
+    big = js.cuboid(10.0, 10.0, 10.0).translate(20.0, 0.0, 0.0)
+    both = js.union(small, big)
+    assert both.num_solids() == 2
+    largest = js.select_largest(both)
+    assert largest.num_solids() == 1
+    assert largest.mesh().volume() == pytest.approx(1000.0, rel=1e-6)

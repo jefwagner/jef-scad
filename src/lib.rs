@@ -4,6 +4,15 @@
 //! `_jefscad` extension module (for the Python package). `pyo3` is optional so
 //! that unit tests never need to link Python.
 
+// Style lints deliberately not chased in this run: domain guards are written as
+// `!(x > 0.0)` so that NaN takes the reject path, and a few topology builders
+// legitimately take many parameters. Keeping these explicit beats churning
+// behaviour-preserving rewrites.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::ptr_arg)]
+
 pub mod boolean;
 pub mod brep;
 pub mod compiler;

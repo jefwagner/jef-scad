@@ -166,3 +166,41 @@ cargo test             # 52 passed, 0 failed, 2 ignored
 maturin develop --features extension-module
 pytest -v              # 49 passed
 ```
+
+## M5 (continued run, 2026-10-19) — ledger and outcome
+
+Restart commit `aefc79b`, restart spend $4.39, revised cap $11.00.
+
+### Acceptance ledger (`tests/test_tier2.py`)
+
+| Case | State |
+|---|---|
+| sphere r=5 volume 523.60 ±1% | green (icosahedron, 0.86% error) |
+| cylinder r=3 h=10 volume 282.74 ±1% | green (64-gon) |
+| cone r=3 h=10 volume 94.25 ±1% | green (64-gon) |
+| cube 20³ − cylinder r=3 through the top face (coincident cap) | green |
+| cube 20³ − cylinder interior | green |
+| cylinder r=5 h=20 (z 0..20) − block z 9..11 → two solids, 450π ±1% | green |
+| selection: contains / largest / closest_to / disjoint-empty | green |
+| union of overlapping cubes 1500 ±0.1% | **xfail (M5.c gap)** |
+| intersection of overlapping cubes 500 ±0.1% | **xfail (M5.c gap)** |
+
+Note the spec's cylinder case assumes a cylinder centred on z=0; this kernel's
+extrusion puts the base at z=0, so the cutting block is translated to z=10.
+The oracle (two solids, 450π) is unchanged.
+
+### Added this leg
+
+- `tests/test_tier2.py` — the M5 acceptance ledger above.
+- Selection operators: `select_largest`, `select_closest_to`, `select_contains`
+  (Rust + Python bindings).
+- `mesher`: sample only edges used by the selected faces (tight mesh bboxes).
+- Clean `cargo fmt --check` and zero `cargo clippy` warnings (crate-level allow
+  for four style lints that are deliberate: NaN-safe `!(x > 0.0)` guards and
+  topology builders with many parameters).
+
+### Counts at the end of this leg
+
+- `cargo test`: 52 passed, 0 failed, 2 ignored (the two overlapping-cube tests).
+- `pytest`: 57 passed, 2 xfailed.
+- Tier: **1.5 accepted, M5 partial** (M5.a and M5.b green; M5.c blocked).

@@ -31,9 +31,17 @@ enum Primitive {
     Sphere { radius: f64 },
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SelectKind {
+    Largest,
+    ClosestTo(Point3),
+    Contains(Point3),
+}
+
 #[derive(Clone, Debug)]
 enum NodeData {
     Primitive(Primitive),
+    Select { child: usize, kind: SelectKind },
     Transform { child: usize, xform: Mat4 },
     Boolean { op: BoolOp, children: Vec<usize> },
 }
@@ -95,6 +103,13 @@ fn to_pyerr(e: JefscadError) -> PyErr {
     }
 }
 
+fn bbox_distance(bb: &crate::linalg::Aabb, p: Point3) -> f64 {
+    let dx = (bb.min.x - p.x).max(0.0).max(p.x - bb.max.x);
+    let dy = (bb.min.y - p.y).max(0.0).max(p.y - bb.max.y);
+    let dz = (bb.min.z - p.z).max(0.0).max(p.z - bb.max.z);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
 // ---------------------------------------------------------------------------
 // Compilation
 // ---------------------------------------------------------------------------
@@ -141,6 +156,75 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                     crate::compiler::build_sphere(&mut ctx, radius, 3, xform)?
                 }
             };
+            ctx.rebuild_indices();
+            ctx.validate_set(set)?;
+            Ok(CompiledNode { model: ctx, set })
+        }
+        NodeData::Select { child, kind } => {
+            if xform != Mat4::identity() {
+                return Err(JefscadError::Unsupported(
+                    "transform of a select result is not implemented".into(),
+                ));
+            }
+            let compiled = compile_node(child, Mat4::identity())?;
+            let mut ctx = compiled.model;
+            let solids = ctx.solid_set(compiled.set).solids.clone();
+            let tol = ctx.tolerance;
+            let params = MeshParams::defaults_for(&ctx.solid_set_bbox(compiled.set));
+            let mut single = Vec::with_capacity(solids.len());
+            for &s in &solids {
+                single.push(ctx.add_solid_set(vec![s], 1));
+            }
+            ctx.rebuild_indices();
+            let chosen = match kind {
+                SelectKind::Largest => {
+                    let mut best: Option<usize> = None;
+                    let mut best_vol = f64::NEG_INFINITY;
+                    for (i, &ss) in single.iter().enumerate() {
+                        let vol = mesh_solid_set(&ctx, ss, &params)
+                            .map(|m| m.volume())
+                            .unwrap_or(0.0);
+                        if vol > best_vol {
+                            best_vol = vol;
+                            best = Some(i);
+                        }
+                    }
+                    best
+                }
+                SelectKind::ClosestTo(p) => {
+                    let mut best: Option<usize> = None;
+                    let mut best_d = f64::INFINITY;
+                    for (i, &ss) in single.iter().enumerate() {
+                        let bb = ctx.solid_set_bbox(ss);
+                        let d = bbox_distance(&bb, p);
+                        if d < best_d {
+                            best_d = d;
+                            best = Some(i);
+                        }
+                    }
+                    best
+                }
+                SelectKind::Contains(p) => {
+                    let mut hits = Vec::new();
+                    for (i, &ss) in single.iter().enumerate() {
+                        if !matches!(
+                            pis::classify_set(p, &ctx, ss, &tol)?,
+                            crate::pip2d::Containment::Outside
+                        ) {
+                            hits.push(i);
+                        }
+                    }
+                    if hits.len() > 1 {
+                        return Err(JefscadError::Topology(
+                            "point lies in multiple solids".into(),
+                        ));
+                    }
+                    hits.first().copied()
+                }
+            };
+            let selected: Vec<_> = chosen.map(|i| solids[i]).into_iter().collect();
+            let count = selected.len();
+            let set = ctx.add_solid_set(selected, count as u64);
             ctx.rebuild_indices();
             ctx.validate_set(set)?;
             Ok(CompiledNode { model: ctx, set })
@@ -531,6 +615,30 @@ impl PyMesh {
 // ---------------------------------------------------------------------------
 
 #[pyfunction]
+fn select_largest(node: &PyNode) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Select {
+        child: node.id,
+        kind: SelectKind::Largest,
+    }))
+}
+
+#[pyfunction]
+fn select_closest_to(node: &PyNode, point: (f64, f64, f64)) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Select {
+        child: node.id,
+        kind: SelectKind::ClosestTo(Point3::new(point.0, point.1, point.2)),
+    }))
+}
+
+#[pyfunction]
+fn select_contains(node: &PyNode, point: (f64, f64, f64)) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Select {
+        child: node.id,
+        kind: SelectKind::Contains(Point3::new(point.0, point.1, point.2)),
+    }))
+}
+
+#[pyfunction]
 fn sphere(radius: f64) -> PyNode {
     PyNode::wrap(push_node(NodeData::Primitive(Primitive::Sphere { radius })))
 }
@@ -645,6 +753,9 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMesh>()?;
     m.add_function(wrap_pyfunction!(cuboid, m)?)?;
     m.add_function(wrap_pyfunction!(sphere, m)?)?;
+    m.add_function(wrap_pyfunction!(select_largest, m)?)?;
+    m.add_function(wrap_pyfunction!(select_closest_to, m)?)?;
+    m.add_function(wrap_pyfunction!(select_contains, m)?)?;
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
     m.add_function(wrap_pyfunction!(pyramid, m)?)?;
     m.add_function(wrap_pyfunction!(font_glyph, m)?)?;

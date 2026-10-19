@@ -63,3 +63,32 @@
 - **The 2D-canvas MeshViewer uses painter sorting, not a z-buffer.** Adequate
   for inspection and avoids WebGL/three.js; the manual checklist is the only
   visual acceptance.
+- **M5.c blocked: partial coincident patches + boundary-terminating SSI.** Union
+  and intersection of two cubes offset along one axis are not implemented. The
+  operands share four face planes over only part of their area, so the shared
+  patch must be trimmed: one side keeps the whole planar face, the other keeps
+  only its non-overlapping part. Trimming requires cuts whose endpoints land on
+  the face rim (and, for difference, cuts along lines where the partner's
+  neighbouring faces meet the plane — SSI segments that lie on a face boundary,
+  which the current clipper and arrangement do not consume). Attempts that add
+  those chords and split rim edges reduced to a single candidate cell or left
+  orphan/duplicated edges; `mesher`'s watertight check then rejected the result.
+  Both acceptance tests are committed as `xfail(strict=True)` in
+  `tests/test_tier2.py` and the two inline Rust tests remain `#[ignore]`d with
+  the same rationale. Nothing was weakened or deleted.
+- **Difference of faceted solids already covers the Tier 2 curved acceptance.**
+  `cylinder()`/`cone()` are 64-gon extrusions/pyramids, so cube−cylinder and
+  cylinder-cut-in-two are planar booleans. That meets the 1% volume oracles and
+  is recorded here as a deliberate approximation, not an analytic surface result.
+- **Sphere is a subdivided icosahedron.** `build_sphere(radius, subdiv=3)` emits
+  1280 planar triangles (0.86% volume error at r=5); analytic `Surface::Sphere`
+  exists in `geom.rs` but no builder or mesher path consumes it yet.
+- **`mesh_solid_set` samples only edges used by the selected faces.** Previously
+  every edge in the context was sampled, so a boolean result carried vertices
+  from discarded geometry and its mesh bounding box was too large (e.g. a cut
+  cylinder still reported x,y ∈ ±10 from the removed block). This also fixes
+  per-solid bboxes used by `select_closest_to`.
+- **Selection operators.** `select_largest` ranks by meshed volume,
+  `select_closest_to` by AABB distance, `select_contains` by PIS (Inside or
+  OnBoundary). `select_contains` on a point outside every solid returns an empty
+  solid set, and `Node.mesh()` on an empty set raises `RuntimeError`.
