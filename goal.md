@@ -1,46 +1,98 @@
 # Approval status
 
-**Approved**
-2026-10-18 19:02 local time
+**Revision Approved**
+2026-10-18 20:58 local time
 jef
 
-Spend cap: **$6.00**.
-Branch: `agent/run-2026-10-19`, created from `main` after merging
-`agent/run-2026-10-18`.
+Revision supersedes the 2026-10-18 19:02 approval.
+
+Spend cap: **$11.00**. Freeze at **$9.50**. Stop at **$10.25**.
+Branch: `agent/run-2026-10-19` (continuation — do not cut a new branch).
+
+Revision reason: the first leg of this run reached Tier 1.5 + partial M5 at
+$4.39, then the session context was reset and the model was swapped for an older,
+slower, slightly less capable one that is *more expensive per token*. The cap is
+re-based accordingly, and the milestone order below is rewritten to front-load
+the cheap, bounded acceptance wins so that a truncated run still lands a coherent
+result instead of dying inside the hardest item.
 
 ---
 
 # Goal
 
-Continue **jefscad2** from its accepted **Tier 1.5** state to **Tier 2**:
-implement the remaining M5 work (curved primitives, curved SSI, curved meshing,
-selection, multi-solid, and coincident union/intersection) with the normative
-design in `spec/`.
+Continue **jefscad2** from its current state (Tier 1.5 accepted, M5 partial) to
+**Tier 2**: close out M5 acceptance, then — only with budget to spare — pursue
+spec-faithful analytic curved surfaces and M6.
 
-If all of M5's acceptance is green and spend is comfortably below the cap, and
-if the session still has room, continue into **M6** (Tier 3): torus, the
-constrained NURBS fallback, tangency policy, deflection sweep, and a regression
-corpus.
+Acceptance comes before spec fidelity. Where the faceted approximation already
+meets an acceptance threshold, record that deviation honestly in
+`notes/design-decisions.md` and move on; do not burn budget re-deriving the
+analytic path until the acceptance ledger is green.
 
-This is a continuation, not a restart. Do not redo M0–M4. The base already
-passes 50 Rust tests and 45 Python tests and has a human-accepted Tier 1.5
-(font glyph engraved in a cuboid, flush and poke-through; marimo viewers).
+This is a continuation, not a restart. Do not redo M0–M4 and do not redo work
+already merged on this branch.
+
+# Progress at restart (read this before planning)
+
+Committed at `aefc79b` on `agent/run-2026-10-19`.
+
+**Green and not to be disturbed:**
+
+- Tier 1.5 accepted: font glyph engraved in a cuboid (flush + poke), viewers.
+- `cargo test`: 52 passed, 0 failed, 2 ignored.
+- `pytest -v`: 49 passed, 0 failed.
+
+**Exists, partial:**
+
+- `geom.rs` has `Surface::Cylinder`, `Surface::Cone`, `Surface::Sphere` with
+  `domain`/`eval`/`du`/`dv`/`normal`. No surface consumes them yet.
+- `raycast.rs` has ray–cylinder, ray–cone, ray–sphere.
+- `pis.rs` has `project_uv` and `distance_to_face_surface` for the curved
+  surfaces.
+- `compiler.rs` has `build_pyramid` (validated) and `build_sphere` (subdivided
+  icosahedron, 1280 planar faces, 0.86% volume error at r=5).
+- `py.rs` exposes `sphere(radius)`; `python/jefscad` adds `cylinder()` and
+  `cone()` as **64-gon approximations** (extrude / pyramid), plus `sphere`.
+- `tests/test_curved.py` has 4 passing tests: cylinder volume, cone volume,
+  sphere volume, and cube − cylinder difference.
+
+**Does not exist / stubbed:**
+
+- Curved SSI, curved-face splitting, curved classification: `boolean.rs` returns
+  `None` for curved surfaces in `planar_surface` and `project_to_surface`.
+- Curved meshing: `mesher.rs` handles only `Plane` and `Extrusion`; curved faces
+  fall through to uv triangulation (fine for the icosahedron, insufficient for a
+  native curved lateral face).
+- Native cylinder/cone builders are not written; only the approximations exist.
+- `revolve` is absent.
+- Selection operators (`select_contains`, `select_largest`, `select_closest_to`)
+  are absent.
+- Multi-solid reassembly exists structurally for planar cuts but is unverified
+  against M5 acceptance.
+
+**Known blocker, previously mis-diagnosed:**
+
+- `union_overlapping_cubes` and `difference_overlapping_cubes` are `#[ignore]`d.
+  The cause is **not** the Phase 4.5 coincident-patch rule table. It is that
+  general SSI which terminates *on* a face boundary is not clipped, classified,
+  and reassembled correctly. Treat this as core arrangement work, not a
+  coincidence-table fix. Note: these are inline Rust unit tests and therefore
+  rewritable per the test contract, but leaving them ignored requires a recorded
+  reason in `notes/design-decisions.md` and a Python acceptance test that carries
+  the real contract.
 
 # Starting state
 
-- Work in `/workspace`, inside the devcontainer, on a clean tree.
-- Base branch: `main` (which contains the merged `agent/run-2026-10-18`).
-  Create `agent/run-2026-10-19` from `main` before any work.
+- Work in `/workspace`, inside the devcontainer, on `agent/run-2026-10-19`.
 - Read `spec/index.md` first, then `architecture.md`, `geometry.md`,
   `boolean-ops.md`, `meshing-export.md`, `python-api.md`, `acceptance.md`, and
   `font-dice.md` as needed. `spec/` is normative.
-- Read `notes/run-status.md` (accepted milestones, known viewer issues) and
+- Read `notes/run-status.md` (accepted milestones, M5 partial details) and
   `notes/design-decisions.md` (choices already made) before coding.
-- Existing tests are contracts. `cargo test` (50 passed) and `pytest -v`
-  (45 passed) must stay green. Do not weaken, skip, or delete a committed
-  acceptance test. If a test is genuinely wrong, change it in a separate commit
-  that explains the old and new expectation, and record why in
-  `notes/design-decisions.md`.
+- Existing tests are contracts. `cargo test` and `pytest -v` must stay green. Do
+  not weaken, skip, or delete a committed acceptance test. If a test is
+  genuinely wrong, change it in a separate commit that explains the old and new
+  expectation, and record why in `notes/design-decisions.md`.
 
 # Ground rules
 
@@ -65,74 +117,80 @@ passes 50 Rust tests and 45 Python tests and has a human-accepted Tier 1.5
 
 # Git and process
 
-- Create `agent/run-2026-10-19` from `main` as the first action.
-- One milestone-sized commit per milestone (small fixups may be separate
-  commits). Short subject, body explaining what and why.
-- Never push to `main`, never force-push, never merge.
+- Stay on `agent/run-2026-10-19`. Do not cut a new branch, never push to `main`,
+  never force-push, never merge.
+- One milestone-sized commit per sub-milestone below (small fixups may be
+  separate commits). Short subject, body explaining what and why.
 - Push the branch when done. The mounted bot credential is the remote auth.
-- Before starting, record the starting commit and spend baseline in
-  `notes/run-status.md`. Commit the approved goal and the pending
-  run-status/acceptance notes as the start-of-work commit.
+- Record the restart commit and spend baseline in `notes/run-status.md` in the
+  first commit of this leg.
 
 # Milestone order
 
-The order is risk-first and keeps acceptance visible early. Do not start a
-milestone until the previous one's acceptance is green or its blocker is
-recorded.
+The order is deliberately acceptance-first. Each step must leave the suite green.
+Do not start a step until the previous one is green or its blocker is recorded.
 
-## M5.0 — Coincident union/intersection (planar)
+## M5.a — Settle the acceptance ledger (cheap, do this first)
 
-- Extend Phase 4.5 (`spec/boolean-ops.md` §7) beyond difference: resolve
-  coincident planar patches for `union` and `intersection` using the outward
-  normal (aligned/anti-aligned) and the keep table.
-- Remove the current `Unsupported` for these cases; keep difference behaviour
-  and all existing tests intact.
-- **Acceptance:** two overlapping cubes (e.g. 10³ at origin and 10³ translated
-  `(5,0,0)`): union volume `1500 ± 0.1%`, intersection `500 ± 0.1%`, both
-  watertight/manifold and one solid; touching (anti-aligned) face cases behave
-  per the rule table. Operands remain usable.
+- Add the M5 acceptance tests from `acceptance.md` §8 that are not yet written,
+  asserting the spec's exact dimensions. In particular: cube 20³ − cylinder r=3
+  overlapping the top 5 mm (result `7858.63 ± 1%`), cylinder `r=5,h=20` − block
+  `z ∈ [-1,1]` (two solids, `450π ± 1%`), and the overlapping-cube union
+  (`1500 ± 0.1%`) / intersection (`500 ± 0.1%`).
+- Run them against current code and record, test by test, which are green and
+  which are red. This ledger is the input to the rest of the plan.
+- Record the faceted-approximation deviation (64-gon cylinder/cone; icosahedral
+  sphere) in `notes/design-decisions.md`, stating which acceptance thresholds it
+  satisfies.
+- Housekeeping in the same commit or an adjacent one: remove the leftover
+  `Arc2` unused-import warning and make `cargo fmt --check` and `cargo clippy`
+  clean.
+- **Acceptance:** the ledger exists in `notes/run-status.md`; suite green.
 
-## M5.1 — Curved primitives, meshing, and PIS
+## M5.b — Selection and multi-solid
 
-- Surfaces per `spec/geometry.md` §3.2–3.4: cylinder, cone, sphere; revolution
-  per §3.7. Compiler primitives and the Python API (`cylinder`, `cone`,
-  `sphere`, `revolve`) per `spec/python-api.md`.
-- Transforms: respect the surface-substitution table (`geometry.md` §5).
-  Non-uniform scale that needs NURBS remains `Unsupported` before Tier 3.
-- Curved meshing: uv boundary sampling plus longest-edge bisection refinement
-  (`meshing-export.md` §4.3), never splitting shared b-rep boundary edges.
-  Sphere pole degeneracies handled as the spec describes.
-- `raycast`/`pis` for cylinder, cone, sphere (and revolution where needed);
-  on-boundary checks.
-- **Acceptance:** sphere `r=5` volume `523.60 ± 1%`; cylinder `r=3,h=10`
-  volume `282.74 ± 1%`; cone `r=3,h=10` volume `94.25 ± 1%`; all watertight and
-  outward-oriented. Ray/PIS unit tests for hits, misses, tangencies, and
-  on-boundary points.
+- Implement selection operators and Python bindings per `python-api.md` §5:
+  `select_contains`, `select_largest`, `select_closest_to`, each evaluating to
+  zero or one solid. Reuse the existing `pis` for containment.
+- Verify multi-solid shell reassembly against the cylinder-cut-in-two case that
+  M5.a already added.
+- **Acceptance:** `select_contains` picks the component containing the probe,
+  `select_largest` picks the larger, and a disjoint `select_contains` returns
+  empty; the cut cylinder reports `num_solids() == 2` with each component
+  watertight.
 
-## M5.2 — Plane–curved SSI and curved-face splitting
+## M5.c — Overlapping-cube union and intersection (the real risk)
 
-- Plane–cylinder SSI: circle for a perpendicular plane, ellipse for a tilted
-  plane (`boolean-ops.md` §3.2). Plane–sphere at least for the acceptance cut;
-  cone as needed. At least one curved–curved case for M5 completeness.
-- Curved-face trimming/splitting with the existing uv arrangement: pcurves on
-  cylinder/cone/sphere, cut edges shared by both faces, node snapping.
-- **Acceptance:** cube 20³ minus cylinder `r=3` overlapping the top 5 mm:
-  removed `45π ≈ 141.37`; result `7858.63 ± 1%`; watertight and one solid.
+- Fix general SSI that terminates on a face boundary: clipping SSI loops to both
+  face domains, classification at the boundary, and shell reassembly. This is
+  arrangement work in `boolean.rs`, not the Phase 4.5 coincidence table.
+- Re-enable `union_overlapping_cubes` and `difference_overlapping_cubes` (rename
+  the difference one to match the acceptance language if the assertion changes),
+  and delete the `#[ignore]` attributes.
+- **Timebox: if this step has consumed more than roughly $3.50 of spend and is
+  not yet green, stop.** Either reduce the failing case to a documented `Unsupported` with a
+  precise reason in `notes/design-decisions.md`, or leave the tests ignored with
+  a recorded rationale. Do not let this step consume the run.
+- **Acceptance:** union volume `1500 ± 0.1%`, intersection `500 ± 0.1%`, both
+  watertight and manifold as one solid; operands remain usable afterwards.
 
-## M5.3 — Multi-solid, selection, and M5 close-out
+## M5.d — Spec fidelity for curved surfaces (only with budget to spare)
 
-- Multi-solid shell reassembly for a cut that separates one solid into two
-  (already structurally present; verify with the acceptance case).
-- Selection operators and Python bindings: `select_largest`,
-  `select_closest_to`, `select_contains` (`python-api.md` §5), evaluating to
-  0 or 1 solid.
-- **Acceptance:** cylinder `r=5,h=20` minus block `z ∈ [-1,1]` → `num_solids()
-  == 2`; sum of volumes `450π ≈ 1413.72 ± 1%`; each component watertight.
-  Selection picks the component containing the probe, `select_largest` picks the
-  larger, disjoint `select_contains` returns empty. All M5 acceptance cases in
-  `acceptance.md` §8 are green.
+- Native `build_cylinder` / `build_cone` in `compiler.rs` using
+  `Surface::Cylinder` / `Surface::Cone`, exposed through the Python API per
+  `spec/python-api.md`.
+- Curved meshing per `meshing-export.md` §4.3: uv boundary sampling plus
+  longest-edge bisection refinement, never splitting shared b-rep boundary
+  edges; sphere pole degeneracy handled as the spec describes.
+- `revolve` per `geometry.md` §3.7 if it can be done without destabilising the
+  mesh.
+- `raycast`/`pis` unit tests for hits, misses, tangencies, and on-boundary
+  points on cylinder, cone, and sphere.
+- **Acceptance:** a native cylinder's lateral surface meshes watertight and
+  within deflection; the three curved volumes still pass; the ray/PIS unit tests
+  pass.
 
-## M6 (bonus, only after all M5 acceptance is green)
+## M6 (bonus, only after all M5 acceptance is green and budget is comfortable)
 
 - Torus primitive and meshing/PIS; volume `2π²Rr² ± 1%`.
 - Constrained NURBS fallback for one non-uniform-scaled surface (e.g. sphere →
@@ -143,12 +201,12 @@ recorded.
   topology counts stay stable.
 - Regression corpus: every earlier acceptance case still green.
 
-## Stretch cleanup (only if it does not jeopardize M5/M6)
+## Stretch cleanup (never at the expense of M5/M6)
 
 - `MeshViewer`: backface culling + feature-edge-only wireframe (the two
   backlogged viewer issues in `notes/run-status.md`).
 - Hand-written `python/jefscad/_jefscad.pyi` listing every public name.
-- Transform of a boolean/select node; arc profile segments in extrusions.
+- Transform of a boolean/select node.
 - Do these as small, separate commits and do not weaken acceptance for them.
 
 # Tier definitions of done
@@ -157,15 +215,18 @@ Declare exactly one tier, based on the lowest unmet criterion.
 
 **Tier 2 — curved/general CSG (must hit)**
 - Tier 1.5 remains accepted (no regressions; `cargo test`/`pytest -v` green).
-- M5.0–M5.3 acceptance green, including cylinder/cone/sphere volumes, cube −
+- M5.a–M5.c acceptance green, including cylinder/cone/sphere volumes, cube −
   cylinder, cylinder cut in two, selection, and overlapping-cube union/
   intersection.
+- M5.d is spec fidelity, not a Tier 2 gate: if M5.a–M5.c are green and M5.d is
+  not, declare Tier 2 and report the faceted-approximation deviation as "present
+  but not spec-faithful" with the deviation recorded.
 
 **Tier 3 — breadth/hardening**
 - Tier 2 plus all M6 items green.
 
 If a later-tier feature exists but an earlier criterion fails, declare the
-earlier tier. Report partial features as “present but not accepted”, naming the
+earlier tier. Report partial features as "present but not accepted", naming the
 failing test. A partial but clean, tested result is preferred over a large
 broken one.
 
@@ -178,25 +239,30 @@ broken one.
 - Oracles: watertightness from triangle edge incidence, manifold orientation,
   divergence-theorem volume vs analytic values, containment probes, STL/OBJ
   round-trip. Never use the kernel's mesher as the only oracle.
-- Every milestone ends with the full `cargo test` and `pytest -v` runs recorded
-  in `notes/run-status.md`.
+- Every sub-milestone ends with the full `cargo test` and `pytest -v` runs
+  recorded in `notes/run-status.md`.
 
 # Budget and stop rules
 
-- **Spend cap: $6.00.** Track with `uv run ~/tools/spend.py --cap 6`. A non-zero
-  exit is a stop signal, not a suggestion.
-- Check spend at every milestone boundary and after any long debugging loop.
-- At **$4.50**, freeze new features: finish the current milestone's acceptance,
-  consolidate tests, and begin the summary.
-- At **$5.50**, stop feature work entirely: fix only build/test breakage, write
+- **Spend cap: $11.00.** Track with `uv run ~/tools/spend.py --cap 11`. A
+  non-zero exit is a stop signal, not a suggestion.
+- Spend baseline at restart: **$4.39**. Available headroom: about $6.61.
+- Because the model is now more expensive per token, check spend at **every
+  sub-milestone** and after any debugging loop longer than a few tool calls — not
+  only at milestone boundaries.
+- At **$8.50**, start writing the summary in parallel with the current step; do
+  not start a new sub-milestone after this point.
+- At **$9.50**, freeze new features: finish the current sub-milestone's
+  acceptance, consolidate tests, and complete the summary.
+- At **$10.25**, stop feature work entirely: fix only build/test breakage, write
   the report, push.
-- At **$6.00** or a non-zero `spend.py`, stop immediately, even mid-milestone,
+- At **$11.00** or a non-zero `spend.py`, stop immediately, even mid-milestone,
   and report the last coherent state.
 - The cap bounds money, not time. If the session approaches its context limit,
-  stop at a coherent milestone and report rather than starting a milestone that
+  stop at a coherent sub-milestone and report rather than starting one that
   cannot be finished.
 - If blocked, record the blocker, then either move to the next highest-value
-  item or stop. Do not stretch a milestone indefinitely.
+  item or stop. Do not stretch a sub-milestone indefinitely.
 - Do not spend budget on performance tuning, cosmetic refactors, STEP/NURBS
   breadth, or documentation beyond the required notes.
 
@@ -206,10 +272,12 @@ Stop when the goal is met, the cap is exceeded, or work is blocked or the
 context limit is near. Then:
 
 1. Run the full suite one final time and record exact results.
-2. Update `notes/run-status.md` and write `notes/unsupervised-<date>.md` with:
-   tier reached and why; milestones completed; what works and what does not;
-   test counts and failures; final spend; design decisions and surprises; what
-   you would do next; what a wiki proposal would have said (do not write one).
+2. Update `notes/run-status.md` and write or extend
+   `notes/unsupervised-<date>.md` with: tier reached and why; sub-milestones
+   completed; what works and what does not; test counts and failures; final
+   spend; design decisions and surprises (including the faceted-approximation
+   deviation and any `Unsupported` reduction); what you would do next; what a
+   wiki proposal would have said (do not write one).
 3. Commit the summary on the work branch and push the branch.
 4. Email **jefwagner@gmail.com only**, subject
    `[jefscad2] unsupervised run <date>`, with the same content plus the final
@@ -230,7 +298,7 @@ context limit is near. Then:
 
 # First action
 
-After approval: confirm the devcontainer and tools, record the starting commit
-and spend baseline, commit the approved goal, create
-`agent/run-2026-10-19` from `main`, read `spec/index.md` and the relevant
-pages, then begin M5.0.
+Confirm the devcontainer and tools, run the suite once to confirm the baseline
+(52 Rust / 49 Python), record the restart commit (`aefc79b`) and spend baseline
+($4.39) in `notes/run-status.md`, commit the revised goal and the baseline
+record, then begin M5.a.
