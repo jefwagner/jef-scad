@@ -213,3 +213,17 @@ The oracle (two solids, 450π) is unchanged.
   fmt clean; clippy warning-free.
 - Correction to the approved goal: the budget line said `--cap 8` while the cap
   is $10.00; fixed to `--cap 10` (outright error, noted here per the rules).
+
+### Run 3 outcome (M5.c)
+
+- **Step 1 (2D core): done and committed** (`5252159`). `src/coplanar.rs` does
+  union / intersection / difference / symmetric difference of footprints in one
+  plane's uv, with six tests: the §7.3 reference checks, contained
+  (flush-style), identical, disjoint, and contact-only.
+- **Step 2 (3D wiring): blocked**, reverted. The merged regions are correct and
+  the coincident-cap difference validates (cube − box = 7640, watertight), but
+  mapping region segments back to b-rep edges fails on vertex/edge identity
+  between the two operands. Recorded in `notes/design-decisions.md`.
+- Suite after the revert: `cargo test` 58 passed / 2 ignored, `pytest` 57 passed
+  / 2 xfailed, clippy clean.
+- Tier unchanged: **1.5 accepted, M5 partial.**

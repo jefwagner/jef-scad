@@ -102,3 +102,25 @@
   `select_closest_to` by AABB distance, `select_contains` by PIS (Inside or
   OnBoundary). `select_contains` on a point outside every solid returns an empty
   solid set, and `Node.mesh()` on an empty set raises `RuntimeError`.
+- **M5.c step 2 (3D wiring) blocked on vertex/edge identity.** The §7.3 2D core
+  is implemented and tested (`src/coplanar.rs`), and the group regions it returns
+  are correct: cube − box with a coincident top cap yields the right volume
+  (7640 = 8000 − 360), watertight and manifold, and the offset-cube difference
+  produces the expected six faces. What fails is turning a region loop back into
+  b-rep coedges when the two operands have overlapping coordinates.
+  Specifically: A's split at a crossing and B's own corner are two vertices at
+  the same point, and the edge that a neighbouring face references may be
+  unsplit or identified with the other duplicate, so a region segment either
+  matches no edge ("open result: edge N has 1 coedges") or matches one whose
+  parameterization disagrees with the pcurve we attach ("pcurve is inconsistent
+  with its 3D curve"). Three attempts each moved the failure rather than
+  removing it: (a) splitting the members' edges at region vertices and looking
+  edges up by vertex pair; (b) the same with snapped split vertices; (c) a weld
+  pass that unifies vertices by proximity and edges by vertex pair, flipping
+  coedge orientation and reversing pcurves when the surviving edge runs the
+  other way. The real requirement is a single canonical vertex/edge table owned
+  by the group pass (assign each unique 3D point one vertex once, then build
+  every coedge from that table with explicit orientation and a
+  full-domain pcurve), rather than per-segment lookups against mutable global
+  state. The integration work was reverted to keep the tree green; the xfails
+  and `#[ignore]`s remain and nothing was weakened.
