@@ -80,6 +80,15 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
                 }
             }
         }
+        Surface::Cylinder(c) => {
+            ray_cylinder(ctx, face_id, c, origin, dir, &mut hits);
+        }
+        Surface::Cone(c) => {
+            ray_cone(ctx, face_id, c, origin, dir, &mut hits);
+        }
+        Surface::Sphere(s) => {
+            ray_sphere(ctx, face_id, s, origin, dir, &mut hits);
+        }
     }
     hits.sort_by(|a, b| {
         a.ray_t
@@ -154,4 +163,133 @@ pub fn face_outward_normal(ctx: &Context, face_id: FaceId, u: f64, v: f64) -> Op
         FaceSense::Aligned => n,
         FaceSense::AntiAligned => -n,
     })
+}
+
+// --- Curved surface ray intersections ---
+
+fn ray_cylinder(
+    ctx: &Context,
+    face_id: FaceId,
+    cyl: &crate::geom::Cylinder,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - cyl.p0;
+    let a = dir;
+    let c = cyl.axis;
+    let aa = a.dot(a);
+    let ac = a.dot(c);
+    let dc = d.dot(c);
+    let da = d.dot(a);
+    let a2 = aa - ac * ac;
+    if a2.abs() < 1e-14 * aa.max(1.0) {
+        return;
+    }
+    let b2 = 2.0 * (da - dc * ac);
+    let c2 = d.dot(d) - dc * dc - cyl.radius * cyl.radius;
+    for t in crate::geom::roots_quadratic(a2, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let v = (p - cyl.p0).dot(c);
+        let proj = cyl.p0 + c * v;
+        let local = p - proj;
+        let u = if local.dot(cyl.ref_dir) >= 0.0 {
+            local.dot(cyl.axis.cross(cyl.ref_dir)).atan2(local.dot(cyl.ref_dir))
+        } else {
+            std::f64::consts::PI + (-local).dot(cyl.axis.cross(cyl.ref_dir)).atan2(-local.dot(cyl.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+        }
+    }
+}
+
+fn ray_cone(
+    ctx: &Context,
+    face_id: FaceId,
+    cone: &crate::geom::Cone,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - cone.apex;
+    let a = dir;
+    let c = cone.axis;
+    let k = cone.half_angle.tan();
+    let k2 = k * k;
+    let aa = a.dot(a);
+    let ac = a.dot(c);
+    let dc = d.dot(c);
+    let da = d.dot(a);
+    let cross_d_c = d.cross(c);
+    let cross_a_c = a.cross(c);
+    let a2 = aa - ac * ac - k2 * ac * ac;
+    if a2.abs() < 1e-14 * aa.max(1.0) {
+        return;
+    }
+    let b2 = 2.0 * (da - dc * ac - k2 * dc * ac + cross_d_c.dot(cross_a_c));
+    let c2 = d.dot(d) - dc * dc - k2 * dc * dc;
+    for t in crate::geom::roots_quadratic(a2, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let v = (p - cone.apex).dot(c);
+        if v <= 1e-9 {
+            continue;
+        }
+        let proj = cone.apex + c * v;
+        let local = p - proj;
+        let u = if local.dot(cone.ref_dir) >= 0.0 {
+            local.dot(cone.axis.cross(cone.ref_dir)).atan2(local.dot(cone.ref_dir))
+        } else {
+            std::f64::consts::PI + (-local).dot(cone.axis.cross(cone.ref_dir)).atan2(-local.dot(cone.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+        }
+    }
+}
+
+fn ray_sphere(
+    ctx: &Context,
+    face_id: FaceId,
+    sph: &crate::geom::Sphere,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - sph.center;
+    let a = dir;
+    let aa = a.dot(a);
+    let b2 = 2.0 * a.dot(d);
+    let c2 = d.dot(d) - sph.radius * sph.radius;
+    for t in crate::geom::roots_quadratic(aa, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let local = p - sph.center;
+        let v = (local.dot(sph.axis) / sph.radius).asin();
+        let cos_v = v.cos();
+        let u = if cos_v.abs() < 1e-12 {
+            0.0
+        } else if local.dot(sph.ref_dir) >= 0.0 {
+            local.dot(sph.axis.cross(sph.ref_dir)).atan2(local.dot(sph.ref_dir))
+        } else {
+            std::f64::consts::PI + (-local).dot(sph.axis.cross(sph.ref_dir)).atan2(-local.dot(sph.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit { ray_t: t, point: p, uv });
+        }
+    }
 }

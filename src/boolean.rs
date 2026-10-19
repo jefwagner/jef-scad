@@ -399,6 +399,7 @@ fn planar_surface(surface: &Surface) -> Option<Plane> {
                 v_dir: e.dir,
             })
         }
+        _ => None,
     }
 }
 
@@ -679,6 +680,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             let t = (p - e.origin).dot(e.dir);
             Some(Point2::new(s, t))
         }
+        _ => None,
     }
 }
 
@@ -1602,5 +1604,29 @@ mod tests {
         let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
         assert!(mesh.is_watertight());
         assert!((mesh.volume() - 7875.0).abs() < 1e-6 * 7875.0);
+    }
+
+    #[test]
+    #[ignore = "general union of partially overlapping solids where SSI touches the face boundary is not yet supported"]
+    fn union_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(1.0, 1.0, 1.0)).unwrap();
+        let (ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        let mut ctx = ctx;
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+    }
+
+    #[test]
+    #[ignore = "general difference of partially overlapping solids where SSI touches the face boundary is not yet supported"]
+    fn difference_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(1.0, 1.0, 1.0)).unwrap();
+        let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let mut ctx = ctx;
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
     }
 }

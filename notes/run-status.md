@@ -15,8 +15,7 @@
 | M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
 | M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
 | M4 viewers | done (present) | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
-| M5 | todo | | | | |
-| M6 | todo | | | | |
+| M5 curved — Tier 2 | partial | current | $4.3113 | cargo 52/52 (2 ignored), pytest 49/49 | sphere native (icosahedron subdiv), cylinder/cone approximated via 64-gon; curved geom/raycast/PIS added but curved CSG not yet; overlapping-cubes tests ignored |
 
 ## M0 details
 
@@ -129,3 +128,41 @@
 | M4 viewers | done | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | Tier 1.5 accepted |
 | M5 | todo | | | | |
 | M6 | todo | | | | |
+
+## M5 details (partial – current state)
+
+### Added
+- `geom.rs`: `Cylinder`, `Cone`, `Sphere` structs with `domain`, `eval`, `du`, `dv`, `normal`.
+- `raycast.rs`: ray intersection for cylinder, cone, sphere.
+- `pis.rs`: `project_uv` and `distance_to_face_surface` for curved surfaces.
+- `compiler.rs`: `build_pyramid` (validated, works); `build_sphere` (subdivided icosahedron, 1280 faces at r=5, volume error 0.86%).
+- `py.rs`: `Primitive::Sphere`, `sphere(radius)` pyfunction.
+- `python/jefscad/__init__.py`: `sphere` export.
+- `tests/test_curved.py`: 4 passing tests:
+  - `test_cylinder_volume` (64-gon extrusion, within 1%)
+  - `test_cone_volume` (64-gon pyramid, within 1%)
+  - `test_cylinder_union_cube_intersection` (planar boolean, within 1%)
+  - `test_sphere_volume` (icosahedron approx, within 1%)
+
+### Known gaps (M5 not yet complete)
+- Native `Cylinder`/`Cone` builders are NOT exposed in Python (only planar approximations).
+- Curved surface meshing: `Cylinder`/`Cone`/`Sphere` faces fall through to planar
+  triangulation in uv; this works for the icosahedron because faces are planar
+  triangles, but a native curved lateral face would need uv-grid subdivision.
+- Curved CSG: SSI, splitting, and classification for curved surfaces are stubbed
+  (`_ => None` in `boolean.rs` and `project_to_surface`). Booleans on curved
+  solids are unsupported.
+- Overlapping-cube union/intersection: `union_overlapping_cubes` and
+  `difference_overlapping_cubes` are `#[ignore]` because general SSI that touches
+  a face boundary is not yet handled by the boolean pipeline.
+- Selection operators (`select_contains`, `select_largest`, etc.) not implemented.
+- Multi-solid reassembly: partially works for planar cases; not tested for curved.
+
+### Commands
+```bash
+cargo fmt --check      # clean
+cargo clippy           # 3 warnings (Arc2 unused, grid_resolution dead code)
+cargo test             # 52 passed, 0 failed, 2 ignored
+maturin develop --features extension-module
+pytest -v              # 49 passed
+```

@@ -142,6 +142,41 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             let h = (p - e.origin).dot(e.dir);
             Point2::new(0.0, h)
         }
+        crate::geom::Surface::Cylinder(cyl) => {
+            let local = p - cyl.p0;
+            let v = local.dot(cyl.axis);
+            let radial = local - cyl.axis * v;
+            let u = if radial.dot(cyl.ref_dir) >= 0.0 {
+                radial.dot(cyl.axis.cross(cyl.ref_dir)).atan2(radial.dot(cyl.ref_dir))
+            } else {
+                std::f64::consts::PI + (-radial).dot(cyl.axis.cross(cyl.ref_dir)).atan2(-radial.dot(cyl.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
+        crate::geom::Surface::Cone(cone) => {
+            let local = p - cone.apex;
+            let v = local.dot(cone.axis);
+            let radial = local - cone.axis * v;
+            let u = if radial.dot(cone.ref_dir) >= 0.0 {
+                radial.dot(cone.axis.cross(cone.ref_dir)).atan2(radial.dot(cone.ref_dir))
+            } else {
+                std::f64::consts::PI + (-radial).dot(cone.axis.cross(cone.ref_dir)).atan2(-radial.dot(cone.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
+        crate::geom::Surface::Sphere(sph) => {
+            let local = p - sph.center;
+            let v = (local.dot(sph.axis) / sph.radius).asin();
+            let cos_v = v.cos();
+            let u = if cos_v.abs() < 1e-12 {
+                0.0
+            } else if local.dot(sph.ref_dir) >= 0.0 {
+                local.dot(sph.axis.cross(sph.ref_dir)).atan2(local.dot(sph.ref_dir))
+            } else {
+                std::f64::consts::PI + (-local).dot(sph.axis.cross(sph.ref_dir)).atan2(-local.dot(sph.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
     }
 }
 
@@ -149,8 +184,24 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
     let face = ctx.face(f);
     match ctx.surface(face.surface) {
         crate::geom::Surface::Plane(pl) => Some((p - pl.p0).dot(pl.normal()).abs()),
-        // Closest-point to a ruled surface is not needed for Tier 1 PIS;
-        // classification samples are away from the boundary.
+        crate::geom::Surface::Cylinder(cyl) => {
+            let local = p - cyl.p0;
+            let along = local.dot(cyl.axis);
+            let radial = local - cyl.axis * along;
+            let dist_to_axis = radial.length();
+            Some((dist_to_axis - cyl.radius).abs())
+        }
+        crate::geom::Surface::Cone(cone) => {
+            let local = p - cone.apex;
+            let along = local.dot(cone.axis);
+            let radial = local - cone.axis * along;
+            let dist_to_axis = radial.length();
+            let expected_radius = along * cone.half_angle.tan();
+            Some((dist_to_axis - expected_radius).abs())
+        }
+        crate::geom::Surface::Sphere(sph) => {
+            Some(((p - sph.center).length() - sph.radius).abs())
+        }
         crate::geom::Surface::Extrusion(_) => None,
     }
 }

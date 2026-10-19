@@ -9,7 +9,7 @@ use pyo3::types::{PyDict, PyList};
 
 use crate::boolean::{BoolOp, boolean};
 use crate::brep::Context;
-use crate::compiler::{build_cuboid, build_extrusion};
+use crate::compiler::{build_cuboid, build_extrusion, build_pyramid};
 use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::font::glyph_path;
@@ -27,6 +27,8 @@ use crate::tolerance::Tolerance;
 enum Primitive {
     Cuboid { dx: f64, dy: f64, dz: f64 },
     Extrude { path: usize, height: f64 },
+    Pyramid { path: usize, height: f64 },
+    Sphere { radius: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +126,19 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                             .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
                     };
                     build_extrusion(&mut ctx, &data, height, xform)?
+                }
+                Primitive::Pyramid { path, height } => {
+                    let data = {
+                        let a = arena().lock().expect("authoring arena poisoned");
+                        a.paths
+                            .get(path)
+                            .cloned()
+                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                    };
+                    build_pyramid(&mut ctx, &data, height, xform)?
+                }
+                Primitive::Sphere { radius } => {
+                    crate::compiler::build_sphere(&mut ctx, radius, 3, xform)?
                 }
             };
             ctx.rebuild_indices();
@@ -516,6 +531,11 @@ impl PyMesh {
 // ---------------------------------------------------------------------------
 
 #[pyfunction]
+fn sphere(radius: f64) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Primitive(Primitive::Sphere { radius })))
+}
+
+#[pyfunction]
 fn cuboid(dx: f64, dy: f64, dz: f64) -> PyNode {
     PyNode::wrap(push_node(NodeData::Primitive(Primitive::Cuboid {
         dx,
@@ -529,6 +549,17 @@ fn extrude(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
     with_path(path.id, |p| p.clone().finish()).map_err(to_pyerr)?;
     Ok(PyNode::wrap(push_node(NodeData::Primitive(
         Primitive::Extrude {
+            path: path.id,
+            height,
+        },
+    ))))
+}
+
+#[pyfunction]
+fn pyramid(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
+    with_path(path.id, |p| p.clone().finish()).map_err(to_pyerr)?;
+    Ok(PyNode::wrap(push_node(NodeData::Primitive(
+        Primitive::Pyramid {
             path: path.id,
             height,
         },
@@ -613,7 +644,9 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNode>()?;
     m.add_class::<PyMesh>()?;
     m.add_function(wrap_pyfunction!(cuboid, m)?)?;
+    m.add_function(wrap_pyfunction!(sphere, m)?)?;
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
+    m.add_function(wrap_pyfunction!(pyramid, m)?)?;
     m.add_function(wrap_pyfunction!(font_glyph, m)?)?;
     m.add_function(wrap_pyfunction!(difference, m)?)?;
     m.add_function(wrap_pyfunction!(union, m)?)?;
