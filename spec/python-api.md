@@ -1,0 +1,279 @@
+# Python API
+
+The Python layer is the authoring surface. The Rust core does the work; the
+Python package is a thin wrapper plus the Tier 1.5 viewers.
+
+Angles are **degrees** at the Python boundary and radians internally. Points are
+`tuple[float, float, float]`. All lengths are model units (millimetres in the dice
+example).
+
+## 1. Module surface
+
+```python
+import jefscad as js
+
+# Primitives
+js.cuboid(dx, dy, dz) -> Node          # centered at origin
+js.sphere(r) -> Node                   # centered at origin
+js.cylinder(r, h) -> Node              # centered at origin, axis +z
+js.cone(r, h) -> Node                  # centered at origin, base at -h/2, apex +h/2
+js.extrude(path, height) -> Node       # profile in xy, extrudes +z
+js.revolve(path, angle=360.0) -> Node  # profile in xz (r,z), revolves about z
+js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
+# TTF outline -> normalized, optionally scaled-to-fit and centered
+
+# Booleans
+js.union(*nodes) -> Node
+js.intersection(*nodes) -> Node
+js.difference(base, *subtractors) -> Node
+
+# Selection
+js.select_largest(node) -> Node
+js.select_closest_to(node, point) -> Node
+js.select_contains(node, point) -> Node
+
+# Types and I/O
+js.Node
+js.Path2D
+js.Mesh
+js.read_stl(path) -> Mesh       # parse binary/ASCII STL (tests + viewers)
+js.read_obj(path) -> Mesh       # parse the OBJ subset we write (optional)
+```
+
+### Authoring model
+
+`Node` and `Path2D` are **immutable handles** into a hidden, append-only
+authoring arena. There is no user-visible `Context` in Tier 1. Every constructor,
+transform, boolean, and builder call allocates a new entry and returns a **new
+handle**; the receiver is unchanged. Compilation and meshing are pure functions
+of the handle and their parameters.
+
+```python
+a = js.cuboid(20, 20, 20)
+b = a.translate(0, 0, 5)   # a is unchanged; b is a new Node handle
+r = js.difference(a, b)    # a and b remain usable
+```
+
+This is chosen for marimo/Jupyter reactivity: a cell that binds a new variable
+(`b = a.translate(...)`) gives the notebook a changed value to track, while `a`
+stays stable. See `architecture.md` §11 for the arena and lifetime model.
+
+## 2. Node methods
+
+```python
+node.translate(dx, dy, dz) -> Node
+node.rotate_x(degrees) -> Node
+node.rotate_y(degrees) -> Node
+node.rotate_z(degrees) -> Node
+node.rotate(axis, degrees) -> Node       # axis is a 3-vector
+node.scale(sx, sy, sz) -> Node           # also accepts scale(s)
+node.mesh(linear_deflection=None, angular_deflection=None) -> Mesh
+node.export_stl(path, binary=True) -> None
+node.export_obj(path) -> None
+node.num_solids() -> int
+node.contains(point) -> bool            # PIS: Inside or OnBoundary
+```
+
+- Transforms compose in call order: `n.translate(...).rotate_z(...)` rotates the
+  translated result.
+- `scale` with non-uniform factors on cylinder/cone/sphere may raise
+  `ValueError("unsupported non-uniform scale before Tier 3")`; see
+  `geometry.md` §5.
+- `mesh` compiles the CSG DAG and meshes the result. It raises `RuntimeError` if
+  a boolean cannot be completed.
+- `num_solids()` compiles and returns the number of solids in the result (0, 1,
+  or more). It is cheap enough for tests; it does not mesh.
+- `contains(point)` runs PIS and returns true for `Inside` or `OnBoundary`. It
+  is the thin user-facing PIS wrapper (the selection operator uses the same
+  primitive).
+
+## 3. `Path2D` — persistent contour-set builder
+
+A `Path2D` is an immutable handle to a contour set in the same hidden authoring
+arena as `Node` (see `architecture.md` §11). It is a contour set: one outer
+contour plus zero or more holes, or multiple outers (multi-outer extrusion is
+Tier 2; Tier 1 may raise `Unsupported`).
+
+Every builder call returns a **new** `Path2D`; the receiver is unchanged. This
+is the same value semantics as `Node`, chosen so marimo sees each step as a new
+variable.
+
+```python
+p = (js.Path2D()
+     .start_contour(0.0, 0.0)
+     .line_to(10.0, 0.0)
+     .quad_to(12.0, 2.0, 10.0, 6.0)
+     .line_to(0.0, 6.0)
+     .close()
+     .finish())
+```
+
+```python
+p0 = js.Path2D()
+p1 = p0.start_contour(0.0, 0.0)   # p0 is still empty
+p2 = p1.line_to(10.0, 0.0)        # p1 still has one open contour
+```
+
+Builder rules:
+
+- `js.Path2D()` returns an empty path.
+- `start_contour(x, y) -> Path2D`: returns a new path with a new open contour.
+  If the receiver’s last contour is still open, raise
+  `RuntimeError("previous contour is not closed")`.
+- `line_to(x, y) -> Path2D`, `arc_to(cx, cy, r, start_deg, end_deg) -> Path2D`,
+  `quad_to(cx, cy, x, y) -> Path2D`,
+  `cubic_to(c1x, c1y, c2x, c2y, x, y) -> Path2D` append a segment to the open
+  contour and return a new path. With no open contour, raise
+  `RuntimeError("no open contour")`.
+- `arc_to` sweeps CCW from `start_deg` to `end_deg`; `end_deg - start_deg` must
+  be in `(0, 360]`. The current point must already equal the arc’s start within
+  tolerance, or raise `ValueError`.
+- `close() -> Path2D` closes the open contour with a straight line back to its
+  start if it is not already there; it returns a new path. `line_to_close()` is
+  an alias for the common case. With no open contour, raise
+  `RuntimeError("no open contour")`.
+- `finish() -> Path2D` validates that every contour is closed and has non-zero
+  signed area. It returns the same handle (validation only, no new allocation).
+  `extrude`/`revolve` call `finish()` internally; an unclosed or zero-area path
+  raises `ValueError`.
+- `reverse(contour_index) -> Path2D` returns a new path with that contour’s
+  orientation reversed (MAY; useful for author-created paths).
+- `area()` returns the sum of signed contour areas. It raises
+  `RuntimeError("path has open contours")` if any contour is open; an empty path
+  returns `0.0`.
+- `bounds()` returns `((umin, vmin), (umax, vmax))`; an empty path raises
+  `ValueError("empty path")`.
+- `contours()` returns a read-only list of dicts with keys `segments` (segment
+  type names), `closed` (bool), and `signed_area` (float), for tests and viewers;
+  it is not a mutation API.
+- `js.font_glyph(path, char, target_size=None, margin=0.0)` parses a TTF glyph,
+  normalizes winding (CCW outers / CW holes), and, when `target_size` is given,
+  uniformly scales so `max(width,height) = target_size*(1-2*margin)` and centers
+  the bbox at the origin. With `target_size=None`, the em is normalized to 1.0.
+  It returns a new `Path2D` handle. `path.area()` is then the model-scale
+  footprint area, as used by the dice acceptance tests.
+- Winding: the builder does not silently reorder contours. `extrude` classifies
+  nesting: outer contours must be CCW and holes CW; a mismatch raises
+  `ValueError("contour winding does not match nesting")`.
+
+The font pipeline produces a `Path2D` already normalized to CCW outers / CW
+holes. Author-created paths follow the same convention.
+
+## 4. Boolean semantics
+
+- `union(a, b, ...)` requires at least one node; one node is returned unchanged.
+- `intersection(a, b, ...)` of disjoint solids returns an empty `Node`
+  (`num_solids() == 0`, `mesh()` raises `RuntimeError("empty result")`).
+- `difference(base, a, b, ...)` subtracts all listed solids from `base`; zero
+  subtractors returns `base`.
+- A boolean result may contain multiple solids. `mesh()` meshes all of them into
+  one `Mesh` (disconnected components are allowed).
+- `union`/`intersection` of nodes with multiple solids operates per solid pair
+  (all combinations); the result is the union/intersection of the pairwise
+  results.
+
+## 5. Selection semantics
+
+- `select_largest(node)`: the solid with the largest absolute volume, measured
+  from a coarse triangulation (sufficient for ranking). Ties: lowest solid index.
+- `select_closest_to(node, point)`: the solid whose bounding box is closest to
+  the point; ties by lowest index. This is a pragmatic Tier 2 definition, not an
+  exact distance-to-boundary query.
+- `select_contains(node, point)`: the unique solid for which PIS returns
+  `Inside` or `OnBoundary`. Zero solids → empty `Node` (not an error). More than
+  one → `RuntimeError("point lies in multiple solids")`.
+- Selection evaluates to 0 or 1 solid.
+
+## 6. `Mesh`
+
+```python
+mesh.vertices  -> list[tuple[float, float, float]]
+mesh.triangles -> list[tuple[int, int, int]]     # 0-based, CCW from outside
+mesh.normals   -> list[tuple[float, float, float]] | None
+mesh.volume() -> float
+mesh.is_watertight() -> bool
+mesh.is_manifold() -> bool
+mesh.bounds() -> ((xmin,ymin,zmin), (xmax,ymax,zmax))
+mesh.export_stl(path, binary=True) -> None
+mesh.export_obj(path) -> None
+```
+
+- `vertices`/`triangles` are copies or read-only views; mutating them must not
+  affect the kernel model.
+- `volume()` uses the divergence theorem on the triangle mesh.
+- `is_watertight()` rebuilds edge incidence from `triangles` (not from the
+  mesher’s DCEL) so it can catch mesher bugs.
+- Export functions write the same formats as the Rust `export` module.
+- `read_stl`/`read_obj` parse the formats this project writes. `read_stl` is
+  required for the round-trip acceptance tests and for `MeshViewer`; `read_obj`
+  is optional but SHOULD be implemented.
+
+## 7. Errors
+
+| Rust | Python |
+|---|---|
+| `InvalidInput`, `Unsupported` | `ValueError` |
+| `Degenerate`, `Topology`, `Io` | `RuntimeError` |
+
+Messages are preserved verbatim. No custom exception classes are required in
+Tier 1; Tier 2 MAY add a `JefscadError` base class while keeping the two builtin
+mappings.
+
+## 8. Viewers (Tier 1.5)
+
+`python/jefscad/viewers.py` provides two [anywidget](https://anywidget.dev)
+widgets. They MUST work offline: no CDN, no network fetch. The JavaScript/ESM is
+vendored as a Python string or a package data file.
+
+```python
+from jefscad.viewers import Path2DViewer, MeshViewer
+
+Path2DViewer(path, width=600, height=400)
+MeshViewer(mesh, width=700, height=500)
+```
+
+### 8.1 `Path2DViewer`
+
+- Renders contours as inline SVG inside the widget.
+- Y axis points down in SVG; flip the model’s y so the drawing matches the
+  authoring orientation (or label the axis; pick one and keep it consistent).
+- Outer contours drawn solid, holes drawn with a contrasting fill using the
+  even-odd fill rule; vertices/segment type optionally marked.
+- Shows bounds and a small scale readout.
+- Trait payload: `_path` = `{"contours": [{"segments": [...], "closed": true}],
+  "bounds": ...}`. Segment dicts are `{"type": "line"|"arc"|"quad"|"cubic",
+  ...}`; the JS renderer builds SVG path commands from them analytically
+  (arcs as `A` commands, beziers as `Q`/`C`).
+
+### 8.2 `MeshViewer`
+
+- Renders `vertices`/`triangles` on an HTML canvas with a plain-JS painter’s
+  algorithm:
+  - orbit with mouse drag (yaw/pitch), zoom with wheel, reset button;
+  - flat shading from facet normals, simple directional light;
+  - wireframe toggle;
+  - shows triangle/vertex counts and bounds.
+- No three.js, no WebGL requirement: 2D canvas is sufficient and offline-safe.
+- Trait payload: `_mesh` = `{"vertices": [...], "triangles": [...],
+  "normals": [...]}`; `normals` may be an empty list when unavailable.
+- The Python side accepts a `Mesh` or the result of `read_stl`; it serializes
+  arrays as plain lists (not numpy) for anywidget portability.
+
+### 8.3 Notebook and marimo smoke tests
+
+- Jupyter: `display(Path2DViewer(p))` and `display(MeshViewer(m))` must produce a
+  widget object with a non-empty payload and no import-time browser requirement.
+- marimo: `mo.ui.anywidget(MeshViewer(m))` must construct; marimo’s anywidget
+  support is the contract.
+- Automated tests assert the widget trait payload is non-empty and serializable.
+  Actual pixel rendering is verified by the manual checklist in `acceptance.md`;
+  do not add a headless-browser dependency.
+
+## 9. Stubs and docs
+
+- If `pyo3-stub-gen` is used, regenerate `python/jefscad/_jefscad/__init__.pyi`
+  whenever the public API changes and commit it with the change.
+- If stub generation is not implemented, hand-write the `.pyi` for the public
+  surface in §1–§6. It MUST list every public name; tests import-check it.
+- Docstrings: Rust `///` comments are the source of truth and PyO3 maps them to
+  Python `__doc__`. Do not maintain a separate Python docstring layer.

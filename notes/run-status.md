@@ -1,0 +1,116 @@
+# Run status
+
+- **Run:** unsupervised, 2026-10-18, branch `agent/run-2026-10-18`
+- **Goal:** `goal.md` (approved), spend cap $24.00, freeze at $18, stop at $22/$24
+- **Starting commit:** `5b6960f` (start of work)
+- **Spend baseline:** $0.0130 before M0
+
+## Milestones
+
+| Milestone | State | Commit | Spend | Tests | Notes |
+|---|---|---|---|---|---|
+| Preflight | done | `5b6960f` | $0.0130 | — | devcontainer, tools, font, branch confirmed |
+| M0 skeleton | done | `cf67226` | $0.0290 | cargo 1/1, pytest 1/1 | `cargo check/clippy/fmt` clean; `maturin develop` + import works |
+| M1 walking skeleton | done | `13d1668` | $0.1185 | cargo 40/40, pytest 15/15 | cube/prism/annulus volumes, STL/OBJ round-trip |
+| M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
+| M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
+| M4 viewers | done (present) | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
+| M5 | todo | | | | |
+| M6 | todo | | | | |
+
+## M0 details
+
+- Single crate at repo root, lib `_jefscad`, `cdylib`+`rlib`, `pyo3` optional
+  behind the `extension-module` feature.
+- `pyproject.toml`: maturin backend, `python-source = "python"`,
+  `module-name = "jefscad._jefscad"`, `features = ["extension-module"]`.
+- `python/jefscad/__init__.py` re-exports the extension; `tests/test_smoke.py`
+  is the first acceptance test.
+- Commands run: `cargo fmt --check`, `cargo clippy --all-targets`,
+  `cargo test` (1 passed), `uv run maturin develop --features extension-module`,
+  `uv run pytest -v` (1 passed), `python -c "import jefscad"`.
+
+## M1 details
+
+- Modules: `linalg`, `tolerance`, `predicates`, `geom`, `path`, `brep`,
+  `compiler`, `mesher`, `export`, `py`.
+- B-rep topology with side-tables, `validate()`, persistent `PathData` builder,
+  extrusion topology (caps + one ruled face per profile segment), edge-sample
+  reuse for watertight meshing, ear clipping with hole bridging, ruled strip
+  triangulation, STL binary/ASCII + OBJ writers and readers (with import weld).
+- Python: `Path2D`, `Node` (translate/rotate/scale/mesh/export/num_solids),
+  `Mesh`, `cuboid`, `extrude`, `read_stl`, `read_obj`.
+- Acceptance: cube 8000, prism 500, annulus 420; STL/OBJ round-trip; exact
+  `Path2D` value-semantics test from `acceptance.md`.
+- Decision: arc profile segments in extrusions are `Unsupported` in Tier 1
+  because the mirrored bottom-cap pcurve needs a parameter-reversing arc
+  representation. Lines/quadratics/cubics are supported. Recorded in
+  `notes/design-decisions.md`.
+- Decision: transform of a boolean/select node is `Unsupported` before M2; the
+  Tier 1 acceptance transforms wrap primitives.
+- Clippy reports 8 warnings (style), no errors; `cargo fmt --check` clean.
+
+## M2 details
+
+- `pip2d` (even-odd, fixed ray sequence, half-open crossing rule),
+  `predicates`, plane–plane SSI, edge–face splitting, per-face uv DCEL with
+  cycle enumeration and hole assignment, per-candidate PIS classification,
+  shell reassembly, and planar divergence-theorem volume.
+- Planar ruled surfaces (extrusion of a line segment, as produced for cuboid
+  sides) are treated as planes for SSI; pcurves stay in the face's natural uv.
+- Python: `difference`, `union`, `intersection`, `Node.contains`.
+- Acceptance: cube − box and cube − rotated box both watertight, volume 7875,
+  one solid; containment probes; STL round-trip.
+- **Deferred:** union/intersection of overlapping coplanar-faced boxes needs
+  Phase 4.5 coincident-face resolution; the M2 tests cover difference and the
+  disjoint cases only. This is required again for M3's flush glyph and M5.
+- `validate_set` checks only entities reachable from a result set, because the
+  working context retains the operands (abandoned structs).
+
+## M3 details
+
+- Plane–extrusion SSI: the intersection curve is the affine image of the
+  profile segment; intervals are clipped to both face domains and the profile
+  segment is subdivided and reparameterized on [0,1] so pcurve and edge share a
+  t-domain. Ruled-face pcurves use `(profile parameter, height)`; the plane
+  pcurve is the affine image in plane uv.
+- Coincident planar faces (Phase 4.5, difference only): aligned difference
+  removes the B cap and the A cells on the shared patch; the flush glyph reuses
+  the existing top edges of the ruled walls (no duplicate sliver).
+- Font: ttf-parser outline → `PathData`, em normalization, nesting-based
+  winding normalization, scale-to-fit and centering.
+- `examples/dice.py` with `--poke-through`, explicit mesh deflection, volume
+  report. Both flush and poke produce identical watertight volumes.
+- Full suite: cargo 50, pytest 38.
+
+**Tier 1 is met** (M0–M3 acceptance green).
+
+## M4 details
+
+- `python/jefscad/viewers.py`: `Path2DViewer` builds inline SVG from the
+  `Path2D.to_payload()` segment list; `MeshViewer` paints triangles on a 2D
+  canvas with painter sorting, orbit (drag), zoom (wheel), reset (double-click)
+  and a wireframe toggle. Both are offline anywidgets; no CDN/fetch.
+- Automated: payload contours/vertices/triangles match the kernel objects,
+  payloads are JSON-serializable, `node --check` accepts both ES modules,
+  `marimo.ui.anywidget(MeshViewer(...))` constructs.
+- **Manual checklist passed** in marimo on 2026-10-18 (human review by jef):
+  `Path2DViewer` shows the `A` with a visible hole; `MeshViewer` shows the
+  engraved die; margin/depth edits re-ran only downstream cells and updated both
+  widgets. Tier 1.5 is now **accepted** (human sign-off).
+
+### Known viewer issues (non-blocking, recorded for a follow-up)
+
+1. **MeshViewer depth order:** painter sorting by per-triangle average depth
+   puts a few faces/lines in the wrong order for some camera angles. Fix plan:
+   backface-cull front/back by projected winding, then sort by centroid; only
+   stroke edges as part of the same painter pass so closer fills cover them.
+2. **MeshViewer wireframe:** strokes every triangle edge, so triangulation
+   diagonals (e.g. inside the `A`/`W` glyph and on flat faces) are visible. Fix
+   plan: draw only feature edges — edges whose two adjacent face normals differ
+   by more than a threshold (hard corners) plus open/boundary edges.
+
+## Next action
+
+Tier 1.5 accepted. Backlog: the two MeshViewer rendering fixes above; then M5
+(curved surfaces and general CSG) if the run continues.

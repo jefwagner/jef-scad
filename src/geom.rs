@@ -1,0 +1,962 @@
+//! Analytic curves and surfaces.
+//!
+//! Parameterizations and domains follow `spec/geometry.md`. Curves are
+//! parameterized on their natural domain; an `Edge` stores a sub-range.
+
+use crate::linalg::{Aabb, Point2, Point3};
+
+// ---------------------------------------------------------------------------
+// 2D curves
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line2 {
+    pub p0: Point2,
+    pub p1: Point2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arc2 {
+    pub center: Point2,
+    pub radius: f64,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadBezier2 {
+    pub p0: Point2,
+    pub p1: Point2,
+    pub p2: Point2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CubicBezier2 {
+    pub p0: Point2,
+    pub p1: Point2,
+    pub p2: Point2,
+    pub p3: Point2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve2 {
+    Line(Line2),
+    Arc(Arc2),
+    Quad(QuadBezier2),
+    Cubic(CubicBezier2),
+}
+
+impl Curve2 {
+    pub fn line(p0: Point2, p1: Point2) -> Self {
+        Self::Line(Line2 { p0, p1 })
+    }
+
+    /// Natural parameter domain.
+    pub fn domain(&self) -> (f64, f64) {
+        match self {
+            Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
+            Self::Arc(a) => (a.t0, a.t1),
+        }
+    }
+
+    pub fn eval(&self, t: f64) -> Point2 {
+        match self {
+            Self::Line(l) => l.p0.lerp(l.p1, t),
+            Self::Arc(a) => {
+                let (s, c) = t.sin_cos();
+                a.center + Point2::new(a.radius * c, a.radius * s)
+            }
+            Self::Quad(q) => {
+                let mt = 1.0 - t;
+                q.p0 * (mt * mt) + q.p1 * (2.0 * mt * t) + q.p2 * (t * t)
+            }
+            Self::Cubic(c) => {
+                let mt = 1.0 - t;
+                q4(c.p0, c.p1, c.p2, c.p3, mt, t)
+            }
+        }
+    }
+
+    pub fn dt(&self, t: f64) -> Point2 {
+        match self {
+            Self::Line(l) => l.p1 - l.p0,
+            Self::Arc(a) => {
+                let (s, c) = t.sin_cos();
+                Point2::new(-a.radius * s, a.radius * c)
+            }
+            Self::Quad(q) => {
+                let mt = 1.0 - t;
+                (q.p1 - q.p0) * (2.0 * mt) + (q.p2 - q.p1) * (2.0 * t)
+            }
+            Self::Cubic(c) => {
+                let mt = 1.0 - t;
+                let d0 = (c.p1 - c.p0) * (3.0 * mt * mt);
+                let d1 = (c.p2 - c.p1) * (6.0 * mt * t);
+                let d2 = (c.p3 - c.p2) * (3.0 * t * t);
+                d0 + d1 + d2
+            }
+        }
+    }
+
+    pub fn bbox(&self) -> (Point2, Point2) {
+        match self {
+            Self::Line(l) => (min2(l.p0, l.p1), max2(l.p0, l.p1)),
+            Self::Arc(a) => {
+                let arc = Self::Arc(*a);
+                let mut lo = min2(arc.eval(a.t0), arc.eval(a.t1));
+                let mut hi = max2(arc.eval(a.t0), arc.eval(a.t1));
+                // Include cardinal angles inside the sweep.
+                for k in 0..8 {
+                    let angle = k as f64 * std::f64::consts::FRAC_PI_4;
+                    if angle_in_range(angle, a.t0, a.t1) {
+                        let p = arc.eval(angle);
+                        lo = min2(lo, p);
+                        hi = max2(hi, p);
+                    }
+                }
+                (lo, hi)
+            }
+            Self::Quad(q) => (min2(min2(q.p0, q.p1), q.p2), max2(max2(q.p0, q.p1), q.p2)),
+            Self::Cubic(c) => (
+                min2(min2(c.p0, c.p1), min2(c.p2, c.p3)),
+                max2(max2(c.p0, c.p1), max2(c.p2, c.p3)),
+            ),
+        }
+    }
+
+    /// Coarse arc-length estimate used only for diagnostics.
+    pub fn length_estimate(&self) -> f64 {
+        let n = match self {
+            Self::Line(_) => 1,
+            Self::Arc(_) => 16,
+            _ => 24,
+        };
+        let (t0, t1) = self.domain();
+        let mut len = 0.0;
+        let mut prev = self.eval(t0);
+        for i in 1..=n {
+            let t = t0 + (t1 - t0) * i as f64 / n as f64;
+            let p = self.eval(t);
+            len += p.distance(prev);
+            prev = p;
+        }
+        len
+    }
+
+    /// Exact signed area contribution of this segment to the closed contour
+    /// integral `1/2 ∮ (x dy - y dx)`.
+    pub fn signed_area(&self) -> f64 {
+        match self {
+            Self::Line(l) => 0.5 * l.p0.cross(l.p1),
+            Self::Quad(q) => {
+                let (a_x, b_x, c_x) = quad_power(q.p0.u, q.p1.u, q.p2.u);
+                let (a_y, b_y, c_y) = quad_power(q.p0.v, q.p1.v, q.p2.v);
+                let x2 = a_y * b_x - a_x * b_y;
+                let x1 = 2.0 * (a_y * c_x - a_x * c_y);
+                let x0 = c_x * b_y - c_y * b_x;
+                0.5 * (x2 / 3.0 + x1 / 2.0 + x0)
+            }
+            Self::Cubic(c) => {
+                let px = cubic_power(c.p0.u, c.p1.u, c.p2.u, c.p3.u);
+                let py = cubic_power(c.p0.v, c.p1.v, c.p2.v, c.p3.v);
+                // x*y' - y*x' as a polynomial, integrated over [0,1].
+                let dx = poly_derivative(&px);
+                let dy = poly_derivative(&py);
+                let a = poly_mul(&px, &dy);
+                let b = poly_mul(&py, &dx);
+                let mut integ = 0.0;
+                for i in 0..a.len() {
+                    integ += (a[i] - b[i]) / (i as f64 + 1.0);
+                }
+                0.5 * integ
+            }
+            Self::Arc(a) => {
+                let (s0, c0) = a.t0.sin_cos();
+                let (s1, c1) = a.t1.sin_cos();
+                let r2 = a.radius * a.radius;
+                let term = r2 * (a.t1 - a.t0)
+                    + a.radius * (a.center.u * (s1 - s0) - a.center.v * (c1 - c0));
+                0.5 * term
+            }
+        }
+    }
+
+    pub fn closest_point(&self, p: Point2) -> (f64, f64) {
+        closest_point_2d(self, p)
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Line(_) => "line",
+            Self::Arc(_) => "arc",
+            Self::Quad(_) => "quad",
+            Self::Cubic(_) => "cubic",
+        }
+    }
+
+    /// Reverse the parameterization.
+    pub fn reversed(&self) -> Curve2 {
+        match *self {
+            Self::Line(l) => Curve2::line(l.p1, l.p0),
+            Self::Arc(a) => Curve2::Arc(Arc2 {
+                center: a.center,
+                radius: a.radius,
+                t0: a.t1,
+                t1: a.t0,
+            }),
+            Self::Quad(q) => Curve2::Quad(QuadBezier2 {
+                p0: q.p2,
+                p1: q.p1,
+                p2: q.p0,
+            }),
+            Self::Cubic(c) => Curve2::Cubic(CubicBezier2 {
+                p0: c.p3,
+                p1: c.p2,
+                p2: c.p1,
+                p3: c.p0,
+            }),
+        }
+    }
+
+    /// Restrict this curve to `[a, b]` (fractions of its domain), returning a
+    /// curve parameterized on `[0, 1]` with the same geometry.
+    pub fn subcurve(&self, a: f64, b: f64) -> Curve2 {
+        let (t0, t1) = self.domain();
+        let span = t1 - t0;
+        let ta = t0 + span * a;
+        let tb = t0 + span * b;
+        match *self {
+            Self::Line(l) => Curve2::line(l.p0.lerp(l.p1, a), l.p0.lerp(l.p1, b)),
+            Self::Arc(arc) => Curve2::Arc(Arc2 {
+                center: arc.center,
+                radius: arc.radius,
+                t0: ta,
+                t1: tb,
+            }),
+            Self::Quad(q) => {
+                let (_, r) = split_quad(q, a);
+                let u = if a < 1.0 { (b - a) / (1.0 - a) } else { 1.0 };
+                let (left, _) = split_quad(r, u);
+                Curve2::Quad(left)
+            }
+            Self::Cubic(c) => {
+                let (_, r) = split_cubic(c, a);
+                let u = if a < 1.0 { (b - a) / (1.0 - a) } else { 1.0 };
+                let (left, _) = split_cubic(r, u);
+                Curve2::Cubic(left)
+            }
+        }
+    }
+}
+
+/// de Casteljau split of a quadratic at `u`.
+fn split_quad(q: QuadBezier2, u: f64) -> (QuadBezier2, QuadBezier2) {
+    let p01 = q.p0.lerp(q.p1, u);
+    let p12 = q.p1.lerp(q.p2, u);
+    let m = p01.lerp(p12, u);
+    (
+        QuadBezier2 {
+            p0: q.p0,
+            p1: p01,
+            p2: m,
+        },
+        QuadBezier2 {
+            p0: m,
+            p1: p12,
+            p2: q.p2,
+        },
+    )
+}
+
+fn split_cubic(c: CubicBezier2, u: f64) -> (CubicBezier2, CubicBezier2) {
+    let p01 = c.p0.lerp(c.p1, u);
+    let p12 = c.p1.lerp(c.p2, u);
+    let p23 = c.p2.lerp(c.p3, u);
+    let p012 = p01.lerp(p12, u);
+    let p123 = p12.lerp(p23, u);
+    let m = p012.lerp(p123, u);
+    (
+        CubicBezier2 {
+            p0: c.p0,
+            p1: p01,
+            p2: p012,
+            p3: m,
+        },
+        CubicBezier2 {
+            p0: m,
+            p1: p123,
+            p2: p23,
+            p3: c.p3,
+        },
+    )
+}
+
+fn quad_power(p0: f64, p1: f64, p2: f64) -> (f64, f64, f64) {
+    (p0 - 2.0 * p1 + p2, 2.0 * (p1 - p0), p0)
+}
+
+fn cubic_power(p0: f64, p1: f64, p2: f64, p3: f64) -> [f64; 4] {
+    [
+        -p0 + 3.0 * p1 - 3.0 * p2 + p3,
+        3.0 * p0 - 6.0 * p1 + 3.0 * p2,
+        -3.0 * p0 + 3.0 * p1,
+        p0,
+    ]
+}
+
+fn poly_derivative(p: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; p.len().saturating_sub(1)];
+    for i in 1..p.len() {
+        out[i - 1] = p[i] * i as f64;
+    }
+    out
+}
+
+fn poly_mul(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; a.len() + b.len() - 1];
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() {
+            out[i + j] += x * y;
+        }
+    }
+    out
+}
+
+fn q4(p0: Point2, p1: Point2, p2: Point2, p3: Point2, mt: f64, t: f64) -> Point2 {
+    p0 * (mt * mt * mt) + p1 * (3.0 * mt * mt * t) + p2 * (3.0 * mt * t * t) + p3 * (t * t * t)
+}
+
+fn min2(a: Point2, b: Point2) -> Point2 {
+    Point2::new(a.u.min(b.u), a.v.min(b.v))
+}
+
+fn max2(a: Point2, b: Point2) -> Point2 {
+    Point2::new(a.u.max(b.u), a.v.max(b.v))
+}
+
+fn angle_in_range(angle: f64, t0: f64, t1: f64) -> bool {
+    let mut a = angle;
+    while a < t0 {
+        a += std::f64::consts::TAU;
+    }
+    a <= t1
+}
+
+// ---------------------------------------------------------------------------
+// 3D curves
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line3 {
+    pub p0: Point3,
+    pub p1: Point3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arc3 {
+    pub center: Point3,
+    pub ref_dir: Point3,
+    pub axis: Point3,
+    pub radius: f64,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadBezier3 {
+    pub p0: Point3,
+    pub p1: Point3,
+    pub p2: Point3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CubicBezier3 {
+    pub p0: Point3,
+    pub p1: Point3,
+    pub p2: Point3,
+    pub p3: Point3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve3 {
+    Line(Line3),
+    Arc(Arc3),
+    Quad(QuadBezier3),
+    Cubic(CubicBezier3),
+}
+
+impl Curve3 {
+    pub fn line(p0: Point3, p1: Point3) -> Self {
+        Self::Line(Line3 { p0, p1 })
+    }
+
+    pub fn domain(&self) -> (f64, f64) {
+        match self {
+            Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
+            Self::Arc(a) => (a.t0, a.t1),
+        }
+    }
+
+    pub fn eval(&self, t: f64) -> Point3 {
+        match self {
+            Self::Line(l) => l.p0.lerp(l.p1, t),
+            Self::Arc(a) => {
+                let (s, c) = t.sin_cos();
+                let perp = a.axis.cross(a.ref_dir);
+                a.center + (a.ref_dir * c + perp * s) * a.radius
+            }
+            Self::Quad(q) => {
+                let mt = 1.0 - t;
+                q.p0 * (mt * mt) + q.p1 * (2.0 * mt * t) + q.p2 * (t * t)
+            }
+            Self::Cubic(c) => {
+                let mt = 1.0 - t;
+                c.p0 * (mt * mt * mt)
+                    + c.p1 * (3.0 * mt * mt * t)
+                    + c.p2 * (3.0 * mt * t * t)
+                    + c.p3 * (t * t * t)
+            }
+        }
+    }
+
+    pub fn dt(&self, t: f64) -> Point3 {
+        match self {
+            Self::Line(l) => l.p1 - l.p0,
+            Self::Arc(a) => {
+                let (s, c) = t.sin_cos();
+                let perp = a.axis.cross(a.ref_dir);
+                (-(a.ref_dir * s) + perp * c) * a.radius
+            }
+            Self::Quad(q) => {
+                let mt = 1.0 - t;
+                (q.p1 - q.p0) * (2.0 * mt) + (q.p2 - q.p1) * (2.0 * t)
+            }
+            Self::Cubic(c) => {
+                let mt = 1.0 - t;
+                (c.p1 - c.p0) * (3.0 * mt * mt)
+                    + (c.p2 - c.p1) * (6.0 * mt * t)
+                    + (c.p3 - c.p2) * (3.0 * t * t)
+            }
+        }
+    }
+
+    pub fn bbox(&self) -> Aabb {
+        match self {
+            Self::Line(l) => Aabb::from_points(&[l.p0, l.p1]),
+            Self::Arc(a) => {
+                let arc = Self::Arc(*a);
+                let mut b = Aabb::empty();
+                b.grow(arc.eval(a.t0));
+                b.grow(arc.eval(a.t1));
+                for k in 0..8 {
+                    let angle = k as f64 * std::f64::consts::FRAC_PI_4;
+                    if angle_in_range(angle, a.t0, a.t1) {
+                        b.grow(arc.eval(angle));
+                    }
+                }
+                b
+            }
+            Self::Quad(q) => Aabb::from_points(&[q.p0, q.p1, q.p2]),
+            Self::Cubic(c) => Aabb::from_points(&[c.p0, c.p1, c.p2, c.p3]),
+        }
+    }
+
+    pub fn closest_point(&self, p: Point3) -> (f64, f64) {
+        closest_point_3d(self, p)
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Line(_) => "line",
+            Self::Arc(_) => "arc",
+            Self::Quad(_) => "quad",
+            Self::Cubic(_) => "cubic",
+        }
+    }
+}
+
+fn closest_point_2d(curve: &Curve2, p: Point2) -> (f64, f64) {
+    let (t0, t1) = curve.domain();
+    match curve {
+        Curve2::Line(l) => {
+            let d = l.p1 - l.p0;
+            let len2 = d.dot(d);
+            let t = if len2 > 0.0 {
+                ((p - l.p0).dot(d) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (t, curve.eval(t).distance(p))
+        }
+        Curve2::Arc(a) => {
+            let ang = (p - a.center).v.atan2((p - a.center).u);
+            let mut best = None;
+            for k in -2..=2 {
+                let t = ang + k as f64 * std::f64::consts::TAU;
+                if t >= t0 && t <= t1 {
+                    best = Some(t);
+                    break;
+                }
+            }
+            let t = best.unwrap_or_else(|| {
+                if (ang - t0).abs() <= (ang - t1).abs() {
+                    t0
+                } else {
+                    t1
+                }
+            });
+            (t, curve.eval(t).distance(p))
+        }
+        _ => {
+            // Sample, then golden-section refine around the best sample.
+            let n = 24;
+            let mut best_t = t0;
+            let mut best_d = f64::INFINITY;
+            for i in 0..=n {
+                let t = t0 + (t1 - t0) * i as f64 / n as f64;
+                let d = curve.eval(t).distance(p);
+                if d < best_d {
+                    best_d = d;
+                    best_t = t;
+                }
+            }
+            let step = (t1 - t0) / n as f64;
+            let mut lo = (best_t - step).max(t0);
+            let mut hi = (best_t + step).min(t1);
+            let phi = 0.618_033_988_749_894_9;
+            for _ in 0..60 {
+                let m1 = hi - phi * (hi - lo);
+                let m2 = lo + phi * (hi - lo);
+                if curve.eval(m1).distance(p) < curve.eval(m2).distance(p) {
+                    hi = m2;
+                } else {
+                    lo = m1;
+                }
+            }
+            let t = 0.5 * (lo + hi);
+            (t, curve.eval(t).distance(p))
+        }
+    }
+}
+
+fn closest_point_3d(curve: &Curve3, p: Point3) -> (f64, f64) {
+    let (t0, t1) = curve.domain();
+    match curve {
+        Curve3::Line(l) => {
+            let d = l.p1 - l.p0;
+            let len2 = d.dot(d);
+            let t = if len2 > 0.0 {
+                ((p - l.p0).dot(d) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (t, curve.eval(t).distance(p))
+        }
+        Curve3::Arc(a) => {
+            let rel = p - a.center;
+            let perp = a.axis.cross(a.ref_dir);
+            let ang = rel.dot(perp).atan2(rel.dot(a.ref_dir));
+            let mut best = None;
+            for k in -2..=2 {
+                let t = ang + k as f64 * std::f64::consts::TAU;
+                if t >= t0 && t <= t1 {
+                    best = Some(t);
+                    break;
+                }
+            }
+            let t = best.unwrap_or_else(|| {
+                if (ang - t0).abs() <= (ang - t1).abs() {
+                    t0
+                } else {
+                    t1
+                }
+            });
+            (t, curve.eval(t).distance(p))
+        }
+        _ => {
+            let n = 24;
+            let mut best_t = t0;
+            let mut best_d = f64::INFINITY;
+            for i in 0..=n {
+                let t = t0 + (t1 - t0) * i as f64 / n as f64;
+                let d = curve.eval(t).distance(p);
+                if d < best_d {
+                    best_d = d;
+                    best_t = t;
+                }
+            }
+            let step = (t1 - t0) / n as f64;
+            let mut lo = (best_t - step).max(t0);
+            let mut hi = (best_t + step).min(t1);
+            let phi = 0.618_033_988_749_894_9;
+            for _ in 0..60 {
+                let m1 = hi - phi * (hi - lo);
+                let m2 = lo + phi * (hi - lo);
+                if curve.eval(m1).distance(p) < curve.eval(m2).distance(p) {
+                    hi = m2;
+                } else {
+                    lo = m1;
+                }
+            }
+            let t = 0.5 * (lo + hi);
+            (t, curve.eval(t).distance(p))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Surfaces
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane {
+    pub p0: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+}
+
+impl Plane {
+    pub fn normal(&self) -> Point3 {
+        self.u_dir.cross(self.v_dir)
+    }
+}
+
+/// Linear extrusion (ruled surface) of a 2D profile.
+///
+/// The profile is stored inline (rather than by arena id) so `geom` stays
+/// independent of the b-rep arenas; the compiler also registers the profile in
+/// the curve arena when it needs a pcurve identity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extrusion {
+    pub profile: Curve2,
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub height: f64,
+}
+
+impl Extrusion {
+    pub fn point2(&self, p: Point2) -> Point3 {
+        self.origin + self.u_dir * p.u + self.v_dir * p.v
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surface {
+    Plane(Plane),
+    Extrusion(Extrusion),
+}
+
+impl Surface {
+    pub fn plane(p0: Point3, u_dir: Point3, v_dir: Point3) -> Self {
+        Self::Plane(Plane { p0, u_dir, v_dir })
+    }
+
+    /// Natural parameter domain; `None` marks a periodic direction.
+    pub fn domain(&self) -> ((f64, f64), (f64, f64)) {
+        match self {
+            Self::Plane(_) => (
+                (f64::NEG_INFINITY, f64::INFINITY),
+                (f64::NEG_INFINITY, f64::INFINITY),
+            ),
+            Self::Extrusion(e) => (e.profile.domain(), (0.0, e.height)),
+        }
+    }
+
+    pub fn eval(&self, u: f64, v: f64) -> Point3 {
+        match self {
+            Self::Plane(p) => p.p0 + p.u_dir * u + p.v_dir * v,
+            Self::Extrusion(e) => e.point2(e.profile.eval(u)) + e.dir * v,
+        }
+    }
+
+    pub fn du(&self, u: f64, _v: f64) -> Point3 {
+        match self {
+            Self::Plane(p) => p.u_dir,
+            Self::Extrusion(e) => {
+                let d = e.profile.dt(u);
+                e.u_dir * d.u + e.v_dir * d.v
+            }
+        }
+    }
+
+    pub fn dv(&self, _u: f64, _v: f64) -> Point3 {
+        match self {
+            Self::Plane(p) => p.v_dir,
+            Self::Extrusion(e) => e.dir,
+        }
+    }
+
+    pub fn normal(&self, u: f64, v: f64) -> Option<Point3> {
+        self.du(u, v).cross(self.dv(u, v)).normalize()
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Plane(_) => "plane",
+            Self::Extrusion(_) => "extrusion",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Root finding
+// ---------------------------------------------------------------------------
+
+/// Real roots of `a t^2 + b t + c`, deduplicated within `scale * 1e-12`.
+pub fn roots_quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
+    let scale = a.abs().max(b.abs()).max(c.abs()).max(1.0);
+    if a.abs() <= 1e-14 * scale {
+        if b.abs() <= 1e-14 * scale {
+            return Vec::new();
+        }
+        return vec![-c / b];
+    }
+    let disc = b * b - 4.0 * a * c;
+    let disc_tol = 1e-14 * (b * b).max((4.0 * a * c).abs()).max(1.0);
+    if disc < -disc_tol {
+        return Vec::new();
+    }
+    let disc = disc.max(0.0);
+    let sq = disc.sqrt();
+    let q = -0.5 * (b + b.signum() * sq);
+    let mut out = Vec::new();
+    if q.abs() > 0.0 {
+        out.push(q / a);
+        out.push(c / q);
+    } else {
+        out.push((-b) / (2.0 * a));
+    }
+    dedupe_roots(&mut out, scale);
+    out
+}
+
+/// Real roots of `a t^3 + b t^2 + c t + d`.
+pub fn roots_cubic(a: f64, b: f64, c: f64, d: f64) -> Vec<f64> {
+    let scale = a.abs().max(b.abs()).max(c.abs()).max(d.abs()).max(1.0);
+    if a.abs() <= 1e-14 * scale {
+        return roots_quadratic(b, c, d);
+    }
+    // Depress: t = y - b/(3a)  =>  y^3 + p y + q = 0.
+    let p = (3.0 * a * c - b * b) / (3.0 * a * a);
+    let q = (2.0 * b * b * b - 9.0 * a * b * c + 27.0 * a * a * d) / (27.0 * a * a * a);
+    let shift = -b / (3.0 * a);
+    let disc = (q / 2.0).powi(2) + (p / 3.0).powi(3);
+    let tol = 1e-14 * (q * q).max(p.abs().powi(3)).max(1.0);
+    let mut ys = Vec::new();
+    if disc > tol {
+        // One real root (Cardano).
+        let sq = disc.sqrt();
+        let u = (-q / 2.0 + sq).cbrt();
+        let v = (-q / 2.0 - sq).cbrt();
+        ys.push(u + v);
+    } else if disc < -tol {
+        // Three real roots (trigonometric form).
+        let r = (2.0 * (-p / 3.0).sqrt()).max(0.0);
+        if r > 0.0 {
+            let arg = (3.0 * q / (p * r)).clamp(-1.0, 1.0);
+            let theta = arg.acos() / 3.0;
+            for k in 0..3 {
+                ys.push(r * (theta - 2.0 * std::f64::consts::PI * k as f64 / 3.0).cos());
+            }
+        } else {
+            ys.push(0.0);
+        }
+    } else {
+        // Repeated roots.
+        let u = (-q / 2.0).cbrt();
+        ys.push(2.0 * u);
+        ys.push(-u);
+    }
+    let mut out: Vec<f64> = ys.into_iter().map(|y| y + shift).collect();
+    dedupe_roots(&mut out, scale);
+    out
+}
+
+fn dedupe_roots(roots: &mut Vec<f64>, scale: f64) {
+    roots.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    roots.dedup_by(|a, b| (*a - *b).abs() <= 1e-12 * scale);
+}
+
+/// Distance from a point to a closed 2D segment.
+pub fn point_segment_distance_2d(p: Point2, a: Point2, b: Point2) -> f64 {
+    let d = b - a;
+    let len2 = d.dot(d);
+    if len2 <= 0.0 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(d) / len2).clamp(0.0, 1.0);
+    p.distance(a + d * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx(a: f64, b: f64, eps: f64) -> bool {
+        (a - b).abs() <= eps
+    }
+
+    #[test]
+    fn line_eval_and_derivative() {
+        let l = Curve2::line(Point2::new(1.0, 2.0), Point2::new(4.0, 6.0));
+        assert_eq!(l.eval(0.0), Point2::new(1.0, 2.0));
+        assert_eq!(l.eval(1.0), Point2::new(4.0, 6.0));
+        assert_eq!(l.dt(0.5), Point2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn arc_eval_and_bbox() {
+        let a = Curve2::Arc(Arc2 {
+            center: Point2::new(0.0, 0.0),
+            radius: 2.0,
+            t0: 0.0,
+            t1: std::f64::consts::PI,
+        });
+        let p = a.eval(0.0);
+        assert!(p.distance(Point2::new(2.0, 0.0)) < 1e-12);
+        let (lo, hi) = a.bbox();
+        assert!(approx(lo.u, -2.0, 1e-9) && approx(lo.v, 0.0, 1e-9));
+        assert!(approx(hi.u, 2.0, 1e-9) && approx(hi.v, 2.0, 1e-9));
+        // dt is tangent: perpendicular to the radius at the midpoint.
+        let t = std::f64::consts::FRAC_PI_2;
+        assert!(a.eval(t).dot(a.dt(t)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bezier_endpoints_and_derivatives() {
+        let q = Curve2::Quad(QuadBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(1.0, 2.0),
+            p2: Point2::new(2.0, 0.0),
+        });
+        assert_eq!(q.eval(0.0), Point2::new(0.0, 0.0));
+        assert_eq!(q.eval(1.0), Point2::new(2.0, 0.0));
+        assert_eq!(q.dt(0.0), Point2::new(2.0, 4.0));
+        assert_eq!(q.dt(1.0), Point2::new(2.0, -4.0));
+
+        let c = Curve2::Cubic(CubicBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(0.0, 1.0),
+            p2: Point2::new(1.0, 1.0),
+            p3: Point2::new(1.0, 0.0),
+        });
+        assert_eq!(c.eval(0.0), Point2::new(0.0, 0.0));
+        assert_eq!(c.eval(1.0), Point2::new(1.0, 0.0));
+        assert_eq!(c.dt(0.0), Point2::new(0.0, 3.0));
+    }
+
+    #[test]
+    fn bbox_contains_samples() {
+        let curves = [
+            Curve2::Quad(QuadBezier2 {
+                p0: Point2::new(0.0, 0.0),
+                p1: Point2::new(1.0, 3.0),
+                p2: Point2::new(2.0, 0.0),
+            }),
+            Curve2::Cubic(CubicBezier2 {
+                p0: Point2::new(0.0, 0.0),
+                p1: Point2::new(0.0, 2.0),
+                p2: Point2::new(2.0, 3.0),
+                p3: Point2::new(3.0, 0.0),
+            }),
+        ];
+        for c in &curves {
+            let (lo, hi) = c.bbox();
+            for i in 0..=20 {
+                let p = c.eval(i as f64 / 20.0);
+                assert!(p.u >= lo.u - 1e-12 && p.u <= hi.u + 1e-12);
+                assert!(p.v >= lo.v - 1e-12 && p.v <= hi.v + 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn quadratic_area_matches_triangle_for_collinear_chord() {
+        // A quadratic whose chord endpoints are collinear with its control point.
+        let q = Curve2::Quad(QuadBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(1.0, 0.0),
+            p2: Point2::new(2.0, 0.0),
+        });
+        assert!(q.signed_area().abs() < 1e-12);
+    }
+
+    #[test]
+    fn closed_cubic_area_matches_triangle() {
+        // A cubic that traces a straight closed triangle edge contributes 0.
+        let c = Curve2::Cubic(CubicBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(1.0, 0.0),
+            p2: Point2::new(2.0, 0.0),
+            p3: Point2::new(3.0, 0.0),
+        });
+        assert!(c.signed_area().abs() < 1e-12);
+    }
+
+    #[test]
+    fn square_area_via_lines() {
+        let pts = [
+            Point2::new(0.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 3.0),
+            Point2::new(0.0, 3.0),
+        ];
+        let mut area = 0.0;
+        for i in 0..4 {
+            area += Curve2::line(pts[i], pts[(i + 1) % 4]).signed_area();
+        }
+        assert!(approx(area, 6.0, 1e-12));
+    }
+
+    #[test]
+    fn closest_point_on_line_and_bezier() {
+        let l = Curve2::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0));
+        let (t, d) = l.closest_point(Point2::new(2.0, 3.0));
+        assert!(approx(t, 0.5, 1e-12) && approx(d, 3.0, 1e-12));
+        let q = Curve2::Quad(QuadBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(1.0, 2.0),
+            p2: Point2::new(2.0, 0.0),
+        });
+        let (_, d) = q.closest_point(Point2::new(1.0, 1.0));
+        assert!(d < 1e-6);
+    }
+
+    #[test]
+    fn extrusion_surface_evals() {
+        let s = Surface::Extrusion(Extrusion {
+            profile: Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
+            origin: Point3::new(0.0, 0.0, 0.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+            dir: Point3::new(0.0, 0.0, 1.0),
+            height: 2.0,
+        });
+        assert_eq!(s.eval(0.5, 1.0), Point3::new(0.5, 0.0, 1.0));
+        let n = s.normal(0.5, 1.0).unwrap();
+        assert!(n.distance(Point3::new(0.0, -1.0, 0.0)) < 1e-12);
+    }
+
+    #[test]
+    fn quadratic_roots() {
+        let roots = roots_quadratic(1.0, -3.0, 2.0);
+        assert_eq!(roots.len(), 2);
+        assert!(approx(roots[0], 1.0, 1e-12) && approx(roots[1], 2.0, 1e-12));
+        assert!(roots_quadratic(1.0, 0.0, 1.0).is_empty());
+        let roots = roots_quadratic(0.0, 2.0, -4.0);
+        assert_eq!(roots.len(), 1);
+        assert!(approx(roots[0], 2.0, 1e-12));
+    }
+
+    #[test]
+    fn cubic_roots() {
+        // (t-1)(t-2)(t-3) = t^3 - 6t^2 + 11t - 6
+        let roots = roots_cubic(1.0, -6.0, 11.0, -6.0);
+        assert_eq!(roots.len(), 3);
+        for (r, want) in roots.iter().zip([1.0, 2.0, 3.0]) {
+            assert!(approx(*r, want, 1e-9), "root {r} != {want}");
+        }
+    }
+}

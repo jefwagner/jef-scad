@@ -2,22 +2,90 @@
 
 ## Project summary
 
-<One or two paragraphs: what this experiment is, what it is trying to learn or prove,
-and its current status. Keep this current — it is the first thing any agent reads.>
+jefscad2 is a from-scratch second implementation of jefscad: an analytic
+boundary-representation (b-rep) solid-modeling kernel in Rust, exposed to Python
+through maturin + PyO3. CSG is authored in Python (primitives, `Path2D`
+extrusions/revolutions, transforms, union/intersection/difference, selection) and
+compiled to a b-rep that is meshed only at export time, so a circle stays an
+analytic circle (or an exact ellipse) under non-uniform scaling. It targets
+OpenSCAD’s delayed-meshing faceting and its coincident-face slivers, with a
+STEP-mappable surface taxonomy (STEP export itself is a later track). The target
+application is a 3D-printable D&D die face with a font glyph engraved into one
+cuboid face.
+
+The experiment answers two questions: (1) how far can a single unsupervised
+agent, starting from a standalone spec and no existing implementation, get
+toward the full jefscad design within one fixed-budget run; and (2) does a
+from-scratch, single-agent codebase stay coherent enough to be preferable to
+continuing the hand-written original? It is deliberately a capability probe,
+not a claim that the full system fits in one run. Success is measured by which
+acceptance tier the run reaches, reported honestly — not by optimistic
+completion claims.
+
+The key shaping decision is **vertical-slice-first**: get one thin end-to-end
+path working early (cuboid minus a bezier-extruded glyph, including plane/ruled
+surface intersection and coincident-face handling), then mesh + STL + font +
+dice script, and only then broaden toward cylinders, general curved SSI,
+multi-solid output, and the full primitive/surface set. The Python authoring API
+is immutable-value-based: `Node` and `Path2D` are handles over a hidden
+append-only arena, and every operation returns a new handle, so marimo tracks
+changes without a user-visible context. The spec in `spec/` is the normative,
+self-contained design; the original `~/projects/jefscad` repo is not mounted in
+this container and must not be relied on. Booleans (splitting, coincidence,
+classification, shell reassembly) are the risk concentration, so `pip2d`,
+ray-surface intersection, point-in-solid, and DCEL cycle enumeration are built
+and tested standalone before being assembled.
+
+**Status:** `spec/` and `goal.md` are drafted; no implementation code exists
+yet. Next: review/approve the spec and goal, then run the tiered unsupervised
+build and record which tier was reached.
 
 ## System layout
 
-- `.devcontainer/` — devcontainer definition (rust + python environment)
-- `notes/` — working scratch: brainstorming, plans, draft ideas. Volatile; freely edited
-  during work. Ingested into the knowledge base (`~/wiki/`) only via the ingestion
+- `.devcontainer/` — devcontainer definition (Rust + Python environment). Also the
+  containment: scoped mounts, lab-bot credential, read-only wiki, spend script.
+- `spec/` — **normative design**, the sole source of truth for the run. Read
+  `spec/index.md` first. Self-contained: do not assume the original jefscad repo
+  is available.
+- `goal.md` — the approved prompt for the current unsupervised run (see
+  Unsupervised mode below). Only exists while such work is underway or recently
+  completed.
+- `notes/` — working scratch: run status, brainstorming, discoveries. Volatile;
+  freely edited during work. Ingested into `~/wiki/` only via the ingestion
   procedure when the content has settled — see `~/wiki/AGENTS.md`.
-- `goal.md` — prompt for unsupervised work (see Unsupervised mode below). Only
-  exists while such work is underway or recently completed.
+- `Cargo.toml` + `src/` — the single Rust crate created by the run; see
+  `spec/index.md` for the module map. `python/jefscad/`, `tests/`, and `examples/`
+  are the thin Python wrapper, black-box acceptance tests, and dice example.
+  The test font is vendored at `tests/data/DejaVuSans.ttf` with a license note.
 - Pi auth: a lab-specific OpenRouter key (distinct from the host key) is mounted
   read-only at `~/.pi/agent/auth.json` from host `~/.config/lab-bot/pi-auth.json`.
   If that host file is edited, restart the container — single-file bind mounts
   pin the inode, so the container keeps serving the old content until it is
   restarted (`docker restart <container>` or a fresh `devcontainer up`).
+
+## Build and test
+
+Planned commands once the crate exists (the run creates them in M0):
+
+```bash
+cargo check                  # type-check, no linking
+cargo test                   # Rust unit + integration tests
+cargo clippy                 # lint
+cargo fmt --check            # format check
+maturin develop --features extension-module   # rebuild + install the Python extension
+pytest -v                    # Python acceptance tests
+uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
+```
+
+`cargo check`, `cargo test`, `cargo clippy`, `cargo fmt --check` and `pytest -v`
+are read-only checks and may be run freely. `maturin develop` reinstalls the
+compiled extension into `.venv`, so in pair mode it needs approval; in
+tdd/unsupervised mode the task-level gate covers it.
+
+Python build config (`pyproject.toml`, `uv.lock`) is **tracked** in this project
+(unlike the lab template default) so a fresh clone is reproducible. The
+`.devcontainer/setup-python.sh` package list and the tracked `pyproject.toml`
+must stay in agreement; add `anywidget` and the maturin build config there.
 
 ## Modes of work
 

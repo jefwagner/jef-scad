@@ -1,0 +1,410 @@
+# Boolean operations
+
+Booleans are the risk concentration. This page specifies the pipeline, the
+required analytic cases per tier, and the invariants each phase must restore.
+
+The mental model is **split and regather**:
+
+1. Find where the two boundaries cross.
+2. Split both boundaries along the crossings.
+3. Classify each resulting patch as inside/outside the other solid.
+4. Keep the patches the operation selects.
+5. Reassemble surviving patches into shells and solids.
+
+The 2D-arrangement view is load-bearing: on each affected face, the original
+loops plus the new intersection edges form a planar graph in the face’s uv
+domain. Its cells are the candidate new faces.
+
+## 1. Scope by tier
+
+| Tier | Required SSI cases | Required operations |
+|---|---|---|
+| 1 | plane–plane, plane–extrusion (incl. glyph isolines) | difference (union/intersection MAY) |
+| 2 | + plane–cylinder, cylinder–plane, one curved–curved case | union, intersection, difference |
+| 3 | + plane–cone/sphere, broader curved pairs | all |
+
+A boolean MUST return `Unsupported` for a surface pair it does not implement,
+rather than guessing.
+
+## 2. Working copy
+
+`boolean(model_a, set_a, model_b, set_b, op) -> Result<CompiledNode>`:
+
+1. Clone both input `Context`s into one working context, remapping all IDs.
+2. Record the two operand `SolidSet`s in the working context.
+3. Run phases 1–6 entirely in the working context.
+4. Emit a new `SolidSet`, call `rebuild_indices()`, validate all invariants.
+5. Return the working context. Inputs are untouched.
+
+Any SSI/arrangement scratch data lives in local structs in `boolean.rs`, never in
+`Context`.
+
+## 3. Phase 1 — geometric intersection
+
+### 3.1 Pair culling
+
+Compute an axis-aligned bounding box per solid and per face. Only test face pairs
+whose boxes overlap. AABB overlap must be conservative: expand by
+`eps_rel * ref_scale`.
+
+### 3.2 Surface–surface intersection (SSI)
+
+For each face pair `(fa, fb)` with overlapping boxes, compute the intersection of
+their **unbounded surfaces**, then clip in Phase 2.
+
+Required analytic cases:
+
+**Plane–plane (Tier 1, M2).**
+`n_a·p = d_a`, `n_b·p = d_b`. If the normals are parallel within angular
+tolerance, the planes are parallel or coincident; no transversal SSI (coincidence
+is handled in Phase 4.5). Otherwise the intersection is a line:
+`dir = normalize(n_a × n_b)`, origin = minimum-norm point on the line. Emit a
+`Line3` with a finite t-range covering both faces’ boxes.
+
+**Plane–extrusion (Tier 1, M3).**
+Extrusion `E(s,t) = Q(s) + t·dir`, plane `n·p = d`.
+Let `c = n·dir`.
+
+- `|c| > angular tolerance`: `t(s) = (d - n·Q(s))/c`. The intersection curve is
+  the affine image `A·Q(s) + b` of the profile, where
+  `A = I - dir·nᵀ/c`, `b = (d/c)·dir`. Degree is preserved:
+  line → line, quadratic → quadratic, cubic → cubic. This is exact.
+  - If `n` is parallel to `dir`, `t(s)` is constant: the **isoline** case. The
+    3D curve is the profile at a fixed height. This is the dice case.
+  - Otherwise it is still an affine image of the profile (with a varying height).
+- `|c| <= angular tolerance`: the plane is parallel to the extrusion direction.
+  Either it misses the profile plane (no intersection) or contains a ruling line
+  (degenerate/tangent); emit no transversal SSI. Report a degeneracy only if the
+  caller requires a crossing.
+- If the profile segment is an arc, the affine image is an ellipse; this is
+  `Unsupported` before Tier 3. Glyph profiles are lines/quadratics only.
+
+**Plane–cylinder (Tier 2).**
+`C(u,v) = p0 + r(cos u·ref + sin u·perp) + v·axis`, plane `n·p = d`.
+If `|n·axis| > tolerance`:
+`v(u) = (d - n·p0 - r(n·ref·cos u + n·perp·sin u))/(n·axis)`.
+The curve is an ellipse (or a line if the plane is parallel to the axis). Emit an
+`SsiCurve3` variant `{ cylinder, plane, u0, u1 }` with analytic `eval`/`dt`.
+If `n·axis ≈ 0`, the intersection is a pair of ruling lines or empty; handle the
+tangent/parallel case explicitly (Tier 2 MAY return `Unsupported` for the
+two-line case if it is not needed by acceptance).
+
+**Plane–cone/sphere, curved–curved (Tier 2/3).**
+Use the analytic conic/quadratic form where available; otherwise a refined
+polyline SSI is permitted **only** for curved–curved cases. A polyline SSI MUST
+be refined until its chord error against both surfaces is below
+`eps_rel * ref_scale`, and must be marked as approximate in diagnostics.
+
+### 3.3 Edge–face and edge–edge intersection points
+
+These points are **topologically essential**: they terminate new edges and let
+the arrangement close. They are not optional extra data.
+
+For each edge of A against each face of B whose boxes overlap (and vice versa):
+
+- Solve `curve(t)` against the surface:
+  - plane: `n·curve(t) = d` (line/bezier polynomial root; arc analytic).
+  - cylinder: substitute the curve into the cylinder equation (quadratic for a
+    line, higher degree for beziers; use root isolation).
+  - extrusion: solve in the profile plane (2D ray/curve) then the height.
+- Keep roots with `t` inside the edge’s range.
+- Keep only points whose pcurve lies inside the face domain (`pip2d`).
+- Create a vertex at the point, snapped to an existing endpoint if within
+  tolerance.
+
+For edge–edge pairs, use closest-point solve for lines/arcs; for beziers, sample
+and refine. A crossing point becomes a new vertex.
+
+## 4. Phase 2 — clip SSI to both face domains
+
+An SSI curve is between **surfaces**; a face is a bounded subset. A real new edge
+is a contiguous part of the SSI that lies inside **both** face domains at the same
+time.
+
+For an SSI curve candidate:
+
+1. Build its pcurve on face A and on face B.
+2. Sample the curve at an adaptive set of parameters (start with 32, bisect where
+   inside/outside status changes).
+3. At each sample, compute `inside_a = pip2d(pcurve_a(t), face_a)` and
+   `inside_b = pip2d(pcurve_b(t), face_b)`.
+4. Keep only intervals where both are `Inside`. Treat `OnBoundary` as inside for
+   clipping, but record it: an endpoint on the boundary is expected; a long
+   stretch on the boundary signals coincidence and is deferred to Phase 4.5.
+5. At each transition, bisect to the boundary parameter and, where possible,
+   compute the exact intersection with the face boundary edge. Snap to an
+   existing vertex within tolerance.
+6. Split a closed SSI that lies entirely inside both faces into two edges at
+   stable parameters (`t0` and the midpoint) so no edge has `v0 == v1`.
+
+Each surviving interval becomes a new `Edge`:
+
+- `curve3` = the SSI curve subrange,
+- `v0`, `v1` = endpoint vertices (new or existing),
+- one `CoEdge` per participating face, with pcurves on that face and the same
+  `t0/t1`,
+- orientation chosen so the two coedges are opposite.
+
+Distinct SSI candidates that produce coincident endpoints MUST share the same
+`VertexId` after snapping. Endpoint identity is by ID, not coordinate.
+
+## 5. Phase 3 — split existing edges and build the uv arrangement
+
+For each face receiving new edges or vertices on its boundary:
+
+1. **Split existing edges at new vertices.** If a new vertex lies in the interior
+   of an existing edge (parameter within tolerance of `t0/t1` is an endpoint, not
+   a split), replace the edge with two edges:
+   - new vertices only where needed;
+   - two new `Edge`s with the same curve and split t-ranges;
+   - update every coedge that referenced the old edge, in **all** incident faces.
+2. **Snap.** Every new edge endpoint must coincide with an arrangement node:
+   - an existing face vertex,
+   - a new vertex on an existing edge (now split),
+   - an endpoint of another new edge.
+   Snap within `eps_rel * ref_scale`. A dangling endpoint is a bug: return
+   `Topology("dangling SSI endpoint")`.
+3. **Build the per-face half-edge graph in uv.** Nodes are the uv positions of
+   the face’s vertices; half-edges are the face’s coedges plus one coedge per new
+   edge on this face. Each half-edge stores its `(u,v)` start/end and a
+   tangent direction at each end. Twin pairing is by underlying `EdgeId`.
+
+The graph is now node-consistent: every edge ends at a node, and every node has
+all incident half-edges.
+
+## 6. Phase 4 — DCEL cycles to candidate faces
+
+Work per face in its uv domain.
+
+1. For each node, sort incident half-edges by outgoing tangent angle (CCW).
+   Ties (coincident tangents) are a degeneracy: snap/merge the edges if they are
+   geometrically identical, otherwise return `Degenerate`.
+2. Define `next(half_edge)` as the next outgoing half-edge clockwise from the
+   twin around the end node. Walking `next` enumerates the cycles of the planar
+   graph.
+3. Enumerate every cycle not yet visited. A cycle with positive signed area is a
+   **CCW outer boundary**; negative is a **CW hole boundary**.
+4. For each CCW cycle, create a candidate face with:
+   - the parent face’s surface,
+   - the cycle as outer loop,
+   - all CW cycles immediately contained in it as inner loops (assign each CW
+     cycle to the smallest containing CCW cycle by point-in-polygon),
+   - the parent face id as a transient tag.
+5. Keep a candidate only if an interior uv point of the cycle is inside the
+   **original** face domain (`pip2d` against the parent’s original loops). This
+   discards cells that lie in holes or outside the face.
+6. Orientation: outer loops CCW, inner loops CW, as constructed. Do not flip.
+
+The number of candidates is typically small (2–5 per affected face). The
+arrangement is transient; candidate parent tags are discarded after Phase 5.
+
+## 7. Phase 4.5 — coincident faces
+
+Coincidence is recognized numerically, resolved by rule. Compare **outward**
+normals (surface normal adjusted by face sense), not raw surface normals.
+
+Two faces are coincident when:
+
+- their surfaces coincide within tolerance (same plane, same cylinder, same
+  extrusion profile/height, or same sphere/cone parameters), and
+- their domains overlap with positive area.
+
+Determine `aligned` (outward normals point the same way) or `anti_aligned`.
+
+### 7.1 Rules
+
+| Operation | Relation | Result |
+|---|---|---|
+| difference A−B | aligned | destroy the shared patch: B’s patch removed; A’s patch becomes a hole boundary. The hole boundary comes from the regular intersection pipeline, not from this rule. |
+| difference A−B | anti-aligned | A unchanged at the shared patch (touching only); B’s patch removed. |
+| union A∪B | anti-aligned | shared patch becomes interior: remove it from both. |
+| union A∪B | aligned | degenerate overlapping union; return `Unsupported` unless one solid contains the other, in which case return the larger. |
+| intersection A∩B | either | keep the shared patch once, with the surviving face’s orientation; do not duplicate. |
+
+### 7.2 Dice flush case
+
+The important Tier 1 instance: cube top face (outward +z) and the subtractor
+glyph’s top cap (outward +z) are **coincident and aligned**. Difference destroys
+the shared patch:
+
+- the glyph top cap is removed;
+- the cube top face keeps its outer boundary and gains the glyph outline as an
+  **inner loop** (the hole);
+- the glyph side walls and bottom cap are inside the cube and are kept, reversed
+  (outward normals point into the cavity);
+- no thin sliver face remains between the cap and the cube top.
+
+The glyph outline inner loop comes from the SSI/edge pipeline: the side walls
+meet the top plane exactly along the outline. Phase 4.5 only decides the fate of
+the coincident cap; it does not invent the hole boundary.
+
+Implementation detail for this degenerate-but-required case: the SSI lies on the
+**top boundary edge** of each ruled side face, not in its interior. Do not
+create
+a duplicate edge. Reuse the existing outline edge and add a coedge for the cube
+top face to it; the top cap already has its own coedge on that edge. Phase 4.5
+then removes the top-cap face and its coedges. After removal the edge has exactly
+two coedges — cube top face and ruled side face — so the manifold invariant is
+restored. If instead a duplicate edge is created, the result has three coedges
+per outline edge and is invalid; treat that as a bug in Phase 2/4.5.
+
+For a poke-through subtractor (glyph top above the cube top), there is no
+coincidence: the top cap is outside the cube and is discarded by classification;
+the side walls are split at the top plane; the cube top face gets the outline as
+an inner loop from the split.
+
+## 8. Phase 5 — classification
+
+Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.
+Choose an interior sample point and decide whether it is inside the **other**
+solid.
+
+### 8.1 Interior sample
+
+In the candidate’s uv loops:
+
+1. Pick a scanline `v` that does not pass through any vertex.
+2. Compute all intersections of the scanline with the loops.
+3. Sort them; pick the midpoint of an interval whose parity is inside
+   (even-odd), with a margin from the boundary.
+4. Map `(u,v)` to 3D through the surface.
+5. Reject a sample closer than `eps_rel * ref_scale` to any loop; try another
+   scanline. If no sample is found, return `Degenerate`.
+
+### 8.2 Point-in-solid
+
+`pis(point, solid, tol) -> Containment` is trinary. It is specified in §10 below
+(implemented in `pis.rs`). For classification:
+
+- The sample is an interior point of a split face on one solid’s boundary, so a
+  correct split guarantees it is not on the other solid’s boundary.
+- `OnBoundary` is a **bug signal** (missed split or missed coincidence). In
+  debug, assert. In release, perturb the sample and retry once; if it still
+  returns `OnBoundary`, return `Topology("classification sample on boundary")`.
+
+### 8.3 Keep table
+
+Let `in_b` mean the A-candidate sample is inside B; `in_a` mean the B-candidate
+sample is inside A.
+
+| Operation | Keep A faces | Keep B faces |
+|---|---|---|
+| difference A−B | outside B | inside A, **reversed** |
+| union A∪B | outside B | outside A |
+| intersection A∩B | inside B | inside A |
+
+“Reversed” means negate the face sense (or reverse the loop winding) so the
+surviving B face’s outward normal points out of the result. For difference, B
+faces inside A become cavity walls.
+
+Coincident patches resolved in Phase 4.5 are removed from the candidate set
+before this table is applied.
+
+### 8.4 Per-candidate vs topological propagation
+
+Tier 1 REQUIRES per-candidate PIS classification: simple and correct. Tier 2
+SHOULD add topological propagation as an optimization/robustness upgrade: within
+a connected component of split sub-faces, classify one seed and flood-fill
+across new edges (status flips across SSI edges, does not flip across original
+edges). The public result must be identical; propagation is an implementation
+detail.
+
+## 9. Phase 6 — shell reassembly
+
+1. Collect all surviving faces. Build `edge -> coedges` over the result.
+2. Every edge MUST have exactly two coedges. More or fewer is
+   `Topology("open result")`; report the edge and the operation.
+3. Treat each face as a node and each shared edge as an adjacency edge. Find
+   connected components. Each component is a **shell**.
+4. For each shell, compute its signed volume (a coarse triangulation is enough
+   for the sign):
+   - positive → outer shell,
+   - negative → inner shell (void boundary).
+5. For each inner shell, find the outer shell that contains a sample point of the
+   inner shell. Assign it as a void of that solid.
+6. Emit one `Solid` per outer shell, with its assigned inner shells. The result
+   `SolidSet` may contain zero, one, or many solids.
+7. Set `source_csg_id` from the boolean node’s provenance.
+
+A difference that cuts one solid into two produces two outer shells and therefore
+two solids — this is required in Tier 2 and exercised by the “cylinder cut in two
+by a thin block” acceptance case.
+
+## 10. PIS — point-in-solid
+
+```rust
+pub fn classify(point: Point3, model: &Context, solid: SolidId,
+                tol: &Tolerance) -> Result<Containment, JefscadError>;
+pub fn contains(point: Point3, model: &Context, solid: SolidId,
+                tol: &Tolerance) -> bool;
+```
+
+### 10.1 On-boundary first
+
+For each face of the solid:
+
+- compute the closest point on the face’s surface to `point`;
+- if distance <= `eps_rel * ref_scale`, check that the closest point lies inside
+  the face domain (`pip2d` in uv);
+- if both, return `OnBoundary`.
+
+`ref_scale` = solid bbox diagonal. This check is exact enough for selection and
+user queries; classification’s assertion relies on it.
+
+### 10.2 Ray casting
+
+- Direction sequence (deterministic):
+  `[(1, √2, √3), (1, -√2, √3), (-1, √2, -√3), (-1, -√2, -√3),
+    (√3, 1, √2), (-√3, 1, -√2), (√2, -√3, 1), (-√2, -√3, -1)]`,
+  each normalized.
+- For each direction, intersect the ray with every face:
+  - ray–plane: `t = (d - n·o)/(n·dir)`; reject near-parallel.
+  - ray–cylinder: quadratic in `t`; keep hits on the correct axial range.
+  - ray–extrusion: project the ray and profile into the plane perpendicular to
+    `dir`; solve the 2D ray–profile intersection, then compute the height; keep
+    `height ∈ [0, H]`.
+  - ray–cone/sphere: quadratic.
+  - Keep a hit only if its `(u,v)` is inside the face domain.
+- Deduplicate hits at the same 3D point within tolerance (edge/vertex crossings
+  produce duplicates). Count unique hits.
+- Degeneracy: a hit within tolerance of a face boundary edge or vertex, two hits
+  within tolerance of each other, or a tangent hit (discriminant near zero).
+  Retry the next direction.
+- Odd unique crossings → `Inside`, even → `Outside`.
+- All eight directions degenerate → `Degenerate("pis: no non-degenerate ray")`.
+
+Tier 1 needs only ray–plane and ray–extrusion. Tier 2 adds cylinder/cone/sphere.
+
+## 11. Degeneracy and retry policy
+
+- **Tangent SSI** (the surfaces touch without crossing): treat as non-crossing.
+  Insert no new vertex and no split. This is conservative and avoids phantom
+  topology.
+- **Near-coincident entities** (within tolerance): snap to one entity before
+  creating topology. Use `ref_scale` from the local feature, never raw
+  coordinates.
+- **Classification on-boundary**: bug signal; perturb and retry once, then error.
+- **Ambiguous angular ordering** in the DCEL: merge geometrically identical
+  half-edges; otherwise error rather than pick arbitrarily.
+- Every retry sequence is deterministic. No PRNG.
+
+## 12. Required acceptance cases
+
+Volumes are analytic oracles; the mesh-based measurement is in `acceptance.md`.
+
+1. **Cube − box (planar, poke-through).** Cube 20³, box 5×5×10 centered on the
+   top face, sunk 5 into the cube. Removed volume 125.
+2. **Cube − rotated box.** Same, box rotated 30° about z. Exercises non-parallel
+   plane–plane SSI.
+3. **Cube − glyph extrusion (poke-through).** Glyph outline entirely inside the
+   top face, subtractor top above the cube. Removed volume = footprint area ×
+   depth. The top face becomes a face with an inner loop.
+4. **Cube − glyph extrusion (flush/coincident).** Glyph top exactly flush with
+   the cube top. Phase 4.5 destroys the shared patch; no sliver; volume as above.
+5. **Cube − cylinder (Tier 2).** Cylinder r=3 through the top, depth 5. Removed
+   volume 45π.
+6. **Cylinder cut in two (Tier 2).** Cylinder r=5, h=20 centered at origin,
+   subtract a block −1 ≤ z ≤ 1. Result: two solids; volumes sum to 500π − 50π.
+
+Cases 1–4 MUST be green for Tier 1; case 5 for Tier 2; case 6 for Tier 2’s
+multi-solid requirement.
