@@ -1977,7 +1977,7 @@ mod tests {
 
     #[test]
     fn cube_minus_box_matches_analytic_volume() {
-        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 10.0), Mat4::translation(0.0, 0.0, 10.0));
+        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 10.0), Mat4::translation(0.0, 0.0, 15.0));
         let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         let mut ctx = ctx;
         ctx.rebuild_indices();
@@ -1997,7 +1997,7 @@ mod tests {
         let area = path.area().unwrap().abs();
         let mut ctx = Context::new(Tolerance::default());
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
@@ -2021,7 +2021,7 @@ mod tests {
         let area = path.area().unwrap().abs();
         let mut ctx = Context::new(Tolerance::default());
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
@@ -2054,7 +2054,8 @@ mod tests {
             .finish()
             .unwrap();
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 10.0, Mat4::translation(0.0, 0.0, 5.0)).unwrap();
+        let b =
+            build_extrusion(&mut ctx, &path, 10.0, Mat4::translation(10.0, 10.0, 15.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();

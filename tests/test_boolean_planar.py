@@ -9,7 +9,7 @@ import jefscad as js
 
 def cube_minus_box(rotate_z=0.0):
     cube = js.cuboid(20, 20, 20)
-    box = js.cuboid(5, 5, 10).rotate_z(rotate_z).translate(0, 0, 10)
+    box = js.cuboid(5, 5, 10).rotate_z(rotate_z).translate(7.5, 7.5, 15)
     return js.difference(cube, box), cube, box
 
 
@@ -39,10 +39,10 @@ def test_cube_minus_rotated_box():
 def test_containment_probes():
     result, _, _ = cube_minus_box()
     # Inside the removed pocket.
-    assert not result.contains((0.0, 0.0, 7.5))
+    assert not result.contains((10.0, 10.0, 17.5))
     # Die material, and the untouched lower half.
     assert result.contains((9.0, 9.0, 0.0))
-    assert result.contains((0.0, 0.0, -5.0))
+    assert result.contains((0.0, 0.0, 5.0))
 
 
 def test_difference_stl_round_trip(tmp_path):

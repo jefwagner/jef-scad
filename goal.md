@@ -1,181 +1,194 @@
 # Approval status
 
 **Approved**
-2026-10-19 19:41 local time
+2026-10-19 22:00 local time
 jef
 
 Spend cap: **$11.00** total. Freeze at **$9.50**. Stop at **$10.25**.
-Summary trigger at **$8.50**. Spend baseline at start: **$5.09**.
+Summary trigger at **$8.50**. Spend baseline at start: **$5.34**.
 Branch: `agent/run-2026-10-19` (continuation; do not cut a new branch).
 
-Context: run 4 landed M5.c. Overlapping-cube union/intersection/difference are
-exact, watertight and manifold; `cargo test` has no ignored tests. What remains
-are three contact/loop-topology gaps plus the acceptance page:
-kissing-*face* union (one `xfail`), edge/curve contact (§7.5, specified but not
-implemented), and nested regions (currently a silent fallback to the legacy
-rule).
+Context: runs 1–5 built a Boolean/analytic kernel on **tessellated** curved
+primitives (64-gon cylinder/cone, icosahedral sphere). That contradicts the
+founding principle — exact surfaces are kept until final meshing. Run 6 removes
+the tessellations, makes `Surface::{Cylinder, Cone, Sphere}` the primitives, and
+adds curved meshing. Curved SSI is deliberately the **next** run, so this run
+knowingly reports **Tier 1.5** with "Tier 2 re-earned on exact surfaces:
+pending".
 
 ---
 
 # Goal
 
-Close the contact and loop-topology gaps so the §7.1–§7.5 rules hold for every
-configuration we claim:
+1. Adopt the coordinate convention: linear dimensions run `0 → L`, circular
+   dimensions are centred on the axis.
+2. Replace the tessellated primitives with exact-surface builders:
+   `cylinder`, `cone`, `sphere`.
+3. Mesh them: standard patch meshes plus boundary sampling, poles as a fan.
+4. Test the curved surfaces well: PIS and raycast unit tests, and a guard that
+   the builders really emit curved faces rather than triangles.
 
-1. the acceptance page carries the contact and nested-region cases;
-2. nested loops are assigned by containment depth, removing the >2-loop
-   fallback;
-3. abutting coplanar neighbours join a coplanar group, so kissing-face union
-   yields **one** solid and the `xfail` goes;
-4. §7.5 (curve/point contact) is realised by the two local rules — no cut that
-   lies on a face's own boundary may split it, and classification witnesses
-   overlap on strict `Inside` only.
-
-Only with all four green, and with budget to spare, continue to **M5.d**
-(native cylinder/cone, uv-grid curved meshing), which is not a Tier 2 gate.
+Curved SSI, curved-face splitting and booleans on curved operands are **out of
+scope** (next run). They must fail cleanly (`Unsupported`), never silently.
 
 # Starting state
 
 - `/workspace`, devcontainer, branch `agent/run-2026-10-19`.
-- `cargo test`: 64 passed, 0 failed, **0 ignored**.
-- `pytest`: 62 passed, 1 xfailed (`test_kissing_cubes_union`).
-- `cargo fmt --check` clean; `cargo clippy --all-targets` warning-free.
-- Run-4 commits: `064b64a` (patch table), `39b6584` (crossings), `bd05bdf`
-  (group pass wired), plus the spec commit for §7.5.
+- `cargo test`: 64 passed, 0 failed, 0 ignored. `pytest`: 66 passed, 0 xfailed.
+- fmt clean; clippy warning-free.
+- Specs updated by `b151ec2`: curve taxonomy (`geometry.md` §6/§6.1), conic SSI
+  and the surface-pair table (`boolean-ops.md` §3.2), standard patch meshing and
+  seam/feature rules (`meshing-export.md` §3, §4.3).
+- Current primitives: `js.cuboid` centred; `js.cylinder`/`js.cone` are 64-gon
+  extrusions/pyramids at `z ∈ [0,h]`; `js.sphere` is a 1280-triangle icosahedron
+  centred at the origin.
 
 # Required reading
 
-1. `spec/boolean-ops.md` §7.1–§7.5, especially §7.5's two local rules.
-2. `spec/acceptance.md` §8 (what Tier 2 requires today).
-3. `notes/design-decisions.md`: the run-4 entry (identity table; nested-region
-   fallback; kissing-union diagnosis).
-4. `src/patch.rs` and the Phase 4.5 helpers in `src/boolean.rs`.
+1. `spec/geometry.md` §3.1–§3.4 (surface definitions and domains) and §6/§6.1.
+2. `spec/meshing-export.md` §3 (boundary sampling, degenerate pole edges) and
+   §4.3 (standard patch mesh, seams, dihedral features).
+3. `spec/python-api.md` §1–§3 (signatures and the convention).
+4. `spec/acceptance.md` §4 and §8.
+5. `notes/design-decisions.md`: the two superseded tessellation entries and the
+   tier-wording entry.
 
 # Work plan
 
-## Step 1 — acceptance page first
+## Step 1 — coordinate convention (own commit, no curved work)
 
-Add to `spec/acceptance.md` §8:
+- `spec/python-api.md`: state the convention — **linear dimensions extend from
+  `0` to `L`; circular dimensions are centred on the axis**. So
+  `cuboid(w,d,h)` spans `(0,0,0)..(w,d,h)`; `cylinder(r,h)` has its base at the
+  origin with the axis along `+z` to `(0,0,h)`; `cone(r,h)` likewise, apex at
+  `z=h`; `sphere(r)` is centred at the origin; `extrude` puts the path base at
+  `z=0`; `revolve` (later) uses a path in `x–z` about `z`.
+- `spec/acceptance.md`: update the stated bboxes and probe coordinates to match
+  (cube 20³ is `(0,0,0)..(20,20,20)`).
+- Move `build_cuboid` to `0..w` and re-baseline every affected test, the glyph
+  placement, the probe points and `examples/dice.py`. Mechanical, but it must
+  leave everything green in its own commit before any curved work starts.
 
-- **Face contact**: two 10³ cubes, one translated `(10,0,0)` — union is **one
-  solid** of volume 2000, watertight; intersection empty.
-- **Curve contact**: one translated `(10,10,0)` — union `num_solids() == 2`,
-  each component watertight; intersection empty; difference volume unchanged.
-- **Point contact**: one translated `(10,10,10)` — same as curve contact.
-- **Nested region**: a solid with an island inside a hole (planar analogue of a
-  glyph counter) — volume and solid count correct, watertight.
+**Acceptance**: `cuboid(20,20,20)` has volume 8000 and bbox `(0,0,0)..(20,20,20)`;
+the full suite green; the dice example still produces a watertight STL with the
+expected volume.
 
-Keep them as black-box cases with the existing oracles. No implementation in
-this step.
+## Step 2 — exact primitives
 
-## Step 2 — containment depth in the emitter
+Delete the tessellated builders (`build_sphere`'s icosahedron, and the 64-gon
+`cylinder`/`cone` Python wrappers) and build on the spec's surfaces:
 
-Replace the `region.loops.len() > 2 → NotHandled` bail-out in
-`emit_patch_face` with depth assignment:
+- `build_cylinder`: two lateral half-faces on `Surface::Cylinder` (`u ∈ [0,π]`
+  and `[π,2π]`) sharing two seam lines, plus two planar caps whose rims are two
+  half-arcs on the same edges as the lateral faces. Base at the origin.
+- `build_cone`: two lateral half-faces on `Surface::Cone` sharing two seam lines
+  from base to apex, plus a planar base cap; apex at `z = h`.
+- `build_sphere`: **two hemisphere patches** on `Surface::Sphere`, poles
+  represented as degenerate edges (constant 3D curve, full-`u` pcurve) per
+  `geometry.md` §3.4, joined along the equator.
 
-- for each loop, count how many other loops contain a probe point;
-- a loop is an **outer** when its depth is even, a **hole** when odd;
-- attach each hole to the innermost containing outer; emit one face per outer.
+Consequence, and it must be explicit: booleans involving these operands return
+`Unsupported`. Convert the §8 curved acceptance tests
+(`test_cube_minus_cylinder_*`, `test_cylinder_cut_in_two`,
+`test_cylinder_union_cube_intersection`) to `xfail(strict=True)` with the reason
+"curved SSI not implemented; Tier 2 re-earned on exact surfaces", and state the
+tier change in `notes/run-status.md`. Do not delete them and do not weaken their
+oracles.
 
-Probe points must be offset into the loop's interior, not a vertex (a shared
-vertex is ambiguous when loops touch).
+**Acceptance**: a Rust unit test asserts every face of each primitive carries the
+expected `Surface` variant (guarantees no accidental tessellation); volumes and
+bboxes as in the acceptance section below.
 
-**Acceptance**: a planar island case (square outer, square hole, smaller square
-island inside the hole) emits two faces with correct winding; the flush-pocket
-and contained-outline cases stay green; the `A`-glyph flush case still passes
-(it may still use the legacy path — that is fine and expected until curved
-groups land).
+## Step 3 — curved meshing
 
-## Step 3 — abutting coplanar neighbours
+Per `meshing-export.md` §4.3: a standard patch mesh per face type whose boundary
+row is exactly the §3 edge samples (cylinder/cone lateral grids, cap disks as rim
+plus fan, hemispheres as a pole-collapsed grid), then boundary-safe behaviour:
 
-Group detection currently requires `faces_overlap` (a point of one outline
-inside the other), which misses coplanar faces that merely abut along an edge.
-Extend detection to coplanar cross-operand pairs whose domains abut, and let the
-existing 2D algebra produce the merged outline (union of abutting rectangles is
-one rectangle).
+- arcs are sampled by `linear_deflection` and `angular_deflection` as today;
+- the pole is **one** mesh vertex used on both loop sides — no duplicate pole
+  vertex, no zero-area triangle;
+- seams are not special: no constraints, not rendered as features; features come
+  from the dihedral angle.
 
-This is what makes kissing-face union come out as **one solid**: the shared
-contact face becomes interior (§7.1 anti-aligned union) and the two operands'
-coplanar side faces merge, so the crease edge is no longer a boundary edge.
+**Acceptance**: exact cylinder, cone and sphere are watertight and manifold with
+volumes within 1%; halving `linear_deflection` does not increase volume error and
+does increase the triangle count.
 
-**Acceptance**: kissing cubes union → `num_solids() == 1`, volume 2000,
-watertight/manifold; delete the `xfail` marker. Kissing intersection stays empty.
+## Step 4 — test the curved surfaces well
 
-## Step 4 — §7.5 realisation (curve and point contact)
+Rust unit tests, tier (a):
 
-Implement the two local rules:
+- PIS on each surface: clearly inside, clearly outside, and on-boundary points;
+- raycast: hits, misses, and a tangent ray for the cylinder and sphere;
+- `project_uv`/`distance_to_face_surface` sanity for the three surfaces;
+- builder topology: cylinder 4 faces / 6 edges, cone 3 faces / 4 edges, sphere
+  2 faces with two degenerate pole edges; every edge has two coedges.
 
-1. **No splitting from a boundary-located cut.** When building a face's cut
-   list, drop a cut whose midpoint lies on that face's rim — it cannot divide the
-   face, and applying it produces dangling edges. Keep cuts whose midpoint is
-   strictly interior.
-2. **Strict `Inside` only.** Classification must not treat `OnBoundary` as a
-   witness of overlap. Leave the current `Topology` error in place for a sample
-   that lands on the boundary; only relax it if a contact case actually hits it,
-   and record why.
+## Step 5 — optional, only with budget to spare
 
-**Acceptance**: for both the `(10,10,0)` and `(10,10,10)` cases — union
-`num_solids() == 2` with each component watertight and manifold, total volume
-2000; intersection `num_solids() == 0` and `mesh()` raises; difference volume
-1000 with the minuend's faces intact; `select_contains` picks the component
-containing a probe. No shared b-rep edge or vertex between the two components.
+`project_to_surface` for `Surface::{Cylinder, Cone, Sphere}` (seam-aware), which
+is the first prerequisite for curved SSI. Do **not** start the SSI itself.
 
-## Step 5 — optional M5.d, only with budget to spare
+# Acceptance (definition of done)
 
-Native `build_cylinder`/`build_cone` on `Surface::Cylinder`/`Cone` plus uv-grid
-curved meshing per `meshing-export.md` §4.3. Curved acceptance volumes must keep
-passing with the analytic builders.
-
-# Acceptance
-
-- `cargo test` green, **zero ignored**; `pytest` green with **zero xfail**.
-- Steps 1–4 acceptance above all green.
-- Tier 2 cases from run 4 unchanged: overlapping-cube union 1500, intersection
-  500, difference 500, all exact and watertight; flush and poke glyphs green.
-- No `Unsupported` from a planar coincident or contact case.
+- Convention: `cuboid(w,d,h)` spans `0..w, 0..d, 0..h`; circular primitives
+  centred on the axis with their base (or centre) at the origin.
+- `cylinder(3,10)`: volume `90π ≈ 282.74 ± 1%`, bbox `(−3,−3,0)..(3,3,10)`,
+  watertight, manifold, faces on `Surface::Cylinder`.
+- `cone(3,10)`: volume `30π ≈ 94.25 ± 1%`, bbox `(−3,−3,0)..(3,3,10)`,
+  watertight, manifold, faces on `Surface::Cone`.
+- `sphere(5)`: volume `4/3π125 ≈ 523.60 ± 1%`, bbox `(−5,−5,−5)..(5,5,5)`,
+  watertight, manifold, faces on `Surface::Sphere`, one pole vertex per pole.
+- Deflection sanity as in Step 3.
+- Booleans with an exact curved operand raise `Unsupported`; the §8 curved cases
+  are `xfail(strict=True)` with the stated reason.
+- `cargo test` green with **zero ignored**; `pytest` green with only the expected
+  `xfail` markers from this run.
 
 # Tier declaration
 
-**Tier 2** is already met per `spec/acceptance.md` §8. If steps 1–4 land, state
-"Tier 2, contact and loop-topology gaps closed"; if a step fails, keep Tier 2 and
-name the gap as "present but not accepted". M5.d is not a gate. Do not claim
-Tier 3 (M6 is untouched).
+Report **Tier 1.5**: Tier 1 cases and the contact/loop-topology work stay green,
+but the §8 curved acceptance cannot pass on exact surfaces until curved SSI
+lands. State "Tier 2 re-earned on exact surfaces: pending" and name the pending
+work. Do not claim Tier 2.
 
 # Test contract
 
 - Tier (a) inline Rust tests may be rewritten as internals change; tier (b)
-  `tests/` Python tests may not be weakened, skipped, or deleted. Removing an
-  `xfail` because the code was fixed is required.
-- Oracles: watertightness from triangle edge incidence, manifold orientation,
-  divergence-theorem volume against analytic values, solid counts, containment
-  probes. Never the kernel's mesher alone.
+  `tests/` Python tests may not be weakened, skipped or deleted. Converting a
+  curved-case test to `xfail(strict=True)` with a recorded reason is the
+  sanctioned temporary form; it must be strict so it fails when it starts
+  passing.
+- Oracles: watertightness from triangle incidence, manifold orientation,
+  divergence-theorem volume against analytic values, bbox, containment probes.
 - If the spec is ambiguous, choose the simplest option consistent with
-  §7.1–§7.5, record it in `notes/design-decisions.md`, continue.
+  §3.1–§3.4, §6 and §4.3, record it in `notes/design-decisions.md`, continue.
 
 # Process guards
 
-- Do **not** add a weld/repair pass, and do **not** unify coincident geometry
-  across solids that stay separate (§7.4/§7.5).
-- Do **not** disable the `OnBoundary` error to make a test pass.
-- Do **not** widen the group pass to curved boundaries; that is the deferred
-  §7.4 extension.
-- If step 3 regresses planar or glyph behaviour, stop and report the failing
-  case rather than iterating blindly.
+- **No tessellation anywhere in the b-rep.** If a face would need many planar
+  patches to represent a curved surface, the design is wrong — stop and report.
+- No curved SSI, no booleans on curved operands, no NURBS.
+- Do not keep the 64-gon or icosahedral builders "just in case"; the spec and
+  `design-decisions.md` already retired them.
+- Keep Step 1 in its own commit; do not mix the convention change with the
+  curved work.
 
 # Budget and stop rules
 
-- Cap **$11.00** total; `uv run ~/tools/spend.py --cap 11`. Baseline $5.09.
-- Check spend after each step.
+- Cap **$11.00** total; `uv run ~/tools/spend.py --cap 11`. Baseline $5.34.
+- Check spend after Step 1, after the builders, and at each step boundary.
 - At **$8.50** start the summary alongside the current step; start no new step.
-- At **$9.50** freeze features: finish the current step, consolidate, summary.
+- At **$9.50** freeze: finish the current step, consolidate, summary.
 - At **$10.25** stop feature work: fix only breakage, write, push.
 - At **$11.00** or a non-zero `spend.py`, stop immediately and report.
 
 # Non-goals
 
-- Curved coincident groups (surface uv map, seam windows, polyline sampling).
-- M6 (torus, NURBS fallback, tangency policy), STEP, performance work, cosmetic
-  refactors, viewer changes.
+- Curved SSI, curved-face splitting, curved coincident groups, `revolve`, NURBS
+  fallback, M6 (torus, tangent policy, deflection sweep), STEP, performance work,
+  viewer changes beyond the feature-edge rule already specified.
 - Do not edit `goal.md` or `AGENTS.md` (except an outright error, noted). Do not
   write `~/wiki/`.
 
@@ -193,7 +206,7 @@ Tier 3 (M6 is untouched).
 
 # First action
 
-Confirm the baseline (64 passed / 0 ignored, 62 passed / 1 xfailed, fmt and
-clippy clean), record the starting commit and the $5.09 spend baseline in
+Confirm the baseline (64 passed / 0 ignored, 66 passed / 0 xfailed, fmt and
+clippy clean), record the starting commit and the $5.34 spend baseline in
 `notes/run-status.md`, commit the approved goal, then begin Step 1 with the
-acceptance page.
+convention change.

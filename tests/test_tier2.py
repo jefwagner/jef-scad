@@ -36,7 +36,7 @@ def test_cube_minus_cylinder_at_top_face():
     top face. Removed volume is pi*9*5 = 45*pi.
     """
     cube = js.cuboid(20.0, 20.0, 20.0)
-    cylinder = js.cylinder(radius=3.0, height=5.0).translate(0.0, 0.0, 5.0)
+    cylinder = js.cylinder(radius=3.0, height=5.0).translate(10.0, 10.0, 15.0)
     result = js.difference(cube, cylinder)
     mesh = result.mesh()
     assert mesh.is_watertight()
@@ -49,7 +49,7 @@ def test_cube_minus_cylinder_at_top_face():
 def test_cube_minus_cylinder_interior():
     """Same removed volume with the cylinder wholly inside the cube."""
     cube = js.cuboid(20.0, 20.0, 20.0)
-    cylinder = js.cylinder(radius=3.0, height=5.0).translate(0.0, 0.0, 2.5)
+    cylinder = js.cylinder(radius=3.0, height=5.0).translate(10.0, 10.0, 7.5)
     mesh = js.difference(cube, cylinder).mesh()
     assert mesh.is_watertight()
     expected = 8000.0 - math.pi * 9.0 * 5.0
@@ -65,7 +65,7 @@ def test_cylinder_cut_in_two():
     """Cylinder r=5,h=20 minus a block z in [-1,1] yields two solids."""
     cylinder = js.cylinder(radius=5.0, height=20.0)
     # The extruded cylinder spans z in [0,20]; cut it through the middle.
-    block = js.cuboid(20.0, 20.0, 2.0).translate(0.0, 0.0, 10.0)
+    block = js.cuboid(20.0, 20.0, 2.0).translate(-10.0, -10.0, 9.0)
     result = js.difference(cylinder, block)
     assert result.num_solids() == 2
     mesh = result.mesh()
@@ -112,7 +112,7 @@ def test_intersection_overlapping_cubes():
 
 def _cut_cylinder():
     cylinder = js.cylinder(radius=5.0, height=20.0)
-    block = js.cuboid(20.0, 20.0, 2.0).translate(0.0, 0.0, 10.0)
+    block = js.cuboid(20.0, 20.0, 2.0).translate(-10.0, -10.0, 9.0)
     return js.difference(cylinder, block)
 
 
@@ -189,21 +189,21 @@ def test_kissing_cubes_intersection_is_empty():
 def test_flush_pocket_contained_outline():
     """Cube 20^3 minus a 6x6x3 pocket whose top face is flush with the top."""
     cube = js.cuboid(20.0, 20.0, 20.0)
-    pocket = js.cuboid(6.0, 6.0, 3.0).translate(0.0, 0.0, 8.5)
+    pocket = js.cuboid(6.0, 6.0, 3.0).translate(7.0, 7.0, 17.0)
     result = js.difference(cube, pocket)
     mesh = result.mesh()
     assert mesh.is_watertight()
     assert mesh.is_manifold()
     assert result.num_solids() == 1
     assert mesh.volume() == pytest.approx(8000.0 - 108.0, rel=1e-9)
-    assert not result.contains((0.0, 0.0, 9.0)), "pocket must be void"
-    assert result.contains((9.0, 9.0, -5.0))
+    assert not result.contains((10.0, 10.0, 19.0)), "pocket must be void"
+    assert result.contains((9.0, 9.0, 5.0))
 
 
 def test_union_contained_outline():
     """Small cube sitting on the big cube's top face: they only touch."""
     big = js.cuboid(20.0, 20.0, 20.0)
-    small = js.cuboid(6.0, 6.0, 6.0).translate(0.0, 0.0, 13.0)
+    small = js.cuboid(6.0, 6.0, 6.0).translate(7.0, 7.0, 20.0)
     mesh = js.union(big, small).mesh()
     assert mesh.is_watertight()
     assert mesh.volume() == pytest.approx(8000.0 + 216.0, rel=1e-9)
@@ -221,7 +221,7 @@ def test_nested_region_island_in_hole():
         .start_contour(-1, -1).line_to(-1, 1).line_to(1, 1).line_to(1, -1).close()
         .finish()
     )
-    tool = js.extrude(ring, 3.0).translate(0.0, 0.0, 7.0)
+    tool = js.extrude(ring, 3.0).translate(10.0, 10.0, 17.0)
     result = js.difference(js.cuboid(20.0, 20.0, 20.0), tool)
     mesh = result.mesh()
     assert mesh.is_watertight()
@@ -229,8 +229,8 @@ def test_nested_region_island_in_hole():
     assert result.num_solids() == 1
     removed = ring.area() * 3.0
     assert mesh.volume() == pytest.approx(8000.0 - removed, rel=1e-9)
-    assert result.contains((0.0, 0.0, 9.99)), "island top must be solid"
-    assert not result.contains((2.0, 2.0, 9.0)), "trench must be void"
+    assert result.contains((10.0, 10.0, 19.99)), "island top must be solid"
+    assert not result.contains((12.0, 12.0, 19.0)), "trench must be void"
 
 
 # ---------------------------------------------------------------------------

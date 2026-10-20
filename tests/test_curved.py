@@ -25,7 +25,7 @@ def test_cone_volume():
 def test_cylinder_union_cube_intersection():
     """Cube 20^3 - cylinder r=3 overlapping the top 5 mm."""
     cube = js.cuboid(20.0, 20.0, 20.0)
-    cylinder = js.cylinder(radius=3.0, height=5.0).translate(0.0, 0.0, -2.5)
+    cylinder = js.cylinder(radius=3.0, height=5.0).translate(7.5, 7.5, 15.0)
     result = js.difference(cube, cylinder)
     mesh = result.mesh()
     assert mesh.is_watertight()

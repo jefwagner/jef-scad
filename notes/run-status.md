@@ -281,3 +281,13 @@ The oracle (two solids, 450π) is unchanged.
   `Surface::{Cylinder, Cone, Sphere}` faces, so the curved acceptance cases are
   expected to go `Unsupported` until curved SSI lands. Runs during that
   transition report Tier 1.5 with "Tier 2 re-earned on exact surfaces: pending".
+
+## Run 6 (2026-10-19, sixth leg) — exact surfaces
+
+- Approved goal: `goal.md` (cap $11.00 total, freeze $9.50, stop $10.25,
+  summary $8.50). Baseline spend **$5.3409**.
+- Step 1 (convention) done: linear dimensions run `0 -> L`, circular dimensions
+  are centred on the axis. `build_cuboid` now spans `(0,0,0)..(dx,dy,dz)`; the
+  affected Rust and Python tests, probes, glyph placement and `examples/dice.py`
+  were re-baselined. `cargo test` 64 passed; `pytest` 66 passed; the dice still
+  reports its expected volume and a watertight STL.

@@ -22,13 +22,15 @@ def main(argv=None):
 
     path = js.font_glyph(args.font, args.char, target_size=args.size, margin=args.margin)
     area = path.area()
-    top = args.size / 2.0
+    top = args.size
     if args.poke_through:
         engraving = js.extrude(path, args.depth + 2.0).translate(
-            0, 0, top - args.depth
+            args.size / 2, args.size / 2, top - args.depth
         )
     else:
-        engraving = js.extrude(path, args.depth).translate(0, 0, top - args.depth)
+        engraving = js.extrude(path, args.depth).translate(
+            args.size / 2, args.size / 2, top - args.depth
+        )
 
     die = js.difference(js.cuboid(args.size, args.size, args.size), engraving)
     mesh = die.mesh(

@@ -10,16 +10,16 @@ FONT = "tests/data/DejaVuSans.ttf"
 def make_engraving(ch, mode, size=20.0, depth=1.0, margin=0.15):
     path = js.font_glyph(FONT, ch, target_size=size, margin=margin)
     if mode == "flush":
-        solid = js.extrude(path, depth).translate(0, 0, size / 2 - depth)
+        solid = js.extrude(path, depth).translate(size / 2, size / 2, size - depth)
     else:
-        solid = js.extrude(path, depth + 2.0).translate(0, 0, size / 2 - depth)
+        solid = js.extrude(path, depth + 2.0).translate(size / 2, size / 2, size - depth)
     return path, solid
 
 
-def find_groove_point(engraving_node, z=9.5):
+def find_groove_point(engraving_node, z=19.5):
     for i in range(-17, 18):
         for j in range(-17, 18):
-            p = (i * 0.5, j * 0.5, z)
+            p = (10.0 + i * 0.5, 10.0 + j * 0.5, z)
             if engraving_node.contains(p):
                 return p
     raise AssertionError("no point found inside the engraving")

@@ -28,8 +28,9 @@ pub fn build_cuboid(
         return invalid("cuboid dimensions must be positive");
     }
     let (u, v, w, su, sv, sw) = orthogonal_frame(&xform)?;
-    let path = rectangle(dx * su, dy * sv);
-    let origin = xform.transform_point(Point3::new(0.0, 0.0, -dz / 2.0));
+    // Convention: linear dimensions run 0..L, so the box starts at the origin.
+    let path = rectangle_from_origin(dx * su, dy * sv);
+    let origin = xform.transform_point(Point3::new(0.0, 0.0, 0.0));
     build_extrusion_impl(ctx, &path, origin, u, v, w, dz * sw, 0)
 }
 
@@ -68,16 +69,16 @@ pub fn build_extrusion(
     build_extrusion_impl(ctx, &scaled, origin, u, v, w, height * scale, 0)
 }
 
-fn rectangle(dx: f64, dy: f64) -> PathData {
-    let (hx, hy) = (dx / 2.0, dy / 2.0);
+fn rectangle_from_origin(dx: f64, dy: f64) -> PathData {
+    let (hx, hy) = (dx, dy);
     PathData::new()
-        .start_contour(-hx, -hy)
+        .start_contour(0.0, 0.0)
         .expect("empty path accepts a start")
-        .line_to(hx, -hy)
+        .line_to(hx, 0.0)
         .expect("open contour")
         .line_to(hx, hy)
         .expect("open contour")
-        .line_to(-hx, hy)
+        .line_to(0.0, hy)
         .expect("open contour")
         .close()
         .expect("open contour")

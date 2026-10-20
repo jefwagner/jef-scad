@@ -94,7 +94,8 @@ assert m.is_watertight()
 assert abs(m.volume() - 8000) < 1e-6 * 8000
 ```
 
-- Cube 20³: volume 8000, watertight, bbox `(-10,-10,-10)..(10,10,10)`.
+- Cube 20³: volume 8000, watertight, bbox `(0,0,0)..(20,20,20)`. Linear
+  dimensions run `0 -> L`; circular dimensions are centred on the axis.
 - Extruded 10×10 square, height 5: volume 500, watertight.
 - Extruded square with a centered 4×4 hole, height 5: volume
   `(100-16)*5 = 420`, watertight, and the mesh has a genuine hole (a ray through
@@ -121,7 +122,7 @@ assert abs(m.volume() - 8000) < 1e-6 * 8000
 ### Python acceptance (`tests/test_boolean_planar.py`)
 
 **Cube − axis-aligned box.**
-`cube = cuboid(20,20,20)`; `box = cuboid(5,5,10).translate(0,0,5)` (box spans
+`cube = cuboid(20,20,20)`; `box = cuboid(5,5,10).translate(7.5,7.5,15)` (box spans
 `z=0..10`, overlapping the cube’s top half). Removed volume = `5*5*5 = 125`.
 Result volume `7875 ± 0.1%`, watertight, one solid.
 
@@ -130,8 +131,9 @@ Same box rotated 30° about z before translating. The rotated square stays insid
 the 20×20 top face. Removed volume 125; result 7875, watertight.
 
 **Containment probes.**
-A point in the hole `(0,0,7.5)` is outside the result; a point in the material
-`(9,9,0)` is inside; a point in the untouched center `(0,0,-5)` is inside.
+A point in the hole `(10,10,17.5)` is outside the result; a point in the
+material `(9,9,0)` is inside; a point in the untouched lower half `(0,0,5)` is
+inside.
 
 **Coincident rules (unit-level).**
 Difference with anti-aligned touching faces leaves the base unchanged; difference

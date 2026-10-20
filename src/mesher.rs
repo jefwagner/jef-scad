@@ -657,8 +657,8 @@ mod tests {
         assert!(m.is_manifold());
         assert!((m.volume() - 8000.0).abs() < 1e-6);
         let b = m.bbox();
-        assert!(b.min.distance(Point3::new(-10.0, -10.0, -10.0)) < 1e-9);
-        assert!(b.max.distance(Point3::new(10.0, 10.0, 10.0)) < 1e-9);
+        assert!(b.min.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9);
+        assert!(b.max.distance(Point3::new(20.0, 20.0, 20.0)) < 1e-9);
         assert_eq!(m.triangles.len(), 12);
     }
 
