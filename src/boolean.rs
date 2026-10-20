@@ -5,7 +5,7 @@
 //! pipeline is written around faces/loops rather than special-casing boxes, so
 //! M3 can add plane-extrusion SSI.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::brep::{
     CoEdge, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, Provenance, ShellId,
@@ -43,6 +43,18 @@ pub fn boolean(
     ctx.rebuild_indices();
     let a_faces = ctx.faces_of_set(a);
     let b_faces = ctx.faces_of_set(b);
+    // Exact curved surfaces need curved SSI and curved-face splitting, which
+    // are not implemented yet. Fail cleanly instead of tessellating an operand.
+    for &f in a_faces.iter().chain(b_faces.iter()) {
+        if matches!(
+            ctx.surface(ctx.face(f).surface),
+            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        ) {
+            return unsupported(
+                "boolean: exact curved surfaces require curved SSI (Tier 2 pending)",
+            );
+        }
+    }
     if a_faces.is_empty() || b_faces.is_empty() {
         return Ok(match op {
             BoolOp::Difference | BoolOp::Union => (ctx, a),
@@ -62,7 +74,7 @@ pub fn boolean(
     // 1. Edge-face crossings become vertices and split points.
     let a_edges = ctx.edges_of_set(a);
     let b_edges = ctx.edges_of_set(b);
-    let mut splits: HashMap<EdgeId, Vec<f64>> = HashMap::new();
+    let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
     for (edge, t, _p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
         splits.entry(edge).or_default().push(t);
     }
@@ -274,7 +286,7 @@ pub fn boolean(
     }
 
     if std::env::var("JEF_DEBUG").is_ok() {
-        let mut count: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut count: std::collections::BTreeMap<usize, usize> = BTreeMap::new();
         for &f in &new_faces {
             let face = ctx.face(f);
             let p0 = ctx.surface(face.surface).eval(0.0, 0.0);
@@ -393,7 +405,7 @@ fn edge_face_intersections(
 
 fn split_edges(
     ctx: &mut Context,
-    splits: &HashMap<EdgeId, Vec<f64>>,
+    splits: &BTreeMap<EdgeId, Vec<f64>>,
     snap: f64,
     tol: &Tolerance,
 ) -> Result<()> {
@@ -791,8 +803,42 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             let t = (p - e.origin).dot(e.dir);
             Some(Point2::new(s, t))
         }
-        _ => None,
+        Surface::Cylinder(c) => {
+            let local = p - c.p0;
+            let v = local.dot(c.axis);
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Cone(c) => {
+            let local = p - c.apex;
+            let v = local.dot(c.axis);
+            if v <= 0.0 {
+                return None;
+            }
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Sphere(s) => {
+            let local = p - s.center;
+            let sin_v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0);
+            let v = sin_v.asin();
+            if v.cos().abs() < 1e-12 {
+                return Some(Point2::new(0.0, v));
+            }
+            Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
+        }
     }
+}
+
+/// Seam-aware angle coordinate of `radial` about `axis`, with `ref_dir` at 0.
+fn angle_uv(radial: Point3, axis: Point3, ref_dir: Point3) -> Option<f64> {
+    let perp = axis.cross(ref_dir);
+    let x = radial.dot(ref_dir);
+    let y = radial.dot(perp);
+    if x.abs() < 1e-300 && y.abs() < 1e-300 {
+        return None;
+    }
+    Some(y.atan2(x).rem_euclid(std::f64::consts::TAU))
 }
 
 /// Intersection line of two planes: `(origin, unit direction)`.
@@ -1611,7 +1657,7 @@ fn reassemble(
     }
 
     // Every edge referenced by the new faces must have exactly two coedges.
-    let mut edge_coedges: HashMap<usize, usize> = HashMap::new();
+    let mut edge_coedges: BTreeMap<usize, usize> = BTreeMap::new();
     for &f in &faces {
         let face = ctx.face(f);
         for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
@@ -1627,7 +1673,7 @@ fn reassemble(
     }
 
     // Connected components of faces sharing an edge.
-    let mut adjacency: HashMap<usize, Vec<FaceId>> = HashMap::new();
+    let mut adjacency: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
     for &f in &faces {
         let face = ctx.face(f);
         let mut edges = Vec::new();
@@ -1640,7 +1686,7 @@ fn reassemble(
             adjacency.entry(e).or_default().push(f);
         }
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut components: Vec<Vec<FaceId>> = Vec::new();
     for &f in &faces {
         if seen.contains(&f.0) {
@@ -2104,5 +2150,39 @@ mod tests {
             mesh.volume(),
             expected
         );
+    }
+
+    #[test]
+    fn curved_surface_projection_round_trips() {
+        use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let cone = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let sph = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        for set in [cyl, cone, sph] {
+            for f in ctx.faces_of_set(set) {
+                let surface = *ctx.surface(ctx.face(f).surface);
+                if matches!(
+                    surface,
+                    Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+                ) {
+                    let (u, v) = surface.domain();
+                    let u = if u.1.is_finite() {
+                        (u.0 + u.1) * 0.5
+                    } else {
+                        1.0
+                    };
+                    let v = (v.0.max(-1.0) + v.1.min(1.0)) * 0.5;
+                    let p = surface.eval(u, v);
+                    let uv = project_to_surface(&surface, p).unwrap();
+                    assert!(
+                        surface.eval(uv.u, uv.v).distance(p) < 1e-9,
+                        "projection did not round-trip on {}",
+                        surface.type_name()
+                    );
+                }
+            }
+        }
     }
 }
