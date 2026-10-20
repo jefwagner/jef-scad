@@ -348,6 +348,13 @@ Why the full domain matters: `split_edges` gives sub-edges the parent curve and
 a sub-range of its parameters, and reuses the parent pcurve. A pcurve built from
 the sub-edge’s endpoints is therefore inconsistent with `curve3.eval(t)`.
 
+**Scope of identity.** These invariants govern the members of a group that is
+being replaced by a merged face. Coincident geometry belonging to solids that
+the operation keeps separate is expected and must **not** be unified: each solid
+retains its own vertex and edge objects even where they occupy the same
+position. Unifying across solids would break the one-solid-one-DCEL guarantee
+(see §7.5).
+
 Scope and extension:
 
 - Tier 2 resolves **planar** groups whose member boundaries are straight lines.
@@ -361,6 +368,37 @@ Scope and extension:
 - Because identity is keyed on 3D points and on edge provenance, the table
   itself survives that extension unchanged. Storing pcurves in the table would
   break that and force a rework.
+
+### 7.5 Degenerate contact
+
+Two solids may meet in a set of dimension lower than a face: along an edge, or at
+a single vertex. Such contact carries no volume, so it is not an intersection and
+it removes nothing under difference.
+
+| Operation | Result |
+|---|---|
+| intersection A∩B | empty; if that is the only contact, the result is empty |
+| difference A−B | `A` unchanged; likewise `B−A` |
+| union A∪B | the operands remain **separate solids** in the result set |
+
+Rationale: a b-rep solid satisfies the DCEL invariants — every edge has exactly
+two coedges and every vertex has a manifold link. At an edge contact four faces
+meet along the shared line, and at a vertex contact six meet at the point, so a
+single solid cannot represent the union. Representing it as two solids is the
+manifold-preserving answer, not a limitation to be worked around.
+
+Coincident geometry across solids that are kept separate must not be unified
+(§7.4): the two solids in the union above appear as two solids with their own
+coincident edges, and each satisfies the DCEL invariants on its own.
+
+Contact along a face is different: the shared patch becomes interior and the
+result may be one manifold solid (§7.1), which is why the rule above is stated
+by dimension of contact rather than as “any touching”.
+
+Pairs are detected **before** SSI and the arrangement: pushing a line or point
+contact through that machinery produces cuts that terminate nowhere and leave
+dangling edges. Contact-only pairs are answered by the table above and skipped
+by the rest of the pipeline.
 
 ## 8. Phase 5 — classification
 
