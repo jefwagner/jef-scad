@@ -640,6 +640,9 @@ impl SsiPcurve2 {
 pub struct NumericPcurve2 {
     pub surface: ProjectSurface,
     pub curve: Arc<NumericCurve>,
+    /// Add 2*pi to a projected `u` below pi, selecting the right-hand seam
+    /// branch for a face whose domain is `(pi, 2*pi)`.
+    pub u_shift: f64,
 }
 
 impl NumericPcurve2 {
@@ -648,9 +651,13 @@ impl NumericPcurve2 {
     }
 
     pub fn eval(&self, t: f64) -> Point2 {
-        self.surface
-            .project_uv(self.curve.eval(t))
-            .unwrap_or(Point2::new(f64::NAN, f64::NAN))
+        let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
+            return Point2::new(f64::NAN, f64::NAN);
+        };
+        if self.u_shift > 0.0 && uv.u < std::f64::consts::PI {
+            uv.u += std::f64::consts::TAU;
+        }
+        uv
     }
 
     pub fn dt(&self, t: f64) -> Point2 {
@@ -690,6 +697,7 @@ impl NumericPcurve2 {
         Self {
             surface: self.surface,
             curve: Arc::new(self.curve.reversed()),
+            u_shift: self.u_shift,
         }
     }
 
@@ -697,6 +705,7 @@ impl NumericPcurve2 {
         Self {
             surface: self.surface,
             curve: Arc::new(self.curve.subcurve(a, b)),
+            u_shift: self.u_shift,
         }
     }
 }

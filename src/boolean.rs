@@ -226,9 +226,22 @@ pub fn boolean(
     'candidates: for c in candidates {
         let sample = match sample_region(&c.outer_pts, &c.hole_pts) {
             Some(s) => s,
-            None => continue,
+            None => {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!(
+                        "DROP no sample {:?} outer={} holes={}",
+                        c.parent,
+                        c.outer_pts.len(),
+                        c.hole_pts.len()
+                    );
+                }
+                continue;
+            }
         };
         if !point_in_face_domain(&ctx, c.parent, sample) {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!("DROP domain {:?} {sample:?}", c.parent);
+            }
             continue;
         }
         let p3 = surface_point(&ctx, c.parent, sample);
@@ -254,9 +267,27 @@ pub fn boolean(
         };
         let containment = pis::classify_set(p3, &ctx, other_set, &tol)?;
         if containment == Containment::OnBoundary {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!(
+                    "ONBOUND parent {:?} sample {sample:?} p3 {p3:?} from_b {}",
+                    c.parent, c.from_b
+                );
+            }
             return topology("classification sample lies on the other solid's boundary");
         }
         let inside = containment == Containment::Inside;
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "CAND {:?} {} from_b={} sample={sample:?} p3=({:.2},{:.2},{:.2}) {:?}",
+                c.parent,
+                ctx.surface(c.surface).type_name(),
+                c.from_b,
+                p3.x,
+                p3.y,
+                p3.z,
+                containment
+            );
+        }
         let keep = match op {
             BoolOp::Difference => {
                 if c.from_b {
@@ -1059,6 +1090,12 @@ fn add_ssi_cut(
         edge,
         face_pcurves: vec![(fa, pca), (fb, pcb)],
     });
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "OPEN CUT {:?}->{:?} edge {:?} va {:?} vb {:?}",
+            p0, p1, edge, va, vb
+        );
+    }
     Ok(true)
 }
 
@@ -1412,16 +1449,16 @@ fn strict_inside_face(ctx: &Context, face: FaceId, uv: Point2) -> bool {
     )
 }
 
-fn find_numeric_seed(
+fn find_numeric_seeds(
     ctx: &Context,
     fa: FaceId,
     fb: FaceId,
     surf_a: &Surface,
     surf_b: &Surface,
-) -> Option<(Point3, Point3)> {
+) -> Vec<(Point3, Point3)> {
     let (umin, umax, vmin, vmax) = face_uv_range(ctx, fa);
     if !umin.is_finite() || umax - umin <= 1e-12 || vmax - vmin <= 1e-12 {
-        return None;
+        return Vec::new();
     }
     let n: usize = 24;
     let mut grid: Vec<Vec<Option<(f64, Point3)>>> = vec![vec![None; n + 1]; n + 1];
@@ -1441,16 +1478,17 @@ fn find_numeric_seed(
         }
     }
     let snap = 1e-9 * (umax - umin).max(vmax - vmin).max(1.0);
+    let mut out: Vec<(Point3, Point3)> = Vec::new();
     for j in 0..=n {
         for i in 0..=n {
-            let Some((d0, p0)) = grid[j][i] else {
+            let Some((d0, _p0)) = grid[j][i] else {
                 continue;
             };
             for &(di, dj) in &[(1usize, 0usize), (0usize, 1usize)] {
                 if i + di > n || j + dj > n {
                     continue;
                 }
-                let Some((d1, p1)) = grid[j + dj][i + di] else {
+                let Some((d1, _p1)) = grid[j + dj][i + di] else {
                     continue;
                 };
                 if d0.abs() <= snap || d1.abs() <= snap || (d0 > 0.0) == (d1 > 0.0) {
@@ -1471,7 +1509,9 @@ fn find_numeric_seed(
                     let mid = 0.5 * (lo + hi);
                     let uv = uv0.lerp(uv1, mid);
                     let p = surf_a.eval(uv.u, uv.v);
-                    let d = crate::numeric::signed_distance(surf_b, p)?;
+                    let Some(d) = crate::numeric::signed_distance(surf_b, p) else {
+                        continue;
+                    };
                     if (d > 0.0) == (flo > 0.0) {
                         lo = mid;
                         flo = d;
@@ -1485,31 +1525,57 @@ fn find_numeric_seed(
                 else {
                     continue;
                 };
-                let Some(uva) = crate::numeric::normal_at(surf_a, seed) else {
+                let Some(na) = crate::numeric::normal_at(surf_a, seed) else {
                     continue;
                 };
-                let Some(uvb) = crate::numeric::normal_at(surf_b, seed) else {
+                let Some(nb) = crate::numeric::normal_at(surf_b, seed) else {
                     continue;
                 };
-                let dir = uva.cross(uvb);
+                let dir = na.cross(nb);
                 if dir.length() <= ctx.tolerance.eps_rel {
                     continue;
                 }
-                let Some(uva2) = surf_a.project_uv(seed) else {
+                let Some(uva) = surf_a.project_uv(seed) else {
                     continue;
                 };
-                let Some(uvb2) = surf_b.project_uv(seed) else {
+                let Some(uvb) = surf_b.project_uv(seed) else {
                     continue;
                 };
-                if !strict_inside_face(ctx, fa, uva2) || !strict_inside_face(ctx, fb, uvb2) {
+                if !strict_inside_face(ctx, fa, uva) || !strict_inside_face(ctx, fb, uvb) {
                     continue;
                 }
-                let _ = (p0, p1);
-                return Some((seed, dir.normalize()?));
+                let Some(dir) = dir.normalize() else {
+                    continue;
+                };
+                if !out
+                    .iter()
+                    .any(|(p, _)| p.distance(seed) <= 1e-6 * (umax - umin).max(1.0))
+                {
+                    out.push((seed, dir));
+                }
             }
         }
     }
-    None
+    out
+}
+
+fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {
+    let Some(uv) = surface.project_uv(p) else {
+        return false;
+    };
+    matches!(
+        crate::brep::point_in_face(ctx, face, uv, &ctx.tolerance),
+        Containment::Inside | Containment::OnBoundary
+    )
+}
+
+fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
+    let (umin, _, _, _) = face_uv_range(ctx, face);
+    if umin > std::f64::consts::FRAC_PI_2 {
+        std::f64::consts::TAU
+    } else {
+        0.0
+    }
 }
 
 fn add_numeric_closed_cut(
@@ -1539,6 +1605,8 @@ fn add_numeric_closed_cut(
         .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
     let proj_b = ProjectSurface::from_surface(surf_b)
         .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+    let shift_a = numeric_u_shift(ctx, fa);
+    let shift_b = numeric_u_shift(ctx, fb);
     for (a, b, v0, v1) in [(0.0, 0.5, va, vh), (0.5, 1.0, vh, va)] {
         let sub = Arc::new(closed.subcurve(a, b));
         let c3 = ctx.add_curve3(Curve3::Numeric(sub.clone()));
@@ -1546,10 +1614,12 @@ fn add_numeric_closed_cut(
         let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
             surface: proj_a,
             curve: sub.clone(),
+            u_shift: shift_a,
         }));
         let pcb = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
             surface: proj_b,
             curve: sub,
+            u_shift: shift_b,
         }));
         cuts.push(CutSeg {
             edge,
@@ -1557,6 +1627,117 @@ fn add_numeric_closed_cut(
         });
     }
     Ok(())
+}
+
+fn clip_numeric_to_pair(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    curve: &crate::numeric::NumericCurve,
+    _step: f64,
+) -> Vec<(crate::numeric::NumericCurve, bool)> {
+    let closed = curve.close_curve();
+    let total = closed.domain().1;
+    if total <= 1e-12 {
+        return Vec::new();
+    }
+    let inside = |t: f64| {
+        let tt = if t >= total {
+            t - total
+        } else if t < 0.0 {
+            t + total
+        } else {
+            t
+        };
+        let p = closed.eval(tt);
+        face_contains_3d(ctx, fa, surf_a, p) && face_contains_3d(ctx, fb, surf_b, p)
+    };
+    let crossing = |t0: f64, t1: f64, in0: bool| {
+        let mut lo = t0;
+        let mut hi = t1;
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if inside(mid) == in0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let nodes = &closed.nodes;
+    let m = nodes.len() - 1;
+    let flags: Vec<bool> = nodes[..m].iter().map(|n| inside(n.t)).collect();
+    if flags.iter().all(|&b| b) {
+        return vec![(closed, true)];
+    }
+    let Some(start) = flags.iter().position(|&b| !b) else {
+        return Vec::new();
+    };
+    // Start the traversal at an outside node, so every inside run begins and
+    // ends at a real boundary crossing and the parameter wrap is handled once.
+    let mut seq: Vec<(f64, Point3)> = Vec::new();
+    for i in start..=m {
+        seq.push((nodes[i].t, nodes[i].point));
+    }
+    for i in 1..=start {
+        seq.push((nodes[i].t + total, nodes[i].point));
+    }
+    let mut intervals: Vec<(f64, f64)> = Vec::new();
+    let mut run_start: Option<f64> = None;
+    for w in seq.windows(2) {
+        let (t0, _) = w[0];
+        let (t1, _) = w[1];
+        let in0 = inside(t0);
+        let in1 = inside(t1);
+        match (in0, in1) {
+            (true, true) => {
+                if run_start.is_none() {
+                    run_start = Some(t0);
+                }
+            }
+            (true, false) => {
+                let start = run_start.take().unwrap_or(t0);
+                intervals.push((start, crossing(t0, t1, true)));
+            }
+            (false, true) => {
+                run_start = Some(crossing(t0, t1, false));
+            }
+            (false, false) => {}
+        }
+    }
+    let _ = run_start;
+    let mut out = Vec::new();
+    for (a, b) in intervals {
+        if b - a <= 1e-9 {
+            continue;
+        }
+        if a < total && b > total {
+            for (lo, hi) in [(a, total), (0.0, b - total)] {
+                if hi - lo > 1e-9 {
+                    let sub = closed.subcurve(lo / total, hi / total);
+                    if sub.domain().1 > 1e-12 {
+                        out.push((sub, false));
+                    }
+                }
+            }
+        } else {
+            let (lo, hi) = if a >= total {
+                (a - total, b - total)
+            } else {
+                (a, b.min(total))
+            };
+            if hi - lo > 1e-9 {
+                let sub = closed.subcurve(lo / total, hi / total);
+                if sub.domain().1 > 1e-12 {
+                    out.push((sub, false));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn numeric_ssi_cuts(
@@ -1568,20 +1749,52 @@ fn numeric_ssi_cuts(
     snap: f64,
     cuts: &mut Vec<CutSeg>,
 ) -> Result<()> {
-    let Some((seed, dir)) = find_numeric_seed(ctx, fa, fb, surf_a, surf_b) else {
+    let seeds = find_numeric_seeds(ctx, fa, fb, surf_a, surf_b);
+    if seeds.is_empty() {
         return Ok(());
-    };
+    }
     let scale = ctx
         .face_bbox(fa)
         .union(&ctx.face_bbox(fb))
         .diagonal()
         .max(1.0);
-    let step = (0.005 * scale).max(1e-4);
-    let curve = crate::numeric::march(*surf_a, *surf_b, seed, dir, step, 4000, &ctx.tolerance)?;
-    if !curve.closed {
-        return unsupported("boolean: open numeric SSI is not wired yet");
+    let step = (0.004 * scale).max(1e-4);
+    let mut covered: Vec<Point3> = Vec::new();
+    let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
+    for (seed, dir) in seeds {
+        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) {
+            continue;
+        }
+        let covered_by_edge = ctx.edges().any(|(id, e)| {
+            if !matches!(ctx.curve3(e.curve), Curve3::Numeric(_)) {
+                return false;
+            }
+            (face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+                && ctx.curve3(e.curve).closest_point(seed).1 <= step * 0.5
+        });
+        if covered_by_edge {
+            continue;
+        }
+        let Ok(curve) =
+            crate::numeric::march(*surf_a, *surf_b, seed, dir, step, 5000, &ctx.tolerance)
+        else {
+            continue;
+        };
+        for n in &curve.nodes {
+            covered.push(n.point);
+        }
+        let clipped = clip_numeric_to_pair(ctx, fa, fb, surf_a, surf_b, &curve, step);
+        segments.extend(clipped);
     }
-    add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)
+    if segments.iter().any(|(_, closed)| !*closed) {
+        return unsupported(
+            "boolean: open numeric SSI needs face-split wiring; seam/boundary arcs are not accepted yet",
+        );
+    }
+    for (curve, _closed) in segments {
+        add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
+    }
+    Ok(())
 }
 
 fn add_cut_segment(
@@ -1739,6 +1952,14 @@ fn build_face_candidates(
     for &(e, pc) in cut_edges {
         edge_pcurves.entry(e.0).or_insert((e, pc));
     }
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "ARR face {:?} edges {} cuts {}",
+            face_id,
+            edge_pcurves.len(),
+            cut_edges.len()
+        );
+    }
 
     // Build both directions of every edge.
     let mut half_edges: Vec<OutHalfEdge> = Vec::new();
@@ -1855,6 +2076,16 @@ fn build_face_candidates(
     };
     let mut positives: Vec<(Vec<usize>, Vec<Point2>, f64)> = Vec::new();
     let mut negatives: Vec<(Vec<usize>, Vec<Point2>)> = Vec::new();
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "CYCLES face {:?} {:?}",
+            face_id,
+            cycles
+                .iter()
+                .map(|(c, a)| (c.len(), *a))
+                .collect::<Vec<_>>()
+        );
+    }
     for (cycle, area) in cycles {
         let pts = cycle_points(&half_edges, &cycle);
         let oriented = area * outer_sign;
@@ -1913,6 +2144,7 @@ fn build_face_candidates(
             hole_pts: hole_polys,
         });
     }
+
     Ok(out)
 }
 

@@ -227,6 +227,7 @@ pub fn march(
     let mut nodes = vec![NumericNode { t: 0.0, point: p }];
     let mut s = 0.0;
     let mut closed = false;
+    let mut last_dir: Option<Point3> = None;
 
     for i in 1..=max_steps {
         let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
@@ -242,11 +243,128 @@ pub fn march(
             ));
         }
         let mut dir = cross.normalize().expect("non-zero cross");
-        if i == 1 && seed_dir.length() > 0.0 && dir.dot(seed_dir) < 0.0 {
+        let flip = (i == 1 && seed_dir.length() > 0.0 && dir.dot(seed_dir) < 0.0)
+            || (i > 1 && last_dir.is_some_and(|prev| dir.dot(prev) < 0.0));
+        if flip {
             dir = -dir;
         }
+        last_dir = Some(dir);
         let mut next = p + dir * step;
         correct(&surface_a, &surface_b, &mut next, eps, tol)?;
+        let ds = next.distance(p);
+        if ds <= eps {
+            return Err(JefscadError::Degenerate(
+                "numeric SSI: march stalled".into(),
+            ));
+        }
+        s += ds;
+        nodes.push(NumericNode { t: s, point: next });
+        p = next;
+        if i >= 6 && p.distance(seed) <= step * 0.5 {
+            closed = true;
+            nodes.pop();
+            break;
+        }
+    }
+
+    Ok(NumericCurve {
+        surface_a,
+        surface_b,
+        seed,
+        closed,
+        nodes,
+    })
+}
+
+/// March one segment clipped to two face domains. The returned curve is open
+/// when it exits either domain or closed when it returns to the seed. The
+/// endpoint is bisected onto the boundary and Newton-corrected.
+pub fn march_segment<FA, FB>(
+    surface_a: Surface,
+    surface_b: Surface,
+    seed: Point3,
+    seed_dir: Point3,
+    step: f64,
+    max_steps: usize,
+    tol: &Tolerance,
+    inside_a: FA,
+    inside_b: FB,
+) -> Result<NumericCurve>
+where
+    FA: Fn(Point3) -> bool,
+    FB: Fn(Point3) -> bool,
+{
+    let inside = |p: Point3| inside_a(p) && inside_b(p);
+    let scale = seed.length().max(1.0);
+    let step = if step > 0.0 { step } else { 0.05 * scale };
+    let eps = tol.eps_rel * scale;
+    let mut p = seed;
+    correct(&surface_a, &surface_b, &mut p, eps, tol)?;
+    if !inside(p) {
+        return Err(JefscadError::Unsupported(
+            "numeric SSI: seed is outside the face domains".into(),
+        ));
+    }
+    let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+        "numeric SSI: unsupported surface A".into(),
+    ))?;
+    let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+        "numeric SSI: unsupported surface B".into(),
+    ))?;
+    let cross = na.cross(nb);
+    if cross.length() <= tol.eps_rel {
+        return Err(JefscadError::Degenerate(
+            "numeric SSI: tangent undefined at the seed".into(),
+        ));
+    }
+    let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+    let mut s = 0.0;
+    let mut closed = false;
+    let mut last_dir: Option<Point3> = None;
+    for i in 1..=max_steps {
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface A".into(),
+        ))?;
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface B".into(),
+        ))?;
+        let cross = na.cross(nb);
+        if cross.length() <= tol.eps_rel {
+            return Err(JefscadError::Degenerate(
+                "numeric SSI: surfaces are tangent along the march".into(),
+            ));
+        }
+        let mut dir = cross.normalize().expect("non-zero cross");
+        let flip = (i == 1 && seed_dir.length() > 0.0 && dir.dot(seed_dir) < 0.0)
+            || (i > 1 && last_dir.is_some_and(|prev| dir.dot(prev) < 0.0));
+        if flip {
+            dir = -dir;
+        }
+        last_dir = Some(dir);
+        let mut next = p + dir * step;
+        correct(&surface_a, &surface_b, &mut next, eps, tol)?;
+        if !inside(next) {
+            // Bisect the last inside/outside pair, correcting every midpoint.
+            let mut lo = p;
+            let mut hi = next;
+            for _ in 0..60 {
+                let mut mid = lo.lerp(hi, 0.5);
+                let _ = correct(&surface_a, &surface_b, &mut mid, eps, tol);
+                if inside(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let mut edge = lo;
+            let _ = correct(&surface_a, &surface_b, &mut edge, eps, tol);
+            let ds = edge.distance(p);
+            if ds > eps {
+                s += ds;
+                nodes.push(NumericNode { t: s, point: edge });
+            }
+            break;
+        }
         let ds = next.distance(p);
         if ds <= eps {
             return Err(JefscadError::Degenerate(
@@ -536,6 +654,7 @@ mod tests {
             let pc = Curve2::Numeric(NumericPcurve2 {
                 surface: proj,
                 curve: arc.clone(),
+                u_shift: 0.0,
             });
             assert_eq!(pc.type_name(), "numeric");
             let t = 0.5 * (t0 + t1);
@@ -552,5 +671,27 @@ mod tests {
             };
             assert!(q.distance(p) < 1e-7);
         }
+    }
+
+    #[test]
+    fn clipped_march_stops_on_a_domain_boundary() {
+        let (a, b) = crossing_spheres();
+        let curve = march_segment(
+            a,
+            b,
+            Point3::new(3.0, 4.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            0.05,
+            800,
+            &Tolerance::default(),
+            |p| p.y > 0.0,
+            |_| true,
+        )
+        .unwrap();
+        assert!(!curve.closed);
+        let last = curve.nodes.last().unwrap();
+        assert!(last.point.y >= -1e-9);
+        assert!(curve.nodes.len() > 8);
+        assert!(curve.max_residual() < 1e-7);
     }
 }
