@@ -457,6 +457,7 @@ fn reverse_curve(c: &Curve2) -> Curve2 {
             p2: cu.p1,
             p3: cu.p0,
         }),
+        Curve2::Ssi(s) => Curve2::Ssi(s.reversed()),
     }
 }
 
@@ -480,6 +481,7 @@ fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
             p2: cu.p2 * s,
             p3: cu.p3 * s,
         }),
+        Curve2::Ssi(s) => Curve2::Ssi(s),
     }
 }
 
@@ -504,6 +506,7 @@ fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
             p2: cu.p2 + d,
             p3: cu.p3 + d,
         }),
+        Curve2::Ssi(s) => Curve2::Ssi(s),
     }
 }
 

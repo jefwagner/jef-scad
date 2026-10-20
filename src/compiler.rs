@@ -370,6 +370,7 @@ fn map_curve_to_3d(
             p2: lift(c.p2),
             p3: lift(c.p3),
         }),
+        Curve2::Ssi(s) => Curve3::Ssi(s.curve),
     }
 }
 
@@ -394,6 +395,7 @@ fn mirror_v(curve: &Curve2) -> Curve2 {
             p2: m(c.p2),
             p3: m(c.p3),
         }),
+        Curve2::Ssi(s) => Curve2::Ssi(s),
     }
 }
 

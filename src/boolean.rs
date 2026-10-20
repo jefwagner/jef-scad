@@ -12,7 +12,10 @@ use crate::brep::{
     SolidSetId, SurfaceId, VertexId, face_uv_contours,
 };
 use crate::error::{JefscadError, Result, topology, unsupported};
-use crate::geom::{Curve2, Curve3, Plane, Surface};
+use crate::geom::{
+    Curve2, Curve3, Cylinder, Ellipse3, Plane, ProjectSurface, SsiCurve3, SsiKind, SsiPcurve2,
+    Surface,
+};
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::pip2d::{self, Containment};
 use crate::pis;
@@ -43,18 +46,6 @@ pub fn boolean(
     ctx.rebuild_indices();
     let a_faces = ctx.faces_of_set(a);
     let b_faces = ctx.faces_of_set(b);
-    // Exact curved surfaces need curved SSI and curved-face splitting, which
-    // are not implemented yet. Fail cleanly instead of tessellating an operand.
-    for &f in a_faces.iter().chain(b_faces.iter()) {
-        if matches!(
-            ctx.surface(ctx.face(f).surface),
-            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
-        ) {
-            return unsupported(
-                "boolean: exact curved surfaces require curved SSI (Tier 2 pending)",
-            );
-        }
-    }
     if a_faces.is_empty() || b_faces.is_empty() {
         return Ok(match op {
             BoolOp::Difference | BoolOp::Union => (ctx, a),
@@ -121,6 +112,14 @@ pub fn boolean(
                 plane_extrusion_cuts(&mut ctx, fa, fb, &pl, &ext, snap, &mut cuts)?;
             } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
                 plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
+            } else if let (Some(pl), Surface::Cylinder(cyl)) = (planar_surface(&surf_a), &surf_b) {
+                plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
+            } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
+            } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
+                plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)?;
+            } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                plane_sphere_cuts(&mut ctx, fb, fa, &pl, sph, snap, &mut cuts)?;
             } else {
                 return unsupported("boolean: unsupported surface pair");
             }
@@ -715,6 +714,7 @@ fn build_plane_extrusion_cut(
             )
         }
         Curve2::Arc(_) => unsupported("boolean: arc profile in plane-extrusion SSI"),
+        Curve2::Ssi(_) => unsupported("boolean: SSI pcurve used as an extrusion profile"),
     }
 }
 
@@ -930,6 +930,278 @@ fn clip_line_to_faces(
         intervals.push((s, tmax));
     }
     intervals
+}
+
+/// Plane x cylinder section as an exact ellipse. The cylinder parameter `u`
+/// maps linearly to the ellipse's eccentric anomaly.
+fn plane_cylinder_ellipse(plane: &Plane, cyl: &Cylinder) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    let scale = cyl.radius.max(1.0);
+    if denom.abs() <= 1e-12 * scale {
+        return None;
+    }
+    let d = n.dot(plane.p0);
+    let perp = cyl.axis.cross(cyl.ref_dir);
+    let center = cyl.p0 + cyl.axis * ((d - n.dot(cyl.p0)) / denom);
+    let a_vec = cyl.ref_dir * cyl.radius - cyl.axis * (cyl.radius * n.dot(cyl.ref_dir) / denom);
+    let b_vec = perp * cyl.radius - cyl.axis * (cyl.radius * n.dot(perp) / denom);
+
+    let e1 = if a_vec.length() > 1e-12 {
+        a_vec.normalize()?
+    } else {
+        b_vec.normalize()?
+    };
+    let e2 = n.cross(e1);
+    let a1 = a_vec.dot(e1);
+    let a2 = a_vec.dot(e2);
+    let b1 = b_vec.dot(e1);
+    let b2 = b_vec.dot(e2);
+    let s11 = a1 * a1 + b1 * b1;
+    let s12 = a1 * a2 + b1 * b2;
+    let s22 = a2 * a2 + b2 * b2;
+    let tr = s11 + s22;
+    let det = s11 * s22 - s12 * s12;
+    let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+    let l1 = (tr / 2.0 + disc).max(0.0);
+    let l2 = (tr / 2.0 - disc).max(0.0);
+    let a = l1.sqrt();
+    let b = l2.sqrt();
+    if a <= 1e-12 || b <= 1e-12 {
+        return None;
+    }
+    let (vx, vy) = if s12.abs() > 1e-12 {
+        ((l1 - s22), s12)
+    } else if s11 >= s22 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let vlen = (vx * vx + vy * vy).sqrt();
+    let ref_dir = (e1 * (vx / vlen) + e2 * (vy / vlen)).normalize()?;
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a,
+        b,
+    })
+}
+
+fn ellipse_param(ellipse: &Ellipse3, p: Point3) -> f64 {
+    let rel = p - ellipse.center;
+    let x = rel.dot(ellipse.ref_dir) / ellipse.a;
+    let y = rel.dot(ellipse.normal.cross(ellipse.ref_dir)) / ellipse.b;
+    y.atan2(x)
+}
+
+fn cylinder_plane_point(plane: &Plane, cyl: &Cylinder, u: f64) -> Point3 {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    let radial = cyl.ref_dir * u.cos() + cyl.axis.cross(cyl.ref_dir) * u.sin();
+    let base = cyl.p0 + radial * cyl.radius;
+    let v = (n.dot(plane.p0) - n.dot(base)) / denom;
+    base + cyl.axis * v
+}
+
+fn add_ssi_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve: SsiCurve3,
+    surface_a: &Surface,
+    surface_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let p0 = curve.eval(curve.t0);
+    let p1 = curve.eval(curve.t1);
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(false);
+    }
+    let a3 = ctx.vertex(va).point;
+    let b3 = ctx.vertex(vb).point;
+    if a3.distance(b3) <= snap * 1e-3 {
+        return Ok(false);
+    }
+    let proj_a = ProjectSurface::from_surface(surface_a).ok_or_else(|| {
+        JefscadError::Unsupported("boolean: cannot project SSI onto face A".into())
+    })?;
+    let proj_b = ProjectSurface::from_surface(surface_b).ok_or_else(|| {
+        JefscadError::Unsupported("boolean: cannot project SSI onto face B".into())
+    })?;
+    let c3 = ctx.add_curve3(Curve3::Ssi(curve));
+    let edge = ctx.add_edge(c3, va, vb, curve.t0, curve.t1);
+    let pca = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj_a,
+        curve,
+    }));
+    let pcb = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj_b,
+        curve,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(true)
+}
+
+fn attach_ssi_pcurve(
+    ctx: &mut Context,
+    face: FaceId,
+    edge: EdgeId,
+    curve: SsiCurve3,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if face_has_edge(ctx, face, edge) {
+        return Ok(());
+    }
+    let surface = *ctx.surface(ctx.face(face).surface);
+    let proj = ProjectSurface::from_surface(&surface)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project SSI onto face".into()))?;
+    let pc = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj,
+        curve,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(face, pc)],
+    });
+    Ok(())
+}
+
+fn face_uv_range(ctx: &Context, face: FaceId) -> (f64, f64, f64, f64) {
+    let mut umin = f64::INFINITY;
+    let mut umax = f64::NEG_INFINITY;
+    let mut vmin = f64::INFINITY;
+    let mut vmax = f64::NEG_INFINITY;
+    for contour in crate::brep::face_uv_contours(ctx, face) {
+        for p in contour {
+            umin = umin.min(p.u);
+            umax = umax.max(p.u);
+            vmin = vmin.min(p.v);
+            vmax = vmax.max(p.v);
+        }
+    }
+    (umin, umax, vmin, vmax)
+}
+
+fn plane_cylinder_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    if denom.abs() <= 1e-12 * cyl.radius.max(1.0) {
+        // Plane parallel to the axis: empty or one/two ruling lines.
+        let dist = (n.dot(cyl.p0 - plane.p0)).abs();
+        if dist > cyl.radius + snap {
+            return Ok(());
+        }
+        return unsupported("boolean: plane-cylinder two-ruling-line case");
+    }
+    let Some(ellipse) = plane_cylinder_ellipse(plane, cyl) else {
+        return Ok(());
+    };
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
+    if !umin.is_finite() || umax - umin <= 1e-12 {
+        return Ok(());
+    }
+    let u0 = umin;
+    let u1 = umax;
+    let um = 0.5 * (u0 + u1);
+    let p0 = cylinder_plane_point(plane, cyl, u0);
+    let pm = cylinder_plane_point(plane, cyl, um);
+    let t0 = ellipse_param(&ellipse, p0);
+    let tm = ellipse_param(&ellipse, pm);
+    let mut dt = tm - t0;
+    while dt > std::f64::consts::PI {
+        dt -= std::f64::consts::TAU;
+    }
+    while dt < -std::f64::consts::PI {
+        dt += std::f64::consts::TAU;
+    }
+    let slope = dt / (um - u0);
+    let t1 = t0 + slope * (u1 - u0);
+    // Reject a section that leaves the lateral face's axial range.
+    let (va, vb) = if slope >= 0.0 { (t0, t1) } else { (t1, t0) };
+    let mut outside = false;
+    for k in 0..=16 {
+        let t = va + (vb - va) * k as f64 / 16.0;
+        let p = ellipse.eval(t);
+        let v = (p - cyl.p0).dot(cyl.axis);
+        if v < vmin - snap || v > vmax + snap {
+            outside = true;
+            break;
+        }
+    }
+    if outside {
+        return unsupported("boolean: plane-cylinder section leaves the face");
+    }
+    let curve = SsiCurve3 {
+        kind: SsiKind::Ellipse(ellipse),
+        t0,
+        t1,
+    };
+    // A section exactly on the top/bottom rim is not a transversal cut: the
+    // rim edge already exists, and the plane face only needs a coedge on it
+    // (the flush-cap case). Do not duplicate the edge.
+    let p0 = curve.eval(t0);
+    let p1 = curve.eval(t1);
+    let mut vlo = f64::INFINITY;
+    let mut vhi = f64::NEG_INFINITY;
+    for k in 0..=16 {
+        let p = curve.eval(t0 + (t1 - t0) * k as f64 / 16.0);
+        let v = (p - cyl.p0).dot(cyl.axis);
+        vlo = vlo.min(v);
+        vhi = vhi.max(v);
+    }
+    let on_rim = vhi - vlo <= 1e-7 * (vmax - vmin).max(1.0)
+        && (((vlo - vmin).abs() <= snap) || ((vhi - vmax).abs() <= snap));
+    if on_rim {
+        let va = snap_vertex(ctx, p0, snap);
+        let vb = snap_vertex(ctx, p1, snap);
+        if va != vb {
+            let mid = curve.eval(0.5 * (t0 + t1));
+            let existing = ctx.edges().find_map(|(id, e)| {
+                let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+                if !same {
+                    return None;
+                }
+                let c3 = ctx.curve3(e.curve);
+                let em = c3.eval(0.5 * (e.t0 + e.t1));
+                (em.distance(mid) <= snap).then_some(id)
+            });
+            if let Some(eid) = existing {
+                attach_ssi_pcurve(ctx, fp, eid, curve, cuts)?;
+                return Ok(());
+            }
+        }
+    }
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_cyl = *ctx.surface(ctx.face(fc).surface);
+    add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cyl, snap, cuts)?;
+    Ok(())
+}
+
+fn plane_sphere_cuts(
+    _ctx: &mut Context,
+    _fp: FaceId,
+    _fc: FaceId,
+    _plane: &Plane,
+    _sphere: &crate::geom::Sphere,
+    _snap: f64,
+    _cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    unsupported("boolean: plane-sphere SSI is not wired yet")
 }
 
 fn add_cut_segment(
@@ -1177,7 +1449,10 @@ fn build_face_candidates(
                 break;
             }
         }
-        if cycle.len() < 3 {
+        // Two parallel edges (e.g. the two half-ellipse SSI arcs between the
+        // same seam vertices) still bound a valid region; the UV sample list
+        // below decides whether the cycle has real area.
+        if cycle.len() < 2 {
             continue;
         }
         let pts = cycle_points(&half_edges, &cycle);
@@ -1185,14 +1460,20 @@ fn build_face_candidates(
         cycles.push((cycle, area));
     }
 
-    // Positive cycles are cells; negative cycles are hole boundaries.
+    // The boundary winding follows the face sense: an Aligned face has CCW
+    // outers and CW holes, an AntiAligned face has the opposite.
+    let outer_sign = match sense {
+        FaceSense::Aligned => 1.0,
+        FaceSense::AntiAligned => -1.0,
+    };
     let mut positives: Vec<(Vec<usize>, Vec<Point2>, f64)> = Vec::new();
     let mut negatives: Vec<(Vec<usize>, Vec<Point2>)> = Vec::new();
     for (cycle, area) in cycles {
         let pts = cycle_points(&half_edges, &cycle);
-        if area > 0.0 {
+        let oriented = area * outer_sign;
+        if oriented > 0.0 {
             positives.push((cycle, pts, area));
-        } else if area < 0.0 {
+        } else if oriented < 0.0 {
             negatives.push((cycle, pts));
         }
     }

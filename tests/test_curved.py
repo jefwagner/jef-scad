@@ -30,7 +30,6 @@ def test_cone_volume():
     assert hi == pytest.approx((3.0, 3.0, 10.0))
 
 
-@pytest.mark.xfail(strict=True, reason="curved SSI not implemented; Tier 2 re-earned on exact surfaces")
 def test_cylinder_union_cube_intersection():
     """Cube 20^3 - cylinder r=3 overlapping the top 5 mm."""
     cube = js.cuboid(20.0, 20.0, 20.0)

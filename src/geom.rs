@@ -44,6 +44,9 @@ pub enum Curve2 {
     Arc(Arc2),
     Quad(QuadBezier2),
     Cubic(CubicBezier2),
+    /// A pcurve obtained by projecting an exact SSI curve onto a surface.
+    /// The 3D edge remains exact; this is only its image in the surface domain.
+    Ssi(SsiPcurve2),
 }
 
 impl Curve2 {
@@ -56,6 +59,7 @@ impl Curve2 {
         match self {
             Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
             Self::Arc(a) => (a.t0, a.t1),
+            Self::Ssi(s) => (s.curve.t0, s.curve.t1),
         }
     }
 
@@ -74,6 +78,7 @@ impl Curve2 {
                 let mt = 1.0 - t;
                 q4(c.p0, c.p1, c.p2, c.p3, mt, t)
             }
+            Self::Ssi(s) => s.eval(t),
         }
     }
 
@@ -95,6 +100,7 @@ impl Curve2 {
                 let d2 = (c.p3 - c.p2) * (3.0 * t * t);
                 d0 + d1 + d2
             }
+            Self::Ssi(s) => s.dt(t),
         }
     }
 
@@ -121,6 +127,7 @@ impl Curve2 {
                 min2(min2(c.p0, c.p1), min2(c.p2, c.p3)),
                 max2(max2(c.p0, c.p1), max2(c.p2, c.p3)),
             ),
+            Self::Ssi(s) => s.bbox(),
         }
     }
 
@@ -178,6 +185,7 @@ impl Curve2 {
                     + a.radius * (a.center.u * (s1 - s0) - a.center.v * (c1 - c0));
                 0.5 * term
             }
+            Self::Ssi(s) => s.signed_area(),
         }
     }
 
@@ -191,6 +199,7 @@ impl Curve2 {
             Self::Arc(_) => "arc",
             Self::Quad(_) => "quad",
             Self::Cubic(_) => "cubic",
+            Self::Ssi(_) => "ssi",
         }
     }
 
@@ -215,6 +224,7 @@ impl Curve2 {
                 p2: c.p1,
                 p3: c.p0,
             }),
+            Self::Ssi(s) => Curve2::Ssi(s.reversed()),
         }
     }
 
@@ -245,6 +255,7 @@ impl Curve2 {
                 let (left, _) = split_cubic(r, u);
                 Curve2::Cubic(left)
             }
+            Self::Ssi(s) => Curve2::Ssi(s.subcurve(a, b)),
         }
     }
 }
@@ -377,12 +388,197 @@ pub struct CubicBezier3 {
     pub p3: Point3,
 }
 
+/// Exact analytic SSI curve. `t0..t1` is the sub-domain carried by an edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SsiCurve3 {
+    pub kind: SsiKind,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SsiKind {
+    Line(Line3),
+    Ellipse(Ellipse3),
+}
+
+/// A conic in 3D, parameterized by eccentric anomaly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipse3 {
+    pub center: Point3,
+    pub normal: Point3,
+    pub ref_dir: Point3,
+    pub a: f64,
+    pub b: f64,
+}
+
+impl Ellipse3 {
+    pub fn eval(&self, t: f64) -> Point3 {
+        let (s, c) = t.sin_cos();
+        self.center + self.ref_dir * (self.a * c) + self.normal.cross(self.ref_dir) * (self.b * s)
+    }
+
+    pub fn dt(&self, t: f64) -> Point3 {
+        let (s, c) = t.sin_cos();
+        self.ref_dir * (-self.a * s) + self.normal.cross(self.ref_dir) * (self.b * c)
+    }
+}
+
+impl SsiCurve3 {
+    pub fn eval(&self, t: f64) -> Point3 {
+        match self.kind {
+            SsiKind::Line(l) => l.p0.lerp(l.p1, t),
+            SsiKind::Ellipse(e) => e.eval(t),
+        }
+    }
+
+    pub fn dt(&self, t: f64) -> Point3 {
+        match self.kind {
+            SsiKind::Line(l) => l.p1 - l.p0,
+            SsiKind::Ellipse(e) => e.dt(t),
+        }
+    }
+}
+
+/// The subset of surfaces on which an SSI pcurve can be projected. Keeping
+/// this separate from `Surface` avoids a recursive `Curve2 -> Surface ->
+/// Extrusion -> Curve2` type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProjectSurface {
+    Plane(Plane),
+    Cylinder(Cylinder),
+    Cone(Cone),
+    Sphere(Sphere),
+}
+
+impl ProjectSurface {
+    pub fn from_surface(surface: &Surface) -> Option<Self> {
+        match surface {
+            Surface::Plane(p) => Some(Self::Plane(*p)),
+            Surface::Cylinder(c) => Some(Self::Cylinder(*c)),
+            Surface::Cone(c) => Some(Self::Cone(*c)),
+            Surface::Sphere(s) => Some(Self::Sphere(*s)),
+            Surface::Extrusion(_) => None,
+        }
+    }
+
+    pub fn project_uv(&self, p: Point3) -> Option<Point2> {
+        match self {
+            Self::Plane(pl) => Some(Point2::new(
+                (p - pl.p0).dot(pl.u_dir),
+                (p - pl.p0).dot(pl.v_dir),
+            )),
+            Self::Cylinder(c) => {
+                let local = p - c.p0;
+                let v = local.dot(c.axis);
+                let radial = local - c.axis * v;
+                let u = radial
+                    .dot(c.axis.cross(c.ref_dir))
+                    .atan2(radial.dot(c.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
+            }
+            Self::Cone(c) => {
+                let local = p - c.apex;
+                let v = local.dot(c.axis);
+                let radial = local - c.axis * v;
+                let u = radial
+                    .dot(c.axis.cross(c.ref_dir))
+                    .atan2(radial.dot(c.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
+            }
+            Self::Sphere(s) => {
+                let local = p - s.center;
+                let v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0).asin();
+                if v.cos().abs() < 1e-12 {
+                    return Some(Point2::new(0.0, v));
+                }
+                let u = local
+                    .dot(s.axis.cross(s.ref_dir))
+                    .atan2(local.dot(s.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
+            }
+        }
+    }
+}
+
+/// Pcurve obtained by projecting an exact SSI curve onto a surface's domain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SsiPcurve2 {
+    pub surface: ProjectSurface,
+    pub curve: SsiCurve3,
+}
+
+impl SsiPcurve2 {
+    pub fn eval(&self, t: f64) -> Point2 {
+        self.surface
+            .project_uv(self.curve.eval(t))
+            .unwrap_or(Point2::new(f64::NAN, f64::NAN))
+    }
+
+    pub fn dt(&self, t: f64) -> Point2 {
+        let span = (self.curve.t1 - self.curve.t0).abs().max(1.0);
+        let h = 1e-6 * span;
+        (self.eval(t + h) - self.eval(t - h)) * (0.5 / h)
+    }
+
+    pub fn bbox(&self) -> (Point2, Point2) {
+        let n = 32;
+        let mut lo = Point2::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for i in 0..=n {
+            let t = self.curve.t0 + (self.curve.t1 - self.curve.t0) * i as f64 / n as f64;
+            let p = self.eval(t);
+            lo = min2(lo, p);
+            hi = max2(hi, p);
+        }
+        (lo, hi)
+    }
+
+    pub fn signed_area(&self) -> f64 {
+        let n = 64;
+        let mut pts = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let t = self.curve.t0 + (self.curve.t1 - self.curve.t0) * i as f64 / n as f64;
+            pts.push(self.eval(t));
+        }
+        let mut area = 0.0;
+        for i in 0..pts.len() - 1 {
+            area += 0.5 * pts[i].cross(pts[i + 1]);
+        }
+        area
+    }
+
+    pub fn reversed(&self) -> Self {
+        Self {
+            surface: self.surface,
+            curve: SsiCurve3 {
+                kind: self.curve.kind,
+                t0: self.curve.t1,
+                t1: self.curve.t0,
+            },
+        }
+    }
+
+    pub fn subcurve(&self, a: f64, b: f64) -> Self {
+        let span = self.curve.t1 - self.curve.t0;
+        Self {
+            surface: self.surface,
+            curve: SsiCurve3 {
+                kind: self.curve.kind,
+                t0: self.curve.t0 + span * a,
+                t1: self.curve.t0 + span * b,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve3 {
     Line(Line3),
     Arc(Arc3),
     Quad(QuadBezier3),
     Cubic(CubicBezier3),
+    Ssi(SsiCurve3),
 }
 
 impl Curve3 {
@@ -394,6 +590,7 @@ impl Curve3 {
         match self {
             Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
             Self::Arc(a) => (a.t0, a.t1),
+            Self::Ssi(s) => (s.t0, s.t1),
         }
     }
 
@@ -416,6 +613,7 @@ impl Curve3 {
                     + c.p2 * (3.0 * mt * t * t)
                     + c.p3 * (t * t * t)
             }
+            Self::Ssi(s) => s.eval(t),
         }
     }
 
@@ -437,6 +635,7 @@ impl Curve3 {
                     + (c.p2 - c.p1) * (6.0 * mt * t)
                     + (c.p3 - c.p2) * (3.0 * t * t)
             }
+            Self::Ssi(s) => s.dt(t),
         }
     }
 
@@ -458,6 +657,15 @@ impl Curve3 {
             }
             Self::Quad(q) => Aabb::from_points(&[q.p0, q.p1, q.p2]),
             Self::Cubic(c) => Aabb::from_points(&[c.p0, c.p1, c.p2, c.p3]),
+            Self::Ssi(s) => {
+                let n = 32;
+                let mut b = Aabb::empty();
+                for i in 0..=n {
+                    let t = s.t0 + (s.t1 - s.t0) * i as f64 / n as f64;
+                    b.grow(s.eval(t));
+                }
+                b
+            }
         }
     }
 
@@ -471,6 +679,7 @@ impl Curve3 {
             Self::Arc(_) => "arc",
             Self::Quad(_) => "quad",
             Self::Cubic(_) => "cubic",
+            Self::Ssi(_) => "ssi",
         }
     }
 }
@@ -673,6 +882,7 @@ pub struct Sphere {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // Surface is a Copy value; boxing Extrusion breaks that contract.
 pub enum Surface {
     Plane(Plane),
     Extrusion(Extrusion),
@@ -767,6 +977,62 @@ impl Surface {
                 -s.ref_dir * (s.radius * v.sin() * _u.cos())
                     - perp * (s.radius * v.sin() * _u.sin())
                     + s.axis * (s.radius * v.cos())
+            }
+        }
+    }
+
+    /// Project a point into this surface's natural parameter domain. Periodic
+    /// directions are returned in `[0, 2*pi)`. Returns `None` only for a
+    /// genuinely undefined parameter (e.g. the axis of a cylinder).
+    pub fn project_uv(&self, p: Point3) -> Option<Point2> {
+        match self {
+            Self::Plane(pl) => Some(Point2::new(
+                (p - pl.p0).dot(pl.u_dir),
+                (p - pl.p0).dot(pl.v_dir),
+            )),
+            Self::Extrusion(e) => {
+                let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
+                let s = match e.profile {
+                    Curve2::Line(l) => {
+                        let d = l.p1 - l.p0;
+                        let len2 = d.dot(d);
+                        if len2 <= 0.0 {
+                            return None;
+                        }
+                        (q - l.p0).dot(d) / len2
+                    }
+                    _ => e.profile.closest_point(q).0,
+                };
+                Some(Point2::new(s, (p - e.origin).dot(e.dir)))
+            }
+            Self::Cylinder(c) => {
+                let local = p - c.p0;
+                let v = local.dot(c.axis);
+                let radial = local - c.axis * v;
+                let u = radial
+                    .dot(c.axis.cross(c.ref_dir))
+                    .atan2(radial.dot(c.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
+            }
+            Self::Cone(c) => {
+                let local = p - c.apex;
+                let v = local.dot(c.axis);
+                let radial = local - c.axis * v;
+                let u = radial
+                    .dot(c.axis.cross(c.ref_dir))
+                    .atan2(radial.dot(c.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
+            }
+            Self::Sphere(s) => {
+                let local = p - s.center;
+                let v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0).asin();
+                if v.cos().abs() < 1e-12 {
+                    return Some(Point2::new(0.0, v));
+                }
+                let u = local
+                    .dot(s.axis.cross(s.ref_dir))
+                    .atan2(local.dot(s.ref_dir));
+                Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
             }
         }
     }
