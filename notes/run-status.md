@@ -327,3 +327,12 @@ The oracle (two solids, 450π) is unchanged.
   **60 passed, 7 xfailed**; fmt clean; clippy warning-free.
 - Tier: **1.5**. "Tier 2 re-earned on exact surfaces: pending" — needs
   plane–curved SSI (conic curves) and curved-face splitting.
+
+## Run 8 (2026-10-20) — plane-curved SSI, curved splitting, numeric SSI
+
+- Approved goal: `goal.md` (proposed cap $6.00, freeze $5.00, stop $5.50,
+  summary $4.50). Branch `agent/run-2026-10-20`, starting commit `55b3338`
+  (goal approval commit on top of `94d30a6`).
+- Baseline before changes: `cargo test` 75 passed / 0 ignored; `pytest`
+  60 passed / 7 strict xfailed; fmt clean; clippy warning-free; session spend
+  $0.2537 (cumulative ≈$5.68).
