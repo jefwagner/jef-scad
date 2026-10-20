@@ -216,3 +216,27 @@ def test_union_contained_outline():
     mesh = js.union(big, small).mesh()
     assert mesh.is_watertight()
     assert mesh.volume() == pytest.approx(8000.0 + 216.0, rel=1e-9)
+
+
+def test_nested_region_island_in_hole():
+    """Cube minus a square annulus: the footprint has an island in a hole.
+
+    Region = square \\ (outer \\ inner) = (square \\ outer) + inner, i.e. three
+    loops at depths 0, 1 and 2. The island must be emitted as its own face.
+    """
+    ring = (
+        js.Path2D()
+        .start_contour(-3, -3).line_to(3, -3).line_to(3, 3).line_to(-3, 3).close()
+        .start_contour(-1, -1).line_to(-1, 1).line_to(1, 1).line_to(1, -1).close()
+        .finish()
+    )
+    tool = js.extrude(ring, 3.0).translate(0.0, 0.0, 7.0)
+    result = js.difference(js.cuboid(20.0, 20.0, 20.0), tool)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    removed = ring.area() * 3.0
+    assert mesh.volume() == pytest.approx(8000.0 - removed, rel=1e-9)
+    assert result.contains((0.0, 0.0, 9.99)), "island top must be solid"
+    assert not result.contains((2.0, 2.0, 9.0)), "trench must be void"

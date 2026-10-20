@@ -150,10 +150,8 @@ pub fn boolean(
     for (fb, fa, aligned) in pairs {
         if face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb) {
             match merge_coplanar_group(&mut ctx, fa, fb, aligned, op, &tol, snap)? {
-                MergeOutcome::Done(face) => {
-                    if let Some(f) = face {
-                        merged_faces.push(f);
-                    }
+                MergeOutcome::Done(faces) => {
+                    merged_faces.extend(faces);
                     dropped.push(fa);
                     dropped.push(fb);
                 }
@@ -1310,7 +1308,7 @@ fn plane_point(plane: &Plane, uv: Point2) -> Point3 {
 /// identity. `None` means the group contributes no face (anti-aligned
 /// intersection, or an empty region).
 enum MergeOutcome {
-    Done(Option<FaceId>),
+    Done(Vec<FaceId>),
     /// The region has a shape this pass does not handle yet (nested loops, i.e.
     /// an island inside a hole); the caller keeps the legacy rule instead.
     NotHandled,
@@ -1334,7 +1332,7 @@ fn merge_coplanar_group(
         (BoolOp::Union, false) => crate::coplanar::RegionOp::SymmetricDifference,
         (BoolOp::Intersection, true) => crate::coplanar::RegionOp::Intersection,
         // Contact only: the overlap is a zero-volume sliver, so no face.
-        _ => return Ok(MergeOutcome::Done(None)),
+        _ => return Ok(MergeOutcome::Done(Vec::new())),
     };
     let loops_a = face_loops_uv(ctx, fa, &plane);
     let loops_b = face_loops_uv(ctx, fb, &plane);
@@ -1343,12 +1341,7 @@ fn merge_coplanar_group(
     }
     let region = crate::coplanar::combine(&loops_a, &loops_b, region_op, tol)?;
     if region.loops.is_empty() {
-        return Ok(MergeOutcome::Done(None));
-    }
-    // Nested loops (an island inside a hole) need even-odd assignment that this
-    // pass does not do yet; keep the legacy rule for those.
-    if region.loops.len() > 2 {
-        return Ok(MergeOutcome::NotHandled);
+        return Ok(MergeOutcome::Done(Vec::new()));
     }
 
     // ── build the identity table ──────────────────────────────────────────
@@ -1431,7 +1424,7 @@ fn emit_patch_face(
     loop_edges: &[Vec<usize>],
     ids: &crate::patch::Committed,
     tol: &Tolerance,
-) -> Result<Option<FaceId>> {
+) -> Result<Vec<FaceId>> {
     let surf = *ctx.surface(surface);
     let ccw = sense == FaceSense::Aligned;
     let mut outers: Vec<(usize, LoopId)> = Vec::new();
@@ -1476,31 +1469,44 @@ fn emit_patch_face(
         }
     }
     if outers.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
+    // Assign each hole to the innermost outer that contains it. The loop
+    // winding already encodes nesting depth (the 2D pass walks every region
+    // boundary with the region on its left), so an island inside a hole comes
+    // out counter-clockwise and is classified as an outer here.
     let mut faces = Vec::new();
-    let mut assigned = vec![false; holes.len()];
-    for (outer_li, outer_lid) in &outers {
-        let mut inners = Vec::new();
-        for (hi, (hole_li, hole_lid)) in holes.iter().enumerate() {
-            if assigned[hi] {
-                continue;
-            }
-            let probe = loops_uv[*hole_li][0];
+    let mut owner: Vec<Option<usize>> = vec![None; holes.len()];
+    for (hi, (hole_li, _)) in holes.iter().enumerate() {
+        let probe = loops_uv[*hole_li][0];
+        let mut best: Option<(usize, f64)> = None;
+        for (oi, (outer_li, _)) in outers.iter().enumerate() {
             if crate::pip2d::classify_sampled(
                 probe,
                 std::slice::from_ref(&loops_uv[*outer_li]),
                 tol,
-            )? != Containment::Outside
+            )? == Containment::Outside
             {
-                assigned[hi] = true;
-                inners.push(*hole_lid);
+                continue;
+            }
+            let area = crate::coplanar::signed_area(&loops_uv[*outer_li]).abs();
+            if best.map(|(_, a)| area < a).unwrap_or(true) {
+                best = Some((oi, area));
             }
         }
+        owner[hi] = best.map(|(oi, _)| oi);
+    }
+    for (oi, (_, outer_lid)) in outers.iter().enumerate() {
+        let inners: Vec<LoopId> = holes
+            .iter()
+            .enumerate()
+            .filter(|(hi, _)| owner[*hi] == Some(oi))
+            .map(|(_, (_, lid))| *lid)
+            .collect();
         faces.push(ctx.add_face(surface, *outer_lid, inners, sense, prov));
     }
     let _ = plane;
-    Ok(faces.into_iter().next())
+    Ok(faces)
 }
 
 fn reassemble(
