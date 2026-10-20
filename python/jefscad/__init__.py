@@ -5,7 +5,9 @@ from ._jefscad import (
     Node,
     Path2D,
     __version__,
+    cone,
     cuboid,
+    cylinder,
     difference,
     extrude,
     font_glyph,
@@ -19,8 +21,6 @@ from ._jefscad import (
     sphere,
     union,
 )
-import math
-
 __all__ = [
     "__version__",
     "Mesh",
@@ -42,25 +42,3 @@ __all__ = [
     "sphere",
     "union",
 ]
-
-
-def cylinder(radius: float, height: float) -> Node:
-    """Right circular cylinder approximated with a 64-gon base."""
-    n = 64
-    p = Path2D().start_contour(radius, 0.0)
-    for i in range(1, n):
-        angle = 2.0 * math.pi * i / n
-        p = p.line_to(radius * math.cos(angle), radius * math.sin(angle))
-    p = p.close()
-    return extrude(p, height)
-
-
-def cone(radius: float, height: float) -> Node:
-    """Right circular cone approximated with a 64-gon base."""
-    n = 64
-    p = Path2D().start_contour(radius, 0.0)
-    for i in range(1, n):
-        angle = 2.0 * math.pi * i / n
-        p = p.line_to(radius * math.cos(angle), radius * math.sin(angle))
-    p = p.close()
-    return pyramid(p, height)

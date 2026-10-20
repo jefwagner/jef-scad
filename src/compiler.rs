@@ -7,9 +7,12 @@
 
 use crate::brep::{
     Context, FaceId, FaceSense, LoopId, Orientation, Provenance, SolidSetId, VertexId,
+    add_single_solid,
 };
 use crate::error::{Result, invalid, unsupported};
-use crate::geom::{Arc3, CubicBezier3, Curve2, Curve3, Extrusion, QuadBezier3, Surface};
+use crate::geom::{
+    Arc3, Cone, CubicBezier3, Curve2, Curve3, Cylinder, Extrusion, QuadBezier3, Sphere, Surface,
+};
 use crate::linalg::{Mat4, Point2, Point3};
 use crate::path::PathData;
 
@@ -509,218 +512,452 @@ pub fn build_pyramid(
     Ok(set)
 }
 
-/// Build a sphere as a subdivided icosahedron (planar triangular faces).
-/// `subdiv` controls refinement: 0 = 20 faces, 1 = 80, 2 = 320, 3 = 1280.
-pub fn build_sphere(
+/// Build a right circular cylinder on `Surface::Cylinder`.
+///
+/// Two lateral half-faces (`u in [0,pi]` and `[pi,2pi]`) share the two seam
+/// lines; the planar caps reuse the same half-arc edges. 4 faces, 6 edges.
+pub fn build_cylinder_exact(
     ctx: &mut Context,
     radius: f64,
-    subdiv: usize,
+    height: f64,
     xform: Mat4,
 ) -> Result<SolidSetId> {
-    let phi = (1.0 + 5.0_f64.sqrt()) / 2.0;
-    let _s = Point3::new(0.0, 1.0, phi);
-    let verts0: Vec<Point3> = vec![
-        Point3::new(0.0, 1.0, phi),
-        Point3::new(0.0, -1.0, phi),
-        Point3::new(0.0, 1.0, -phi),
-        Point3::new(0.0, -1.0, -phi),
-        Point3::new(1.0, phi, 0.0),
-        Point3::new(-1.0, phi, 0.0),
-        Point3::new(1.0, -phi, 0.0),
-        Point3::new(-1.0, -phi, 0.0),
-        Point3::new(phi, 0.0, 1.0),
-        Point3::new(phi, 0.0, -1.0),
-        Point3::new(-phi, 0.0, 1.0),
-        Point3::new(-phi, 0.0, -1.0),
-    ];
-    // Normalize to unit sphere, then scale and transform.
-    let mut verts: Vec<Point3> = verts0
-        .iter()
-        .map(|p| {
-            let d = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt();
-            let n = Point3::new(p.x / d, p.y / d, p.z / d);
-            let q = Point3::new(n.x * radius, n.y * radius, n.z * radius);
-            xform.transform_point(q)
-        })
-        .collect();
-    let mut faces: Vec<[usize; 3]> = vec![
-        [0, 5, 4],
-        [0, 4, 8],
-        [0, 8, 1],
-        [0, 1, 10],
-        [0, 10, 5],
-        [4, 5, 2],
-        [4, 2, 9],
-        [4, 9, 8],
-        [8, 9, 6],
-        [8, 6, 1],
-        [1, 6, 7],
-        [1, 7, 10],
-        [10, 7, 11],
-        [10, 11, 5],
-        [5, 11, 2],
-        [3, 9, 2],
-        [3, 2, 11],
-        [3, 11, 7],
-        [3, 7, 6],
-        [3, 6, 9],
-    ];
-    for _ in 0..subdiv {
-        let mut new_faces = Vec::with_capacity(faces.len() * 4);
-        let mut mid_cache: std::collections::HashMap<(usize, usize), usize> =
-            std::collections::HashMap::new();
-        for tri in &faces {
-            let a = tri[0];
-            let b = tri[1];
-            let c = tri[2];
-            let ab = *mid_cache.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                let m = Point3::new(
-                    (verts[a].x + verts[b].x) * 0.5,
-                    (verts[a].y + verts[b].y) * 0.5,
-                    (verts[a].z + verts[b].z) * 0.5,
-                );
-                let d = (m.x * m.x + m.y * m.y + m.z * m.z).sqrt().max(1e-12);
-                let pos = Point3::new(m.x / d * radius, m.y / d * radius, m.z / d * radius);
-                let idx = verts.len();
-                verts.push(xform.transform_point(pos));
-                idx
-            });
-            let bc = *mid_cache.entry((b.min(c), b.max(c))).or_insert_with(|| {
-                let m = Point3::new(
-                    (verts[b].x + verts[c].x) * 0.5,
-                    (verts[b].y + verts[c].y) * 0.5,
-                    (verts[b].z + verts[c].z) * 0.5,
-                );
-                let d = (m.x * m.x + m.y * m.y + m.z * m.z).sqrt().max(1e-12);
-                let pos = Point3::new(m.x / d * radius, m.y / d * radius, m.z / d * radius);
-                let idx = verts.len();
-                verts.push(xform.transform_point(pos));
-                idx
-            });
-            let ca = *mid_cache.entry((c.min(a), c.max(a))).or_insert_with(|| {
-                let m = Point3::new(
-                    (verts[c].x + verts[a].x) * 0.5,
-                    (verts[c].y + verts[a].y) * 0.5,
-                    (verts[c].z + verts[a].z) * 0.5,
-                );
-                let d = (m.x * m.x + m.y * m.y + m.z * m.z).sqrt().max(1e-12);
-                let pos = Point3::new(m.x / d * radius, m.y / d * radius, m.z / d * radius);
-                let idx = verts.len();
-                verts.push(xform.transform_point(pos));
-                idx
-            });
-            new_faces.push([a, ab, ca]);
-            new_faces.push([b, bc, ab]);
-            new_faces.push([c, ca, bc]);
-            new_faces.push([ab, bc, ca]);
-        }
-        faces = new_faces;
+    if !(radius > 0.0 && height > 0.0) {
+        return invalid("cylinder radius and height must be positive");
     }
-    // Build B-rep faces as planar triangles.
+    let (u, v, w, s) = uniform_frame(&xform)?;
+    let r = radius * s;
+    let h = height * s;
+    let origin = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
         source_csg_id: 0,
         geom_id: 0,
     };
-    let mut vert_ids: Vec<VertexId> = Vec::with_capacity(verts.len());
-    for v in &verts {
-        vert_ids.push(ctx.add_vertex(*v));
-    }
-    let mut edge_map: std::collections::HashMap<(usize, usize), crate::brep::EdgeId> =
-        std::collections::HashMap::new();
-    let mut brep_faces: Vec<crate::brep::FaceId> = Vec::with_capacity(faces.len());
-    // Each edge is shared by exactly two faces in a manifold closed surface.
-    // We create edges in two passes: first pass creates all edges from first occurrence,
-    // second pass creates faces.
-    for tri in &faces {
-        let a = tri[0];
-        let b = tri[1];
-        let c = tri[2];
-        for &(i, j) in &[(a, b), (b, c), (c, a)] {
-            let min_v = i.min(j);
-            let max_v = i.max(j);
-            let key = (min_v, max_v);
-            edge_map.entry(key).or_insert_with(|| {
-                let c3 = ctx.add_curve3(Curve3::line(verts[min_v], verts[max_v]));
 
-                ctx.add_edge(c3, vert_ids[min_v], vert_ids[max_v], 0.0, 1.0)
-            });
-        }
+    let lateral_surface = ctx.add_surface(Surface::Cylinder(Cylinder {
+        p0: origin,
+        axis: w,
+        ref_dir: u,
+        radius: r,
+    }));
+    let top_plane = ctx.add_surface(Surface::plane(origin + w * h, u, v));
+    // The bottom plane's normal is +w; the face sense is AntiAligned so the
+    // solid's outward normal is -w and the cap pcurves can use positive angles.
+    let bottom_plane = ctx.add_surface(Surface::plane(origin, u, v));
+
+    let b0 = ctx.add_vertex(origin + u * r);
+    let bpi = ctx.add_vertex(origin - u * r);
+    let t0 = ctx.add_vertex(origin + w * h + u * r);
+    let tpi = ctx.add_vertex(origin + w * h - u * r);
+
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    let c_ba = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let c_bb = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let c_ta = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin + w * h,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let c_tb = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin + w * h,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let c_s0 = ctx.add_curve3(Curve3::line(origin + u * r, origin + w * h + u * r));
+    let c_spi = ctx.add_curve3(Curve3::line(origin - u * r, origin + w * h - u * r));
+
+    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi);
+    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau);
+    let e_ta = ctx.add_edge(c_ta, t0, tpi, 0.0, pi);
+    let e_tb = ctx.add_edge(c_tb, tpi, t0, pi, tau);
+    let e_s0 = ctx.add_edge(c_s0, b0, t0, 0.0, 1.0);
+    let e_spi = ctx.add_edge(c_spi, bpi, tpi, 0.0, 1.0);
+
+    // Lateral pcurves are straight lines in (u,v). Arc edges are parameterized
+    // by their angle, so the line direction is one unit of u per unit of t.
+    let p_u_a = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    let p_u_b = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    let p_u_top_a = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
+    let p_u_top_b = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
+    let p_s0_lo = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, h)));
+    let p_s0_hi = ctx.add_curve2(Curve2::line(
+        Point2::new(2.0 * pi, 0.0),
+        Point2::new(2.0 * pi, h),
+    ));
+    let p_sp_lo = ctx.add_curve2(Curve2::line(Point2::new(pi, 0.0), Point2::new(pi, h)));
+
+    let loop_a_0 = ctx.add_coedge(e_ba, Orientation::Forward, p_u_a);
+    let loop_a_1 = ctx.add_coedge(e_spi, Orientation::Forward, p_sp_lo);
+    let loop_a_2 = ctx.add_coedge(e_ta, Orientation::Reverse, p_u_top_a);
+    let loop_a_3 = ctx.add_coedge(e_s0, Orientation::Reverse, p_s0_lo);
+    let loop_a = ctx.add_loop(vec![loop_a_0, loop_a_1, loop_a_2, loop_a_3], true);
+    let face_a = ctx.add_face(
+        lateral_surface,
+        loop_a,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    let loop_b_0 = ctx.add_coedge(e_bb, Orientation::Forward, p_u_b);
+    let loop_b_1 = ctx.add_coedge(e_s0, Orientation::Forward, p_s0_hi);
+    let loop_b_2 = ctx.add_coedge(e_tb, Orientation::Reverse, p_u_top_b);
+    let loop_b_3 = ctx.add_coedge(e_spi, Orientation::Reverse, p_sp_lo);
+    let loop_b = ctx.add_loop(vec![loop_b_0, loop_b_1, loop_b_2, loop_b_3], true);
+    let face_b = ctx.add_face(
+        lateral_surface,
+        loop_b,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    // Bottom cap: clockwise in the plane's +z frame, hence AntiAligned.
+    let bottom_pc_a = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let bottom_pc_b = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let bottom_loop_c0 = ctx.add_coedge(e_bb, Orientation::Reverse, bottom_pc_b);
+    let bottom_loop_c1 = ctx.add_coedge(e_ba, Orientation::Reverse, bottom_pc_a);
+    let bottom_loop = ctx.add_loop(vec![bottom_loop_c0, bottom_loop_c1], true);
+    let bottom_face = ctx.add_face(
+        bottom_plane,
+        bottom_loop,
+        Vec::new(),
+        FaceSense::AntiAligned,
+        prov,
+    );
+
+    let top_pc_a = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let top_pc_b = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let top_loop_c0 = ctx.add_coedge(e_ta, Orientation::Forward, top_pc_a);
+    let top_loop_c1 = ctx.add_coedge(e_tb, Orientation::Forward, top_pc_b);
+    let top_loop = ctx.add_loop(vec![top_loop_c0, top_loop_c1], true);
+    let top_face = ctx.add_face(top_plane, top_loop, Vec::new(), FaceSense::Aligned, prov);
+
+    Ok(add_single_solid(
+        ctx,
+        vec![face_a, face_b, bottom_face, top_face],
+        0,
+    ))
+}
+
+/// Build a right circular cone on `Surface::Cone`.
+///
+/// The Python cone has its base at `z = 0` and apex at `z = height`, while
+/// `Cone::axis` points apex -> base. Two lateral half-faces share the seam
+/// lines; the base cap reuses the half-arc edges. 3 faces, 4 edges.
+pub fn build_cone_exact(
+    ctx: &mut Context,
+    radius: f64,
+    height: f64,
+    xform: Mat4,
+) -> Result<SolidSetId> {
+    if !(radius > 0.0 && height > 0.0) {
+        return invalid("cone radius and height must be positive");
     }
-    for tri in &faces {
-        let a = tri[0];
-        let b = tri[1];
-        let c = tri[2];
-        let p0 = verts[a];
-        let p1 = verts[b];
-        let p2 = verts[c];
-        let n = (p1 - p0)
-            .cross(p2 - p0)
-            .normalize()
-            .unwrap_or(Point3::new(0.0, 0.0, 1.0));
-        // Pick u, v tangent to plane.
-        let u_dir = (p1 - p0).normalize().unwrap_or(Point3::new(1.0, 0.0, 0.0));
-        let v_dir = n.cross(u_dir);
-        let plane = ctx.add_surface(Surface::plane(p0, u_dir, v_dir));
-        // Pcurves: map 3D vertices into the plane's uv frame.
-        let uv_a = Point2::new(0.0, 0.0);
-        let uv_b = Point2::new((p1 - p0).length(), 0.0);
-        let uv_c = Point2::new((p2 - p0).dot(u_dir), (p2 - p0).dot(v_dir));
-        let (i_ab, j_ab) = (a.min(b), a.max(b));
-        let (i_bc, j_bc) = (b.min(c), b.max(c));
-        let (i_ca, j_ca) = (c.min(a), c.max(a));
-        let e_ab = edge_map[&(i_ab, j_ab)];
-        let e_bc = edge_map[&(i_bc, j_bc)];
-        let e_ca = edge_map[&(i_ca, j_ca)];
-        // Pcurves must match edge parameterization (v0 -> v1).
-        let pc_ab = if i_ab == a {
-            ctx.add_curve2(Curve2::line(uv_a, uv_b))
-        } else {
-            ctx.add_curve2(Curve2::line(uv_b, uv_a))
-        };
-        let pc_bc = if i_bc == b {
-            ctx.add_curve2(Curve2::line(uv_b, uv_c))
-        } else {
-            ctx.add_curve2(Curve2::line(uv_c, uv_b))
-        };
-        let pc_ca = if i_ca == c {
-            ctx.add_curve2(Curve2::line(uv_c, uv_a))
-        } else {
-            ctx.add_curve2(Curve2::line(uv_a, uv_c))
-        };
-        let c_ab = ctx.add_coedge(
-            e_ab,
-            if i_ab == a {
-                Orientation::Forward
-            } else {
-                Orientation::Reverse
-            },
-            pc_ab,
-        );
-        let c_bc = ctx.add_coedge(
-            e_bc,
-            if i_bc == b {
-                Orientation::Forward
-            } else {
-                Orientation::Reverse
-            },
-            pc_bc,
-        );
-        let c_ca = ctx.add_coedge(
-            e_ca,
-            if i_ca == c {
-                Orientation::Forward
-            } else {
-                Orientation::Reverse
-            },
-            pc_ca,
-        );
-        let lid = ctx.add_loop(vec![c_ab, c_bc, c_ca], true);
-        brep_faces.push(ctx.add_face(plane, lid, Vec::new(), FaceSense::Aligned, prov));
+    let (u, v, w, s) = uniform_frame(&xform)?;
+    let r = radius * s;
+    let h = height * s;
+    let origin = xform.transform_point(Point3::ZERO);
+    let apex = origin + w * h;
+    let axis = -w;
+    let prov = Provenance {
+        source_csg_id: 0,
+        geom_id: 0,
+    };
+
+    let lateral_surface = ctx.add_surface(Surface::Cone(Cone {
+        apex,
+        axis,
+        ref_dir: u,
+        half_angle: (radius / height).atan(),
+    }));
+    // Base frame: u = radial x, v = -radial y; normal is -w (outward).
+    let base_plane = ctx.add_surface(Surface::plane(origin, u, -v));
+
+    let b0 = ctx.add_vertex(origin + u * r);
+    let bpi = ctx.add_vertex(origin - u * r);
+    let a = ctx.add_vertex(apex);
+
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    let c_ba = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin,
+        ref_dir: u,
+        axis: -w,
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let c_bb = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center: origin,
+        ref_dir: u,
+        axis: -w,
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let c_s0 = ctx.add_curve3(Curve3::line(origin + u * r, apex));
+    let c_spi = ctx.add_curve3(Curve3::line(origin - u * r, apex));
+
+    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi);
+    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau);
+    let e_s0 = ctx.add_edge(c_s0, b0, a, 0.0, 1.0);
+    let e_spi = ctx.add_edge(c_spi, bpi, a, 0.0, 1.0);
+
+    let p_base_a = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
+    let p_base_b = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
+    let p_s0 = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(0.0, 0.0)));
+    let p_spi = ctx.add_curve2(Curve2::line(Point2::new(pi, h), Point2::new(pi, 0.0)));
+    let p_s2 = ctx.add_curve2(Curve2::line(
+        Point2::new(2.0 * pi, h),
+        Point2::new(2.0 * pi, 0.0),
+    ));
+
+    let loop_a_c0 = ctx.add_coedge(e_s0, Orientation::Forward, p_s0);
+    let loop_a_c1 = ctx.add_coedge(e_spi, Orientation::Reverse, p_spi);
+    let loop_a_c2 = ctx.add_coedge(e_ba, Orientation::Reverse, p_base_a);
+    let loop_a = ctx.add_loop(vec![loop_a_c0, loop_a_c1, loop_a_c2], true);
+    let face_a = ctx.add_face(
+        lateral_surface,
+        loop_a,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    let loop_b_c0 = ctx.add_coedge(e_spi, Orientation::Forward, p_spi);
+    let loop_b_c1 = ctx.add_coedge(e_s0, Orientation::Reverse, p_s2);
+    let loop_b_c2 = ctx.add_coedge(e_bb, Orientation::Reverse, p_base_b);
+    let loop_b = ctx.add_loop(vec![loop_b_c0, loop_b_c1, loop_b_c2], true);
+    let face_b = ctx.add_face(
+        lateral_surface,
+        loop_b,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    let cap_pc_a = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let cap_pc_b = ctx.add_curve2(Curve2::Arc(crate::geom::Arc2 {
+        center: Point2::new(0.0, 0.0),
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let cap_loop_c0 = ctx.add_coedge(e_ba, Orientation::Forward, cap_pc_a);
+    let cap_loop_c1 = ctx.add_coedge(e_bb, Orientation::Forward, cap_pc_b);
+    let cap_loop = ctx.add_loop(vec![cap_loop_c0, cap_loop_c1], true);
+    let cap_face = ctx.add_face(base_plane, cap_loop, Vec::new(), FaceSense::Aligned, prov);
+
+    Ok(add_single_solid(ctx, vec![face_a, face_b, cap_face], 0))
+}
+
+/// Build a sphere as two hemispheres on `Surface::Sphere`.
+///
+/// The equator is split into two half-arcs shared by both hemispheres. Each
+/// hemisphere owns one degenerate pole edge (constant 3D curve, full-u pcurve);
+/// the edge appears twice in the loop, with opposite orientations, so the
+/// manifold invariant holds while the pole remains a single vertex.
+pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result<SolidSetId> {
+    if !(radius > 0.0) {
+        return invalid("sphere radius must be positive");
     }
-    let shell = ctx.add_shell(brep_faces, true);
-    let solid = ctx.add_solid(shell, Vec::new());
-    let set = ctx.add_solid_set(vec![solid], 1);
-    Ok(set)
+    let (u, _v, w, s) = uniform_frame(&xform)?;
+    let r = radius * s;
+    let center = xform.transform_point(Point3::ZERO);
+    let prov = Provenance {
+        source_csg_id: 0,
+        geom_id: 0,
+    };
+    let sphere_surface = ctx.add_surface(Surface::Sphere(Sphere {
+        center,
+        axis: w,
+        ref_dir: u,
+        radius: r,
+    }));
+
+    let e0 = ctx.add_vertex(center + u * r);
+    let epi = ctx.add_vertex(center - u * r);
+    let np = ctx.add_vertex(center + w * r);
+    let sp = ctx.add_vertex(center - w * r);
+
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let meridian_axis = u.cross(w);
+
+    let c_eq_a = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: 0.0,
+        t1: pi,
+    }));
+    let c_eq_b = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: u,
+        axis: w,
+        radius: r,
+        t0: pi,
+        t1: tau,
+    }));
+    let c_mer_n = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: u,
+        axis: meridian_axis,
+        radius: r,
+        t0: 0.0,
+        t1: half_pi,
+    }));
+    let c_mer_s = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: u,
+        axis: meridian_axis,
+        radius: r,
+        t0: 0.0,
+        t1: -half_pi,
+    }));
+    let c_pole_n = ctx.add_curve3(Curve3::line(center + w * r, center + w * r));
+    let c_pole_s = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
+
+    let e_eq_a = ctx.add_edge(c_eq_a, e0, epi, 0.0, pi);
+    let e_eq_b = ctx.add_edge(c_eq_b, epi, e0, pi, tau);
+    let e_mer_n = ctx.add_edge(c_mer_n, e0, np, 0.0, half_pi);
+    let e_mer_s = ctx.add_edge(c_mer_s, e0, sp, 0.0, -half_pi);
+    let e_pole_n = ctx.add_edge(c_pole_n, np, np, 0.0, 1.0);
+    let e_pole_s = ctx.add_edge(c_pole_s, sp, sp, 0.0, 1.0);
+
+    let p_eq = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    let p_eq2 = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    let p_mer_r_n = ctx.add_curve2(Curve2::line(
+        Point2::new(2.0 * pi, 0.0),
+        Point2::new(2.0 * pi, 1.0),
+    ));
+    let p_mer_l_n = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
+    let p_mer_r_s = ctx.add_curve2(Curve2::line(
+        Point2::new(2.0 * pi, 0.0),
+        Point2::new(2.0 * pi, 1.0),
+    ));
+    let p_mer_l_s = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
+    let p_pole_n = ctx.add_curve2(Curve2::line(
+        Point2::new(2.0 * pi, half_pi),
+        Point2::new(0.0, half_pi),
+    ));
+    let p_pole_s = ctx.add_curve2(Curve2::line(
+        Point2::new(0.0, -half_pi),
+        Point2::new(2.0 * pi, -half_pi),
+    ));
+
+    let north_loop_c0 = ctx.add_coedge(e_eq_a, Orientation::Forward, p_eq);
+    let north_loop_c1 = ctx.add_coedge(e_eq_b, Orientation::Forward, p_eq2);
+    let north_loop_c2 = ctx.add_coedge(e_mer_n, Orientation::Forward, p_mer_r_n);
+    let north_loop_c3 = ctx.add_coedge(e_pole_n, Orientation::Forward, p_pole_n);
+    let north_loop_c4 = ctx.add_coedge(e_pole_n, Orientation::Reverse, p_pole_n);
+    let north_loop_c5 = ctx.add_coedge(e_mer_n, Orientation::Reverse, p_mer_l_n);
+    let north_loop = ctx.add_loop(
+        vec![
+            north_loop_c0,
+            north_loop_c1,
+            north_loop_c2,
+            north_loop_c3,
+            north_loop_c4,
+            north_loop_c5,
+        ],
+        true,
+    );
+    let north = ctx.add_face(
+        sphere_surface,
+        north_loop,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    let south_loop_c0 = ctx.add_coedge(e_pole_s, Orientation::Reverse, p_pole_s);
+    let south_loop_c1 = ctx.add_coedge(e_pole_s, Orientation::Forward, p_pole_s);
+    let south_loop_c2 = ctx.add_coedge(e_mer_s, Orientation::Reverse, p_mer_r_s);
+    let south_loop_c3 = ctx.add_coedge(e_eq_b, Orientation::Reverse, p_eq2);
+    let south_loop_c4 = ctx.add_coedge(e_eq_a, Orientation::Reverse, p_eq);
+    let south_loop_c5 = ctx.add_coedge(e_mer_s, Orientation::Forward, p_mer_l_s);
+    let south_loop = ctx.add_loop(
+        vec![
+            south_loop_c0,
+            south_loop_c1,
+            south_loop_c2,
+            south_loop_c3,
+            south_loop_c4,
+            south_loop_c5,
+        ],
+        true,
+    );
+    let south = ctx.add_face(
+        sphere_surface,
+        south_loop,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    Ok(add_single_solid(ctx, vec![north, south], 0))
+}
+
+/// Orthonormal frame plus uniform scale of a rigid + uniform-scale transform.
+fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
+    let (u, v, w, su, sv, sw) = orthogonal_frame(xform)?;
+    let s = su;
+    if (sv - s).abs() > 1e-9 * s || (sw - s).abs() > 1e-9 * s {
+        return unsupported(
+            "non-uniform scale of a curved primitive is not supported before Tier 3",
+        );
+    }
+    Ok((u, v, w, s))
 }
 
 #[cfg(test)]
@@ -751,25 +988,180 @@ mod tests {
     }
 
     #[test]
-    fn sphere_approx_volume() {
+    fn sphere_volume_is_within_one_percent() {
         let mut ctx = Context::new(Tolerance::default());
-        let set = build_sphere(&mut ctx, 5.0, 3, Mat4::identity()).unwrap();
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
         let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
             .unwrap();
         let expected = 4.0 / 3.0 * std::f64::consts::PI * 125.0;
         let err = (mesh.volume() - expected).abs() / expected;
-        eprintln!(
-            "sphere approx: verts={} tris={} vol={} expected={} err={:.4}%",
-            mesh.vertices.len(),
-            mesh.triangles.len(),
-            mesh.volume(),
-            expected,
-            err * 100.0
-        );
         assert!(mesh.is_watertight(), "mesh not watertight");
         assert!(mesh.is_manifold(), "mesh not manifold");
         assert!(err < 0.01, "volume error {}% exceeds 1%", err * 100.0);
+    }
+
+    fn check_two_coedges(ctx: &mut Context, set: SolidSetId) {
+        ctx.rebuild_indices();
+        for e in ctx.edges_of_set(set) {
+            let cs = ctx.coedges_of_edge(e);
+            assert_eq!(cs.len(), 2, "edge {e:?} does not have two coedges");
+            assert_ne!(
+                ctx.coedge(cs[0]).orientation,
+                ctx.coedge(cs[1]).orientation,
+                "edge {e:?} has two coedges with the same orientation"
+            );
+        }
+    }
+
+    fn surface_counts(ctx: &Context, set: SolidSetId) -> (usize, usize, usize, usize) {
+        let mut planes = 0;
+        let mut cylinders = 0;
+        let mut cones = 0;
+        let mut spheres = 0;
+        for f in ctx.faces_of_set(set) {
+            match ctx.surface(ctx.face(f).surface) {
+                Surface::Plane(_) => planes += 1,
+                Surface::Cylinder(_) => cylinders += 1,
+                Surface::Cone(_) => cones += 1,
+                Surface::Sphere(_) => spheres += 1,
+                Surface::Extrusion(_) => {}
+            }
+        }
+        (planes, cylinders, cones, spheres)
+    }
+
+    #[test]
+    fn cylinder_exact_topology_and_volume() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        check_two_coedges(&mut ctx, set);
+        let faces = ctx.faces_of_set(set);
+        let edges = ctx.edges_of_set(set);
+        assert_eq!(faces.len(), 4);
+        assert_eq!(edges.len(), 6);
+        assert_eq!(surface_counts(&ctx, set), (2, 2, 0, 0));
+
+        let params = crate::mesher::MeshParams::default();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 3.0).abs() < 1e-9 && (bbox.max.x - 3.0).abs() < 1e-9);
+        assert!((bbox.min.y + 3.0).abs() < 1e-9 && (bbox.max.y - 3.0).abs() < 1e-9);
+        assert!((bbox.min.z).abs() < 1e-9 && (bbox.max.z - 10.0).abs() < 1e-9);
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        let expected = std::f64::consts::PI * 9.0 * 10.0;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "cylinder volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cone_exact_topology_and_volume() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        check_two_coedges(&mut ctx, set);
+        let faces = ctx.faces_of_set(set);
+        let edges = ctx.edges_of_set(set);
+        assert_eq!(faces.len(), 3);
+        assert_eq!(edges.len(), 4);
+        assert_eq!(surface_counts(&ctx, set), (1, 0, 2, 0));
+
+        let params = crate::mesher::MeshParams::default();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 3.0).abs() < 1e-9 && (bbox.max.x - 3.0).abs() < 1e-9);
+        assert!((bbox.min.y + 3.0).abs() < 1e-9 && (bbox.max.y - 3.0).abs() < 1e-9);
+        assert!((bbox.min.z).abs() < 1e-9 && (bbox.max.z - 10.0).abs() < 1e-9);
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        let expected = std::f64::consts::PI * 9.0 * 10.0 / 3.0;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "cone volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn sphere_exact_topology_and_poles() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        check_two_coedges(&mut ctx, set);
+        let faces = ctx.faces_of_set(set);
+        let edges = ctx.edges_of_set(set);
+        assert_eq!(faces.len(), 2);
+        assert_eq!(edges.len(), 6);
+        assert_eq!(surface_counts(&ctx, set), (0, 0, 0, 2));
+
+        let params = crate::mesher::MeshParams::default();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 5.0).abs() < 1e-9 && (bbox.max.x - 5.0).abs() < 1e-9);
+        assert!((bbox.min.y + 5.0).abs() < 1e-9 && (bbox.max.y - 5.0).abs() < 1e-9);
+        assert!((bbox.min.z + 5.0).abs() < 1e-9 && (bbox.max.z - 5.0).abs() < 1e-9);
+        let expected = 4.0 / 3.0 * std::f64::consts::PI * 125.0;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "sphere volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+        for pole in [Point3::new(0.0, 0.0, 5.0), Point3::new(0.0, 0.0, -5.0)] {
+            let n = mesh
+                .vertices
+                .iter()
+                .filter(|p| p.distance(pole) < 1e-9)
+                .count();
+            assert_eq!(n, 1, "expected exactly one mesh vertex at {pole:?}");
+        }
+    }
+
+    #[test]
+    fn curved_mesh_refines_with_deflection() {
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let cone = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let sph = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let coarse = crate::mesher::MeshParams {
+            linear_deflection: 0.1,
+            angular_deflection: 30.0_f64.to_radians(),
+        };
+        let fine = crate::mesher::MeshParams {
+            linear_deflection: 0.05,
+            angular_deflection: 15.0_f64.to_radians(),
+        };
+        for set in [cyl, cone, sph] {
+            let m0 = crate::mesher::mesh_solid_set(&ctx, set, &coarse).unwrap();
+            let m1 = crate::mesher::mesh_solid_set(&ctx, set, &fine).unwrap();
+            assert!(
+                m1.triangles.len() > m0.triangles.len(),
+                "finer deflection must add triangles"
+            );
+            assert!(m1.is_watertight() && m1.is_manifold());
+        }
+        let m0 = crate::mesher::mesh_solid_set(&ctx, sph, &coarse).unwrap();
+        let m1 = crate::mesher::mesh_solid_set(&ctx, sph, &fine).unwrap();
+        let expected = 4.0 / 3.0 * std::f64::consts::PI * 125.0;
+        let e0 = (m0.volume() - expected).abs() / expected;
+        let e1 = (m1.volume() - expected).abs() / expected;
+        assert!(
+            e1 <= e0 + 1e-12,
+            "halving deflection increased sphere error: {e0} -> {e1}"
+        );
     }
 }

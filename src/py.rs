@@ -9,7 +9,10 @@ use pyo3::types::{PyDict, PyList};
 
 use crate::boolean::{BoolOp, boolean};
 use crate::brep::Context;
-use crate::compiler::{build_cuboid, build_extrusion, build_pyramid};
+use crate::compiler::{
+    build_cone_exact, build_cuboid, build_cylinder_exact, build_extrusion, build_pyramid,
+    build_sphere_exact,
+};
 use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::font::glyph_path;
@@ -28,6 +31,8 @@ enum Primitive {
     Cuboid { dx: f64, dy: f64, dz: f64 },
     Extrude { path: usize, height: f64 },
     Pyramid { path: usize, height: f64 },
+    Cylinder { radius: f64, height: f64 },
+    Cone { radius: f64, height: f64 },
     Sphere { radius: f64 },
 }
 
@@ -152,9 +157,13 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                     };
                     build_pyramid(&mut ctx, &data, height, xform)?
                 }
-                Primitive::Sphere { radius } => {
-                    crate::compiler::build_sphere(&mut ctx, radius, 3, xform)?
+                Primitive::Cylinder { radius, height } => {
+                    build_cylinder_exact(&mut ctx, radius, height, xform)?
                 }
+                Primitive::Cone { radius, height } => {
+                    build_cone_exact(&mut ctx, radius, height, xform)?
+                }
+                Primitive::Sphere { radius } => build_sphere_exact(&mut ctx, radius, xform)?,
             };
             ctx.rebuild_indices();
             ctx.validate_set(set)?;
@@ -639,6 +648,22 @@ fn select_contains(node: &PyNode, point: (f64, f64, f64)) -> PyNode {
 }
 
 #[pyfunction]
+fn cylinder(radius: f64, height: f64) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Primitive(Primitive::Cylinder {
+        radius,
+        height,
+    })))
+}
+
+#[pyfunction]
+fn cone(radius: f64, height: f64) -> PyNode {
+    PyNode::wrap(push_node(NodeData::Primitive(Primitive::Cone {
+        radius,
+        height,
+    })))
+}
+
+#[pyfunction]
 fn sphere(radius: f64) -> PyNode {
     PyNode::wrap(push_node(NodeData::Primitive(Primitive::Sphere { radius })))
 }
@@ -752,6 +777,8 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNode>()?;
     m.add_class::<PyMesh>()?;
     m.add_function(wrap_pyfunction!(cuboid, m)?)?;
+    m.add_function(wrap_pyfunction!(cylinder, m)?)?;
+    m.add_function(wrap_pyfunction!(cone, m)?)?;
     m.add_function(wrap_pyfunction!(sphere, m)?)?;
     m.add_function(wrap_pyfunction!(select_largest, m)?)?;
     m.add_function(wrap_pyfunction!(select_closest_to, m)?)?;
