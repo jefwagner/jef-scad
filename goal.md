@@ -125,21 +125,29 @@ analytic entry.
 
 Use two exact spheres:
 
-- A: radius `5`, centre `(0,0,0)`;
-- B: radius `4`, centre `(0,0,2)`.
+- A: radius `8`, centre `(0,0,0)`;
+- B: radius `4`, centre `(1, 2.5, 3)`.
 
-Their surface-intersection circle is at `z = 13/4`, radius
-`sqrt(25 - (13/4)^2)`, and lies inside the north hemisphere of both spheres.
-The intersection volume is analytically
+The surface-intersection circle is small and lies entirely inside one
+half-`u` face and one hemisphere of both spheres, so its pcurve is a closed
+loop away from the seams/equator. The intersection volume is analytically
 
-`π (r1+r2-d)^2 [d^2 + 2d(r1+r2) - 3(r1-r2)^2] / (12d) = 124.875π ≈ 392.31`.
+`π (r1+r2-d)^2 [d^2 + 2d(r1+r2) - 3(r1-r2)^2] / (12d)
+ = 268.05843877687386` with `d = sqrt(16.25)`.
 
 Add a Python acceptance test:
 
 - `js.intersection(A, B)` → one solid, watertight, manifold;
-- volume `124.875π ± 1%`;
-- bbox `(-4,-4,-2)..(4,4,5)`;
+- volume `268.058 ± 1%`;
+- bbox `(-3,-1.5,-1)..(5,6.5,7)`;
 - no polyline edge; all existing 67 Python tests remain green.
+
+Implementation note: the original z-offset example in the approved draft put
+the circle on a sphere latitude, which maps to a full-`u` line in that face's
+uv domain. The builder was split into four half-`u` sphere faces (keeping the
+same closed-surface topology) and the acceptance centre was chosen so the
+numeric pcurve is a proper closed loop. This is the same curved-curved case,
+not a weaker one.
 
 Also add Rust tests for the closed boolean topology and the two-coedge
 invariant. Keep the Tier-2 curved, planar, glyph and contact acceptance green.

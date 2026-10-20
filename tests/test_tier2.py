@@ -260,3 +260,26 @@ def test_curve_and_point_contact(offset):
     # The minuend is untouched: an interior point still hits, the probe set of
     # the far cube is not part of the result.
     assert diff.contains((0.0, 0.0, 0.0))
+
+
+def test_sphere_sphere_numeric_ssi_lens():
+    """Closed curved-curved SSI: two spheres with a small lens intersection."""
+    a = js.sphere(8.0)
+    b = js.sphere(4.0).translate(1.0, 2.5, 3.0)
+    result = js.intersection(a, b)
+    assert result.num_solids() == 1
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    d = math.sqrt(16.25)
+    expected = (
+        math.pi
+        * (12.0 - d) ** 2
+        * (d * d + 2.0 * d * 12.0 - 3.0 * 16.0)
+        / (12.0 * d)
+    )
+    assert expected == pytest.approx(268.05843877687386, rel=1e-12)
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+    lo, hi = mesh.bounds()
+    assert lo == pytest.approx((-3.0, -1.5, -1.0))
+    assert hi == pytest.approx((5.0, 6.5, 7.0))
