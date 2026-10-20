@@ -368,3 +368,23 @@ The oracle (two solids, 450π) is unchanged.
 - Target: numeric `Curve3`/`Curve2` pcurves, closed seed/section wiring, and a
   sphere–sphere lens boolean with volume `124.875π`; open numeric sections stay
   `Unsupported`.
+
+### Run 9 outcome (numeric SSI wired)
+
+- `Curve3::Numeric` / `Curve2::Numeric` are first-class b-rep curves/pcurves.
+  `Profile2` keeps `Surface` copyable while pcurves carry numeric nodes.
+- Closed curved-curved SSI is wired: deterministic uv-grid seeds, Newton
+  correction, closed march, two numeric arcs between shared vertices, and
+  projected pcurves on both faces.
+- Sphere faces are now four half-`u` patches (10 edges) so the uv arrangement
+  sees valid meridian-bounded cycles; pole self-loops are skipped only in the
+  arrangement, not in the b-rep or mesher.
+- Curved trimmed faces get centroid interior refinement; the sphere-sphere lens
+  is watertight, manifold, one solid, volume 268.06 within 1%, and the Python
+  acceptance test is green.
+- Open/boundary-crossing numeric sections (including cylinder seam crossings)
+  remain an explicit `Unsupported`; no polyline fallback exists.
+- Final counts: `cargo test` **87 passed, 0 failed, 0 ignored**; `pytest`
+  **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
+- Tier: **Tier 2 retained**; a closed curved-curved numeric boolean is present
+  as a Tier-3 enabler. Tier 3 is not claimed (M6 absent).

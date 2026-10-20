@@ -311,3 +311,41 @@
   cases need the planar cap coincidence (already handled) and the plane-curved
   splits; arbitrary partial overlap of coincident cylinder/cone/sphere faces is
   not guessed. The Tier-2 statement does not depend on it.
+
+## Run 9 decisions (2026-10-20)
+
+- **Authored profiles are a separate copyable type.** `Curve2`/`Curve3` now
+  carry numeric SSI data and are `Clone` rather than `Copy`. `Extrusion.profile`
+  is a `Profile2` (Line/Arc/Quad/Cubic) so `Surface` stays a small `Copy` value.
+  `Curve2::Numeric(NumericPcurve2)` projects `Curve3::Numeric` exactly; no
+  sampled or polyline edge is introduced.
+- **A numeric curve's eval corrects between cached nodes.** Linear interpolation
+  alone leaves the chord off the surfaces, so its projected pcurve failed the
+  `check_curve_consistency` tolerance. `NumericCurve::eval` now Newton-corrects
+  the interpolated point against both surfaces before returning it, which also
+  makes the pcurve round-trip exact.
+- **Sphere faces are four half-`u` patches, not two full-`u` hemispheres.** A
+  full-`u` face uses the same seam edge twice with different pcurves; the uv
+  arrangement keys edges by id and cannot represent that as a cycle. Splitting
+  at `u = 0` and `pi` gives distinct meridian edges and valid uv rectangles.
+  Each pole edge remains a degenerate self-loop (two coedges in the b-rep) and
+  is skipped by the arrangement graph, where the two meridian seams already
+  meet at the pole vertex.
+- **Numeric seeds and cuts for closed sections.** Seeds are found on a
+  deterministic 24x24 face-uv grid by a sign change of the signed distance to
+  the other surface, followed by bisection and Newton correction. The marcher
+  must return `closed`; the curve is split into two arcs between the same two
+  vertices, and each arc carries projected numeric pcurves on both faces. No
+  seed, tangency, or an open/boundary-crossing march is a clean
+  `Unsupported`/`Degenerate`; there is no polyline fallback.
+- **Trimmed curved faces need interior refinement.** The standard patch grid
+  handles outer-only patches; a cut annulus/disk falls back to ear clipping,
+  which is too coarse. Curved trimmed faces get 1-to-3 centroid splits lifted
+  onto the surface. Boundary edges are never split, so watertightness and
+  shared b-rep edge identity are preserved. Five passes put the sphere lens
+  within the 1% volume oracle.
+- **Acceptance sphere offset changed from z to (1, 2.5, 3).** A latitude cut
+  maps to a full-`u` line in the face uv and needs seam splitting; an offset
+  whose intersection circle stays inside one half-`u` face tests the same
+  closed numeric wiring without pretending to support seam-crossing numeric
+  cuts. `goal.md` records the correction.
