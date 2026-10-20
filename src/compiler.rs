@@ -11,7 +11,8 @@ use crate::brep::{
 };
 use crate::error::{Result, invalid, unsupported};
 use crate::geom::{
-    Arc3, Cone, CubicBezier3, Curve2, Curve3, Cylinder, Extrusion, QuadBezier3, Sphere, Surface,
+    Arc3, Cone, CubicBezier3, Curve2, Curve3, Cylinder, Extrusion, Profile2, QuadBezier3, Sphere,
+    Surface,
 };
 use crate::linalg::{Mat4, Point2, Point3};
 use crate::path::PathData;
@@ -172,7 +173,7 @@ fn build_extrusion_impl(
             segs.push(SegRec {
                 contour: ci,
                 seg_index: si,
-                seg: *seg,
+                seg: seg.clone(),
                 bottom_edge: None,
                 top_edge: None,
             });
@@ -238,7 +239,7 @@ fn build_extrusion_impl(
             .map(|(i, _)| i)
         {
             let rec = &segs[rec_idx];
-            let pc = ctx.add_curve2(rec.seg);
+            let pc = ctx.add_curve2(rec.seg.clone());
             top_cs.push(ctx.add_coedge(rec.top_edge.unwrap(), Orientation::Forward, pc));
         }
         top_loop_coedges.push(top_cs);
@@ -317,9 +318,14 @@ fn build_extrusion_impl(
 
     let mut faces: Vec<FaceId> = vec![top_face, bottom_face];
     for (ci, k, lid) in lateral_loops {
-        let seg = path.contours[ci].segments[k];
+        let seg = path.contours[ci].segments[k].clone();
+        let profile = Profile2::from_curve2(&seg).ok_or_else(|| {
+            crate::error::JefscadError::InvalidInput(
+                "extrusion profile contains a non-authored curve".into(),
+            )
+        })?;
         let surf = ctx.add_surface(Surface::Extrusion(Extrusion {
-            profile: seg,
+            profile,
             origin,
             u_dir: u,
             v_dir: v,
@@ -346,7 +352,7 @@ fn map_curve_to_3d(
     height: f64,
 ) -> Curve3 {
     let lift = |p: Point2| origin + u * p.u + v * p.v + w * height;
-    match *curve {
+    match curve.clone() {
         Curve2::Line(l) => Curve3::line(lift(l.p0), lift(l.p1)),
         Curve2::Arc(a) => {
             let center = lift(a.center);
@@ -371,12 +377,13 @@ fn map_curve_to_3d(
             p3: lift(c.p3),
         }),
         Curve2::Ssi(s) => Curve3::Ssi(s.curve),
+        Curve2::Numeric(n) => Curve3::Numeric(n.curve.clone()),
     }
 }
 
 fn mirror_v(curve: &Curve2) -> Curve2 {
     let m = |p: Point2| Point2::new(p.u, -p.v);
-    match *curve {
+    match curve.clone() {
         Curve2::Line(l) => Curve2::line(m(l.p0), m(l.p1)),
         Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
             center: m(a.center),
@@ -396,6 +403,7 @@ fn mirror_v(curve: &Curve2) -> Curve2 {
             p3: m(c.p3),
         }),
         Curve2::Ssi(s) => Curve2::Ssi(s),
+        Curve2::Numeric(n) => Curve2::Numeric(n.clone()),
     }
 }
 

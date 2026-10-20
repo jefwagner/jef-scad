@@ -63,7 +63,7 @@ fn sample_segment(seg: &Curve2, out: &mut Vec<Point2>) {
     let n = match seg {
         Curve2::Line(_) => 1,
         Curve2::Arc(_) => 32,
-        Curve2::Quad(_) | Curve2::Cubic(_) | Curve2::Ssi(_) => 32,
+        Curve2::Quad(_) | Curve2::Cubic(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => 32,
     };
     let (t0, t1) = seg.domain();
     for i in 0..n {

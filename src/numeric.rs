@@ -25,6 +25,78 @@ pub struct NumericCurve {
 }
 
 impl NumericCurve {
+    pub fn domain(&self) -> (f64, f64) {
+        match self.nodes.last() {
+            Some(n) => (0.0, n.t),
+            None => (0.0, 0.0),
+        }
+    }
+
+    pub fn reversed(&self) -> Self {
+        let total = self.domain().1;
+        let mut nodes: Vec<NumericNode> = self
+            .nodes
+            .iter()
+            .rev()
+            .map(|n| NumericNode {
+                t: total - n.t,
+                point: n.point,
+            })
+            .collect();
+        if nodes.is_empty() {
+            nodes.push(NumericNode {
+                t: 0.0,
+                point: self.seed,
+            });
+        }
+        Self {
+            surface_a: self.surface_a,
+            surface_b: self.surface_b,
+            seed: nodes[0].point,
+            closed: self.closed,
+            nodes,
+        }
+    }
+
+    /// Restrict to a fractional arc-length interval and re-time the result to
+    /// start at zero. Endpoints are evaluated from the cached curve.
+    pub fn subcurve(&self, a: f64, b: f64) -> Self {
+        let (t0, t1) = self.domain();
+        let ta = t0 + (t1 - t0) * a.min(b);
+        let tb = t0 + (t1 - t0) * a.max(b);
+        let mut nodes = Vec::new();
+        nodes.push(NumericNode {
+            t: 0.0,
+            point: self.eval(ta),
+        });
+        for n in &self.nodes {
+            if n.t > ta && n.t < tb {
+                nodes.push(NumericNode {
+                    t: n.t - ta,
+                    point: n.point,
+                });
+            }
+        }
+        let end = NumericNode {
+            t: tb - ta,
+            point: self.eval(tb),
+        };
+        if nodes
+            .last()
+            .map(|n| n.point.distance(end.point) > 1e-15)
+            .unwrap_or(true)
+        {
+            nodes.push(end);
+        }
+        Self {
+            surface_a: self.surface_a,
+            surface_b: self.surface_b,
+            seed: nodes[0].point,
+            closed: false,
+            nodes,
+        }
+    }
+
     /// Arc-length parameter of the cached nodes.
     pub fn eval(&self, t: f64) -> Point3 {
         if self.nodes.is_empty() {
@@ -378,6 +450,55 @@ mod tests {
                 };
                 assert!(q.distance(node.point) < 1e-7);
             }
+        }
+    }
+
+    #[test]
+    fn numeric_curve_is_a_brep_curve_and_pcurve() {
+        use crate::geom::{Curve2, Curve3, NumericPcurve2, ProjectSurface};
+        use std::sync::Arc;
+
+        let (a, b) = crossing_spheres();
+        let curve = march(
+            a,
+            b,
+            Point3::new(3.0, 4.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            0.05,
+            800,
+            &Tolerance::default(),
+        )
+        .unwrap();
+        let arc = Arc::new(curve.clone());
+        let c3 = Curve3::Numeric(arc.clone());
+        let (t0, t1) = c3.domain();
+        assert!(t1 > t0);
+        assert_eq!(c3.type_name(), "numeric");
+        for node in curve.nodes.iter().take(8) {
+            assert!(c3.eval(node.t).distance(node.point) < 1e-12);
+        }
+        let bbox = c3.bbox();
+        assert!(bbox.contains(Point3::new(3.0, 4.0, 0.0)));
+        for surface in [a, b] {
+            let proj = ProjectSurface::from_surface(&surface).unwrap();
+            let pc = Curve2::Numeric(NumericPcurve2 {
+                surface: proj,
+                curve: arc.clone(),
+            });
+            assert_eq!(pc.type_name(), "numeric");
+            let t = 0.5 * (t0 + t1);
+            let p = c3.eval(t);
+            let uv = pc.eval(t);
+            let q = match proj {
+                ProjectSurface::Sphere(s) => {
+                    s.center
+                        + s.ref_dir * (s.radius * uv.v.cos() * uv.u.cos())
+                        + s.axis.cross(s.ref_dir) * (s.radius * uv.v.cos() * uv.u.sin())
+                        + s.axis * (s.radius * uv.v.sin())
+                }
+                _ => unreachable!(),
+            };
+            assert!(q.distance(p) < 1e-7);
         }
     }
 }

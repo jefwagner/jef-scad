@@ -13,8 +13,8 @@ use crate::brep::{
 };
 use crate::error::{JefscadError, Result, topology, unsupported};
 use crate::geom::{
-    Curve2, Curve3, Cylinder, Ellipse3, Plane, ProjectSurface, SsiCurve3, SsiKind, SsiPcurve2,
-    Surface,
+    Curve2, Curve3, Cylinder, Ellipse3, Plane, Profile2, ProjectSurface, SsiCurve3, SsiKind,
+    SsiPcurve2, Surface,
 };
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::pip2d::{self, Containment};
@@ -422,7 +422,7 @@ fn split_edges(
         if ts.is_empty() {
             continue;
         }
-        let curve = *ctx.curve3(e.curve);
+        let curve = ctx.curve3(e.curve).clone();
         let split_points: Vec<Point3> = ts.iter().map(|t| curve.eval(*t)).collect();
         // Snap split points onto existing vertices: a crossing shared with the
         // other operand must not become a second vertex at the same point, or
@@ -513,7 +513,7 @@ fn planar_surface(surface: &Surface) -> Option<Plane> {
     match surface {
         Surface::Plane(p) => Some(*p),
         Surface::Extrusion(e) => {
-            let Curve2::Line(l) = e.profile else {
+            let Profile2::Line(l) = e.profile else {
                 return None;
             };
             let p0 = e.point2(l.p0);
@@ -551,7 +551,7 @@ fn plane_extrusion_cuts(
     snap: f64,
     cuts: &mut Vec<CutSeg>,
 ) -> Result<()> {
-    if matches!(ext.profile, Curve2::Arc(_)) {
+    if matches!(ext.profile, Profile2::Arc(_)) {
         return unsupported("boolean: arc profile in plane-extrusion SSI");
     }
     let n = plane.normal();
@@ -615,7 +615,7 @@ fn plane_extrusion_cuts(
         }
         let lo = a.min(b);
         let hi = a.max(b);
-        let sub = seg.subcurve(lo, hi);
+        let sub = seg.as_curve2().subcurve(lo, hi);
         let (curve3, pc_plane, pc_ruled) =
             build_plane_extrusion_cut(&sub, lo, hi, plane, ext, &t_at, &p3_at)?;
         let p_start = curve3.eval(0.0);
@@ -719,6 +719,7 @@ fn build_plane_extrusion_cut(
         }
         Curve2::Arc(_) => unsupported("boolean: arc profile in plane-extrusion SSI"),
         Curve2::Ssi(_) => unsupported("boolean: SSI pcurve used as an extrusion profile"),
+        Curve2::Numeric(_) => unsupported("boolean: numeric pcurve used as an extrusion profile"),
     }
 }
 
@@ -794,7 +795,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
         Surface::Extrusion(e) => {
             let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
             let s = match e.profile {
-                Curve2::Line(l) => {
+                Profile2::Line(l) => {
                     let d = l.p1 - l.p0;
                     let len2 = d.dot(d);
                     if len2 <= 0.0 {
@@ -1490,7 +1491,7 @@ fn face_has_edge(ctx: &Context, f: FaceId, e: EdgeId) -> bool {
 fn pcurve_for_edge_on_face(ctx: &mut Context, e: EdgeId, f: FaceId) -> Result<Curve2Id> {
     let surface = *ctx.surface(ctx.face(f).surface);
     let edge = *ctx.edge(e);
-    let c = *ctx.curve3(edge.curve);
+    let c = ctx.curve3(edge.curve).clone();
     let p0 = c.eval(edge.t0);
     let p1 = c.eval(edge.t1);
     let uv0 = project_to_surface(&surface, p0)
@@ -2055,7 +2056,7 @@ fn emit_patch_face(
             } else {
                 Orientation::Reverse
             };
-            let c3 = *ctx.curve3(e.curve);
+            let c3 = ctx.curve3(e.curve).clone();
             let (d0, d1) = c3.domain();
             let (Some(ua), Some(ub)) = (
                 project_to_surface(&surf, c3.eval(d0)),

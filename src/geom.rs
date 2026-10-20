@@ -4,6 +4,8 @@
 //! parameterized on their natural domain; an `Edge` stores a sub-range.
 
 use crate::linalg::{Aabb, Point2, Point3};
+use crate::numeric::NumericCurve;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // 2D curves
@@ -38,7 +40,58 @@ pub struct CubicBezier2 {
     pub p3: Point2,
 }
 
+/// Authored profile curves. These are the only kinds an extrusion profile can
+/// contain, and they stay `Copy` so `Surface` remains a small value type.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Profile2 {
+    Line(Line2),
+    Arc(Arc2),
+    Quad(QuadBezier2),
+    Cubic(CubicBezier2),
+}
+
+impl Profile2 {
+    pub fn from_curve2(curve: &Curve2) -> Option<Self> {
+        Some(match curve {
+            Curve2::Line(l) => Self::Line(*l),
+            Curve2::Arc(a) => Self::Arc(*a),
+            Curve2::Quad(q) => Self::Quad(*q),
+            Curve2::Cubic(c) => Self::Cubic(*c),
+            Curve2::Ssi(_) | Curve2::Numeric(_) => return None,
+        })
+    }
+
+    pub fn as_curve2(&self) -> Curve2 {
+        match *self {
+            Self::Line(l) => Curve2::Line(l),
+            Self::Arc(a) => Curve2::Arc(a),
+            Self::Quad(q) => Curve2::Quad(q),
+            Self::Cubic(c) => Curve2::Cubic(c),
+        }
+    }
+
+    pub fn domain(&self) -> (f64, f64) {
+        self.as_curve2().domain()
+    }
+
+    pub fn eval(&self, t: f64) -> Point2 {
+        self.as_curve2().eval(t)
+    }
+
+    pub fn dt(&self, t: f64) -> Point2 {
+        self.as_curve2().dt(t)
+    }
+
+    pub fn closest_point(&self, p: Point2) -> (f64, f64) {
+        self.as_curve2().closest_point(p)
+    }
+
+    pub fn bbox(&self) -> (Point2, Point2) {
+        self.as_curve2().bbox()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Curve2 {
     Line(Line2),
     Arc(Arc2),
@@ -47,6 +100,8 @@ pub enum Curve2 {
     /// A pcurve obtained by projecting an exact SSI curve onto a surface.
     /// The 3D edge remains exact; this is only its image in the surface domain.
     Ssi(SsiPcurve2),
+    /// A pcurve obtained by projecting a numeric curved-curved SSI curve.
+    Numeric(NumericPcurve2),
 }
 
 impl Curve2 {
@@ -60,6 +115,7 @@ impl Curve2 {
             Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
             Self::Arc(a) => (a.t0, a.t1),
             Self::Ssi(s) => (s.curve.t0, s.curve.t1),
+            Self::Numeric(s) => s.domain(),
         }
     }
 
@@ -79,6 +135,7 @@ impl Curve2 {
                 q4(c.p0, c.p1, c.p2, c.p3, mt, t)
             }
             Self::Ssi(s) => s.eval(t),
+            Self::Numeric(s) => s.eval(t),
         }
     }
 
@@ -101,6 +158,7 @@ impl Curve2 {
                 d0 + d1 + d2
             }
             Self::Ssi(s) => s.dt(t),
+            Self::Numeric(s) => s.dt(t),
         }
     }
 
@@ -128,6 +186,7 @@ impl Curve2 {
                 max2(max2(c.p0, c.p1), max2(c.p2, c.p3)),
             ),
             Self::Ssi(s) => s.bbox(),
+            Self::Numeric(s) => s.bbox(),
         }
     }
 
@@ -186,6 +245,7 @@ impl Curve2 {
                 0.5 * term
             }
             Self::Ssi(s) => s.signed_area(),
+            Self::Numeric(s) => s.signed_area(),
         }
     }
 
@@ -200,12 +260,13 @@ impl Curve2 {
             Self::Quad(_) => "quad",
             Self::Cubic(_) => "cubic",
             Self::Ssi(_) => "ssi",
+            Self::Numeric(_) => "numeric",
         }
     }
 
     /// Reverse the parameterization.
     pub fn reversed(&self) -> Curve2 {
-        match *self {
+        match self.clone() {
             Self::Line(l) => Curve2::line(l.p1, l.p0),
             Self::Arc(a) => Curve2::Arc(Arc2 {
                 center: a.center,
@@ -225,6 +286,7 @@ impl Curve2 {
                 p3: c.p0,
             }),
             Self::Ssi(s) => Curve2::Ssi(s.reversed()),
+            Self::Numeric(s) => Curve2::Numeric(s.reversed()),
         }
     }
 
@@ -235,7 +297,7 @@ impl Curve2 {
         let span = t1 - t0;
         let ta = t0 + span * a;
         let tb = t0 + span * b;
-        match *self {
+        match self.clone() {
             Self::Line(l) => Curve2::line(l.p0.lerp(l.p1, a), l.p0.lerp(l.p1, b)),
             Self::Arc(arc) => Curve2::Arc(Arc2 {
                 center: arc.center,
@@ -256,6 +318,7 @@ impl Curve2 {
                 Curve2::Cubic(left)
             }
             Self::Ssi(s) => Curve2::Ssi(s.subcurve(a, b)),
+            Self::Numeric(s) => Curve2::Numeric(s.subcurve(a, b)),
         }
     }
 }
@@ -572,13 +635,80 @@ impl SsiPcurve2 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Pcurve obtained by projecting a numeric SSI curve onto a surface's domain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NumericPcurve2 {
+    pub surface: ProjectSurface,
+    pub curve: Arc<NumericCurve>,
+}
+
+impl NumericPcurve2 {
+    pub fn domain(&self) -> (f64, f64) {
+        self.curve.domain()
+    }
+
+    pub fn eval(&self, t: f64) -> Point2 {
+        self.surface
+            .project_uv(self.curve.eval(t))
+            .unwrap_or(Point2::new(f64::NAN, f64::NAN))
+    }
+
+    pub fn dt(&self, t: f64) -> Point2 {
+        let (t0, t1) = self.domain();
+        let h = 1e-6 * (t1 - t0).abs().max(1.0);
+        (self.eval(t + h) - self.eval(t - h)) * (0.5 / h)
+    }
+
+    pub fn bbox(&self) -> (Point2, Point2) {
+        let (t0, t1) = self.domain();
+        let n = 64;
+        let mut lo = Point2::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for i in 0..=n {
+            let p = self.eval(t0 + (t1 - t0) * i as f64 / n as f64);
+            lo = min2(lo, p);
+            hi = max2(hi, p);
+        }
+        (lo, hi)
+    }
+
+    pub fn signed_area(&self) -> f64 {
+        let (t0, t1) = self.domain();
+        let n = 64;
+        let mut pts = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            pts.push(self.eval(t0 + (t1 - t0) * i as f64 / n as f64));
+        }
+        let mut area = 0.0;
+        for i in 0..pts.len() - 1 {
+            area += 0.5 * pts[i].cross(pts[i + 1]);
+        }
+        area
+    }
+
+    pub fn reversed(&self) -> Self {
+        Self {
+            surface: self.surface,
+            curve: Arc::new(self.curve.reversed()),
+        }
+    }
+
+    pub fn subcurve(&self, a: f64, b: f64) -> Self {
+        Self {
+            surface: self.surface,
+            curve: Arc::new(self.curve.subcurve(a, b)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Curve3 {
     Line(Line3),
     Arc(Arc3),
     Quad(QuadBezier3),
     Cubic(CubicBezier3),
     Ssi(SsiCurve3),
+    Numeric(Arc<NumericCurve>),
 }
 
 impl Curve3 {
@@ -591,6 +721,7 @@ impl Curve3 {
             Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
             Self::Arc(a) => (a.t0, a.t1),
             Self::Ssi(s) => (s.t0, s.t1),
+            Self::Numeric(n) => n.domain(),
         }
     }
 
@@ -614,6 +745,7 @@ impl Curve3 {
                     + c.p3 * (t * t * t)
             }
             Self::Ssi(s) => s.eval(t),
+            Self::Numeric(n) => n.eval(t),
         }
     }
 
@@ -636,6 +768,11 @@ impl Curve3 {
                     + (c.p3 - c.p2) * (3.0 * t * t)
             }
             Self::Ssi(s) => s.dt(t),
+            Self::Numeric(n) => {
+                let (t0, t1) = n.domain();
+                let h = 1e-6 * (t1 - t0).abs().max(1.0);
+                (n.eval(t + h) - n.eval(t - h)) * (0.5 / h)
+            }
         }
     }
 
@@ -666,6 +803,14 @@ impl Curve3 {
                 }
                 b
             }
+            Self::Numeric(n) => {
+                let mut b = Aabb::empty();
+                let (t0, t1) = n.domain();
+                for i in 0..=64 {
+                    b.grow(n.eval(t0 + (t1 - t0) * i as f64 / 64.0));
+                }
+                b
+            }
         }
     }
 
@@ -680,6 +825,7 @@ impl Curve3 {
             Self::Quad(_) => "quad",
             Self::Cubic(_) => "cubic",
             Self::Ssi(_) => "ssi",
+            Self::Numeric(_) => "numeric",
         }
     }
 }
@@ -837,7 +983,7 @@ impl Plane {
 /// the curve arena when it needs a pcurve identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extrusion {
-    pub profile: Curve2,
+    pub profile: Profile2,
     pub origin: Point3,
     pub u_dir: Point3,
     pub v_dir: Point3,
@@ -993,7 +1139,7 @@ impl Surface {
             Self::Extrusion(e) => {
                 let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
                 let s = match e.profile {
-                    Curve2::Line(l) => {
+                    Profile2::Line(l) => {
                         let d = l.p1 - l.p0;
                         let len2 = d.dot(d);
                         if len2 <= 0.0 {
@@ -1279,7 +1425,10 @@ mod tests {
     #[test]
     fn extrusion_surface_evals() {
         let s = Surface::Extrusion(Extrusion {
-            profile: Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
+            profile: Profile2::Line(Line2 {
+                p0: Point2::new(0.0, 0.0),
+                p1: Point2::new(1.0, 0.0),
+            }),
             origin: Point3::new(0.0, 0.0, 0.0),
             u_dir: Point3::new(1.0, 0.0, 0.0),
             v_dir: Point3::new(0.0, 1.0, 0.0),

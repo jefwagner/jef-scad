@@ -438,7 +438,7 @@ fn crosses_ray(p: Point2, a: Point2, b: Point2) -> bool {
 }
 
 fn reverse_curve(c: &Curve2) -> Curve2 {
-    match *c {
+    match c.clone() {
         Curve2::Line(l) => Curve2::line(l.p1, l.p0),
         Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
             center: a.center,
@@ -458,11 +458,12 @@ fn reverse_curve(c: &Curve2) -> Curve2 {
             p3: cu.p0,
         }),
         Curve2::Ssi(s) => Curve2::Ssi(s.reversed()),
+        Curve2::Numeric(n) => Curve2::Numeric(n.reversed()),
     }
 }
 
 fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
-    match *c {
+    match c.clone() {
         Curve2::Line(l) => Curve2::line(l.p0 * s, l.p1 * s),
         Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
             center: a.center * s,
@@ -482,12 +483,13 @@ fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
             p3: cu.p3 * s,
         }),
         Curve2::Ssi(s) => Curve2::Ssi(s),
+        Curve2::Numeric(n) => Curve2::Numeric(n),
     }
 }
 
 fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
     let d = Point2::new(du, dv);
-    match *c {
+    match c.clone() {
         Curve2::Line(l) => Curve2::line(l.p0 + d, l.p1 + d),
         Curve2::Arc(a) => Curve2::Arc(crate::geom::Arc2 {
             center: a.center + d,
@@ -507,6 +509,7 @@ fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
             p3: cu.p3 + d,
         }),
         Curve2::Ssi(s) => Curve2::Ssi(s),
+        Curve2::Numeric(n) => Curve2::Numeric(n),
     }
 }
 

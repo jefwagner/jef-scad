@@ -98,8 +98,8 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
     hits
 }
 
-fn profile_segments(profile: &Curve2) -> Vec<Curve2> {
-    vec![*profile]
+fn profile_segments(profile: &crate::geom::Profile2) -> Vec<Curve2> {
+    vec![profile.as_curve2()]
 }
 
 /// Parameters on a 2D curve where the line `qo + l*qd` crosses it.

@@ -337,10 +337,10 @@ impl Context {
             map.surface.push(self.add_surface(*s));
         }
         for c in src.curves3.iter() {
-            map.curve3.push(self.add_curve3(*c));
+            map.curve3.push(self.add_curve3(c.clone()));
         }
         for c in src.curves2.iter() {
-            map.curve2.push(self.add_curve2(*c));
+            map.curve2.push(self.add_curve2(c.clone()));
         }
         for v in src.vertices.iter() {
             map.vertex.push(self.add_vertex(v.point));

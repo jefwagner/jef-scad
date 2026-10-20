@@ -171,7 +171,7 @@ impl SurfaceTable {
         interior: &[usize],
     ) -> Vec<usize> {
         let e = *ctx.edge(edge);
-        let c3 = *ctx.curve3(e.curve);
+        let c3 = ctx.curve3(e.curve).clone();
         let a = self.vertex(c3.eval(t0));
         let b = self.vertex(c3.eval(t1));
 
@@ -345,7 +345,7 @@ fn split_edge(
     if ts.is_empty() {
         return Ok(vec![edge]);
     }
-    let c3 = *ctx.curve3(e.curve);
+    let c3 = ctx.curve3(e.curve).clone();
     let mut bounds = vec![e.t0];
     bounds.extend(ts.iter().copied());
     bounds.push(e.t1);
@@ -446,7 +446,7 @@ mod tests {
 
     fn first_edge(ctx: &Context) -> (EdgeId, f64, f64, Point3, Point3) {
         let (eid, e) = ctx.edges().next().map(|(id, e)| (id, *e)).unwrap();
-        let c3 = *ctx.curve3(e.curve);
+        let c3 = ctx.curve3(e.curve).clone();
         (eid, e.t0, e.t1, c3.eval(e.t0), c3.eval(e.t1))
     }
 
