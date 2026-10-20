@@ -143,13 +143,21 @@ pub fn boolean(
         }
     }
 
+    // Whether the operands share any positive-area coplanar patch. Abutting
+    // coplanar faces may only be merged when they do: with curve/point contact
+    // merging them would glue the two solids into one shell.
+    let area_contact = pairs.iter().any(|(fb, fa, _)| {
+        face_is_straight(&ctx, *fa)
+            && face_is_straight(&ctx, *fb)
+            && pair_overlap_area(&ctx, *fa, *fb, &tol) > 1e-9
+    });
     let mut merged_faces: Vec<FaceId> = Vec::new();
     let mut dropped: Vec<FaceId> = Vec::new();
     let mut coincident_b: Vec<FaceId> = Vec::new();
     let mut coincident_a: Vec<(FaceId, FaceId, bool)> = Vec::new();
     for (fb, fa, aligned) in pairs {
         if face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb) {
-            match merge_coplanar_group(&mut ctx, fa, fb, aligned, op, &tol, snap)? {
+            match merge_coplanar_group(&mut ctx, fa, fb, aligned, op, &tol, snap, area_contact)? {
                 MergeOutcome::Done(faces) => {
                     merged_faces.extend(faces);
                     dropped.push(fa);
@@ -159,6 +167,7 @@ pub fn boolean(
                     coincident_b.push(fb);
                     coincident_a.push((fb, fa, aligned));
                 }
+                MergeOutcome::Ignore => {}
             }
         } else {
             coincident_b.push(fb);
@@ -264,6 +273,41 @@ pub fn boolean(
         new_faces.push(ctx.add_face(c.surface, outer, inners, c.sense, c.provenance));
     }
 
+    if std::env::var("JEF_DEBUG").is_ok() {
+        let mut count: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        for &f in &new_faces {
+            let face = ctx.face(f);
+            let p0 = ctx.surface(face.surface).eval(0.0, 0.0);
+            let n = ctx
+                .surface(face.surface)
+                .normal(0.0, 0.0)
+                .unwrap_or(Point3::ZERO);
+            let mut es = Vec::new();
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.coedge(cid).edge.0;
+                    es.push(e);
+                    *count.entry(e).or_insert(0) += 1;
+                }
+            }
+            eprintln!(
+                "FACE {f:?} p0=({:.1},{:.1},{:.1}) n=({:.1},{:.1},{:.1}) edges={es:?}",
+                p0.x, p0.y, p0.z, n.x, n.y, n.z
+            );
+        }
+        for (e, c) in count {
+            if c != 2 {
+                let edge = &ctx.edges().find(|(id, _)| id.0 == e).unwrap().1;
+                let c3 = ctx.curve3(edge.curve);
+                let a = c3.eval(edge.t0);
+                let b = c3.eval(edge.t1);
+                eprintln!(
+                    "OPEN {e} n={c} v={:?}-{:?} ({:.1},{:.1},{:.1})->({:.1},{:.1},{:.1})",
+                    edge.v0, edge.v1, a.x, a.y, a.z, b.x, b.y, b.z
+                );
+            }
+        }
+    }
     reassemble(ctx, new_faces, &tol)
 }
 
@@ -1240,12 +1284,30 @@ fn has_straight_coincident_pair(ctx: &Context, a: SolidSetId, b: SolidSetId, sna
             if !planes_coincident(&pa, &pb, snap) || !face_is_straight(ctx, fa) {
                 continue;
             }
-            if faces_overlap(ctx, fa, fb) {
+            if faces_overlap(ctx, fa, fb)
+                && pair_overlap_area(ctx, fa, fb, &Tolerance::default()) > 1e-9
+            {
                 return true;
             }
         }
     }
     false
+}
+
+/// Area of the shared footprint of two coplanar, straight-line faces.
+fn pair_overlap_area(ctx: &Context, fa: FaceId, fb: FaceId, tol: &Tolerance) -> f64 {
+    let Some(plane) = plane_of(ctx, fa) else {
+        return 0.0;
+    };
+    let a = face_loops_uv(ctx, fa, &plane);
+    let b = face_loops_uv(ctx, fb, &plane);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    match crate::coplanar::combine(&a, &b, crate::coplanar::RegionOp::Intersection, tol) {
+        Ok(r) => crate::coplanar::area(&r.loops).abs(),
+        Err(_) => 0.0,
+    }
 }
 
 /// Only straight-line member boundaries are handled by outline algebra.
@@ -1309,9 +1371,12 @@ fn plane_point(plane: &Plane, uv: Point2) -> Point3 {
 /// intersection, or an empty region).
 enum MergeOutcome {
     Done(Vec<FaceId>),
-    /// The region has a shape this pass does not handle yet (nested loops, i.e.
-    /// an island inside a hole); the caller keeps the legacy rule instead.
+    /// The region has a shape this pass does not handle yet; the caller keeps
+    /// the legacy rule instead.
     NotHandled,
+    /// The pair is coplanar but only abuts (§7.1 does not apply): leave both
+    /// faces to the normal arrangement and classification.
+    Ignore,
 }
 
 fn merge_coplanar_group(
@@ -1322,24 +1387,50 @@ fn merge_coplanar_group(
     op: BoolOp,
     tol: &Tolerance,
     snap: f64,
+    area_contact: bool,
 ) -> Result<MergeOutcome> {
     let Some(plane) = plane_of(ctx, fa) else {
         return Ok(MergeOutcome::NotHandled);
-    };
-    let region_op = match (op, aligned) {
-        (BoolOp::Difference, true) => crate::coplanar::RegionOp::Difference,
-        (BoolOp::Union, true) => crate::coplanar::RegionOp::Union,
-        (BoolOp::Union, false) => crate::coplanar::RegionOp::SymmetricDifference,
-        (BoolOp::Intersection, true) => crate::coplanar::RegionOp::Intersection,
-        // Contact only: the overlap is a zero-volume sliver, so no face.
-        _ => return Ok(MergeOutcome::Done(Vec::new())),
     };
     let loops_a = face_loops_uv(ctx, fa, &plane);
     let loops_b = face_loops_uv(ctx, fb, &plane);
     if loops_a.is_empty() || loops_b.is_empty() {
         return Ok(MergeOutcome::NotHandled);
     }
-    let region = crate::coplanar::combine(&loops_a, &loops_b, region_op, tol)?;
+    // Outline overlap decides whether the pair is a patch or an abutment.
+    let overlap = crate::coplanar::combine(
+        &loops_a,
+        &loops_b,
+        crate::coplanar::RegionOp::Intersection,
+        tol,
+    )?;
+    let abutting = crate::coplanar::area(&overlap.loops).abs() <= 1e-9 * snap.max(1e-12);
+    if abutting {
+        // Abutting coplanar faces are only merged when the operands already
+        // meet in a face somewhere; otherwise merging them would glue solids
+        // that only touch along a curve or point (§7.5). Anti-aligned abutments
+        // are a fold in any case, so one face cannot carry both normals.
+        if !area_contact || !aligned {
+            return Ok(MergeOutcome::Ignore);
+        }
+    }
+    let region = if matches!((op, aligned), (BoolOp::Difference, false)) {
+        // A's footprint is untouched by an anti-aligned neighbour (§7.1).
+        crate::coplanar::Region {
+            loops: loops_a.clone(),
+            crossings: Vec::new(),
+        }
+    } else {
+        let region_op = match (op, aligned) {
+            (BoolOp::Difference, true) => crate::coplanar::RegionOp::Difference,
+            (BoolOp::Union, true) => crate::coplanar::RegionOp::Union,
+            (BoolOp::Union, false) => crate::coplanar::RegionOp::SymmetricDifference,
+            (BoolOp::Intersection, true) => crate::coplanar::RegionOp::Intersection,
+            // Anti-aligned intersection: contact only, no volume, no face.
+            _ => return Ok(MergeOutcome::Done(Vec::new())),
+        };
+        crate::coplanar::combine(&loops_a, &loops_b, region_op, tol)?
+    };
     if region.loops.is_empty() {
         return Ok(MergeOutcome::Done(Vec::new()));
     }
@@ -1765,12 +1856,19 @@ fn outward_normal(ctx: &Context, f: FaceId) -> Point3 {
 }
 
 fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
+    // Cheap reject: coplanar faces that cannot meet cannot overlap or abut.
+    if !bbox_overlap(&ctx.face_bbox(fa), &ctx.face_bbox(fb), 0.0) {
+        return false;
+    }
     for (this, other) in [(fa, fb), (fb, fa)] {
         let contours = face_uv_contours(ctx, this);
         let surf = ctx.surface(ctx.face(this).surface);
         let osurf = ctx.surface(ctx.face(other).surface);
         for c in contours {
-            for p in c.iter().step_by(4) {
+            // Every sample, not every fourth: coplanar faces that merely abut
+            // share only an edge, and a sparse sample can miss it, which would
+            // leave the shared crease unmerged (§7.1 face contact).
+            for p in c.iter() {
                 let p3 = surf.eval(p.u, p.v);
                 if let Some(uv) = project_to_surface(osurf, p3)
                     && inside_face(ctx, other, uv)

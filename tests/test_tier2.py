@@ -161,15 +161,6 @@ def test_select_largest():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap: two cubes that only abut along an edge line leave the crease "
-        "edge unshared, because the coplanar side faces are neighbours, not an "
-        "overlapping pair, so no coplanar group covers them. The contact face is "
-        "dropped correctly. See notes/design-decisions.md."
-    ),
-)
 def test_kissing_cubes_union():
     a = js.cuboid(10.0, 10.0, 10.0)
     b = js.cuboid(10.0, 10.0, 10.0).translate(10.0, 0.0, 0.0)
@@ -240,3 +231,32 @@ def test_nested_region_island_in_hole():
     assert mesh.volume() == pytest.approx(8000.0 - removed, rel=1e-9)
     assert result.contains((0.0, 0.0, 9.99)), "island top must be solid"
     assert not result.contains((2.0, 2.0, 9.0)), "trench must be void"
+
+
+# ---------------------------------------------------------------------------
+# Contact by dimension (boolean-ops §7.5): curve and point contact
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("offset", [(10.0, 10.0, 0.0), (10.0, 10.0, 10.0)])
+def test_curve_and_point_contact(offset):
+    """Cubes touching along an edge or at a vertex stay two separate solids."""
+    a = js.cuboid(10.0, 10.0, 10.0)
+    b = js.cuboid(10.0, 10.0, 10.0).translate(*offset)
+
+    union = js.union(a, b)
+    mesh = union.mesh()
+    assert mesh.is_watertight()
+    assert union.num_solids() == 2
+    assert mesh.volume() == pytest.approx(2000.0, rel=1e-9)
+
+    assert js.intersection(a, b).num_solids() == 0
+
+    diff = js.difference(a, b)
+    dmesh = diff.mesh()
+    assert dmesh.is_watertight()
+    assert diff.num_solids() == 1
+    assert dmesh.volume() == pytest.approx(1000.0, rel=1e-9)
+    # The minuend is untouched: an interior point still hits, the probe set of
+    # the far cube is not part of the result.
+    assert diff.contains((0.0, 0.0, 0.0))

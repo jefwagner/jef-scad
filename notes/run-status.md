@@ -262,3 +262,17 @@ The oracle (two solids, 450π) is unchanged.
   `A ∩ B` (3 → boolean, 2 → §7.1, ≤ 1 → separate solids) and realises the ≤ 1
   case with two local rules (no split from a boundary-located cut; strict
   `Inside` only), including the self-contact/no-unification note.
+
+### Run 5 outcome (contact and loop topology)
+
+- Acceptance page: contact cases by dimension and the nested-region case added.
+- Nested regions: `emit_patch_face` now emits every face and attaches holes to
+  the innermost containing outer; cube − square annulus (three loops, depth
+  0/1/2) gives 7904, one solid, watertight.
+- Abutting coplanar neighbours merge only when the operands share a positive-area
+  patch, so kissing-face union is **one** solid of 2000 and the `xfail` is gone.
+- Curve/point contact: union is two solids of 2000 total, intersection empty,
+  difference 1000 unchanged; no cross-solid vertex or edge sharing.
+- `cargo test` 64 passed, 0 ignored. `pytest` 66 passed, **0 xfailed**.
+  fmt clean, clippy warning-free.
+- Tier 2 retained; contact and loop-topology gaps closed.

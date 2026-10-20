@@ -149,3 +149,27 @@
   axes still fail (boundary-terminating SSI); the two Rust tests now use the
   spec's one-axis offset instead of an arbitrary `(1,1,1)` translation, and
   assert volumes.
+- **Contact is resolved by the coplanar pass, not a detection pass.** §7.5 needed
+  no separate "is this contact-only?" test. The rule table is applied by the
+  group pass, gated on two facts computed from the outlines:
+  (a) *abutting* coplanar faces (zero-area outline intersection) are merged only
+  when the operands also share a positive-area patch somewhere — otherwise
+  merging would glue solids that touch along a curve or point, which is exactly
+  the non-manifold union §7.5 forbids; (b) an anti-aligned abutment is a fold in
+  any case, so one merged face cannot carry both normals.
+  Anti-aligned difference re-emits A's footprint unchanged, and anti-aligned
+  intersection emits nothing.
+- **Step-1 vertex snapping is gated on positive-area contact.** It exists to weld
+  crossing vertices for the group pass; applying it when the operands only touch
+  along a curve or point would unify vertices *across* the two solids, which
+  §7.4/§7.5 forbid. Contact cases now keep separate vertex and edge objects and
+  the union is two components.
+- **Duplicate edges were the recurring failure.** Splitting a shared boundary
+  from two different groups, each with its own table, produced two edges between
+  the same vertex pair; every creation path (splitter, member fallback, synthetic
+  edges) now reuses an existing edge first. No post-hoc weld pass was needed.
+- **Nested regions need no explicit depth computation.** The 2D pass walks every
+  region boundary with the region on its left, so winding already encodes nesting
+  parity: an island inside a hole comes out counter-clockwise and is an outer.
+  Holes are attached to the innermost containing outer. The only real bug was
+  that `emit_patch_face` returned just the first face it built.

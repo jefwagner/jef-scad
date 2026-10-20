@@ -255,12 +255,12 @@ impl SurfaceTable {
                 });
                 edge_ids[pi] = Some(match found {
                     Some(se) => se,
-                    None => {
+                    None => existing_edge(ctx, va, vb).unwrap_or_else(|| {
                         let a3 = ctx.vertex(va).point;
                         let b3 = ctx.vertex(vb).point;
                         let c3 = ctx.add_curve3(Curve3::line(a3, b3));
                         ctx.add_edge(c3, va, vb, 0.0, 1.0)
-                    }
+                    }),
                 });
             }
         }
@@ -272,19 +272,12 @@ impl SurfaceTable {
             }
             let te = self.edges[i];
             let (va, vb) = (vert[te.a], vert[te.b]);
-            let existing = ctx.edges().find_map(|(id, e)| {
-                let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
-                if same { Some(id) } else { None }
-            });
-            edge_ids[i] = Some(match existing {
-                Some(id) => id,
-                None => {
-                    let a3 = ctx.vertex(va).point;
-                    let b3 = ctx.vertex(vb).point;
-                    let c3 = ctx.add_curve3(Curve3::line(a3, b3));
-                    ctx.add_edge(c3, va, vb, 0.0, 1.0)
-                }
-            });
+            edge_ids[i] = Some(existing_edge(ctx, va, vb).unwrap_or_else(|| {
+                let a3 = ctx.vertex(va).point;
+                let b3 = ctx.vertex(vb).point;
+                let c3 = ctx.add_curve3(Curve3::line(a3, b3));
+                ctx.add_edge(c3, va, vb, 0.0, 1.0)
+            }));
         }
 
         let mut edge = Vec::with_capacity(edge_ids.len());
@@ -311,6 +304,14 @@ pub struct Committed {
 // ---------------------------------------------------------------------------
 // Context helpers
 // ---------------------------------------------------------------------------
+
+/// Any edge already joining these two vertices.
+fn existing_edge(ctx: &Context, a: VertexId, b: VertexId) -> Option<EdgeId> {
+    ctx.edges().find_map(|(id, e)| {
+        let same = (e.v0 == a && e.v1 == b) || (e.v0 == b && e.v1 == a);
+        if same { Some(id) } else { None }
+    })
+}
 
 pub(crate) fn snap_vertex(ctx: &mut Context, p: Point3, snap: f64) -> VertexId {
     let mut best: Option<(VertexId, f64)> = None;
