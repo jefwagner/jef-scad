@@ -357,3 +357,14 @@ The oracle (two solids, 450π) is unchanged.
   **67 passed, 0 xfailed**; fmt clean; clippy warning-free.
 - Tier statement: **Tier 2 re-earned on exact surfaces.** Tier 3 is not claimed
   (torus/NURBS/M6 absent); numeric SSI is present but not wired into booleans.
+
+## Run 9 (2026-10-20) — wiring numeric SSI into booleans
+
+- Approved goal: `goal.md` (cap $4.00, summary $3.00, freeze $3.25, stop
+  $3.75). Same branch `agent/run-2026-10-20`, starting commit `a97a456` (goal
+  approval on top of `e8b7e4c`).
+- Baseline: `cargo test` 85 passed / 0 ignored; `pytest` 67 passed / 0 xfailed;
+  fmt clean; clippy warning-free; session spend $0.5237 (cumulative ≈$5.93).
+- Target: numeric `Curve3`/`Curve2` pcurves, closed seed/section wiring, and a
+  sphere–sphere lens boolean with volume `124.875π`; open numeric sections stay
+  `Unsupported`.
