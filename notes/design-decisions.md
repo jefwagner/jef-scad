@@ -86,13 +86,19 @@
   inline Rust tests remain `#[ignore]`d **as temporary work items for the next
   run**; they are to be removed when the group pass lands. Nothing was weakened
   or deleted.
-- **Difference of faceted solids already covers the Tier 2 curved acceptance.**
-  `cylinder()`/`cone()` are 64-gon extrusions/pyramids, so cube−cylinder and
-  cylinder-cut-in-two are planar booleans. That meets the 1% volume oracles and
-  is recorded here as a deliberate approximation, not an analytic surface result.
-- **Sphere is a subdivided icosahedron.** `build_sphere(radius, subdiv=3)` emits
-  1280 planar triangles (0.86% volume error at r=5); analytic `Surface::Sphere`
-  exists in `geom.rs` but no builder or mesher path consumes it yet.
+- **Difference of faceted solids covered the Tier 2 acceptance — SUPERSEDED
+  2026-10-19.** `cylinder()`/`cone()` were 64-gon extrusions/pyramids, so
+  cube−cylinder and cylinder-cut-in-two were planar booleans. That met the 1%
+  oracles but contradicted the founding principle: a tessellation must never be
+  the b-rep. The tessellated builders are being removed in favour of
+  `Surface::{Cylinder, Cone, Sphere}` faces (`spec/geometry.md` §3.2–3.4), which
+  means those acceptance cases become `Unsupported` until curved SSI lands and
+  Tier 2 is re-earned on exact surfaces (see `notes/run-status.md`).
+- **Sphere was a subdivided icosahedron — SUPERSEDED 2026-10-19.** It emitted
+  1280 planar triangles (0.86% error at r=5), i.e. a mesh stored as the b-rep,
+  which is exactly the OpenSCAD behaviour this project exists to avoid. The
+  analytic sphere returns as two hemisphere patches on `Surface::Sphere` with
+  degenerate pole edges (`spec/geometry.md` §3.4).
 - **`mesh_solid_set` samples only edges used by the selected faces.** Previously
   every edge in the context was sampled, so a boolean result carried vertices
   from discarded geometry and its mesh bounding box was too large (e.g. a cut
@@ -173,3 +179,17 @@
   parity: an island inside a hole comes out counter-clockwise and is an outer.
   Holes are attached to the innermost containing outer. The only real bug was
   that `emit_patch_face` returned just the first face it built.
+- **Tier wording during the exact-surface transition.** Tier 2 was declared on
+  faceted primitives (runs 4–5). Removing them means the §8 curved cases cannot
+  pass until plane–curved SSI and curved-face splitting land, so runs that touch
+  curved primitives report **Tier 1.5** and state "Tier 2 re-earned on exact
+  surfaces: pending" rather than presenting a regression as a new limitation.
+- **Curves are a taxonomy, not one type** (`spec/geometry.md` §6): authored
+  exact, analytic SSI (line / ellipse / isoline), numeric SSI, polyline last.
+  The conic parameter is the eccentric anomaly; parabola and hyperbola stay
+  `Unsupported` until the numeric marcher exists, and an analytic SSI must never
+  produce a polyline edge.
+- **A seam between two smooth patches is not a special edge.** Mesh refinement
+  may swap or collapse it, and it is not drawn in the viewer; constrained
+  features and wireframe are decided by dihedral angle, never by b-rep edge
+  identity (`spec/meshing-export.md` §4.3).

@@ -73,6 +73,12 @@ Shared b-rep edges MUST be sampled once and reused by both adjacent faces. Do th
 3. For each face, its boundary loops are assembled from these shared vertices in
    loop order. A vertex that belongs to two edges (a b-rep vertex) is one ID.
 
+A **degenerate edge** — a pole, stored as a constant 3D curve with a full-`u`
+pcurve (`geometry.md` §3.4) — contributes exactly one mesh vertex, and that
+vertex is used on both sides of the loop. Collapse its samples before
+assembling the loop so the pole becomes a single vertex with a triangle fan;
+never emit a duplicate pole vertex, and never emit a zero-area triangle.
+
 This cache is the reason adjacent faces cannot crack apart. Never weld mesh
 vertices by coordinate after the fact; identity comes from the shared sample.
 
@@ -112,6 +118,20 @@ normal to the boundary). If a triangle’s interior deviates more than
 
 ### 4.3 Curved faces (cylinder, cone, sphere, revolution, torus)
 
+0. **Standard patch mesh, then refine.** Each face type has a standard mesh in
+   its own `uv`:
+
+   - cylinder and cone lateral patches, and revolution patches: a structured
+     grid, `n_u` along the curved direction and `n_v` along the ruled direction;
+   - disks (cylinder/cone caps, sphere poles excluded): rim plus fan, or rim
+     plus concentric rings;
+   - a hemisphere: a grid whose `v`-extreme row collapses to the pole vertex.
+
+   The grid's boundary row MUST be exactly the boundary edge samples from §3;
+   only interior rows are free. Resolution along the curved direction therefore
+   comes from the boundary sampling (which already honours
+   `angular_deflection`), not from an independently chosen count.
+
 1. Start from the same boundary-loop triangulation in uv (ear clipping).
 2. Refine by **longest-edge bisection in uv**:
    - For each triangle, compute the midpoint of its longest edge in uv.
@@ -131,6 +151,14 @@ normal to the boundary). If a triangle’s interior deviates more than
 If a curved face is a trimmed patch whose loops were already sampled, ear clipping
 gives a valid coarse triangulation; refinement improves the surface approximation
 without changing the boundary.
+
+**Seam edges are not special.** A seam between two smooth patches of the same
+surface (the two half-faces of a cylinder or cone) is an ordinary mesh edge: it
+may be swapped or collapsed by refinement, it carries no constraint, and it is
+not drawn as a wireframe feature. Constrained features are decided by the
+**dihedral angle** between adjacent facets or faces, never by b-rep edge
+identity — so a cap rim is sharp and constrained while a lateral seam is smooth
+and free. The same rule drives the wireframe in the mesh viewer.
 
 ## 5. Normals and orientation
 

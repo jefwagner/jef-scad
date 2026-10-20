@@ -76,24 +76,68 @@ Let `c = n·dir`.
   Either it misses the profile plane (no intersection) or contains a ruling line
   (degenerate/tangent); emit no transversal SSI. Report a degeneracy only if the
   caller requires a crossing.
-- If the profile segment is an arc, the affine image is an ellipse; this is
-  `Unsupported` before Tier 3. Glyph profiles are lines/quadratics only.
+- If the profile segment is an arc, the affine image is an **elliptical arc**:
+  emit `SsiKind::Ellipse` with the arc's angle range mapped to the conic
+  parameter. (Reachable once extrusions accept arc profile segments; the
+  extrusion builder still rejects them, see `design-decisions.md`.)
 
 **Plane–cylinder (Tier 2).**
 `C(u,v) = p0 + r(cos u·ref + sin u·perp) + v·axis`, plane `n·p = d`.
-If `|n·axis| > tolerance`:
+If `|n·axis| > angular_tolerance`:
 `v(u) = (d - n·p0 - r(n·ref·cos u + n·perp·sin u))/(n·axis)`.
-The curve is an ellipse (or a line if the plane is parallel to the axis). Emit an
-`SsiCurve3` variant `{ cylinder, plane, u0, u1 }` with analytic `eval`/`dt`.
-If `n·axis ≈ 0`, the intersection is a pair of ruling lines or empty; handle the
+The intersection is an **ellipse** in 3D — a circle when the plane is
+perpendicular to the axis. Emit `SsiKind::Ellipse` with `center`, `normal`,
+`ref_dir`, `a`, `b` derived from `r`, `n` and `axis`, and a domain equal to the
+`u` range clipped to the face. The plane-side pcurve is that same ellipse in the
+plane's `uv`. The cylinder-side pcurve is the sinusoid
+`v(u) = c0 + c1·cos u + c2·sin u`, for which no authored `Curve2` kind exists:
+store it as a sampled pcurve whose chord error is below
+`eps_rel · ref_scale`. The **edge stays exact**; only the pcurve is sampled.
+If `n·axis ≈ 0` the intersection is a pair of ruling lines or empty; handle the
 tangent/parallel case explicitly (Tier 2 MAY return `Unsupported` for the
-two-line case if it is not needed by acceptance).
+two-line case if acceptance does not need it).
 
-**Plane–cone/sphere, curved–curved (Tier 2/3).**
-Use the analytic conic/quadratic form where available; otherwise a refined
-polyline SSI is permitted **only** for curved–curved cases. A polyline SSI MUST
-be refined until its chord error against both surfaces is below
-`eps_rel * ref_scale`, and must be marked as approximate in diagnostics.
+**Plane–sphere (Tier 2).**
+`S(u,v) = c + r(cos v(cos u·ref + sin u·perp) + sin v·axis)`.
+For `n·p = d` the intersection is a circle whenever `|d - n·c| < r`: emit
+`SsiKind::Ellipse` with `a == b`. Empty when `|d - n·c| > r`. Exact tangency
+(`= r`) is a single point, i.e. a degeneracy, not a curve.
+
+**Plane–cone (Tier 2, ellipse and line only).**
+`K(u,v) = apex + v·axis + v·k(cos u·ref + sin u·perp)`.
+Substituting into `n·p = d` gives `v(u) = d' / (1 + m·cos(u − φ))` for constants
+`d'`, `m`, `φ`. When the denominator has no zero over the clipped `u` range the
+section is an **ellipse**; emit `SsiKind::Ellipse`. Otherwise it is a parabola or
+hyperbola: **`Unsupported` until the numeric SSI curve lands**, and it must not
+be approximated by a polyline edge. A plane through the apex is degenerate (one
+or two ruling lines).
+
+**Curved–curved (Tier 3).**
+Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
+curved–curved pair: if the marcher degenerates (tangency, no seed, no
+convergence) report the degeneracy instead of falling back to a chord chain.
+
+**Selection policy.** Choose the most exact representation available:
+
+1. analytic SSI (`Line`, `Ellipse`, isoline / bezier-on-extrusion) via the pair
+   table;
+2. `Numeric` for any pair not in the table (Tier 3);
+3. `Polyline` only where a case above explicitly permits it.
+
+| Pair | Tier | Curve |
+|---|---|---|
+| plane × plane | 1 | `Line` |
+| plane × extrusion | 1 | affine image of the profile: line / quad / cubic, `IsolineOnExtrusion`, `BezierOnExtrusion`, or `Ellipse` for an arc profile |
+| plane × cylinder | 2 | `Ellipse` (circle when perpendicular) |
+| plane × sphere | 2 | `Ellipse` with `a == b` |
+| plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Unsupported` |
+| cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
+| NURBS × anything | 3 | `Numeric` |
+
+**Exactness of the split result.** A curved face split by an SSI curve keeps
+that curve as the new edge: no polyline edge may be created from an analytic
+SSI. Where a pcurve has no authored form (the cylinder-side sinusoid above) only
+the pcurve is sampled, with chord error bounded by `eps_rel · ref_scale`.
 
 ### 3.3 Edge–face and edge–edge intersection points
 

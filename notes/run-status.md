@@ -276,3 +276,8 @@ The oracle (two solids, 450π) is unchanged.
 - `cargo test` 64 passed, 0 ignored. `pytest` 66 passed, **0 xfailed**.
   fmt clean, clippy warning-free.
 - Tier 2 retained; contact and loop-topology gaps closed.
+- **Tier status note (2026-10-19, after this run):** Tier 2 was reached on
+  *faceted* curved primitives. Those are being replaced by exact
+  `Surface::{Cylinder, Cone, Sphere}` faces, so the curved acceptance cases are
+  expected to go `Unsupported` until curved SSI lands. Runs during that
+  transition report Tier 1.5 with "Tier 2 re-earned on exact surfaces: pending".
