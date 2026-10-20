@@ -808,12 +808,15 @@ pub fn build_cone_exact(
     Ok(add_single_solid(ctx, vec![face_a, face_b, cap_face], 0))
 }
 
-/// Build a sphere as two hemispheres on `Surface::Sphere`.
+/// Build a sphere as four quarter-sphere faces on `Surface::Sphere`.
 ///
-/// The equator is split into two half-arcs shared by both hemispheres. Each
-/// hemisphere owns one degenerate pole edge (constant 3D curve, full-u pcurve);
-/// the edge appears twice in the loop, with opposite orientations, so the
-/// manifold invariant holds while the pole remains a single vertex.
+/// Each hemisphere is split at `u = 0` and `u = pi`. This is the
+/// arrangement-friendly form: a horizontal latitude cut and a plane section
+/// no longer wrap the seam in the same face, and the meridian seams are
+/// distinct edges. Pole edges remain degenerate (constant 3D curve, full-half-u
+/// pcurve) and are used twice in their face loop, so the two-coedge invariant
+/// holds and the pole stays one vertex. The boolean arrangement skips a
+/// degenerate self-loop edge, leaving a valid uv cycle.
 pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result<SolidSetId> {
     if !(radius > 0.0) {
         return invalid("sphere radius must be positive");
@@ -858,7 +861,7 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
         t0: pi,
         t1: tau,
     }));
-    let c_mer_n = ctx.add_curve3(Curve3::Arc(Arc3 {
+    let c_mer_n0 = ctx.add_curve3(Curve3::Arc(Arc3 {
         center,
         ref_dir: u,
         axis: meridian_axis,
@@ -866,7 +869,15 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
         t0: 0.0,
         t1: half_pi,
     }));
-    let c_mer_s = ctx.add_curve3(Curve3::Arc(Arc3 {
+    let c_mer_npi = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: -u,
+        axis: -meridian_axis,
+        radius: r,
+        t0: 0.0,
+        t1: half_pi,
+    }));
+    let c_mer_s0 = ctx.add_curve3(Curve3::Arc(Arc3 {
         center,
         ref_dir: u,
         axis: meridian_axis,
@@ -874,88 +885,112 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
         t0: 0.0,
         t1: -half_pi,
     }));
-    let c_pole_n = ctx.add_curve3(Curve3::line(center + w * r, center + w * r));
-    let c_pole_s = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
+    let c_mer_spi = ctx.add_curve3(Curve3::Arc(Arc3 {
+        center,
+        ref_dir: -u,
+        axis: -meridian_axis,
+        radius: r,
+        t0: 0.0,
+        t1: -half_pi,
+    }));
+    let c_pole_n0 = ctx.add_curve3(Curve3::line(center + w * r, center + w * r));
+    let c_pole_n1 = ctx.add_curve3(Curve3::line(center + w * r, center + w * r));
+    let c_pole_s0 = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
+    let c_pole_s1 = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
 
     let e_eq_a = ctx.add_edge(c_eq_a, e0, epi, 0.0, pi);
     let e_eq_b = ctx.add_edge(c_eq_b, epi, e0, pi, tau);
-    let e_mer_n = ctx.add_edge(c_mer_n, e0, np, 0.0, half_pi);
-    let e_mer_s = ctx.add_edge(c_mer_s, e0, sp, 0.0, -half_pi);
-    let e_pole_n = ctx.add_edge(c_pole_n, np, np, 0.0, 1.0);
-    let e_pole_s = ctx.add_edge(c_pole_s, sp, sp, 0.0, 1.0);
+    let e_mer_n0 = ctx.add_edge(c_mer_n0, e0, np, 0.0, half_pi);
+    let e_mer_npi = ctx.add_edge(c_mer_npi, epi, np, 0.0, half_pi);
+    let e_mer_s0 = ctx.add_edge(c_mer_s0, e0, sp, 0.0, -half_pi);
+    let e_mer_spi = ctx.add_edge(c_mer_spi, epi, sp, 0.0, -half_pi);
+    let e_pole_n0 = ctx.add_edge(c_pole_n0, np, np, 0.0, 1.0);
+    let e_pole_n1 = ctx.add_edge(c_pole_n1, np, np, 0.0, 1.0);
+    let e_pole_s0 = ctx.add_edge(c_pole_s0, sp, sp, 0.0, 1.0);
+    let e_pole_s1 = ctx.add_edge(c_pole_s1, sp, sp, 0.0, 1.0);
 
     let p_eq = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
-    let p_eq2 = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
-    let p_mer_r_n = ctx.add_curve2(Curve2::line(
-        Point2::new(2.0 * pi, 0.0),
-        Point2::new(2.0 * pi, 1.0),
-    ));
-    let p_mer_l_n = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
-    let p_mer_r_s = ctx.add_curve2(Curve2::line(
-        Point2::new(2.0 * pi, 0.0),
-        Point2::new(2.0 * pi, 1.0),
-    ));
-    let p_mer_l_s = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
-    let p_pole_n = ctx.add_curve2(Curve2::line(
-        Point2::new(2.0 * pi, half_pi),
+    let p_u0 = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
+    let p_upi = ctx.add_curve2(Curve2::line(Point2::new(pi, 0.0), Point2::new(pi, 1.0)));
+    let p_u2pi = ctx.add_curve2(Curve2::line(Point2::new(tau, 0.0), Point2::new(tau, 1.0)));
+    let p_pole_n0 = ctx.add_curve2(Curve2::line(
+        Point2::new(pi, half_pi),
         Point2::new(0.0, half_pi),
     ));
-    let p_pole_s = ctx.add_curve2(Curve2::line(
+    let p_pole_n1 = ctx.add_curve2(Curve2::line(
+        Point2::new(tau, half_pi),
+        Point2::new(pi, half_pi),
+    ));
+    let p_pole_s0 = ctx.add_curve2(Curve2::line(
         Point2::new(0.0, -half_pi),
-        Point2::new(2.0 * pi, -half_pi),
+        Point2::new(pi, -half_pi),
+    ));
+    let p_pole_s1 = ctx.add_curve2(Curve2::line(
+        Point2::new(pi, -half_pi),
+        Point2::new(tau, -half_pi),
     ));
 
-    let north_loop_c0 = ctx.add_coedge(e_eq_a, Orientation::Forward, p_eq);
-    let north_loop_c1 = ctx.add_coedge(e_eq_b, Orientation::Forward, p_eq2);
-    let north_loop_c2 = ctx.add_coedge(e_mer_n, Orientation::Forward, p_mer_r_n);
-    let north_loop_c3 = ctx.add_coedge(e_pole_n, Orientation::Forward, p_pole_n);
-    let north_loop_c4 = ctx.add_coedge(e_pole_n, Orientation::Reverse, p_pole_n);
-    let north_loop_c5 = ctx.add_coedge(e_mer_n, Orientation::Reverse, p_mer_l_n);
-    let north_loop = ctx.add_loop(
-        vec![
-            north_loop_c0,
-            north_loop_c1,
-            north_loop_c2,
-            north_loop_c3,
-            north_loop_c4,
-            north_loop_c5,
-        ],
-        true,
-    );
-    let north = ctx.add_face(
+    let n0_c0 = ctx.add_coedge(e_eq_a, Orientation::Forward, p_eq);
+    let n0_c1 = ctx.add_coedge(e_mer_npi, Orientation::Forward, p_upi);
+    let n0_c2 = ctx.add_coedge(e_pole_n0, Orientation::Forward, p_pole_n0);
+    let n0_c3 = ctx.add_coedge(e_pole_n0, Orientation::Reverse, p_pole_n0);
+    let n0_c4 = ctx.add_coedge(e_mer_n0, Orientation::Reverse, p_u0);
+    let north0_loop = ctx.add_loop(vec![n0_c0, n0_c1, n0_c2, n0_c3, n0_c4], true);
+    let north0 = ctx.add_face(
         sphere_surface,
-        north_loop,
+        north0_loop,
         Vec::new(),
         FaceSense::Aligned,
         prov,
     );
 
-    let south_loop_c0 = ctx.add_coedge(e_pole_s, Orientation::Reverse, p_pole_s);
-    let south_loop_c1 = ctx.add_coedge(e_pole_s, Orientation::Forward, p_pole_s);
-    let south_loop_c2 = ctx.add_coedge(e_mer_s, Orientation::Reverse, p_mer_r_s);
-    let south_loop_c3 = ctx.add_coedge(e_eq_b, Orientation::Reverse, p_eq2);
-    let south_loop_c4 = ctx.add_coedge(e_eq_a, Orientation::Reverse, p_eq);
-    let south_loop_c5 = ctx.add_coedge(e_mer_s, Orientation::Forward, p_mer_l_s);
-    let south_loop = ctx.add_loop(
-        vec![
-            south_loop_c0,
-            south_loop_c1,
-            south_loop_c2,
-            south_loop_c3,
-            south_loop_c4,
-            south_loop_c5,
-        ],
-        true,
-    );
-    let south = ctx.add_face(
+    let n1_c0 = ctx.add_coedge(e_eq_b, Orientation::Forward, p_eq);
+    let n1_c1 = ctx.add_coedge(e_mer_n0, Orientation::Forward, p_u2pi);
+    let n1_c2 = ctx.add_coedge(e_pole_n1, Orientation::Forward, p_pole_n1);
+    let n1_c3 = ctx.add_coedge(e_pole_n1, Orientation::Reverse, p_pole_n1);
+    let n1_c4 = ctx.add_coedge(e_mer_npi, Orientation::Reverse, p_upi);
+    let north1_loop = ctx.add_loop(vec![n1_c0, n1_c1, n1_c2, n1_c3, n1_c4], true);
+    let north1 = ctx.add_face(
         sphere_surface,
-        south_loop,
+        north1_loop,
         Vec::new(),
         FaceSense::Aligned,
         prov,
     );
 
-    Ok(add_single_solid(ctx, vec![north, south], 0))
+    let s0_c0 = ctx.add_coedge(e_pole_s0, Orientation::Reverse, p_pole_s0);
+    let s0_c1 = ctx.add_coedge(e_pole_s0, Orientation::Forward, p_pole_s0);
+    let s0_c2 = ctx.add_coedge(e_mer_spi, Orientation::Reverse, p_upi);
+    let s0_c3 = ctx.add_coedge(e_eq_a, Orientation::Reverse, p_eq);
+    let s0_c4 = ctx.add_coedge(e_mer_s0, Orientation::Forward, p_u0);
+    let south0_loop = ctx.add_loop(vec![s0_c0, s0_c1, s0_c2, s0_c3, s0_c4], true);
+    let south0 = ctx.add_face(
+        sphere_surface,
+        south0_loop,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    let s1_c0 = ctx.add_coedge(e_pole_s1, Orientation::Reverse, p_pole_s1);
+    let s1_c1 = ctx.add_coedge(e_pole_s1, Orientation::Forward, p_pole_s1);
+    let s1_c2 = ctx.add_coedge(e_mer_s0, Orientation::Reverse, p_u2pi);
+    let s1_c3 = ctx.add_coedge(e_eq_b, Orientation::Reverse, p_eq);
+    let s1_c4 = ctx.add_coedge(e_mer_spi, Orientation::Forward, p_upi);
+    let south1_loop = ctx.add_loop(vec![s1_c0, s1_c1, s1_c2, s1_c3, s1_c4], true);
+    let south1 = ctx.add_face(
+        sphere_surface,
+        south1_loop,
+        Vec::new(),
+        FaceSense::Aligned,
+        prov,
+    );
+
+    Ok(add_single_solid(
+        ctx,
+        vec![north0, north1, south0, south1],
+        0,
+    ))
 }
 
 /// Orthonormal frame plus uniform scale of a rigid + uniform-scale transform.
@@ -1111,9 +1146,9 @@ mod tests {
         check_two_coedges(&mut ctx, set);
         let faces = ctx.faces_of_set(set);
         let edges = ctx.edges_of_set(set);
-        assert_eq!(faces.len(), 2);
-        assert_eq!(edges.len(), 6);
-        assert_eq!(surface_counts(&ctx, set), (0, 0, 0, 2));
+        assert_eq!(faces.len(), 4);
+        assert_eq!(edges.len(), 10);
+        assert_eq!(surface_counts(&ctx, set), (0, 0, 0, 4));
 
         let params = crate::mesher::MeshParams::default();
         let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();

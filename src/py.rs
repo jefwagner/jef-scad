@@ -389,6 +389,9 @@ impl PyPath2D {
                     crate::geom::Curve2::Ssi(_) => {
                         sd.set_item("type", "ssi")?;
                     }
+                    crate::geom::Curve2::Numeric(_) => {
+                        sd.set_item("type", "numeric")?;
+                    }
                 }
                 segs.append(sd)?;
             }

@@ -6,6 +6,7 @@
 //! M3 can add plane-extrusion SSI.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::brep::{
     CoEdge, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, Provenance, ShellId,
@@ -83,7 +84,6 @@ pub fn boolean(
         &tol,
     )?;
     ctx.rebuild_indices();
-
     // 2. Surface-surface intersection clipped to both face domains.
     let mut cuts: Vec<CutSeg> = Vec::new();
     for &fa in &a_faces {
@@ -124,6 +124,14 @@ pub fn boolean(
                 plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)?;
             } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
                 plane_sphere_cuts(&mut ctx, fb, fa, &pl, sph, snap, &mut cuts)?;
+            } else if matches!(
+                surf_a,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+            ) && matches!(
+                surf_b,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+            ) {
+                numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else {
                 return unsupported("boolean: unsupported surface pair");
             }
@@ -1397,6 +1405,185 @@ fn plane_cone_cuts(
     Ok(())
 }
 
+fn strict_inside_face(ctx: &Context, face: FaceId, uv: Point2) -> bool {
+    matches!(
+        crate::brep::point_in_face(ctx, face, uv, &ctx.tolerance),
+        Containment::Inside
+    )
+}
+
+fn find_numeric_seed(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+) -> Option<(Point3, Point3)> {
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fa);
+    if !umin.is_finite() || umax - umin <= 1e-12 || vmax - vmin <= 1e-12 {
+        return None;
+    }
+    let n: usize = 24;
+    let mut grid: Vec<Vec<Option<(f64, Point3)>>> = vec![vec![None; n + 1]; n + 1];
+    for j in 0..=n {
+        for i in 0..=n {
+            let uv = Point2::new(
+                umin + (umax - umin) * i as f64 / n as f64,
+                vmin + (vmax - vmin) * j as f64 / n as f64,
+            );
+            if !strict_inside_face(ctx, fa, uv) {
+                continue;
+            }
+            let p = surf_a.eval(uv.u, uv.v);
+            if let Some(d) = crate::numeric::signed_distance(surf_b, p) {
+                grid[j][i] = Some((d, p));
+            }
+        }
+    }
+    let snap = 1e-9 * (umax - umin).max(vmax - vmin).max(1.0);
+    for j in 0..=n {
+        for i in 0..=n {
+            let Some((d0, p0)) = grid[j][i] else {
+                continue;
+            };
+            for &(di, dj) in &[(1usize, 0usize), (0usize, 1usize)] {
+                if i + di > n || j + dj > n {
+                    continue;
+                }
+                let Some((d1, p1)) = grid[j + dj][i + di] else {
+                    continue;
+                };
+                if d0.abs() <= snap || d1.abs() <= snap || (d0 > 0.0) == (d1 > 0.0) {
+                    continue;
+                }
+                let uv0 = Point2::new(
+                    umin + (umax - umin) * i as f64 / n as f64,
+                    vmin + (vmax - vmin) * j as f64 / n as f64,
+                );
+                let uv1 = Point2::new(
+                    umin + (umax - umin) * (i + di) as f64 / n as f64,
+                    vmin + (vmax - vmin) * (j + dj) as f64 / n as f64,
+                );
+                let mut lo = 0.0;
+                let mut hi = 1.0;
+                let mut flo = d0;
+                for _ in 0..60 {
+                    let mid = 0.5 * (lo + hi);
+                    let uv = uv0.lerp(uv1, mid);
+                    let p = surf_a.eval(uv.u, uv.v);
+                    let d = crate::numeric::signed_distance(surf_b, p)?;
+                    if (d > 0.0) == (flo > 0.0) {
+                        lo = mid;
+                        flo = d;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let uv = uv0.lerp(uv1, 0.5 * (lo + hi));
+                let p = surf_a.eval(uv.u, uv.v);
+                let Ok(seed) = crate::numeric::correct_point(*surf_a, *surf_b, p, &ctx.tolerance)
+                else {
+                    continue;
+                };
+                let Some(uva) = crate::numeric::normal_at(surf_a, seed) else {
+                    continue;
+                };
+                let Some(uvb) = crate::numeric::normal_at(surf_b, seed) else {
+                    continue;
+                };
+                let dir = uva.cross(uvb);
+                if dir.length() <= ctx.tolerance.eps_rel {
+                    continue;
+                }
+                let Some(uva2) = surf_a.project_uv(seed) else {
+                    continue;
+                };
+                let Some(uvb2) = surf_b.project_uv(seed) else {
+                    continue;
+                };
+                if !strict_inside_face(ctx, fa, uva2) || !strict_inside_face(ctx, fb, uvb2) {
+                    continue;
+                }
+                let _ = (p0, p1);
+                return Some((seed, dir.normalize()?));
+            }
+        }
+    }
+    None
+}
+
+fn add_numeric_closed_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve: Arc<crate::numeric::NumericCurve>,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let closed = curve.close_curve();
+    let total = closed.domain().1;
+    if total <= 1e-12 {
+        return Ok(());
+    }
+    let half = 0.5 * total;
+    let p0 = closed.eval(0.0);
+    let ph = closed.eval(half);
+    let va = snap_vertex(ctx, p0, snap);
+    let vh = snap_vertex(ctx, ph, snap);
+    if va == vh {
+        return unsupported("boolean: numeric SSI closed curve has no extent");
+    }
+    let proj_a = ProjectSurface::from_surface(surf_a)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+    let proj_b = ProjectSurface::from_surface(surf_b)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+    for (a, b, v0, v1) in [(0.0, 0.5, va, vh), (0.5, 1.0, vh, va)] {
+        let sub = Arc::new(closed.subcurve(a, b));
+        let c3 = ctx.add_curve3(Curve3::Numeric(sub.clone()));
+        let edge = ctx.add_edge(c3, v0, v1, 0.0, sub.domain().1);
+        let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+            surface: proj_a,
+            curve: sub.clone(),
+        }));
+        let pcb = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+            surface: proj_b,
+            curve: sub,
+        }));
+        cuts.push(CutSeg {
+            edge,
+            face_pcurves: vec![(fa, pca), (fb, pcb)],
+        });
+    }
+    Ok(())
+}
+
+fn numeric_ssi_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let Some((seed, dir)) = find_numeric_seed(ctx, fa, fb, surf_a, surf_b) else {
+        return Ok(());
+    };
+    let scale = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(1.0);
+    let step = (0.005 * scale).max(1e-4);
+    let curve = crate::numeric::march(*surf_a, *surf_b, seed, dir, step, 4000, &ctx.tolerance)?;
+    if !curve.closed {
+        return unsupported("boolean: open numeric SSI is not wired yet");
+    }
+    add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)
+}
+
 fn add_cut_segment(
     ctx: &mut Context,
     fa: FaceId,
@@ -1558,6 +1745,13 @@ fn build_face_candidates(
     let mut twin_of: Vec<usize> = Vec::new();
     for (_, (eid, pc)) in edge_pcurves {
         let e = *ctx.edge(eid);
+        // A pole edge is a constant self-loop. The face loop uses it twice so
+        // the b-rep edge has two coedges, but in the arrangement it would only
+        // create zero-area cycles. Drop it; the two meridian seams meet at the
+        // same pole vertex and form the real uv cycle.
+        if e.v0 == e.v1 {
+            continue;
+        }
         let curve = ctx.curve2(pc);
         let mut fwd_pts = Vec::new();
         let mut rev_pts = Vec::new();
@@ -2839,5 +3033,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sphere_sphere_numeric_intersection_is_one_solid() {
+        use crate::compiler::build_sphere_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_sphere_exact(&mut ctx, 8.0, Mat4::identity()).unwrap();
+        let b = build_sphere_exact(&mut ctx, 4.0, Mat4::translation(1.0, 2.5, 3.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        let d = 16.25_f64.sqrt();
+        let expected =
+            std::f64::consts::PI * (12.0 - d).powi(2) * (d * d + 24.0 * d - 48.0) / (12.0 * d);
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {} err {}%",
+            mesh.volume(),
+            expected,
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 3.0).abs() < 1e-6);
+        assert!((bbox.min.y + 1.5).abs() < 1e-6);
+        assert!((bbox.min.z + 1.0).abs() < 1e-6);
+        assert!((bbox.max.x - 5.0).abs() < 1e-6);
+        assert!((bbox.max.y - 6.5).abs() < 1e-6);
+        assert!((bbox.max.z - 7.0).abs() < 1e-6);
     }
 }

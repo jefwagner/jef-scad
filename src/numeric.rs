@@ -25,6 +25,25 @@ pub struct NumericCurve {
 }
 
 impl NumericCurve {
+    /// Append the seed as the final node so a closed loop has a complete
+    /// arc-length domain for splitting.
+    pub fn close_curve(&self) -> Self {
+        let mut out = self.clone();
+        if !out.closed {
+            return out;
+        }
+        if let Some(last) = out.nodes.last().copied() {
+            let gap = last.point.distance(out.seed);
+            if gap > 1e-15 {
+                out.nodes.push(NumericNode {
+                    t: last.t + gap,
+                    point: out.seed,
+                });
+            }
+        }
+        out
+    }
+
     pub fn domain(&self) -> (f64, f64) {
         match self.nodes.last() {
             Some(n) => (0.0, n.t),
@@ -121,7 +140,15 @@ impl NumericCurve {
         } else {
             0.0
         };
-        a.point.lerp(b.point, f)
+        let mut q = a.point.lerp(b.point, f);
+        // The cached nodes are on both surfaces, but a chord point between them
+        // is not. Correct locally so eval(t) is on the exact intersection and
+        // its pcurve projection round-trips.
+        let scale = q.length().max(1.0);
+        let tol = Tolerance::default();
+        let eps = tol.eps_rel * scale;
+        let _ = correct(&self.surface_a, &self.surface_b, &mut q, eps, &tol);
+        q
     }
 
     /// Largest residual of the cached nodes against either surface.
@@ -135,6 +162,31 @@ impl NumericCurve {
             })
             .fold(0.0, f64::max)
     }
+}
+
+/// Signed distance from `p` to a supported surface, using the same normal
+/// convention as the marcher. `None` is a clean unsupported surface.
+pub fn signed_distance(surface: &Surface, p: Point3) -> Option<f64> {
+    closest_and_normal(surface, p).map(|(_, d)| d)
+}
+
+/// Unit normal at the closest point on a supported surface.
+pub fn normal_at(surface: &Surface, p: Point3) -> Option<Point3> {
+    closest_and_normal(surface, p).map(|(n, _)| n)
+}
+
+/// Newton-correct a point onto both surfaces. Used after seed bisection.
+pub fn correct_point(
+    surface_a: Surface,
+    surface_b: Surface,
+    p: Point3,
+    tol: &Tolerance,
+) -> Result<Point3> {
+    let scale = p.length().max(1.0);
+    let eps = tol.eps_rel * scale;
+    let mut q = p;
+    correct(&surface_a, &surface_b, &mut q, eps, tol)?;
+    Ok(q)
 }
 
 /// March the intersection of two surfaces starting from a point on both.
