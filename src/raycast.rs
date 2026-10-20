@@ -235,13 +235,11 @@ fn ray_cone(
     let ac = a.dot(c);
     let dc = d.dot(c);
     let da = d.dot(a);
-    let cross_d_c = d.cross(c);
-    let cross_a_c = a.cross(c);
     let a2 = aa - ac * ac - k2 * ac * ac;
     if a2.abs() < 1e-14 * aa.max(1.0) {
         return;
     }
-    let b2 = 2.0 * (da - dc * ac - k2 * dc * ac + cross_d_c.dot(cross_a_c));
+    let b2 = 2.0 * (da - dc * ac - k2 * dc * ac);
     let c2 = d.dot(d) - dc * dc - k2 * dc * dc;
     for t in crate::geom::roots_quadratic(a2, b2, c2) {
         if t <= 0.0 {
@@ -318,5 +316,121 @@ fn ray_sphere(
                 uv,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Context, FaceId, SolidSetId};
+    use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+    use crate::geom::Surface;
+    use crate::linalg::Mat4;
+    use crate::tolerance::Tolerance;
+
+    fn lateral_face(ctx: &Context, set: SolidSetId, want: &str) -> FaceId {
+        ctx.faces_of_set(set)
+            .into_iter()
+            .find(|&f| ctx.surface(ctx.face(f).surface).type_name() == want)
+            .unwrap_or_else(|| panic!("no {want} face"))
+    }
+
+    #[test]
+    fn cylinder_ray_hit_miss_and_tangent() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "cylinder");
+        let hits = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, -1.0, 0.0),
+        );
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.distance(Point3::new(0.0, 3.0, 5.0)) < 1e-9);
+
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        assert!(miss.is_empty());
+
+        let tangent = ray_face(
+            &ctx,
+            face,
+            Point3::new(-10.0, 3.0, 5.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            tangent.len(),
+            1,
+            "tangent ray should produce one deduped hit"
+        );
+        assert!(tangent[0].point.distance(Point3::new(0.0, 3.0, 5.0)) < 1e-8);
+    }
+
+    #[test]
+    fn sphere_ray_hit_miss_and_tangent() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "sphere");
+
+        let d = Point3::new(0.0, 0.4, -(1.0_f64 - 0.16).sqrt());
+        let hits = ray_face(&ctx, face, Point3::new(0.0, 0.0, 10.0), d);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.z > 0.0, "north hemisphere hit");
+
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(10.0, 10.0, 10.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert!(miss.is_empty());
+
+        let tangent = ray_face(
+            &ctx,
+            face,
+            Point3::new(-10.0, 3.0, 4.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            tangent.len(),
+            1,
+            "tangent ray should produce one deduped hit"
+        );
+        assert!(tangent[0].point.distance(Point3::new(0.0, 3.0, 4.0)) < 1e-7);
+    }
+
+    #[test]
+    fn cone_ray_hit_and_miss() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "cone");
+        let hits = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, -1.0, 0.0),
+        );
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.distance(Point3::new(0.0, -1.5, 5.0)) < 1e-9);
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        assert!(miss.is_empty());
+        let _ = Surface::Plane(crate::geom::Plane {
+            p0: Point3::ZERO,
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        });
     }
 }

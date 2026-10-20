@@ -224,3 +224,104 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
 pub fn normal_at(ctx: &Context, f: FaceId, u: f64, v: f64) -> Option<Point3> {
     face_outward_normal(ctx, f, u, v)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Context, SolidSetId};
+    use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+    use crate::geom::Surface;
+    use crate::linalg::Mat4;
+    use crate::tolerance::Tolerance;
+
+    fn classify_point(ctx: &Context, set: SolidSetId, p: Point3) -> Containment {
+        classify_set(p, ctx, set, &ctx.tolerance).unwrap()
+    }
+
+    fn face_of(ctx: &Context, set: SolidSetId, want: &str) -> FaceId {
+        ctx.faces_of_set(set)
+            .into_iter()
+            .find(|&f| ctx.surface(ctx.face(f).surface).type_name() == want)
+            .unwrap_or_else(|| panic!("no {want} face"))
+    }
+
+    #[test]
+    fn cylinder_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 5.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 5.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 3.0, 5.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "cylinder");
+        let p = Point3::new(0.0, 3.0, 5.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 5.0).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+    }
+
+    #[test]
+    fn cone_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 5.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 5.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, -1.5, 5.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "cone");
+        let p = Point3::new(0.0, -1.5, 5.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 5.0).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+    }
+
+    #[test]
+    fn sphere_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 0.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 0.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 3.0, 4.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "sphere");
+        let p = Point3::new(0.0, 3.0, 4.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 0.8_f64.asin()).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+        let _ = Surface::Plane(crate::geom::Plane {
+            p0: Point3::ZERO,
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        });
+    }
+}
