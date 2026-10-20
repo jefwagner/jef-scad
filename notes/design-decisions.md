@@ -193,3 +193,44 @@
   may swap or collapse it, and it is not drawn in the viewer; constrained
   features and wireframe are decided by dihedral angle, never by b-rep edge
   identity (`spec/meshing-export.md` §4.3).
+- **Convention: linear dimensions `0 → L`, circular dimensions centred.**
+  `cuboid(w,d,h)` spans `(0,0,0)..(w,d,h)`; `extrude`/`cone` bases sit at `z=0`;
+  `sphere` is centred at the origin; a cylinder of radius `r` occupies `±r`
+  laterally. Rationale: extruded/linear primitives already started at `0`, and a
+  centred circular section is the only convention that keeps a radius symmetric.
+  Blast radius was ~25 test/probe/glyph/dice edits, done in `ceb28a8`.
+  `spec/python-api.md` and `spec/acceptance.md` are normative for this.
+- **No tessellation in the b-rep — standing rule.** A curved surface is
+  represented by a `Surface` variant with trimmed faces; a polyhedral
+  approximation is never the model. This retires the earlier 64-gon cylinder/cone
+  and icosahedral sphere (see the superseded entries above) and is the guard to
+  apply whenever a boolean or a mesher is tempted to "just facets".
+- **Exact curved primitive topology.** Cylinder: two lateral half-faces on
+  `Surface::Cylinder` (`u ∈ [0,π]` and `[π,2π]`) sharing two seam lines, plus two
+  planar caps whose rims are **two half-arcs on the same edges** as the lateral
+  faces — 4 faces, 6 edges. Cone: the same construction with the apex on
+  `Surface::Cone` (`axis` points apex → base, `v > 0`) — 3 faces, 4 edges.
+  Sphere: two hemispheres on `Surface::Sphere`, the equator split into two
+  half-arcs shared between them, poles interior to each hemisphere. Lateral
+  pcurves are **straight lines in `(u,v)`** (u is the angle, v the height), which
+  is what lets the ordinary triangulation path mesh cylinder and cone; caps use
+  `Arc2` in their plane frame. Half-faces avoid periodic pcurves and a seam edge
+  appearing twice in one face.
+- **Sphere pole is a uv degeneracy, and it gates the sphere builder.** A
+  hemisphere's domain is `u ∈ [0,2π]`, `v ∈ [0,π/2]` with the pole row collapsed
+  to a point, modelled per `geometry.md` §3.4 as a **degenerate edge** (constant
+  3D curve, full-`u` pcurve) so the loop is equator + pole edge. The generic
+  ear-clipping triangulation degenerates on that zero-area uv polygon, so the
+  `meshing-export.md` §4.3 **standard patch grid must land together with the
+  sphere builder**, not after it. Cylinder and cone do not have this problem.
+- **Exact curved primitives are not boolean-capable yet.** Until plane–curved SSI
+  and curved-face splitting land (`boolean-ops.md` §3.2), a boolean with an exact
+  curved operand returns `Unsupported`; the §8 curved acceptance tests become
+  `xfail(strict=True)` with that reason, and the tier statement is "Tier 2
+  re-earned on exact surfaces: pending". Never silently tessellate an operand to
+  keep a boolean working.
+- **Curved-surface PIS/raycast must be tested as first-class.** `raycast.rs` and
+  `pis.rs` already handle `Cylinder`/`Cone`/`Sphere`, but those paths have never
+  been load-bearing (the primitives were faceted). Once the builders are exact,
+  they carry classification, so they need hits, misses, tangency and on-boundary
+  tests.
