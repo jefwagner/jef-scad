@@ -116,6 +116,10 @@ pub fn boolean(
                 plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
                 plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
+            } else if let (Some(pl), Surface::Cone(cone)) = (planar_surface(&surf_a), &surf_b) {
+                plane_cone_cuts(&mut ctx, fa, fb, &pl, cone, snap, &mut cuts)?;
+            } else if let (Surface::Cone(cone), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                plane_cone_cuts(&mut ctx, fb, fa, &pl, cone, snap, &mut cuts)?;
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
                 plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)?;
             } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
@@ -1192,16 +1196,204 @@ fn plane_cylinder_cuts(
     Ok(())
 }
 
+fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let d = n.dot(plane.p0);
+    let signed = d - n.dot(sphere.center);
+    if signed.abs() >= sphere.radius - 1e-12 * sphere.radius.max(1.0) {
+        return None;
+    }
+    let radius = (sphere.radius * sphere.radius - signed * signed)
+        .max(0.0)
+        .sqrt();
+    let center = sphere.center + n * signed;
+    let ref_dir = n
+        .cross(sphere.axis)
+        .normalize()
+        .or_else(|| n.cross(sphere.ref_dir).normalize())?;
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a: radius,
+        b: radius,
+    })
+}
+
 fn plane_sphere_cuts(
-    _ctx: &mut Context,
-    _fp: FaceId,
-    _fc: FaceId,
-    _plane: &Plane,
-    _sphere: &crate::geom::Sphere,
-    _snap: f64,
-    _cuts: &mut Vec<CutSeg>,
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    sphere: &crate::geom::Sphere,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
 ) -> Result<()> {
-    unsupported("boolean: plane-sphere SSI is not wired yet")
+    let Some(ellipse) = plane_sphere_ellipse(plane, sphere) else {
+        return Ok(());
+    };
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
+    if !umin.is_finite() || umax - umin <= 1e-12 {
+        return Ok(());
+    }
+    // Only wire the case where the whole circle lies in one hemisphere face.
+    for k in 0..=32 {
+        let t = std::f64::consts::TAU * k as f64 / 32.0;
+        let p = ellipse.eval(t);
+        let v = (p - sphere.center).dot(sphere.axis) / sphere.radius;
+        let v = v.clamp(-1.0, 1.0).asin();
+        if v < vmin - snap || v > vmax + snap {
+            return unsupported("boolean: plane-sphere circle crosses a hemisphere boundary");
+        }
+    }
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_sphere = *ctx.surface(ctx.face(fc).surface);
+    for (t0, t1) in [
+        (0.0, std::f64::consts::PI),
+        (std::f64::consts::PI, std::f64::consts::TAU),
+    ] {
+        let curve = SsiCurve3 {
+            kind: SsiKind::Ellipse(ellipse),
+            t0,
+            t1,
+        };
+        add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_sphere, snap, cuts)?;
+    }
+    let _ = (umin, umax);
+    Ok(())
+}
+
+fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let k = cone.half_angle.tan();
+    let fac = 1.0 + k * k;
+    let e1 = n
+        .cross(cone.axis)
+        .normalize()
+        .or_else(|| n.cross(cone.ref_dir).normalize())?;
+    let e2 = n.cross(e1);
+    let x0 = plane.p0 - cone.apex;
+    let a1 = e1.dot(cone.axis);
+    let a2 = e2.dot(cone.axis);
+    let xa = x0.dot(cone.axis);
+    let m11 = 1.0 - fac * a1 * a1;
+    let m12 = -fac * a1 * a2;
+    let m22 = 1.0 - fac * a2 * a2;
+    let b1 = x0.dot(e1) - fac * xa * a1;
+    let b2 = x0.dot(e2) - fac * xa * a2;
+    let c = x0.dot(x0) - fac * xa * xa;
+    let det = m11 * m22 - m12 * m12;
+    if det.abs() <= 1e-14 {
+        return None;
+    }
+    let cu = -(m22 * b1 - m12 * b2) / det;
+    let cv = -(-m12 * b1 + m11 * b2) / det;
+    let k0 = c + b1 * cu + b2 * cv;
+    if k0 >= -1e-12 {
+        return None;
+    }
+    let tr = m11 + m22;
+    let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+    let lmax = tr / 2.0 + disc;
+    let lmin = (tr / 2.0 - disc).max(0.0);
+    if lmin <= 1e-14 {
+        return None;
+    }
+    let a = (-k0 / lmin).sqrt();
+    let b = (-k0 / lmax).sqrt();
+    let (vx, vy) = if m12.abs() > 1e-14 {
+        (lmin - m22, m12)
+    } else if m11 <= m22 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let vlen = (vx * vx + vy * vy).sqrt();
+    let ref_dir = (e1 * (vx / vlen) + e2 * (vy / vlen)).normalize()?;
+    let center = cone.apex + x0 + e1 * cu + e2 * cv;
+    // Reject the other nappe of the implicit double cone.
+    for k in 0..=8 {
+        let t = std::f64::consts::TAU * k as f64 / 8.0;
+        let p = center + ref_dir * (a * t.cos()) + n.cross(ref_dir) * (b * t.sin());
+        if (p - cone.apex).dot(cone.axis) <= 0.0 {
+            return None;
+        }
+    }
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a,
+        b,
+    })
+}
+
+fn cone_plane_point(plane: &Plane, cone: &crate::geom::Cone, u: f64) -> Option<Point3> {
+    let n = plane.normal();
+    let k = cone.half_angle.tan();
+    let radial = cone.ref_dir * u.cos() + cone.axis.cross(cone.ref_dir) * u.sin();
+    let w = cone.axis + radial * k;
+    let denom = n.dot(w);
+    if denom.abs() <= 1e-14 {
+        return None;
+    }
+    let v = (n.dot(plane.p0) - n.dot(cone.apex)) / denom;
+    Some(cone.apex + w * v)
+}
+
+fn plane_cone_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cone: &crate::geom::Cone,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let Some(ellipse) = plane_cone_ellipse(plane, cone) else {
+        return unsupported("boolean: plane-cone section is not an ellipse on this nappe");
+    };
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
+    if !umin.is_finite() || umax - umin <= 1e-12 {
+        return Ok(());
+    }
+    let u0 = umin;
+    let u1 = umax;
+    let um = 0.5 * (u0 + u1);
+    let (Some(p0), Some(pm)) = (
+        cone_plane_point(plane, cone, u0),
+        cone_plane_point(plane, cone, um),
+    ) else {
+        return Ok(());
+    };
+    let t0 = ellipse_param(&ellipse, p0);
+    let tm = ellipse_param(&ellipse, pm);
+    let mut dt = tm - t0;
+    while dt > std::f64::consts::PI {
+        dt -= std::f64::consts::TAU;
+    }
+    while dt < -std::f64::consts::PI {
+        dt += std::f64::consts::TAU;
+    }
+    let slope = dt / (um - u0);
+    let t1 = t0 + slope * (u1 - u0);
+    for k in 0..=16 {
+        let t = t0 + (t1 - t0) * k as f64 / 16.0;
+        let p = ellipse.eval(t);
+        let v = (p - cone.apex).dot(cone.axis);
+        if v < vmin - snap || v > vmax + snap {
+            return unsupported("boolean: plane-cone section leaves the face");
+        }
+    }
+    let curve = SsiCurve3 {
+        kind: SsiKind::Ellipse(ellipse),
+        t0,
+        t1,
+    };
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_cone = *ctx.surface(ctx.face(fc).surface);
+    add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cone, snap, cuts)?;
+    Ok(())
 }
 
 fn add_cut_segment(
@@ -2462,6 +2654,187 @@ mod tests {
                         "projection did not round-trip on {}",
                         surface.type_name()
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plane_cylinder_section_is_a_circle() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cyl = Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 3.0,
+        };
+        let e = plane_cylinder_ellipse(&plane, &cyl).unwrap();
+        assert!((e.a - 3.0).abs() < 1e-9 && (e.b - 3.0).abs() < 1e-9);
+        assert!((e.center.z - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plane_sphere_section_is_a_circle() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 3.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let sphere = crate::geom::Sphere {
+            center: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 5.0,
+        };
+        let e = plane_sphere_ellipse(&plane, &sphere).unwrap();
+        assert!((e.a - 4.0).abs() < 1e-9 && (e.b - 4.0).abs() < 1e-9);
+        assert!((e.center.z - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plane_cone_section_is_an_ellipse() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cone = crate::geom::Cone {
+            apex: Point3::new(0.0, 0.0, 10.0),
+            axis: Point3::new(0.0, 0.0, -1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            half_angle: (3.0_f64 / 10.0).atan(),
+        };
+        let e = plane_cone_ellipse(&plane, &cone).unwrap();
+        assert!((e.a - 1.5).abs() < 1e-7 && (e.b - 1.5).abs() < 1e-7);
+        assert!(e.a >= e.b);
+    }
+
+    #[test]
+    fn cylinder_cut_in_two_is_two_watertight_solids() {
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl =
+            crate::compiler::build_cylinder_exact(&mut ctx, 5.0, 20.0, Mat4::identity()).unwrap();
+        let block = build_cuboid(
+            &mut ctx,
+            20.0,
+            20.0,
+            2.0,
+            Mat4::translation(-10.0, -10.0, 9.0),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, cyl, block, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 2);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        let expected = std::f64::consts::PI * 25.0 * 18.0;
+        assert!((mesh.volume() - expected).abs() / expected < 0.01);
+    }
+
+    #[test]
+    fn plane_curved_pcurves_round_trip() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cyl = Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 3.0,
+        };
+        let sphere = crate::geom::Sphere {
+            center: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 5.0,
+        };
+        let cone = crate::geom::Cone {
+            apex: Point3::new(0.0, 0.0, 10.0),
+            axis: Point3::new(0.0, 0.0, -1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            half_angle: (3.0_f64 / 10.0).atan(),
+        };
+        let cases: Vec<(Ellipse3, ProjectSurface, ProjectSurface)> = vec![
+            (
+                plane_cylinder_ellipse(&plane, &cyl).unwrap(),
+                ProjectSurface::Plane(plane),
+                ProjectSurface::Cylinder(cyl),
+            ),
+            (
+                {
+                    let p = Plane {
+                        p0: Point3::new(0.0, 0.0, 3.0),
+                        u_dir: Point3::new(1.0, 0.0, 0.0),
+                        v_dir: Point3::new(0.0, 1.0, 0.0),
+                    };
+                    plane_sphere_ellipse(&p, &sphere).unwrap()
+                },
+                ProjectSurface::Plane(Plane {
+                    p0: Point3::new(0.0, 0.0, 3.0),
+                    u_dir: Point3::new(1.0, 0.0, 0.0),
+                    v_dir: Point3::new(0.0, 1.0, 0.0),
+                }),
+                ProjectSurface::Sphere(sphere),
+            ),
+            (
+                plane_cone_ellipse(
+                    &Plane {
+                        p0: Point3::new(0.0, 0.0, 5.0),
+                        u_dir: Point3::new(1.0, 0.0, 0.0),
+                        v_dir: Point3::new(0.0, 1.0, 0.0),
+                    },
+                    &cone,
+                )
+                .unwrap(),
+                ProjectSurface::Plane(plane),
+                ProjectSurface::Cone(cone),
+            ),
+        ];
+        for (ellipse, pa, pb) in cases {
+            let curve = SsiCurve3 {
+                kind: SsiKind::Ellipse(ellipse),
+                t0: 0.0,
+                t1: std::f64::consts::TAU,
+            };
+            for k in 0..=16 {
+                let t = std::f64::consts::TAU * k as f64 / 16.0;
+                let p = curve.eval(t);
+                for surf in [pa, pb] {
+                    let uv = Curve2::Ssi(SsiPcurve2 {
+                        surface: surf,
+                        curve,
+                    })
+                    .eval(t);
+                    let q = match surf {
+                        ProjectSurface::Plane(s) => s.p0 + s.u_dir * uv.u + s.v_dir * uv.v,
+                        ProjectSurface::Cylinder(c) => {
+                            c.p0 + c.ref_dir * (c.radius * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
+                                + c.axis * uv.v
+                        }
+                        ProjectSurface::Cone(c) => {
+                            let k = c.half_angle.tan();
+                            c.apex
+                                + c.axis * uv.v
+                                + c.ref_dir * (uv.v * k * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (uv.v * k * uv.u.sin())
+                        }
+                        ProjectSurface::Sphere(s) => {
+                            s.center
+                                + s.ref_dir * (s.radius * uv.v.cos() * uv.u.cos())
+                                + s.axis.cross(s.ref_dir) * (s.radius * uv.v.cos() * uv.u.sin())
+                                + s.axis * (s.radius * uv.v.sin())
+                        }
+                    };
+                    assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }
             }
         }
