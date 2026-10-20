@@ -395,3 +395,19 @@ The oracle (two solids, 450π) is unchanged.
   $5.50). Same branch `agent/run-2026-10-20`, starting commit `15f2f9f`.
 - Baseline: `cargo test` 87 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt clean; clippy warning-free; spend $0.9377 (cumulative ≈$6.34).
+
+### Run 10 outcome (open/seam numeric SSI: blocked)
+
+- Added seam-branch `NumericPcurve2::u_shift`, `march_segment` with corrected
+  boundary termination, multi-seed discovery, and closed-loop clipping to a
+  face pair.
+- Existing closed numeric sphere–sphere case remains green.
+- Open boundary-to-boundary numeric cuts are **not accepted**: the uv
+  arrangement cycle walk treats the cut as a bridge, and the negative-cycle
+  workaround duplicates coedge orientation. The boolean returns a clean
+  `Unsupported` for open numeric segments. Steinmetz Case A/B are therefore not
+  green.
+- Final counts: `cargo test` **88 passed, 0 failed, 0 ignored**; `pytest`
+  **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
+- Tier: **2 retained**. This run did not complete the declared Tier-3 enabler;
+  report the open-cut arrangement blocker explicitly.

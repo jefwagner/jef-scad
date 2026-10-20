@@ -349,3 +349,27 @@
   whose intersection circle stays inside one half-`u` face tests the same
   closed numeric wiring without pretending to support seam-crossing numeric
   cuts. `goal.md` records the correction.
+
+## Run 10 decisions and blocker (2026-10-20)
+
+- **Seam branch is explicit on the pcurve.** `NumericPcurve2` carries `u_shift`;
+  a face whose domain is `(pi, 2*pi)` lifts a projected `u < pi` by `2*pi`, so
+  an arc endpoint on the right-hand seam is at `2*pi` instead of wrapping to 0.
+  The 3D numeric edge is unchanged.
+- **Boundary-clipped marching is implemented standalone.** `march_segment`
+  stops when a point leaves either face domain and bisects/corrects the final
+  endpoint. The boolean now discovers all grid seeds, marches the full closed
+  surface loop, and clips it to each face pair by sampling the loop and
+  bisecting domain crossings.
+- **Open boundary-to-boundary cuts are still `Unsupported` in the boolean.**
+  The uv arrangement's `next`-cycle traversal treats a cut path connecting two
+  boundary points as a bridge: one cycle walks the cut forward and backward and
+  the complementary cycle is only the outer boundary. Emitting the negative
+  cycle as a second outer duplicates a boundary coedge orientation (two Reverse
+  coedges), and dropping it loses the region. The open arcs are therefore gated
+  with an explicit `Unsupported` rather than producing a broken shell. The next
+  fix is direct loop splitting at cut endpoints (or a boundary-aware planar
+  embedding), not more cycle-sign exceptions.
+- **Steinmetz acceptance did not land.** Both the centered and truncated cases
+  reach the numeric tracing/seed stage, but the boolean stops at the open-cut
+  gate. Tier 2 remains green; no Tier-3 enabler is claimed for open sections.
