@@ -291,3 +291,10 @@ The oracle (two solids, 450π) is unchanged.
   affected Rust and Python tests, probes, glyph placement and `examples/dice.py`
   were re-baselined. `cargo test` 64 passed; `pytest` 66 passed; the dice still
   reports its expected volume and a watertight STL.
+- Steps 2–4 (exact primitives, curved meshing, curved-surface tests) **not
+  landed**. The session ran out of context while writing `build_cylinder_exact`;
+  the half-written code was reverted to keep the tree green. Recorded finding
+  for run 7: a hemisphere face's uv domain is a rectangle whose pole side
+  collapses to a point (equator edge + degenerate pole edge), so the generic
+  ear-clipping path degenerates on it — the §4.3 standard patch grid (step 0)
+  must land **with** the sphere builder, not after it.
