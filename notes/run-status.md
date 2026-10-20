@@ -336,3 +336,24 @@ The oracle (two solids, 450π) is unchanged.
 - Baseline before changes: `cargo test` 75 passed / 0 ignored; `pytest`
   60 passed / 7 strict xfailed; fmt clean; clippy warning-free; session spend
   $0.2537 (cumulative ≈$5.68).
+
+### Run 8 outcome (plane-curved SSI, curved splitting, numeric marcher)
+
+- Analytic SSI added: exact `Curve3::Ssi` / `Ellipse3`, projected `Curve2::Ssi`
+  pcurves, plane–cylinder ellipses, plane–sphere circles, and the plane–cone
+  ellipse case. Parabola/hyperbola and partial curved-face sections remain
+  `Unsupported`.
+- Curved-face splitting works in the existing uv arrangement. Two arrangement
+  assumptions were corrected: outer-cycle sign follows the face sense, and a
+  two-edge cycle (two half-ellipse arcs between the same seam vertices) is a
+  valid region.
+- All seven former curved `xfail`s are ordinary passing tests: coincident top
+  cap, interior cylinder, two-solid cut, union/intersection, and the three
+  selection cases. **Tier 2 re-earned on exact surfaces.**
+- `src/numeric.rs` adds the §6.1 curved–curved marcher with cached nodes,
+  Newton correction, closed/tangent/stall handling, and projection-round-trip
+  tests. Boolean wiring is still pending; the marcher is a Tier-3 enabler only.
+- Final counts: `cargo test` **85 passed, 0 failed, 0 ignored**; `pytest`
+  **67 passed, 0 xfailed**; fmt clean; clippy warning-free.
+- Tier statement: **Tier 2 re-earned on exact surfaces.** Tier 3 is not claimed
+  (torus/NURBS/M6 absent); numeric SSI is present but not wired into booleans.

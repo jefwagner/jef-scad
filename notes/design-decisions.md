@@ -278,3 +278,36 @@
   now handles cylinder/cone/sphere with `u.rem_euclid(tau)`; `boolean()` returns
   `Unsupported` immediately when either operand has an exact curved face. The
   seven §8 curved CSG/select cases are strict `xfail`s with the agreed reason.
+
+## Run 8 decisions (2026-10-20)
+
+- **Exact SSI curves are first-class, pcurves are projections.** `Curve3::Ssi`
+  carries `SsiKind::{Line, Ellipse}`; `Ellipse3` is the eccentric-anomaly conic.
+  `Curve2::Ssi` stores a `ProjectSurface` plus the exact `SsiCurve3`, and its
+  `eval` projects the exact 3D point. The 3D edge is always exact; the cylinder
+  pcurve is the sinusoid and the plane-side pcurve is the conic, with no
+  sampling or polyline approximation.
+- **Plane–cylinder uses the section of the cylinder.** The section is
+  `center + A cos u + B sin u`; diagonalizing `M Mᵀ` gives the canonical ellipse.
+  The cylinder `u` maps linearly to the conic parameter. A section exactly on
+  the rim is not a transversal cut: reuse the existing rim edge and attach only
+  the plane face's coedge (the flush-cap rule). This is what makes the coincident
+  top-cap case close with two coedges per edge.
+- **Plane–cone uses the implicit cone quadric.** Restrict
+  `|x|² − (1+k²)(x·axis)² = 0` to the plane, solve the 2×2 conic, and reject a
+  section on the other nappe. Parabola/hyperbola and partial-face sections stay
+  `Unsupported`; no polyline fallback.
+- **Arrangement fixes exposed by curved faces.** Cycle outer/hole sign follows
+  the face sense (AntiAligned faces have CW outers). A two-edge cycle is legal
+  when the two half-ellipse arcs share the same seam vertices; the UV sample
+  list, not the edge count, decides whether there is area.
+- **Numeric SSI is a standalone marcher, not yet a boolean edge.** `src/numeric.rs`
+  steps in 3D by arc length, Newton-corrects with the two normals plus the
+  tangent, caches nodes, and reports closed/tangent/stall/seed failures. The
+  boolean pipeline still consumes only `Curve3::Ssi` (analytic). Wiring a
+  numeric curve into `Curve3` would require an arena-backed curve variant and
+  is deliberately left as the next step, not hidden behind a polyline.
+- **Curved coincident partial algebra remains `Unsupported`.** The acceptance
+  cases need the planar cap coincidence (already handled) and the plane-curved
+  splits; arbitrary partial overlap of coincident cylinder/cone/sphere faces is
+  not guessed. The Tier-2 statement does not depend on it.
