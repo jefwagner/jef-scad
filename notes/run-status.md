@@ -298,3 +298,32 @@ The oracle (two solids, 450π) is unchanged.
   collapses to a point (equator edge + degenerate pole edge), so the generic
   ear-clipping path degenerates on it — the §4.3 standard patch grid (step 0)
   must land **with** the sphere builder, not after it.
+
+## Run 7 (2026-10-20, seventh leg) — exact curved primitives
+
+- Approved goal: `goal.md` (cap $4.00 this session, freeze $3.25, stop $3.75,
+  summary $3.00). Branch `agent/run-2026-10-19`, starting commit `d288bfd`.
+  Session spend counter started fresh; baseline **$0.0019** (cumulative ≈$5.49).
+- Baseline confirmed before changes: `cargo test` 64 passed / 0 ignored;
+  `pytest` 66 passed / 0 xfailed; fmt clean; clippy warning-free.
+- Step 1: `build_cylinder_exact` (4 faces / 6 edges) and `build_cone_exact`
+  (3 faces / 4 edges) on `Surface::{Cylinder, Cone}`; Python `cylinder()` and
+  `cone()` now call them. No 64-gon wrappers remain.
+- Step 2: `mesh_face` dispatches curved faces to the §4.3 standard patch grid.
+  Boundary rows are exactly the §3 edge samples; cone apex and sphere pole rows
+  collapse to one vertex. Planar/extrusion meshes are unchanged.
+- Step 3: `build_sphere_exact` (2 hemispheres sharing two equator half-arcs,
+  degenerate pole edges used Forward+Reverse in the loop). Pole mesh tests count
+  exactly one vertex at each pole.
+- Step 4: tier-(a) PIS and raycast tests for cylinder/cone/sphere (inside,
+  outside, on-boundary; hit, miss, tangent), builder topology/count tests, and
+  curved `project_to_surface` round-trips. The cone ray test exposed and fixed a
+  wrong ray-cone quadratic.
+- Curved booleans return `Unsupported`; the seven §8 curved CSG/select cases are
+  strict `xfail`s, not deleted or weakened.
+- Determinism fix: boolean pipeline maps switched to `BTreeMap`/`BTreeSet`
+  after the cube-minus-box test showed hash-order-dependent non-watertightness.
+- Final counts: `cargo test` **75 passed, 0 failed, 0 ignored**; `pytest`
+  **60 passed, 7 xfailed**; fmt clean; clippy warning-free.
+- Tier: **1.5**. "Tier 2 re-earned on exact surfaces: pending" — needs
+  plane–curved SSI (conic curves) and curved-face splitting.

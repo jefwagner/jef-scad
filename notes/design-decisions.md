@@ -234,3 +234,47 @@
   been load-bearing (the primitives were faceted). Once the builders are exact,
   they carry classification, so they need hits, misses, tangency and on-boundary
   tests.
+
+## Run 7 decisions (2026-10-20)
+
+- **Exact curved builders landed, with the caps still planar.** Cylinder: two
+  lateral half-faces on `Surface::Cylinder` plus two planar caps, 4 faces / 6
+  edges. Cone: two lateral half-faces on `Surface::Cone` plus the base cap,
+  3 faces / 4 edges; the apex is a normal shared vertex and the collapsed apex
+  row is implicit between the two seam coedges, so there is no zero-length apex
+  edge. Sphere: two full-`u` hemispheres on `Surface::Sphere`, sharing the two
+  equator half-arcs, 2 faces / 6 edges. The phrase "every face on
+  `Surface::Cylinder`" in the goal is read as "every lateral face"; the caps are
+  planar by the same goal's topology instruction.
+- **The pole edge is used twice in its hemisphere loop.** Each hemisphere owns
+  a degenerate pole edge (constant 3D curve, full-`u` pcurve). A loop must close
+  at the pole, but an edge used once would violate the two-coedge invariant
+  because the pole is not shared with the other hemisphere. The loop therefore
+  emits the same pole edge once Forward and once Reverse; the two coedges have
+  opposite orientation and the pole stays a single vertex. The mesher sees a
+  collapsed row and emits one fan vertex, not a duplicate.
+- **The §4.3 grid is the meshing path for curved faces.** `mesh_face` dispatches
+  cylinder/cone/sphere faces to a structured uv grid whose boundary rows and
+  columns are exactly the §3 edge samples. Interior vertices are new; a collapsed
+  apex/pole row becomes a fan. Planar and extrusion faces keep ear clipping and
+  the ruled strip, so planar/glyph meshes are unchanged. Cylinder and cone seams
+  are straight lines, so their grids have one `v` interval; refinement along the
+  curved direction comes from boundary sampling.
+- **Curved-face pcurves follow edge parameterization, not geometric endpoints.**
+  Arc edges are parameterized by angle, so a lateral line pcurve is stored as a
+  direction of one `u` per unit `t` (e.g. `(0,0)->(1,0)` on a half-arc), while a
+  seam line of domain `t in [0,1]` spans the full height. Caps use `Arc2` pcurves
+  in the cap plane frame and rely on `FaceSense::AntiAligned` at the bottom.
+- **Boolean maps are ordered now.** The cube-minus-box test was intermittently
+  non-watertight under parallel `cargo test` because split-edge and cycle order
+  came from randomized `HashMap` iteration. `boolean.rs` uses `BTreeMap` /
+  `BTreeSet`, making the suite deterministic. This was a latent bug exposed, not
+  introduced, by run 7.
+- **Ray-cone quadratic was wrong and is fixed.** The `b` coefficient added the
+  cross-product term `(D×c)·(a×c)`, which equals the linear coefficient already
+  present; hits landed far outside the cone. PIS/raycast tests for the exact
+  cylinder, cone and sphere are now tier-(a) first-class coverage.
+- **Curved projection is seam-aware, SSI is not started.** `project_to_surface`
+  now handles cylinder/cone/sphere with `u.rem_euclid(tau)`; `boolean()` returns
+  `Unsupported` immediately when either operand has an exact curved face. The
+  seven §8 curved CSG/select cases are strict `xfail`s with the agreed reason.
