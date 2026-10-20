@@ -225,6 +225,32 @@ Manual checklist (recorded in `notes/run-status.md`, not automated):
   computed analytically; watertight.
 - Intersection of two overlapping cubes: expected overlap volume; watertight.
 
+### Contact cases
+
+Two 10³ cubes at the origin and translated, per `boolean-ops.md` §7.5. Contact
+dimension decides the rule, so these four cases together pin the boundary
+between `§7.1` and `§7.5`:
+
+| Offset | Contact | Union | Intersection | Difference |
+|---|---|---|---|---|
+| `(10, 0, 0)` | face (dim 2) | one solid, volume 2000, watertight | empty | volume 1000 |
+| `(10, 10, 0)` | curve (dim 1) | `num_solids() == 2`, 2000 total, each watertight | empty | volume 1000, minuend faces intact |
+| `(10, 10, 10)` | point (dim 0) | `num_solids() == 2`, 2000 total, each watertight | empty | volume 1000, minuend faces intact |
+| `(5, 0, 0)` | volume (dim 3) | 1500 ± 0.1% | 500 ± 0.1% | 500 ± 0.1% |
+
+For the two `num_solids() == 2` rows, the components must not share a b-rep edge
+or vertex: coincident geometry across solids that stay separate is not unified
+(`boolean-ops.md` §7.4). `select_contains` must pick the component containing the
+probe.
+
+### Nested regions
+
+A coincident patch whose footprint has an island inside a hole (the planar
+analogue of a glyph counter: square outer, square hole, smaller square inside the
+hole) resolves to two faces — the outer-with-hole and the island. Volume and
+solid count match the analytic value and the mesh is watertight. This pins the
+containment-depth rule that assigns loops to outers and holes.
+
 ## 9. M6 — Tier 3
 
 - Torus volume `2π²Rr²` within 1%.
