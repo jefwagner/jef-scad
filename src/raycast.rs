@@ -80,6 +80,15 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
                 }
             }
         }
+        Surface::Cylinder(c) => {
+            ray_cylinder(ctx, face_id, c, origin, dir, &mut hits);
+        }
+        Surface::Cone(c) => {
+            ray_cone(ctx, face_id, c, origin, dir, &mut hits);
+        }
+        Surface::Sphere(s) => {
+            ray_sphere(ctx, face_id, s, origin, dir, &mut hits);
+        }
     }
     hits.sort_by(|a, b| {
         a.ray_t
@@ -154,4 +163,274 @@ pub fn face_outward_normal(ctx: &Context, face_id: FaceId, u: f64, v: f64) -> Op
         FaceSense::Aligned => n,
         FaceSense::AntiAligned => -n,
     })
+}
+
+// --- Curved surface ray intersections ---
+
+fn ray_cylinder(
+    ctx: &Context,
+    face_id: FaceId,
+    cyl: &crate::geom::Cylinder,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - cyl.p0;
+    let a = dir;
+    let c = cyl.axis;
+    let aa = a.dot(a);
+    let ac = a.dot(c);
+    let dc = d.dot(c);
+    let da = d.dot(a);
+    let a2 = aa - ac * ac;
+    if a2.abs() < 1e-14 * aa.max(1.0) {
+        return;
+    }
+    let b2 = 2.0 * (da - dc * ac);
+    let c2 = d.dot(d) - dc * dc - cyl.radius * cyl.radius;
+    for t in crate::geom::roots_quadratic(a2, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let v = (p - cyl.p0).dot(c);
+        let proj = cyl.p0 + c * v;
+        let local = p - proj;
+        let u = if local.dot(cyl.ref_dir) >= 0.0 {
+            local
+                .dot(cyl.axis.cross(cyl.ref_dir))
+                .atan2(local.dot(cyl.ref_dir))
+        } else {
+            std::f64::consts::PI
+                + (-local)
+                    .dot(cyl.axis.cross(cyl.ref_dir))
+                    .atan2(-local.dot(cyl.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
+        }
+    }
+}
+
+fn ray_cone(
+    ctx: &Context,
+    face_id: FaceId,
+    cone: &crate::geom::Cone,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - cone.apex;
+    let a = dir;
+    let c = cone.axis;
+    let k = cone.half_angle.tan();
+    let k2 = k * k;
+    let aa = a.dot(a);
+    let ac = a.dot(c);
+    let dc = d.dot(c);
+    let da = d.dot(a);
+    let a2 = aa - ac * ac - k2 * ac * ac;
+    if a2.abs() < 1e-14 * aa.max(1.0) {
+        return;
+    }
+    let b2 = 2.0 * (da - dc * ac - k2 * dc * ac);
+    let c2 = d.dot(d) - dc * dc - k2 * dc * dc;
+    for t in crate::geom::roots_quadratic(a2, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let v = (p - cone.apex).dot(c);
+        if v <= 1e-9 {
+            continue;
+        }
+        let proj = cone.apex + c * v;
+        let local = p - proj;
+        let u = if local.dot(cone.ref_dir) >= 0.0 {
+            local
+                .dot(cone.axis.cross(cone.ref_dir))
+                .atan2(local.dot(cone.ref_dir))
+        } else {
+            std::f64::consts::PI
+                + (-local)
+                    .dot(cone.axis.cross(cone.ref_dir))
+                    .atan2(-local.dot(cone.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
+        }
+    }
+}
+
+fn ray_sphere(
+    ctx: &Context,
+    face_id: FaceId,
+    sph: &crate::geom::Sphere,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let d = origin - sph.center;
+    let a = dir;
+    let aa = a.dot(a);
+    let b2 = 2.0 * a.dot(d);
+    let c2 = d.dot(d) - sph.radius * sph.radius;
+    for t in crate::geom::roots_quadratic(aa, b2, c2) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + a * t;
+        let local = p - sph.center;
+        let v = (local.dot(sph.axis) / sph.radius).asin();
+        let cos_v = v.cos();
+        let u = if cos_v.abs() < 1e-12 {
+            0.0
+        } else if local.dot(sph.ref_dir) >= 0.0 {
+            local
+                .dot(sph.axis.cross(sph.ref_dir))
+                .atan2(local.dot(sph.ref_dir))
+        } else {
+            std::f64::consts::PI
+                + (-local)
+                    .dot(sph.axis.cross(sph.ref_dir))
+                    .atan2(-local.dot(sph.ref_dir))
+        };
+        let u = u.rem_euclid(2.0 * std::f64::consts::PI);
+        let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Context, FaceId, SolidSetId};
+    use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+    use crate::geom::Surface;
+    use crate::linalg::Mat4;
+    use crate::tolerance::Tolerance;
+
+    fn lateral_face(ctx: &Context, set: SolidSetId, want: &str) -> FaceId {
+        ctx.faces_of_set(set)
+            .into_iter()
+            .find(|&f| ctx.surface(ctx.face(f).surface).type_name() == want)
+            .unwrap_or_else(|| panic!("no {want} face"))
+    }
+
+    #[test]
+    fn cylinder_ray_hit_miss_and_tangent() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "cylinder");
+        let hits = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, -1.0, 0.0),
+        );
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.distance(Point3::new(0.0, 3.0, 5.0)) < 1e-9);
+
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        assert!(miss.is_empty());
+
+        let tangent = ray_face(
+            &ctx,
+            face,
+            Point3::new(-10.0, 3.0, 5.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            tangent.len(),
+            1,
+            "tangent ray should produce one deduped hit"
+        );
+        assert!(tangent[0].point.distance(Point3::new(0.0, 3.0, 5.0)) < 1e-8);
+    }
+
+    #[test]
+    fn sphere_ray_hit_miss_and_tangent() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "sphere");
+
+        let d = Point3::new(0.0, 0.4, -(1.0_f64 - 0.16).sqrt());
+        let hits = ray_face(&ctx, face, Point3::new(0.0, 0.0, 10.0), d);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.z > 0.0, "north hemisphere hit");
+
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(10.0, 10.0, 10.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert!(miss.is_empty());
+
+        let tangent = ray_face(
+            &ctx,
+            face,
+            Point3::new(-10.0, 3.0, 4.0),
+            Point3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            tangent.len(),
+            1,
+            "tangent ray should produce one deduped hit"
+        );
+        assert!(tangent[0].point.distance(Point3::new(0.0, 3.0, 4.0)) < 1e-7);
+    }
+
+    #[test]
+    fn cone_ray_hit_and_miss() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let face = lateral_face(&ctx, set, "cone");
+        let hits = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, -1.0, 0.0),
+        );
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].point.distance(Point3::new(0.0, -1.5, 5.0)) < 1e-9);
+        let miss = ray_face(
+            &ctx,
+            face,
+            Point3::new(0.0, 10.0, 5.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        assert!(miss.is_empty());
+        let _ = Surface::Plane(crate::geom::Plane {
+            p0: Point3::ZERO,
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        });
+    }
 }

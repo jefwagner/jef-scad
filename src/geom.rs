@@ -642,10 +642,43 @@ impl Extrusion {
     }
 }
 
+/// Cylinder with axis `axis` through point `p0`.
+/// `eval(u,v) = p0 + r(cos u·ref_dir + sin u·perp) + v·axis`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cylinder {
+    pub p0: Point3,
+    pub axis: Point3,
+    pub ref_dir: Point3,
+    pub radius: f64,
+}
+
+/// Cone with apex and axis pointing toward the base.
+/// `eval(u,v) = apex + v·axis + v·k(cos u·ref_dir + sin u·perp)`, `k = tan(half_angle)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    pub apex: Point3,
+    pub axis: Point3,
+    pub ref_dir: Point3,
+    pub half_angle: f64,
+}
+
+/// Sphere.
+/// `eval(u,v) = center + r(cos v(cos u·ref_dir + sin u·perp) + sin v·axis)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sphere {
+    pub center: Point3,
+    pub axis: Point3,
+    pub ref_dir: Point3,
+    pub radius: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
     Plane(Plane),
     Extrusion(Extrusion),
+    Cylinder(Cylinder),
+    Cone(Cone),
+    Sphere(Sphere),
 }
 
 impl Surface {
@@ -653,7 +686,7 @@ impl Surface {
         Self::Plane(Plane { p0, u_dir, v_dir })
     }
 
-    /// Natural parameter domain; `None` marks a periodic direction.
+    /// Natural parameter domain; periodic directions use [0,2π).
     pub fn domain(&self) -> ((f64, f64), (f64, f64)) {
         match self {
             Self::Plane(_) => (
@@ -661,6 +694,15 @@ impl Surface {
                 (f64::NEG_INFINITY, f64::INFINITY),
             ),
             Self::Extrusion(e) => (e.profile.domain(), (0.0, e.height)),
+            Self::Cylinder(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (f64::NEG_INFINITY, f64::INFINITY),
+            ),
+            Self::Cone(_) => ((0.0, 2.0 * std::f64::consts::PI), (0.0, f64::INFINITY)),
+            Self::Sphere(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
+            ),
         }
     }
 
@@ -668,23 +710,64 @@ impl Surface {
         match self {
             Self::Plane(p) => p.p0 + p.u_dir * u + p.v_dir * v,
             Self::Extrusion(e) => e.point2(e.profile.eval(u)) + e.dir * v,
+            Self::Cylinder(c) => {
+                let perp = c.axis.cross(c.ref_dir);
+                c.p0 + c.ref_dir * (c.radius * u.cos()) + perp * (c.radius * u.sin()) + c.axis * v
+            }
+            Self::Cone(c) => {
+                let perp = c.axis.cross(c.ref_dir);
+                let k = c.half_angle.tan();
+                c.apex + c.axis * v + (c.ref_dir * (v * k * u.cos()) + perp * (v * k * u.sin()))
+            }
+            Self::Sphere(s) => {
+                let perp = s.axis.cross(s.ref_dir);
+                s.center
+                    + s.ref_dir * (s.radius * v.cos() * u.cos())
+                    + perp * (s.radius * v.cos() * u.sin())
+                    + s.axis * (s.radius * v.sin())
+            }
         }
     }
 
-    pub fn du(&self, u: f64, _v: f64) -> Point3 {
+    pub fn du(&self, u: f64, v: f64) -> Point3 {
         match self {
             Self::Plane(p) => p.u_dir,
             Self::Extrusion(e) => {
                 let d = e.profile.dt(u);
                 e.u_dir * d.u + e.v_dir * d.v
             }
+            Self::Cylinder(c) => {
+                let perp = c.axis.cross(c.ref_dir);
+                -c.ref_dir * (c.radius * u.sin()) + perp * (c.radius * u.cos())
+            }
+            Self::Cone(c) => {
+                let perp = c.axis.cross(c.ref_dir);
+                let k = c.half_angle.tan();
+                -c.ref_dir * (v * k * u.sin()) + perp * (v * k * u.cos())
+            }
+            Self::Sphere(s) => {
+                let perp = s.axis.cross(s.ref_dir);
+                -s.ref_dir * (s.radius * v.cos() * u.sin()) + perp * (s.radius * v.cos() * u.cos())
+            }
         }
     }
 
-    pub fn dv(&self, _u: f64, _v: f64) -> Point3 {
+    pub fn dv(&self, _u: f64, v: f64) -> Point3 {
         match self {
             Self::Plane(p) => p.v_dir,
             Self::Extrusion(e) => e.dir,
+            Self::Cylinder(c) => c.axis,
+            Self::Cone(c) => {
+                let k = c.half_angle.tan();
+                let perp = c.axis.cross(c.ref_dir);
+                c.axis + c.ref_dir * (k * _u.cos()) + perp * (k * _u.sin())
+            }
+            Self::Sphere(s) => {
+                let perp = s.axis.cross(s.ref_dir);
+                -s.ref_dir * (s.radius * v.sin() * _u.cos())
+                    - perp * (s.radius * v.sin() * _u.sin())
+                    + s.axis * (s.radius * v.cos())
+            }
         }
     }
 
@@ -696,6 +779,9 @@ impl Surface {
         match self {
             Self::Plane(_) => "plane",
             Self::Extrusion(_) => "extrusion",
+            Self::Cylinder(_) => "cylinder",
+            Self::Cone(_) => "cone",
+            Self::Sphere(_) => "sphere",
         }
     }
 }

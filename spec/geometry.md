@@ -213,32 +213,100 @@ Before Tier 3, applying a breaking transform MUST return
 approximating. The dice path needs only translation, rotation, and uniform scale
 of cuboids and extrusions.
 
-## 6. Surface–surface intersection curve type
+## 6. Curve types and surface–surface intersection curves
 
-An SSI curve is a kernel-produced `Curve3` variant:
+A `Curve3` is chosen by how it can be evaluated, most exact first. Every curve,
+authored or kernel-produced, obeys one contract:
+
+- `eval(t)` and `dt(t)` over a domain `[t0, t1]`;
+- `split(t0, t1)` and `reversed()` returning curves of the same kind;
+- `bbox()` and `closest_point(p)`;
+- deterministic evaluation: the same parameter always yields the same point,
+  whatever the call order and whichever incident face is asking.
+
+| Kind | Produced by | Representation | pcurve |
+|---|---|---|---|
+| Authored exact: `Line3`, `Arc3`, `QuadBezier3`, `CubicBezier3` | user, builders, exact affine images | closed-form parameters | analytic where the surface admits one, else sampled |
+| Analytic SSI: line, ellipse, isoline/bezier-on-extrusion | plane × cylinder/cone/sphere, plane × extrusion | canonical parameters + domain | analytic on the plane; sampled elsewhere |
+| Numeric SSI | any other surface pair (Tier 3 and later) | surface pair + seed + marching spec + cached nodes | by projection onto each surface |
+| `Polyline` | last resort, only where `boolean-ops.md` §3.2 permits | nodes | nodes |
+
+SSI curves are kernel-produced variants of `Curve3`:
 
 ```rust
 pub struct SsiCurve3 {
     pub kind: SsiKind,
     pub t0: f64,
     pub t1: f64,
-    // analytic data sufficient to eval/dt without consulting the original faces
 }
 
 pub enum SsiKind {
     Line(Line3),
-    Arc(Arc3),
-    IsolineOnExtrusion { profile: Curve3Id, height: f64 }, // plane parallel to profile plane
-    BezierOnExtrusion { profile: Curve3Id, height_fn: [f64; 4] }, // t = polynomial(s)
-    Polyline(Vec<Point3>),              // Tier 2/3 fallback for hard cases
+    Ellipse(Ellipse3),                                  // plane through cylinder, cone, sphere
+    IsolineOnExtrusion { profile: Curve3Id, height: f64 },
+    BezierOnExtrusion { profile: Curve3Id, height_fn: [f64; 4] },
+    Numeric(NumericSsi),                                // Tier 3
+    Polyline(Vec<Point3>),                              // only where boolean-ops.md allows
+}
+
+pub struct Ellipse3 {
+    pub center: Point3,
+    pub normal: Point3,   // unit; plane of the conic
+    pub ref_dir: Point3,  // unit, in that plane; major axis
+    pub a: f64,           // semi-major
+    pub b: f64,           // semi-minor
 }
 ```
 
-The exact variants required per tier are in `boolean-ops.md`. The curve MUST
-support `eval(t)` and `dt(t)` over `[t0,t1]`, plus pcurve construction on both
-participating surfaces. A fallback `Polyline` SSI is allowed only where the spec
-says so; it must be refined enough that the resulting faces mesh within
-deflection.
+`Ellipse3` is parameterised by the eccentric anomaly:
+`center + a·cos t·ref_dir + b·sin t·(normal × ref_dir)`. `a == b` is a circle.
+
+**Parabola and hyperbola** (a plane–cone section at or beyond the critical angle)
+are `Unsupported` until the numeric SSI curve lands. They must not be
+approximated by a polyline edge.
+
+### 6.1 Numeric SSI curves
+
+The general case — an elliptic cone (a non-uniformly scaled cone, carried as a
+constrained NURBS surface) against an ellipsoid, say — has no closed-form
+parameterisation, and the `uv` of a NURBS surface is neither arc-length nor
+necessarily monotone along the intersection. Such a curve is defined as a
+numeric procedure rather than a formula:
+
+```rust
+pub struct NumericSsi {
+    pub surface_a: SurfaceId,
+    pub surface_b: SurfaceId,
+    pub seed: Point3,               // a point on both surfaces
+    pub seed_dir: Point3,           // unit tangent at the seed; fixes the direction
+    pub closed: bool,               // returned to the seed before hitting a boundary
+    pub nodes: Vec<(f64, Point3)>,  // marched at creation, cached for determinism
+}
+```
+
+Rules:
+
+- **March in 3D, not in `uv`.** The tangent is `normalize(n_a(p) × n_b(p))`, and
+  the parameter is arc length along the marched nodes, so `eval` is stable.
+- **Correct every step.** After predicting along the tangent, correct by Newton
+  until the point's residual against **both** surfaces is below
+  `eps_rel · ref_scale`. That bound is what lets two incident faces evaluate the
+  shared edge identically; it is the watertightness argument, not a nicety.
+- **Seeds** come from the existing machinery: edge–face intersection points,
+  face-boundary sampling, and silhouette points. A numeric SSI without a seed is
+  undefined; the caller supplies the first one it finds.
+- **Degeneracy.** If `|n_a × n_b| < angular_tolerance` the tangent is undefined
+  (tangency, a cone apex, a sphere pole). Report a degeneracy; never guess.
+- **Termination** is the end condition: a face-boundary crossing, a singular
+  point, or a return to the seed (`closed`).
+- **Determinism.** Nodes are marched once at creation and cached; `eval`
+  corrects locally from the nearest cached node, so the same `t` always yields
+  the same point.
+- **Pcurves** are obtained by projecting evaluated points onto each surface; no
+  exact `uv` form is claimed for a numeric curve.
+
+Exact variants required per tier, and the surface-pair selection table, are in
+`boolean-ops.md` §3.2.
 
 ## 7. Tolerance
 

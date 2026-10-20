@@ -298,7 +298,7 @@ impl PathData {
             }
             out.push(ContourNesting {
                 depth,
-                is_outer: depth % 2 == 0,
+                is_outer: depth.is_multiple_of(2),
                 signed_area: self.contours[i].signed_area(),
             });
         }
@@ -344,7 +344,7 @@ impl PathData {
         if !(target_size > 0.0) {
             return invalid("target_size must be positive");
         }
-        if !(margin >= 0.0 && margin < 0.5) {
+        if !(0.0..0.5).contains(&margin) {
             return invalid("margin must be in [0, 0.5)");
         }
         let normalized = self.normalized_by_nesting()?;

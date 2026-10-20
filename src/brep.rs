@@ -1046,8 +1046,8 @@ mod tests {
         assert_eq!(ctx.edge_count(), 12);
         assert_eq!(ctx.vertex_count(), 8);
         let bbox = ctx.solid_set_bbox(set);
-        assert!(bbox.min.distance(Point3::new(-10.0, -10.0, -10.0)) < 1e-9);
-        assert!(bbox.max.distance(Point3::new(10.0, 10.0, 10.0)) < 1e-9);
+        assert!(bbox.min.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9);
+        assert!(bbox.max.distance(Point3::new(20.0, 20.0, 20.0)) < 1e-9);
         // Every edge has exactly two coedges, in different faces.
         for (e, _) in ctx.edges().collect::<Vec<_>>() {
             let cs = ctx.coedges_of_edge(e);

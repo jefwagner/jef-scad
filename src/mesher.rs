@@ -152,12 +152,34 @@ impl Mesh {
 }
 
 /// Mesh every solid in a solid set into one indexed triangle mesh.
+fn edges_of_set_faces(ctx: &Context, set: SolidSetId) -> std::collections::HashSet<EdgeId> {
+    let mut out = std::collections::HashSet::new();
+    for &sid in &ctx.solid_set(set).solids {
+        let solid = ctx.solid(sid);
+        for shell in std::iter::once(solid.outer).chain(solid.inners.iter().copied()) {
+            for fid in &ctx.shell(shell).faces {
+                let face = ctx.face(*fid);
+                for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                    for &cid in &ctx.loop_(*lid).coedges {
+                        out.insert(ctx.coedge(cid).edge);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
     if params.linear_deflection <= 0.0 {
         return degenerate("linear deflection must be positive");
     }
     let mut builder = MeshBuilder::new(params);
-    builder.sample_edges(ctx);
+    // Only sample edges that the selected faces actually use. Sampling every
+    // edge in the context emits vertices for geometry dropped by a boolean,
+    // which inflates the mesh bounding box (and per-solid bboxes).
+    let wanted_edges = edges_of_set_faces(ctx, set);
+    builder.sample_edges(ctx, &wanted_edges);
     let solid_ids: Vec<_> = ctx.solid_set(set).solids.clone();
     for sid in solid_ids {
         let solid = ctx.solid(sid);
@@ -209,9 +231,10 @@ impl<'a> MeshBuilder<'a> {
         id
     }
 
-    fn sample_edges(&mut self, ctx: &Context) {
+    fn sample_edges(&mut self, ctx: &Context, wanted: &std::collections::HashSet<EdgeId>) {
         let edges: Vec<_> = ctx
             .edges()
+            .filter(|(id, _)| wanted.contains(id))
             .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1))
             .collect();
         for (eid, curve_id, t0, t1, v0, v1) in edges {
@@ -252,12 +275,13 @@ impl<'a> MeshBuilder<'a> {
             }
             all_loops.push(pts);
         }
-        let ruled = if face.sense == FaceSense::Aligned {
+        let curved = self.try_mesh_curved_patch(ctx, face_id)?;
+        let ruled = if curved.is_none() && face.sense == FaceSense::Aligned {
             self.try_mesh_ruled(ctx, face_id)?
         } else {
             None
         };
-        let mut tris = match ruled {
+        let mut tris = match curved.or(ruled) {
             Some(t) => t,
             None => {
                 // Triangulation works in a CCW outer frame; an AntiAligned
@@ -286,6 +310,240 @@ impl<'a> MeshBuilder<'a> {
         let _ = surface;
         self.triangles.extend(tris);
         Ok(())
+    }
+
+    /// §4.3 step 0: standard patch mesh for an untrimmed curved face.
+    ///
+    /// The boundary rows/columns are exactly the §3 edge samples; only interior
+    /// rows are created here. A pole or cone apex is a collapsed row and
+    /// contributes a single vertex, so no zero-area triangle is emitted.
+    fn try_mesh_curved_patch(
+        &mut self,
+        ctx: &Context,
+        face_id: FaceId,
+    ) -> Result<Option<Vec<[u32; 3]>>> {
+        let face = ctx.face(face_id);
+        if !face.inners.is_empty() {
+            return Ok(None);
+        }
+        let surface = *ctx.surface(face.surface);
+        if !matches!(
+            surface,
+            crate::geom::Surface::Cylinder(_)
+                | crate::geom::Surface::Cone(_)
+                | crate::geom::Surface::Sphere(_)
+        ) {
+            return Ok(None);
+        }
+        let coedge_ids = ctx.loop_(face.outer).coedges.clone();
+        if coedge_ids.len() < 3 {
+            return Ok(None);
+        }
+        let lines: Vec<Vec<(Point2, u32)>> = coedge_ids
+            .iter()
+            .map(|&cid| self.coedge_points(ctx, cid))
+            .collect();
+        if lines.iter().any(|l| l.is_empty()) {
+            return Ok(None);
+        }
+        let mut umin = f64::INFINITY;
+        let mut umax = f64::NEG_INFINITY;
+        let mut vmin = f64::INFINITY;
+        let mut vmax = f64::NEG_INFINITY;
+        for line in &lines {
+            for &(p, _) in line {
+                umin = umin.min(p.u);
+                umax = umax.max(p.u);
+                vmin = vmin.min(p.v);
+                vmax = vmax.max(p.v);
+            }
+        }
+        let uspan = (umax - umin).max(1e-12);
+        let vspan = (vmax - vmin).max(1e-12);
+        let span = uspan.max(vspan).max(1.0);
+        let tol = 1e-7 * span;
+
+        let mut horiz: Vec<Vec<(Point2, u32)>> = Vec::new();
+        let mut vert: Vec<Vec<(Point2, u32)>> = Vec::new();
+        for line in lines {
+            let lv_min = line.iter().map(|p| p.0.v).fold(f64::INFINITY, f64::min);
+            let lv_max = line.iter().map(|p| p.0.v).fold(f64::NEG_INFINITY, f64::max);
+            let lu_min = line.iter().map(|p| p.0.u).fold(f64::INFINITY, f64::min);
+            let lu_max = line.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
+            if lv_max - lv_min <= tol {
+                horiz.push(line);
+            } else if lu_max - lu_min <= tol {
+                vert.push(line);
+            } else {
+                return Ok(None);
+            }
+        }
+
+        // Combine same-level horizontal lines into full rows.
+        let level_rows = |filter: &dyn Fn(f64) -> bool| -> Option<Vec<(Point2, u32)>> {
+            let mut parts: Vec<Vec<(Point2, u32)>> =
+                horiz.iter().filter(|l| filter(l[0].0.v)).cloned().collect();
+            if parts.is_empty() {
+                return None;
+            }
+            for part in &mut parts {
+                part.sort_by(|a, b| a.0.u.partial_cmp(&b.0.u).unwrap());
+            }
+            parts.sort_by(|a, b| a[0].0.u.partial_cmp(&b[0].0.u).unwrap());
+            let mut out: Vec<(Point2, u32)> = Vec::new();
+            for part in parts {
+                for p in part {
+                    if out.last().map(|q| q.1) != Some(p.1) {
+                        out.push(p);
+                    }
+                }
+            }
+            Some(out)
+        };
+        let row_lo = level_rows(&|v| (v - vmin).abs() <= tol);
+        let row_hi = level_rows(&|v| (v - vmax).abs() <= tol);
+
+        let mut cols: Vec<Vec<(Point2, u32)>> = vert
+            .into_iter()
+            .map(|mut line| {
+                line.sort_by(|a, b| a.0.v.partial_cmp(&b.0.v).unwrap());
+                line
+            })
+            .collect();
+        cols.sort_by(|a, b| a[0].0.u.partial_cmp(&b[0].0.u).unwrap());
+        let col_lo = cols.iter().find(|c| (c[0].0.u - umin).abs() <= tol);
+        let col_hi = cols.iter().find(|c| (c[0].0.u - umax).abs() <= tol);
+        let (Some(col_lo), Some(col_hi)) = (col_lo, col_hi) else {
+            return Ok(None);
+        };
+
+        // u coordinates come from a non-collapsed horizontal row, v coordinates
+        // from a side column. A collapsed row contributes one vertex only.
+        let u_source = [row_lo.as_ref(), row_hi.as_ref()]
+            .into_iter()
+            .flatten()
+            .find(|r| r.len() > 1 && !r.iter().all(|p| p.1 == r[0].1));
+        let Some(u_source) = u_source else {
+            return Ok(None);
+        };
+        let u_coords: Vec<f64> = u_source.iter().map(|p| p.0.u).collect();
+        let n_u = u_coords.len() - 1;
+        if n_u == 0 {
+            return Ok(None);
+        }
+
+        let (v_coords, n_v) = {
+            let c = if col_lo.len() >= col_hi.len() {
+                col_lo
+            } else {
+                col_hi
+            };
+            if c.len() < 2 {
+                return Ok(None);
+            }
+            (c.iter().map(|p| p.0.v).collect::<Vec<_>>(), c.len() - 1)
+        };
+
+        let sentinel = u32::MAX;
+        let mut grid = vec![vec![sentinel; n_u + 1]; n_v + 1];
+
+        let fill_row = |grid: &mut Vec<Vec<u32>>, j: usize, row: &[(Point2, u32)]| -> bool {
+            let collapsed = row.iter().all(|p| p.1 == row[0].1);
+            if collapsed {
+                for i in 0..=n_u {
+                    grid[j][i] = row[0].1;
+                }
+                return true;
+            }
+            if row.len() != n_u + 1 {
+                return false;
+            }
+            for (i, p) in row.iter().enumerate() {
+                grid[j][i] = p.1;
+            }
+            true
+        };
+        if let Some(row) = row_lo.as_ref()
+            && !fill_row(&mut grid, 0, row)
+        {
+            return Ok(None);
+        }
+        if let Some(row) = row_hi.as_ref()
+            && !fill_row(&mut grid, n_v, row)
+        {
+            return Ok(None);
+        }
+        // A cone apex has no horizontal edge of its own: the collapsed row is
+        // implied by the two seam endpoints.
+        if row_lo.is_none() {
+            let id = col_lo[0].1;
+            if col_hi[0].1 != id {
+                return Ok(None);
+            }
+            for i in 0..=n_u {
+                grid[0][i] = id;
+            }
+        }
+        if row_hi.is_none() {
+            let id = col_lo[n_v].1;
+            if col_hi[n_v].1 != id {
+                return Ok(None);
+            }
+            for i in 0..=n_u {
+                grid[n_v][i] = id;
+            }
+        }
+        let fill_col = |grid: &mut Vec<Vec<u32>>, i: usize, col: &[(Point2, u32)]| -> bool {
+            if col.len() != n_v + 1 {
+                return false;
+            }
+            for (j, p) in col.iter().enumerate() {
+                if grid[j][i] != sentinel && grid[j][i] != p.1 {
+                    return false;
+                }
+                grid[j][i] = p.1;
+            }
+            true
+        };
+        if !fill_col(&mut grid, 0, col_lo) || !fill_col(&mut grid, n_u, col_hi) {
+            return Ok(None);
+        }
+
+        // Interior vertices are free; boundary rows stay exactly the §3 samples.
+        for (j, &v) in v_coords.iter().enumerate() {
+            for (i, &u) in u_coords.iter().enumerate() {
+                if grid[j][i] == sentinel {
+                    grid[j][i] = self.push_vertex(surface.eval(u, v));
+                }
+            }
+        }
+        if grid.iter().any(|row| row.contains(&sentinel)) {
+            return Ok(None);
+        }
+
+        let collapsed_row = |j: usize| grid[j].iter().all(|&id| id == grid[j][0]);
+        let mut tris = Vec::with_capacity(n_u * n_v * 2);
+        for j in 0..n_v {
+            let lo_collapsed = collapsed_row(j);
+            let hi_collapsed = collapsed_row(j + 1);
+            for i in 0..n_u {
+                let a = grid[j][i];
+                let b = grid[j][i + 1];
+                let c = grid[j + 1][i + 1];
+                let d = grid[j + 1][i];
+                if lo_collapsed && hi_collapsed {
+                    continue;
+                } else if lo_collapsed {
+                    push_triangle(&mut tris, a, c, d);
+                } else if hi_collapsed {
+                    push_triangle(&mut tris, a, b, c);
+                } else {
+                    push_triangle(&mut tris, a, b, c);
+                    push_triangle(&mut tris, a, c, d);
+                }
+            }
+        }
+        Ok(Some(tris))
     }
 
     /// A single-segment-thick ruled face is triangulated as a strip between
@@ -423,6 +681,12 @@ fn sample_curve(
 // ---------------------------------------------------------------------------
 // uv triangulation
 // ---------------------------------------------------------------------------
+
+fn push_triangle(tris: &mut Vec<[u32; 3]>, a: u32, b: u32, c: u32) {
+    if a != b && b != c && c != a {
+        tris.push([a, b, c]);
+    }
+}
 
 fn polygon_area_loop(pts: &[(Point2, u32)]) -> f64 {
     let mut a = 0.0;
@@ -634,8 +898,8 @@ mod tests {
         assert!(m.is_manifold());
         assert!((m.volume() - 8000.0).abs() < 1e-6);
         let b = m.bbox();
-        assert!(b.min.distance(Point3::new(-10.0, -10.0, -10.0)) < 1e-9);
-        assert!(b.max.distance(Point3::new(10.0, 10.0, 10.0)) < 1e-9);
+        assert!(b.min.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9);
+        assert!(b.max.distance(Point3::new(20.0, 20.0, 20.0)) < 1e-9);
         assert_eq!(m.triangles.len(), 12);
     }
 

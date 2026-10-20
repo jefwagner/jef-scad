@@ -5,7 +5,7 @@
 //! pipeline is written around faces/loops rather than special-casing boxes, so
 //! M3 can add plane-extrusion SSI.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::brep::{
     CoEdge, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, Provenance, ShellId,
@@ -43,6 +43,18 @@ pub fn boolean(
     ctx.rebuild_indices();
     let a_faces = ctx.faces_of_set(a);
     let b_faces = ctx.faces_of_set(b);
+    // Exact curved surfaces need curved SSI and curved-face splitting, which
+    // are not implemented yet. Fail cleanly instead of tessellating an operand.
+    for &f in a_faces.iter().chain(b_faces.iter()) {
+        if matches!(
+            ctx.surface(ctx.face(f).surface),
+            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        ) {
+            return unsupported(
+                "boolean: exact curved surfaces require curved SSI (Tier 2 pending)",
+            );
+        }
+    }
     if a_faces.is_empty() || b_faces.is_empty() {
         return Ok(match op {
             BoolOp::Difference | BoolOp::Union => (ctx, a),
@@ -62,14 +74,23 @@ pub fn boolean(
     // 1. Edge-face crossings become vertices and split points.
     let a_edges = ctx.edges_of_set(a);
     let b_edges = ctx.edges_of_set(b);
-    let mut splits: HashMap<EdgeId, Vec<f64>> = HashMap::new();
+    let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
     for (edge, t, _p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
         splits.entry(edge).or_default().push(t);
     }
     for (edge, t, _p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
         splits.entry(edge).or_default().push(t);
     }
-    split_edges(&mut ctx, &splits, &tol)?;
+    // Snapping is only needed when a coplanar group will be resolved: it welds
+    // shared crossing vertices so the group pass sees one identity. Leaving it
+    // off otherwise keeps the curved-boundary paths unchanged.
+    let planar_groups = has_straight_coincident_pair(&ctx, a, b, snap);
+    split_edges(
+        &mut ctx,
+        &splits,
+        if planar_groups { snap } else { 0.0 },
+        &tol,
+    )?;
     ctx.rebuild_indices();
 
     // 2. Surface-surface intersection clipped to both face domains.
@@ -107,9 +128,13 @@ pub fn boolean(
     }
     ctx.rebuild_indices();
 
-    // 2b. Coincident planar faces (Phase 4.5). Only difference is implemented.
-    let mut coincident_b: Vec<FaceId> = Vec::new();
-    let mut coincident_a: Vec<(FaceId, FaceId, bool)> = Vec::new();
+    // 2b. Coincident planar faces (Phase 4.5).
+    //
+    // Straight-line pairs go through the §7.3/§7.4 coplanar-group pass: the
+    // footprints are combined by outline algebra and one merged face replaces
+    // both members, with identity decided by the patch table. Curved-boundary
+    // pairs (the flush glyph cap) keep the older keep/drop rule.
+    let mut pairs: Vec<(FaceId, FaceId, bool)> = Vec::new();
     for &fb in &b_faces {
         let Some(pb) = plane_of(&ctx, fb) else {
             continue;
@@ -125,16 +150,50 @@ pub fn boolean(
                 continue;
             }
             let aligned = outward_normal(&ctx, fa).dot(outward_normal(&ctx, fb)) > 0.0;
-            coincident_b.push(fb);
-            coincident_a.push((fb, fa, aligned));
+            pairs.push((fb, fa, aligned));
             break;
         }
+    }
+
+    // Whether the operands share any positive-area coplanar patch. Abutting
+    // coplanar faces may only be merged when they do: with curve/point contact
+    // merging them would glue the two solids into one shell.
+    let area_contact = pairs.iter().any(|(fb, fa, _)| {
+        face_is_straight(&ctx, *fa)
+            && face_is_straight(&ctx, *fb)
+            && pair_overlap_area(&ctx, *fa, *fb, &tol) > 1e-9
+    });
+    let mut merged_faces: Vec<FaceId> = Vec::new();
+    let mut dropped: Vec<FaceId> = Vec::new();
+    let mut coincident_b: Vec<FaceId> = Vec::new();
+    let mut coincident_a: Vec<(FaceId, FaceId, bool)> = Vec::new();
+    for (fb, fa, aligned) in pairs {
+        if face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb) {
+            match merge_coplanar_group(&mut ctx, fa, fb, aligned, op, &tol, snap, area_contact)? {
+                MergeOutcome::Done(faces) => {
+                    merged_faces.extend(faces);
+                    dropped.push(fa);
+                    dropped.push(fb);
+                }
+                MergeOutcome::NotHandled => {
+                    coincident_b.push(fb);
+                    coincident_a.push((fb, fa, aligned));
+                }
+                MergeOutcome::Ignore => {}
+            }
+        } else {
+            coincident_b.push(fb);
+            coincident_a.push((fb, fa, aligned));
+        }
+    }
+    if !dropped.is_empty() {
+        ctx.rebuild_indices();
     }
 
     // 3. Per-face arrangements and candidate cells.
     let mut candidates: Vec<Candidate> = Vec::new();
     for &f in a_faces.iter().chain(b_faces.iter()) {
-        if coincident_b.contains(&f) {
+        if coincident_b.contains(&f) || dropped.contains(&f) {
             continue;
         }
         let from_b = b_faces.contains(&f);
@@ -215,7 +274,7 @@ pub fn boolean(
     }
 
     // 5. Emit faces, then shells and solids.
-    let mut new_faces: Vec<FaceId> = Vec::new();
+    let mut new_faces: Vec<FaceId> = merged_faces;
     for c in &kept {
         let outer = emit_loop(&mut ctx, &c.outer_hes, true);
         let inners = c
@@ -226,6 +285,41 @@ pub fn boolean(
         new_faces.push(ctx.add_face(c.surface, outer, inners, c.sense, c.provenance));
     }
 
+    if std::env::var("JEF_DEBUG").is_ok() {
+        let mut count: std::collections::BTreeMap<usize, usize> = BTreeMap::new();
+        for &f in &new_faces {
+            let face = ctx.face(f);
+            let p0 = ctx.surface(face.surface).eval(0.0, 0.0);
+            let n = ctx
+                .surface(face.surface)
+                .normal(0.0, 0.0)
+                .unwrap_or(Point3::ZERO);
+            let mut es = Vec::new();
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.coedge(cid).edge.0;
+                    es.push(e);
+                    *count.entry(e).or_insert(0) += 1;
+                }
+            }
+            eprintln!(
+                "FACE {f:?} p0=({:.1},{:.1},{:.1}) n=({:.1},{:.1},{:.1}) edges={es:?}",
+                p0.x, p0.y, p0.z, n.x, n.y, n.z
+            );
+        }
+        for (e, c) in count {
+            if c != 2 {
+                let edge = &ctx.edges().find(|(id, _)| id.0 == e).unwrap().1;
+                let c3 = ctx.curve3(edge.curve);
+                let a = c3.eval(edge.t0);
+                let b = c3.eval(edge.t1);
+                eprintln!(
+                    "OPEN {e} n={c} v={:?}-{:?} ({:.1},{:.1},{:.1})->({:.1},{:.1},{:.1})",
+                    edge.v0, edge.v1, a.x, a.y, a.z, b.x, b.y, b.z
+                );
+            }
+        }
+    }
     reassemble(ctx, new_faces, &tol)
 }
 
@@ -311,7 +405,8 @@ fn edge_face_intersections(
 
 fn split_edges(
     ctx: &mut Context,
-    splits: &HashMap<EdgeId, Vec<f64>>,
+    splits: &BTreeMap<EdgeId, Vec<f64>>,
+    snap: f64,
     tol: &Tolerance,
 ) -> Result<()> {
     for (&eid, ts) in splits {
@@ -326,9 +421,17 @@ fn split_edges(
         }
         let curve = *ctx.curve3(e.curve);
         let split_points: Vec<Point3> = ts.iter().map(|t| curve.eval(*t)).collect();
+        // Snap split points onto existing vertices: a crossing shared with the
+        // other operand must not become a second vertex at the same point, or
+        // the coplanar-group pass sees duplicate edges (spec §7.4).
         let mut verts = vec![e.v0];
         for p in split_points {
-            verts.push(ctx.add_vertex(p));
+            let v = if snap > 0.0 {
+                crate::patch::snap_vertex(ctx, p, snap)
+            } else {
+                ctx.add_vertex(p)
+            };
+            verts.push(v);
         }
         verts.push(e.v1);
         let mut t_bounds = vec![e.t0];
@@ -336,13 +439,33 @@ fn split_edges(
         t_bounds.push(e.t1);
         let mut chain = Vec::new();
         for i in 0..t_bounds.len() - 1 {
-            chain.push(ctx.add_edge(
-                e.curve,
-                verts[i],
-                verts[i + 1],
-                t_bounds[i],
-                t_bounds[i + 1],
-            ));
+            if verts[i] == verts[i + 1] {
+                continue;
+            }
+            // Snapping can make a piece coincide with an edge that already
+            // exists (the flush cap outline); reuse it instead of duplicating.
+            // Only straight pieces: for a curved parent the existing edge may
+            // carry a different parameterization, which would break the
+            // coedge's pcurve.
+            let existing = matches!(ctx.curve3(e.curve), Curve3::Line(_))
+                .then(|| {
+                    ctx.edges().find_map(|(id, x)| {
+                        let same = (x.v0 == verts[i] && x.v1 == verts[i + 1])
+                            || (x.v0 == verts[i + 1] && x.v1 == verts[i]);
+                        if same { Some(id) } else { None }
+                    })
+                })
+                .flatten();
+            chain.push(match existing {
+                Some(id) => id,
+                None => ctx.add_edge(
+                    e.curve,
+                    verts[i],
+                    verts[i + 1],
+                    t_bounds[i],
+                    t_bounds[i + 1],
+                ),
+            });
         }
         // Replace every coedge referencing the old edge.
         let refs: Vec<(LoopId, usize, CoEdge)> = ctx
@@ -399,6 +522,7 @@ fn planar_surface(surface: &Surface) -> Option<Plane> {
                 v_dir: e.dir,
             })
         }
+        _ => None,
     }
 }
 
@@ -679,7 +803,42 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             let t = (p - e.origin).dot(e.dir);
             Some(Point2::new(s, t))
         }
+        Surface::Cylinder(c) => {
+            let local = p - c.p0;
+            let v = local.dot(c.axis);
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Cone(c) => {
+            let local = p - c.apex;
+            let v = local.dot(c.axis);
+            if v <= 0.0 {
+                return None;
+            }
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Sphere(s) => {
+            let local = p - s.center;
+            let sin_v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0);
+            let v = sin_v.asin();
+            if v.cos().abs() < 1e-12 {
+                return Some(Point2::new(0.0, v));
+            }
+            Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
+        }
     }
+}
+
+/// Seam-aware angle coordinate of `radial` about `axis`, with `ref_dir` at 0.
+fn angle_uv(radial: Point3, axis: Point3, ref_dir: Point3) -> Option<f64> {
+    let perp = axis.cross(ref_dir);
+    let x = radial.dot(ref_dir);
+    let y = radial.dot(perp);
+    if x.abs() < 1e-300 && y.abs() < 1e-300 {
+        return None;
+    }
+    Some(y.atan2(x).rem_euclid(std::f64::consts::TAU))
 }
 
 /// Intersection line of two planes: `(origin, unit direction)`.
@@ -1148,6 +1307,345 @@ fn emit_loop(ctx: &mut Context, hes: &[OutHalfEdge], is_outer: bool) -> LoopId {
     ctx.add_loop(coedges, is_outer)
 }
 
+// ---------------------------------------------------------------------------
+// Phase 4.5 — coplanar groups (§7.3) over the patch identity table (§7.4)
+// ---------------------------------------------------------------------------
+
+/// True when some planar face of A coincides with one of B *and* both
+/// boundaries are straight lines, i.e. the coplanar-group pass will run.
+fn has_straight_coincident_pair(ctx: &Context, a: SolidSetId, b: SolidSetId, snap: f64) -> bool {
+    let a_faces = ctx.faces_of_set(a);
+    let b_faces = ctx.faces_of_set(b);
+    for &fb in &b_faces {
+        let Some(pb) = plane_of(ctx, fb) else {
+            continue;
+        };
+        if !face_is_straight(ctx, fb) {
+            continue;
+        }
+        for &fa in &a_faces {
+            let Some(pa) = plane_of(ctx, fa) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) || !face_is_straight(ctx, fa) {
+                continue;
+            }
+            if faces_overlap(ctx, fa, fb)
+                && pair_overlap_area(ctx, fa, fb, &Tolerance::default()) > 1e-9
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Area of the shared footprint of two coplanar, straight-line faces.
+fn pair_overlap_area(ctx: &Context, fa: FaceId, fb: FaceId, tol: &Tolerance) -> f64 {
+    let Some(plane) = plane_of(ctx, fa) else {
+        return 0.0;
+    };
+    let a = face_loops_uv(ctx, fa, &plane);
+    let b = face_loops_uv(ctx, fb, &plane);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    match crate::coplanar::combine(&a, &b, crate::coplanar::RegionOp::Intersection, tol) {
+        Ok(r) => crate::coplanar::area(&r.loops).abs(),
+        Err(_) => 0.0,
+    }
+}
+
+/// Only straight-line member boundaries are handled by outline algebra.
+fn face_is_straight(ctx: &Context, f: FaceId) -> bool {
+    let face = ctx.face(f);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            if !matches!(ctx.curve3(e.curve), Curve3::Line(_)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The face's loops as closed `uv` chains in `plane`, following its coedges.
+fn face_loops_uv(ctx: &Context, f: FaceId, plane: &Plane) -> Vec<Vec<Point2>> {
+    let face = ctx.face(f);
+    let mut out = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        let mut pts: Vec<Point2> = Vec::new();
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            let (a, b) = match c.orientation {
+                Orientation::Forward => (e.v0, e.v1),
+                Orientation::Reverse => (e.v1, e.v0),
+            };
+            for v in [a, b] {
+                let p = uv_of_point(plane, ctx.vertex(v).point);
+                if pts.last().map(|q| q.distance(p)).unwrap_or(1.0) > 1e-9 {
+                    pts.push(p);
+                }
+            }
+        }
+        if pts.len() > 1 && pts.first().unwrap().distance(*pts.last().unwrap()) <= 1e-9 {
+            pts.pop();
+        }
+        if pts.len() >= 3 {
+            out.push(pts);
+        }
+    }
+    out
+}
+
+fn uv_of_point(plane: &Plane, p: Point3) -> Point2 {
+    Point2::new(
+        (p - plane.p0).dot(plane.u_dir),
+        (p - plane.p0).dot(plane.v_dir),
+    )
+}
+
+fn plane_point(plane: &Plane, uv: Point2) -> Point3 {
+    plane.p0 + plane.u_dir * uv.u + plane.v_dir * uv.v
+}
+
+/// Resolve one coincident pair by the §7.1 algebra, using the patch table for
+/// identity. `None` means the group contributes no face (anti-aligned
+/// intersection, or an empty region).
+enum MergeOutcome {
+    Done(Vec<FaceId>),
+    /// The region has a shape this pass does not handle yet; the caller keeps
+    /// the legacy rule instead.
+    NotHandled,
+    /// The pair is coplanar but only abuts (§7.1 does not apply): leave both
+    /// faces to the normal arrangement and classification.
+    Ignore,
+}
+
+fn merge_coplanar_group(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    aligned: bool,
+    op: BoolOp,
+    tol: &Tolerance,
+    snap: f64,
+    area_contact: bool,
+) -> Result<MergeOutcome> {
+    let Some(plane) = plane_of(ctx, fa) else {
+        return Ok(MergeOutcome::NotHandled);
+    };
+    let loops_a = face_loops_uv(ctx, fa, &plane);
+    let loops_b = face_loops_uv(ctx, fb, &plane);
+    if loops_a.is_empty() || loops_b.is_empty() {
+        return Ok(MergeOutcome::NotHandled);
+    }
+    // Outline overlap decides whether the pair is a patch or an abutment.
+    let overlap = crate::coplanar::combine(
+        &loops_a,
+        &loops_b,
+        crate::coplanar::RegionOp::Intersection,
+        tol,
+    )?;
+    let abutting = crate::coplanar::area(&overlap.loops).abs() <= 1e-9 * snap.max(1e-12);
+    if abutting {
+        // Abutting coplanar faces are only merged when the operands already
+        // meet in a face somewhere; otherwise merging them would glue solids
+        // that only touch along a curve or point (§7.5). Anti-aligned abutments
+        // are a fold in any case, so one face cannot carry both normals.
+        if !area_contact || !aligned {
+            return Ok(MergeOutcome::Ignore);
+        }
+    }
+    let region = if matches!((op, aligned), (BoolOp::Difference, false)) {
+        // A's footprint is untouched by an anti-aligned neighbour (§7.1).
+        crate::coplanar::Region {
+            loops: loops_a.clone(),
+            crossings: Vec::new(),
+        }
+    } else {
+        let region_op = match (op, aligned) {
+            (BoolOp::Difference, true) => crate::coplanar::RegionOp::Difference,
+            (BoolOp::Union, true) => crate::coplanar::RegionOp::Union,
+            (BoolOp::Union, false) => crate::coplanar::RegionOp::SymmetricDifference,
+            (BoolOp::Intersection, true) => crate::coplanar::RegionOp::Intersection,
+            // Anti-aligned intersection: contact only, no volume, no face.
+            _ => return Ok(MergeOutcome::Done(Vec::new())),
+        };
+        crate::coplanar::combine(&loops_a, &loops_b, region_op, tol)?
+    };
+    if region.loops.is_empty() {
+        return Ok(MergeOutcome::Done(Vec::new()));
+    }
+
+    // ── build the identity table ──────────────────────────────────────────
+    let surface = ctx.face(fa).surface;
+    let sense = ctx.face(fa).sense;
+    let prov = ctx.face(fa).prov;
+    let mut table =
+        crate::patch::SurfaceTable::new(crate::patch::SurfaceMap::new(surface, None), snap);
+    // Crossings first: they decide where member edges get split.
+    for p in &region.crossings {
+        table.vertex(plane_point(&plane, *p));
+    }
+    // Then every member edge, with all interned vertices offered as splits.
+    let member_edges: Vec<(EdgeId, f64, f64)> = [fa, fb]
+        .into_iter()
+        .flat_map(|f| {
+            let face = ctx.face(f);
+            let mut v = Vec::new();
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.edge(ctx.coedge(cid).edge);
+                    v.push((ctx.coedge(cid).edge, e.t0, e.t1));
+                }
+            }
+            v
+        })
+        .collect();
+    for &(eid, t0, t1) in &member_edges {
+        let all: Vec<usize> = (0..table.vertices().len()).collect();
+        table.add_member_edge(ctx, eid, t0, t1, &all);
+    }
+    // Finally the region loops, resolved into table indices.
+    let loop_verts: Vec<Vec<usize>> = region
+        .loops
+        .iter()
+        .map(|l| {
+            l.iter()
+                .map(|p| table.vertex(plane_point(&plane, *p)))
+                .collect()
+        })
+        .collect();
+    let loop_edges: Vec<Vec<usize>> = loop_verts
+        .iter()
+        .map(|l| {
+            (0..l.len())
+                .map(|i| table.segment(l[i], l[(i + 1) % l.len()]))
+                .collect()
+        })
+        .collect();
+
+    // ── commit, then emit ─────────────────────────────────────────────────
+    let ids = table.commit(ctx)?;
+    let face = emit_patch_face(
+        ctx,
+        surface,
+        sense,
+        prov,
+        &plane,
+        &region.loops,
+        &loop_verts,
+        &loop_edges,
+        &ids,
+        tol,
+    )?;
+    Ok(MergeOutcome::Done(face))
+}
+
+/// Emit the merged face(s) from the resolved loops. Pcurves are derived here by
+/// projecting each edge's curve over its full parameter domain; none are stored
+/// in the table (§7.4).
+#[allow(clippy::too_many_arguments)]
+fn emit_patch_face(
+    ctx: &mut Context,
+    surface: SurfaceId,
+    sense: FaceSense,
+    prov: Provenance,
+    plane: &Plane,
+    loops_uv: &[Vec<Point2>],
+    loop_verts: &[Vec<usize>],
+    loop_edges: &[Vec<usize>],
+    ids: &crate::patch::Committed,
+    tol: &Tolerance,
+) -> Result<Vec<FaceId>> {
+    let surf = *ctx.surface(surface);
+    let ccw = sense == FaceSense::Aligned;
+    let mut outers: Vec<(usize, LoopId)> = Vec::new();
+    let mut holes: Vec<(usize, LoopId)> = Vec::new();
+    for (li, uv) in loops_uv.iter().enumerate() {
+        if loop_edges[li].len() != uv.len() {
+            continue;
+        }
+        let area = crate::coplanar::signed_area(uv);
+        let mut coedges = Vec::with_capacity(uv.len());
+        let mut ok = true;
+        for i in 0..uv.len() {
+            let eid = ids.edge[loop_edges[li][i]];
+            let start = ids.vert[loop_verts[li][i]];
+            let e = *ctx.edge(eid);
+            let orientation = if e.v0 == start {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            let c3 = *ctx.curve3(e.curve);
+            let (d0, d1) = c3.domain();
+            let (Some(ua), Some(ub)) = (
+                project_to_surface(&surf, c3.eval(d0)),
+                project_to_surface(&surf, c3.eval(d1)),
+            ) else {
+                ok = false;
+                break;
+            };
+            let pc = ctx.add_curve2(Curve2::line(ua, ub));
+            coedges.push(ctx.add_coedge(eid, orientation, pc));
+        }
+        if !ok || coedges.len() < 3 {
+            continue;
+        }
+        let is_outer = (area > 0.0) == ccw;
+        let lid = ctx.add_loop(coedges, is_outer);
+        if is_outer {
+            outers.push((li, lid));
+        } else {
+            holes.push((li, lid));
+        }
+    }
+    if outers.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Assign each hole to the innermost outer that contains it. The loop
+    // winding already encodes nesting depth (the 2D pass walks every region
+    // boundary with the region on its left), so an island inside a hole comes
+    // out counter-clockwise and is classified as an outer here.
+    let mut faces = Vec::new();
+    let mut owner: Vec<Option<usize>> = vec![None; holes.len()];
+    for (hi, (hole_li, _)) in holes.iter().enumerate() {
+        let probe = loops_uv[*hole_li][0];
+        let mut best: Option<(usize, f64)> = None;
+        for (oi, (outer_li, _)) in outers.iter().enumerate() {
+            if crate::pip2d::classify_sampled(
+                probe,
+                std::slice::from_ref(&loops_uv[*outer_li]),
+                tol,
+            )? == Containment::Outside
+            {
+                continue;
+            }
+            let area = crate::coplanar::signed_area(&loops_uv[*outer_li]).abs();
+            if best.map(|(_, a)| area < a).unwrap_or(true) {
+                best = Some((oi, area));
+            }
+        }
+        owner[hi] = best.map(|(oi, _)| oi);
+    }
+    for (oi, (_, outer_lid)) in outers.iter().enumerate() {
+        let inners: Vec<LoopId> = holes
+            .iter()
+            .enumerate()
+            .filter(|(hi, _)| owner[*hi] == Some(oi))
+            .map(|(_, (_, lid))| *lid)
+            .collect();
+        faces.push(ctx.add_face(surface, *outer_lid, inners, sense, prov));
+    }
+    let _ = plane;
+    Ok(faces)
+}
+
 fn reassemble(
     mut ctx: Context,
     faces: Vec<FaceId>,
@@ -1159,7 +1657,7 @@ fn reassemble(
     }
 
     // Every edge referenced by the new faces must have exactly two coedges.
-    let mut edge_coedges: HashMap<usize, usize> = HashMap::new();
+    let mut edge_coedges: BTreeMap<usize, usize> = BTreeMap::new();
     for &f in &faces {
         let face = ctx.face(f);
         for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
@@ -1175,7 +1673,7 @@ fn reassemble(
     }
 
     // Connected components of faces sharing an edge.
-    let mut adjacency: HashMap<usize, Vec<FaceId>> = HashMap::new();
+    let mut adjacency: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
     for &f in &faces {
         let face = ctx.face(f);
         let mut edges = Vec::new();
@@ -1188,7 +1686,7 @@ fn reassemble(
             adjacency.entry(e).or_default().push(f);
         }
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut components: Vec<Vec<FaceId>> = Vec::new();
     for &f in &faces {
         if seen.contains(&f.0) {
@@ -1404,12 +1902,19 @@ fn outward_normal(ctx: &Context, f: FaceId) -> Point3 {
 }
 
 fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
+    // Cheap reject: coplanar faces that cannot meet cannot overlap or abut.
+    if !bbox_overlap(&ctx.face_bbox(fa), &ctx.face_bbox(fb), 0.0) {
+        return false;
+    }
     for (this, other) in [(fa, fb), (fb, fa)] {
         let contours = face_uv_contours(ctx, this);
         let surf = ctx.surface(ctx.face(this).surface);
         let osurf = ctx.surface(ctx.face(other).surface);
         for c in contours {
-            for p in c.iter().step_by(4) {
+            // Every sample, not every fourth: coplanar faces that merely abut
+            // share only an edge, and a sparse sample can miss it, which would
+            // leave the shared crease unmerged (§7.1 face contact).
+            for p in c.iter() {
                 let p3 = surf.eval(p.u, p.v);
                 if let Some(uv) = project_to_surface(osurf, p3)
                     && inside_face(ctx, other, uv)
@@ -1518,7 +2023,7 @@ mod tests {
 
     #[test]
     fn cube_minus_box_matches_analytic_volume() {
-        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 10.0), Mat4::translation(0.0, 0.0, 10.0));
+        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 10.0), Mat4::translation(0.0, 0.0, 15.0));
         let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         let mut ctx = ctx;
         ctx.rebuild_indices();
@@ -1538,7 +2043,7 @@ mod tests {
         let area = path.area().unwrap().abs();
         let mut ctx = Context::new(Tolerance::default());
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
@@ -1562,7 +2067,7 @@ mod tests {
         let area = path.area().unwrap().abs();
         let mut ctx = Context::new(Tolerance::default());
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(0.0, 0.0, 9.0)).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
@@ -1595,12 +2100,89 @@ mod tests {
             .finish()
             .unwrap();
         let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
-        let b = build_extrusion(&mut ctx, &path, 10.0, Mat4::translation(0.0, 0.0, 5.0)).unwrap();
+        let b =
+            build_extrusion(&mut ctx, &path, 10.0, Mat4::translation(10.0, 10.0, 15.0)).unwrap();
         let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
         let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
         assert!(mesh.is_watertight());
         assert!((mesh.volume() - 7875.0).abs() < 1e-6 * 7875.0);
+    }
+
+    #[test]
+    fn union_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(5.0, 0.0, 0.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
+            .unwrap();
+        assert!(mesh.is_watertight(), "union mesh not watertight");
+        assert!(mesh.is_manifold(), "union mesh not manifold");
+        // Two 1000-cubes overlapping in a 5x10x10 box.
+        let expected = 1000.0 + 1000.0 - 500.0;
+        assert!(
+            (mesh.volume() - expected).abs() < 1e-6 * expected,
+            "union volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn difference_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(5.0, 0.0, 0.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
+            .unwrap();
+        assert!(mesh.is_watertight(), "difference mesh not watertight");
+        let expected = 500.0;
+        assert!(
+            (mesh.volume() - expected).abs() < 1e-6 * expected,
+            "difference volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn curved_surface_projection_round_trips() {
+        use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let cone = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let sph = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        for set in [cyl, cone, sph] {
+            for f in ctx.faces_of_set(set) {
+                let surface = *ctx.surface(ctx.face(f).surface);
+                if matches!(
+                    surface,
+                    Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+                ) {
+                    let (u, v) = surface.domain();
+                    let u = if u.1.is_finite() {
+                        (u.0 + u.1) * 0.5
+                    } else {
+                        1.0
+                    };
+                    let v = (v.0.max(-1.0) + v.1.min(1.0)) * 0.5;
+                    let p = surface.eval(u, v);
+                    let uv = project_to_surface(&surface, p).unwrap();
+                    assert!(
+                        surface.eval(uv.u, uv.v).distance(p) < 1e-9,
+                        "projection did not round-trip on {}",
+                        surface.type_name()
+                    );
+                }
+            }
+        }
     }
 }

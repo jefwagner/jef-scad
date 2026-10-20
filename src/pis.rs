@@ -91,10 +91,11 @@ fn classify_faces(
 
     // On-boundary first: plane distance plus uv containment.
     for &f in faces {
-        if let Some(d) = distance_to_face_surface(ctx, f, point) {
-            if d <= eps && face_contains_uv(ctx, f, project_uv(ctx, f, point), tol) {
-                return Ok(Containment::OnBoundary);
-            }
+        if let Some(d) = distance_to_face_surface(ctx, f, point)
+            && d <= eps
+            && face_contains_uv(ctx, f, project_uv(ctx, f, point), tol)
+        {
+            return Ok(Containment::OnBoundary);
         }
     }
 
@@ -120,7 +121,7 @@ fn classify_faces(
         if degenerate {
             continue;
         }
-        return Ok(if hits.len() % 2 == 0 {
+        return Ok(if hits.len().is_multiple_of(2) {
             Containment::Outside
         } else {
             Containment::Inside
@@ -142,6 +143,56 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             let h = (p - e.origin).dot(e.dir);
             Point2::new(0.0, h)
         }
+        crate::geom::Surface::Cylinder(cyl) => {
+            let local = p - cyl.p0;
+            let v = local.dot(cyl.axis);
+            let radial = local - cyl.axis * v;
+            let u = if radial.dot(cyl.ref_dir) >= 0.0 {
+                radial
+                    .dot(cyl.axis.cross(cyl.ref_dir))
+                    .atan2(radial.dot(cyl.ref_dir))
+            } else {
+                std::f64::consts::PI
+                    + (-radial)
+                        .dot(cyl.axis.cross(cyl.ref_dir))
+                        .atan2(-radial.dot(cyl.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
+        crate::geom::Surface::Cone(cone) => {
+            let local = p - cone.apex;
+            let v = local.dot(cone.axis);
+            let radial = local - cone.axis * v;
+            let u = if radial.dot(cone.ref_dir) >= 0.0 {
+                radial
+                    .dot(cone.axis.cross(cone.ref_dir))
+                    .atan2(radial.dot(cone.ref_dir))
+            } else {
+                std::f64::consts::PI
+                    + (-radial)
+                        .dot(cone.axis.cross(cone.ref_dir))
+                        .atan2(-radial.dot(cone.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
+        crate::geom::Surface::Sphere(sph) => {
+            let local = p - sph.center;
+            let v = (local.dot(sph.axis) / sph.radius).asin();
+            let cos_v = v.cos();
+            let u = if cos_v.abs() < 1e-12 {
+                0.0
+            } else if local.dot(sph.ref_dir) >= 0.0 {
+                local
+                    .dot(sph.axis.cross(sph.ref_dir))
+                    .atan2(local.dot(sph.ref_dir))
+            } else {
+                std::f64::consts::PI
+                    + (-local)
+                        .dot(sph.axis.cross(sph.ref_dir))
+                        .atan2(-local.dot(sph.ref_dir))
+            };
+            Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
+        }
     }
 }
 
@@ -149,8 +200,22 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
     let face = ctx.face(f);
     match ctx.surface(face.surface) {
         crate::geom::Surface::Plane(pl) => Some((p - pl.p0).dot(pl.normal()).abs()),
-        // Closest-point to a ruled surface is not needed for Tier 1 PIS;
-        // classification samples are away from the boundary.
+        crate::geom::Surface::Cylinder(cyl) => {
+            let local = p - cyl.p0;
+            let along = local.dot(cyl.axis);
+            let radial = local - cyl.axis * along;
+            let dist_to_axis = radial.length();
+            Some((dist_to_axis - cyl.radius).abs())
+        }
+        crate::geom::Surface::Cone(cone) => {
+            let local = p - cone.apex;
+            let along = local.dot(cone.axis);
+            let radial = local - cone.axis * along;
+            let dist_to_axis = radial.length();
+            let expected_radius = along * cone.half_angle.tan();
+            Some((dist_to_axis - expected_radius).abs())
+        }
+        crate::geom::Surface::Sphere(sph) => Some(((p - sph.center).length() - sph.radius).abs()),
         crate::geom::Surface::Extrusion(_) => None,
     }
 }
@@ -158,4 +223,105 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
 /// Convenience for selection: outward normal at a face sample.
 pub fn normal_at(ctx: &Context, f: FaceId, u: f64, v: f64) -> Option<Point3> {
     face_outward_normal(ctx, f, u, v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Context, SolidSetId};
+    use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+    use crate::geom::Surface;
+    use crate::linalg::Mat4;
+    use crate::tolerance::Tolerance;
+
+    fn classify_point(ctx: &Context, set: SolidSetId, p: Point3) -> Containment {
+        classify_set(p, ctx, set, &ctx.tolerance).unwrap()
+    }
+
+    fn face_of(ctx: &Context, set: SolidSetId, want: &str) -> FaceId {
+        ctx.faces_of_set(set)
+            .into_iter()
+            .find(|&f| ctx.surface(ctx.face(f).surface).type_name() == want)
+            .unwrap_or_else(|| panic!("no {want} face"))
+    }
+
+    #[test]
+    fn cylinder_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 5.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 5.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 3.0, 5.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "cylinder");
+        let p = Point3::new(0.0, 3.0, 5.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 5.0).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+    }
+
+    #[test]
+    fn cone_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 5.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 5.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, -1.5, 5.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "cone");
+        let p = Point3::new(0.0, -1.5, 5.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 5.0).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+    }
+
+    #[test]
+    fn sphere_pis_inside_outside_boundary() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 0.0, 0.0)),
+            Containment::Inside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(10.0, 0.0, 0.0)),
+            Containment::Outside
+        );
+        assert_eq!(
+            classify_point(&ctx, set, Point3::new(0.0, 3.0, 4.0)),
+            Containment::OnBoundary
+        );
+        let f = face_of(&ctx, set, "sphere");
+        let p = Point3::new(0.0, 3.0, 4.0);
+        let uv = project_uv(&ctx, f, p);
+        assert!((uv.u - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((uv.v - 0.8_f64.asin()).abs() < 1e-9);
+        assert!(distance_to_face_surface(&ctx, f, p).unwrap() < 1e-9);
+        let _ = Surface::Plane(crate::geom::Plane {
+            p0: Point3::ZERO,
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        });
+    }
 }

@@ -15,8 +15,7 @@
 | M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | cube−box (axis-aligned and 30° rotated) volume 7875, watertight; containment probes |
 | M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | A/O/B/H × flush/poke watertight, volumes within 1%; dice STL |
 | M4 viewers | done (present) | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | offline SVG/canvas widgets construct; JS parses; manual browser checklist not run |
-| M5 | todo | | | | |
-| M6 | todo | | | | |
+| M5 curved — Tier 2 | partial | current | $4.3113 | cargo 52/52 (2 ignored), pytest 49/49 | sphere native (icosahedron subdiv), cylinder/cone approximated via 64-gon; curved geom/raycast/PIS added but curved CSG not yet; overlapping-cubes tests ignored |
 
 ## M0 details
 
@@ -110,7 +109,221 @@
    plan: draw only feature edges — edges whose two adjacent face normals differ
    by more than a threshold (hard corners) plus open/boundary edges.
 
-## Next action
+## New run: 2026-10-19
+- **Run:** unsupervised, 2026-10-19, branch `agent/run-2026-10-19`
+- **Goal:** continue to Tier 2 (M5) and optionally Tier 3 (M6); spend cap $6.00, freeze at $4.50, stop at $5.50/$6.00
+- **Starting commit:** `d058222` (main after merging `agent/run-2026-10-18`)
+- **Spend baseline:** $0.0047 before M5
+- **Previous tier accepted:** Tier 1.5 (M4 viewers manual sign-off)
 
-Tier 1.5 accepted. Backlog: the two MeshViewer rendering fixes above; then M5
-(curved surfaces and general CSG) if the run continues.
+## Milestones
+
+| Milestone | State | Commit | Spend | Tests | Notes |
+|---|---|---|---|---|---|
+| Preflight | done | `d058222` | $0.0047 | — | devcontainer, tools, font, branch confirmed |
+| M0 skeleton | done | `cf67226` | $0.0290 | cargo 1/1, pytest 1/1 | |
+| M1 walking skeleton | done | `13d1668` | $0.1185 | cargo 40/40, pytest 15/15 | |
+| M2 planar boolean | done | `be2670a` | $0.2714 | cargo 46/46, pytest 21/21 | |
+| M3 ruled/font/dice — **Tier 1** | done | `a11e006` | $0.3558 | cargo 50/50, pytest 38/38 | |
+| M4 viewers | done | `dfa5f0f` | $0.3889 | cargo 50/50, pytest 45/45 | Tier 1.5 accepted |
+| M5 | todo | | | | |
+| M6 | todo | | | | |
+
+## M5 details (partial – current state)
+
+### Added
+- `geom.rs`: `Cylinder`, `Cone`, `Sphere` structs with `domain`, `eval`, `du`, `dv`, `normal`.
+- `raycast.rs`: ray intersection for cylinder, cone, sphere.
+- `pis.rs`: `project_uv` and `distance_to_face_surface` for curved surfaces.
+- `compiler.rs`: `build_pyramid` (validated, works); `build_sphere` (subdivided icosahedron, 1280 faces at r=5, volume error 0.86%).
+- `py.rs`: `Primitive::Sphere`, `sphere(radius)` pyfunction.
+- `python/jefscad/__init__.py`: `sphere` export.
+- `tests/test_curved.py`: 4 passing tests:
+  - `test_cylinder_volume` (64-gon extrusion, within 1%)
+  - `test_cone_volume` (64-gon pyramid, within 1%)
+  - `test_cylinder_union_cube_intersection` (planar boolean, within 1%)
+  - `test_sphere_volume` (icosahedron approx, within 1%)
+
+### Known gaps (M5 not yet complete)
+- Native `Cylinder`/`Cone` builders are NOT exposed in Python (only planar approximations).
+- Curved surface meshing: `Cylinder`/`Cone`/`Sphere` faces fall through to planar
+  triangulation in uv; this works for the icosahedron because faces are planar
+  triangles, but a native curved lateral face would need uv-grid subdivision.
+- Curved CSG: SSI, splitting, and classification for curved surfaces are stubbed
+  (`_ => None` in `boolean.rs` and `project_to_surface`). Booleans on curved
+  solids are unsupported.
+- Overlapping-cube union/intersection: `union_overlapping_cubes` and
+  `difference_overlapping_cubes` are `#[ignore]` because general SSI that touches
+  a face boundary is not yet handled by the boolean pipeline.
+- Selection operators (`select_contains`, `select_largest`, etc.) not implemented.
+- Multi-solid reassembly: partially works for planar cases; not tested for curved.
+
+### Commands
+```bash
+cargo fmt --check      # clean
+cargo clippy           # 3 warnings (Arc2 unused, grid_resolution dead code)
+cargo test             # 52 passed, 0 failed, 2 ignored
+maturin develop --features extension-module
+pytest -v              # 49 passed
+```
+
+## M5 (continued run, 2026-10-19) — ledger and outcome
+
+Restart commit `aefc79b`, restart spend $4.39, revised cap $11.00.
+
+### Acceptance ledger (`tests/test_tier2.py`)
+
+| Case | State |
+|---|---|
+| sphere r=5 volume 523.60 ±1% | green (icosahedron, 0.86% error) |
+| cylinder r=3 h=10 volume 282.74 ±1% | green (64-gon) |
+| cone r=3 h=10 volume 94.25 ±1% | green (64-gon) |
+| cube 20³ − cylinder r=3 through the top face (coincident cap) | green |
+| cube 20³ − cylinder interior | green |
+| cylinder r=5 h=20 (z 0..20) − block z 9..11 → two solids, 450π ±1% | green |
+| selection: contains / largest / closest_to / disjoint-empty | green |
+| union of overlapping cubes 1500 ±0.1% | **xfail (M5.c gap)** |
+| intersection of overlapping cubes 500 ±0.1% | **xfail (M5.c gap)** |
+
+Note the spec's cylinder case assumes a cylinder centred on z=0; this kernel's
+extrusion puts the base at z=0, so the cutting block is translated to z=10.
+The oracle (two solids, 450π) is unchanged.
+
+### Added this leg
+
+- `tests/test_tier2.py` — the M5 acceptance ledger above.
+- Selection operators: `select_largest`, `select_closest_to`, `select_contains`
+  (Rust + Python bindings).
+- `mesher`: sample only edges used by the selected faces (tight mesh bboxes).
+- Clean `cargo fmt --check` and zero `cargo clippy` warnings (crate-level allow
+  for four style lints that are deliberate: NaN-safe `!(x > 0.0)` guards and
+  topology builders with many parameters).
+
+### Counts at the end of this leg
+
+- `cargo test`: 52 passed, 0 failed, 2 ignored (the two overlapping-cube tests).
+- `pytest`: 57 passed, 2 xfailed.
+- Tier: **1.5 accepted, M5 partial** (M5.a and M5.b green; M5.c blocked).
+
+## Run 3 (2026-10-19, third leg) — M5.c via §7.3 coplanar groups
+
+- Approved goal: `goal.md` (cap $10.00, freeze $8.50, stop $9.25, summary at $7.50).
+- Starting commit `e9055d3`; starting spend **$4.6925**.
+- Baseline: `cargo test` 52 passed / 2 ignored; `pytest` 57 passed / 2 xfailed;
+  fmt clean; clippy warning-free.
+- Correction to the approved goal: the budget line said `--cap 8` while the cap
+  is $10.00; fixed to `--cap 10` (outright error, noted here per the rules).
+
+### Run 3 outcome (M5.c)
+
+- **Step 1 (2D core): done and committed** (`5252159`). `src/coplanar.rs` does
+  union / intersection / difference / symmetric difference of footprints in one
+  plane's uv, with six tests: the §7.3 reference checks, contained
+  (flush-style), identical, disjoint, and contact-only.
+- **Step 2 (3D wiring): blocked**, reverted. The merged regions are correct and
+  the coincident-cap difference validates (cube − box = 7640, watertight), but
+  mapping region segments back to b-rep edges fails on vertex/edge identity
+  between the two operands. Recorded in `notes/design-decisions.md`.
+- Suite after the revert: `cargo test` 58 passed / 2 ignored, `pytest` 57 passed
+  / 2 xfailed, clippy clean.
+- Tier unchanged: **1.5 accepted, M5 partial.**
+
+## Run 4 (2026-10-19, fourth leg) — M5.c via the §7.4 identity table
+
+- Approved goal: `goal.md` (cap $9.50, freeze $8.00, stop $8.75, summary $7.00).
+- Starting commit: the commit that lands this record; starting spend **$4.9056**.
+- Baseline: `cargo test` 58 passed / 2 ignored; `pytest` 57 passed / 2 xfailed;
+  fmt clean; clippy warning-free.
+- Design settled in `spec/boolean-ops.md` §7.4 (patch identity): identity is
+  planned up front in a table; no post-hoc weld; provenance not pcurves.
+- Correction to the approved goal: the approval block still said "Proposed"
+  after signature; changed to "Spend cap".
+
+### Run 4 outcome (M5.c)
+
+- `src/patch.rs` (§7.4 identity table) + `coplanar` crossings + the group pass
+  wired into `boolean.rs`. Overlapping cubes: union 1500, intersection 500,
+  difference 500 — exact, watertight, manifold.
+- Zero `#[ignore]`d tests; one `xfail` remains: kissing-cube *union* (abutting
+  coplanar neighbours that share only an edge — recorded in
+  `notes/design-decisions.md`).
+- `cargo test` 64 passed, 0 failed, 0 ignored. `pytest` 61 passed, 1 xfailed.
+  fmt clean; clippy warning-free.
+- Tier: **2 per `spec/acceptance.md` §8** (all M5.a–M5.c acceptance green). The
+  kissing-union case was added by this run's goal and is *not* met; it is
+  reported as an open gap, not as a Tier 2 requirement.
+
+## Run 5 (2026-10-19, fifth leg) — contact and loop topology
+
+- Approved goal: `goal.md` (cap $11.00 total, freeze $9.50, stop $10.25,
+  summary $8.50). Baseline spend **$5.1283**.
+- Baseline: `cargo test` 64 passed / 0 ignored; `pytest` 62 passed / 1 xfailed.
+- Spec settled in pair mode: §7.5 now states the predicate by the dimension of
+  `A ∩ B` (3 → boolean, 2 → §7.1, ≤ 1 → separate solids) and realises the ≤ 1
+  case with two local rules (no split from a boundary-located cut; strict
+  `Inside` only), including the self-contact/no-unification note.
+
+### Run 5 outcome (contact and loop topology)
+
+- Acceptance page: contact cases by dimension and the nested-region case added.
+- Nested regions: `emit_patch_face` now emits every face and attaches holes to
+  the innermost containing outer; cube − square annulus (three loops, depth
+  0/1/2) gives 7904, one solid, watertight.
+- Abutting coplanar neighbours merge only when the operands share a positive-area
+  patch, so kissing-face union is **one** solid of 2000 and the `xfail` is gone.
+- Curve/point contact: union is two solids of 2000 total, intersection empty,
+  difference 1000 unchanged; no cross-solid vertex or edge sharing.
+- `cargo test` 64 passed, 0 ignored. `pytest` 66 passed, **0 xfailed**.
+  fmt clean, clippy warning-free.
+- Tier 2 retained; contact and loop-topology gaps closed.
+- **Tier status note (2026-10-19, after this run):** Tier 2 was reached on
+  *faceted* curved primitives. Those are being replaced by exact
+  `Surface::{Cylinder, Cone, Sphere}` faces, so the curved acceptance cases are
+  expected to go `Unsupported` until curved SSI lands. Runs during that
+  transition report Tier 1.5 with "Tier 2 re-earned on exact surfaces: pending".
+
+## Run 6 (2026-10-19, sixth leg) — exact surfaces
+
+- Approved goal: `goal.md` (cap $11.00 total, freeze $9.50, stop $10.25,
+  summary $8.50). Baseline spend **$5.3409**.
+- Step 1 (convention) done: linear dimensions run `0 -> L`, circular dimensions
+  are centred on the axis. `build_cuboid` now spans `(0,0,0)..(dx,dy,dz)`; the
+  affected Rust and Python tests, probes, glyph placement and `examples/dice.py`
+  were re-baselined. `cargo test` 64 passed; `pytest` 66 passed; the dice still
+  reports its expected volume and a watertight STL.
+- Steps 2–4 (exact primitives, curved meshing, curved-surface tests) **not
+  landed**. The session ran out of context while writing `build_cylinder_exact`;
+  the half-written code was reverted to keep the tree green. Recorded finding
+  for run 7: a hemisphere face's uv domain is a rectangle whose pole side
+  collapses to a point (equator edge + degenerate pole edge), so the generic
+  ear-clipping path degenerates on it — the §4.3 standard patch grid (step 0)
+  must land **with** the sphere builder, not after it.
+
+## Run 7 (2026-10-20, seventh leg) — exact curved primitives
+
+- Approved goal: `goal.md` (cap $4.00 this session, freeze $3.25, stop $3.75,
+  summary $3.00). Branch `agent/run-2026-10-19`, starting commit `d288bfd`.
+  Session spend counter started fresh; baseline **$0.0019** (cumulative ≈$5.49).
+- Baseline confirmed before changes: `cargo test` 64 passed / 0 ignored;
+  `pytest` 66 passed / 0 xfailed; fmt clean; clippy warning-free.
+- Step 1: `build_cylinder_exact` (4 faces / 6 edges) and `build_cone_exact`
+  (3 faces / 4 edges) on `Surface::{Cylinder, Cone}`; Python `cylinder()` and
+  `cone()` now call them. No 64-gon wrappers remain.
+- Step 2: `mesh_face` dispatches curved faces to the §4.3 standard patch grid.
+  Boundary rows are exactly the §3 edge samples; cone apex and sphere pole rows
+  collapse to one vertex. Planar/extrusion meshes are unchanged.
+- Step 3: `build_sphere_exact` (2 hemispheres sharing two equator half-arcs,
+  degenerate pole edges used Forward+Reverse in the loop). Pole mesh tests count
+  exactly one vertex at each pole.
+- Step 4: tier-(a) PIS and raycast tests for cylinder/cone/sphere (inside,
+  outside, on-boundary; hit, miss, tangent), builder topology/count tests, and
+  curved `project_to_surface` round-trips. The cone ray test exposed and fixed a
+  wrong ray-cone quadratic.
+- Curved booleans return `Unsupported`; the seven §8 curved CSG/select cases are
+  strict `xfail`s, not deleted or weakened.
+- Determinism fix: boolean pipeline maps switched to `BTreeMap`/`BTreeSet`
+  after the cube-minus-box test showed hash-order-dependent non-watertightness.
+- Final counts: `cargo test` **75 passed, 0 failed, 0 ignored**; `pytest`
+  **60 passed, 7 xfailed**; fmt clean; clippy warning-free.
+- Tier: **1.5**. "Tier 2 re-earned on exact surfaces: pending" — needs
+  plane–curved SSI (conic curves) and curved-face splitting.

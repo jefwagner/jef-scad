@@ -1,236 +1,205 @@
 # Approval status
 
 **Approved**
-2026-10-18 19:02 local time
+2026-10-19 22:16 local time
 jef
 
-Spend cap: **$6.00**.
-Branch: `agent/run-2026-10-19`, created from `main` after merging
-`agent/run-2026-10-18`.
+Spend cap: **$4.00** for this session (≈ $9.49 cumulative). Freeze at **$3.25**
+(≈ $8.74). Stop at **$3.75** (≈ $9.24). Summary trigger at **$3.00** (≈ $8.49).
+Branch: `agent/run-2026-10-19` (continuation; do not cut a new branch).
+
+Cap rationale: measured spend per leg so far has been $0.20–$0.50 (six legs,
+$5.49 cumulative), so a fresh-context run of four steps should fit in $2–$3; $4
+gives roughly 2× headroom. Context, not money, has been the binding constraint —
+which is exactly why this session starts fresh.
+
+Read `notes/handoff-run7.md` first. It carries the tree state, the decisions this
+goal depends on, and the traps the branch has already paid for.
 
 ---
 
 # Goal
 
-Continue **jefscad2** from its accepted **Tier 1.5** state to **Tier 2**:
-implement the remaining M5 work (curved primitives, curved SSI, curved meshing,
-selection, multi-solid, and coincident union/intersection) with the normative
-design in `spec/`.
+Make curved primitives **exact** and mesh them:
 
-If all of M5's acceptance is green and spend is comfortably below the cap, and
-if the session still has room, continue into **M6** (Tier 3): torus, the
-constrained NURBS fallback, tangency policy, deflection sweep, and a regression
-corpus.
+1. `build_cylinder_exact` and `build_cone_exact` on `Surface::{Cylinder, Cone}`,
+   replacing the 64-gon Python wrappers.
+2. The `meshing-export.md` §4.3 **standard patch grid** per face type.
+3. `build_sphere_exact` as two hemispheres with degenerate pole edges, plus pole
+   meshing.
+4. Curved-surface PIS/raycast and builder-topology tests.
 
-This is a continuation, not a restart. Do not redo M0–M4. The base already
-passes 50 Rust tests and 45 Python tests and has a human-accepted Tier 1.5
-(font glyph engraved in a cuboid, flush and poke-through; marimo viewers).
+This removes the last tessellation from the b-rep. Step 2 is ordered before 3 on
+purpose: the sphere's uv domain collapses at the pole, so the standard patch grid
+must exist before the sphere can be meshed at all.
+
+Curved SSI, curved-face splitting, `revolve`, NURBS and M6 remain out of scope.
+Booleans with an exact curved operand must fail cleanly (`Unsupported`), never
+silently tessellate.
 
 # Starting state
 
-- Work in `/workspace`, inside the devcontainer, on a clean tree.
-- Base branch: `main` (which contains the merged `agent/run-2026-10-18`).
-  Create `agent/run-2026-10-19` from `main` before any work.
-- Read `spec/index.md` first, then `architecture.md`, `geometry.md`,
-  `boolean-ops.md`, `meshing-export.md`, `python-api.md`, `acceptance.md`, and
-  `font-dice.md` as needed. `spec/` is normative.
-- Read `notes/run-status.md` (accepted milestones, known viewer issues) and
-  `notes/design-decisions.md` (choices already made) before coding.
-- Existing tests are contracts. `cargo test` (50 passed) and `pytest -v`
-  (45 passed) must stay green. Do not weaken, skip, or delete a committed
-  acceptance test. If a test is genuinely wrong, change it in a separate commit
-  that explains the old and new expectation, and record why in
-  `notes/design-decisions.md`.
+- `/workspace`, devcontainer, branch `agent/run-2026-10-19`, tip `66f96e8`.
+- `cargo test`: 64 passed, 0 failed, 0 ignored. `pytest`: 66 passed, 0 xfailed.
+- fmt clean; clippy warning-free. Experiment spend to date ≈ **$5.49**.
+- Convention is already adopted: linear `0 → L`, circular centred.
+- `js.cylinder`/`js.cone` are 64-gon extrusions/pyramids and `js.sphere` is a
+  1280-triangle icosahedron; the §8 curved booleans pass only because of that.
 
-# Ground rules
+# Required reading
 
-- `goal.md` controls scope/process; `spec/` controls design. If they conflict on
-  design, `spec/` wins.
-- If the spec is ambiguous, choose the simplest option consistent with its
-  invariants, record it in `notes/design-decisions.md`, and continue. Do not
-  stop to ask questions; this is unsupervised.
-- Do not edit `goal.md` or `AGENTS.md` except to correct an outright error;
-  note the correction in the run summary.
-- Keep the tree buildable and the suite green at every commit. Never commit a
-  known-broken milestone.
-- Single Rust crate, module boundaries per `spec/architecture.md`. Allowed
-  dependencies are unchanged: `pyo3` (optional, `extension-module`),
-  `pyo3-stub-gen` (optional), `ttf-parser`. No geometry/NURBS/linear-algebra/
-  triangulation/tolerance crates, no PRNG crate.
-- Python: `pytest`, `anywidget`. Keep `.devcontainer/setup-python.sh`,
-  `pyproject.toml`, and `uv.lock` in agreement.
-- `~/wiki/` is read-only; never write it and do not write wiki proposals during
-  this run. Note in the summary what a proposal would have said.
-- No secrets in the repo. Commit identity is the bot account.
+1. `notes/handoff-run7.md` — state, plan, traps.
+2. `spec/geometry.md` §3.1–3.4 (surface definitions), §6/§6.1 (curve taxonomy).
+3. `spec/meshing-export.md` §3 (boundary sampling, degenerate pole edges) and
+   §4.3 (standard patch grid, seams, dihedral features).
+4. `spec/python-api.md` (signatures and the convention), `spec/acceptance.md` §4
+   and §8.
+5. `notes/design-decisions.md`: the exact-primitive topology and the sphere pole
+   degeneracy entries.
 
-# Git and process
+# Work plan
 
-- Create `agent/run-2026-10-19` from `main` as the first action.
-- One milestone-sized commit per milestone (small fixups may be separate
-  commits). Short subject, body explaining what and why.
-- Never push to `main`, never force-push, never merge.
-- Push the branch when done. The mounted bot credential is the remote auth.
-- Before starting, record the starting commit and spend baseline in
-  `notes/run-status.md`. Commit the approved goal and the pending
-  run-status/acceptance notes as the start-of-work commit.
+## Step 1 — exact cylinder and cone
 
-# Milestone order
+- `build_cylinder_exact(ctx, radius, height, xform)`: base at the origin, axis
+  `+z`. Two lateral half-faces on `Surface::Cylinder` (`u ∈ [0,π]`, `[π,2π]`)
+  sharing two seam lines; two planar caps whose rims are **two half-arcs on the
+  same edges** as the lateral faces. 4 faces, 6 edges. Lateral pcurves are
+  straight lines in `(u,v)`; cap pcurves are `Arc2` in the cap plane frame.
+- `build_cone_exact(...)`: the same construction on `Surface::Cone` (note
+  `geometry.md` §3.3: `axis` points **apex → base**, `v > 0`, `k = tan(half)`,
+  apex at `z = h`), plus the base cap. 3 faces, 4 edges.
+- Python: `js.cylinder` / `js.cone` call these; delete the 64-gon wrappers.
+- Convert the §8 curved boolean tests — `test_cube_minus_cylinder_at_top_face`,
+  `test_cube_minus_cylinder_interior`, `test_cylinder_cut_in_two`,
+  `test_cylinder_union_cube_intersection`, and the select tests that build on
+  `_cut_cylinder` — to `xfail(strict=True)` with the reason "curved SSI not
+  implemented; Tier 2 re-earned on exact surfaces". Do not delete them and do not
+  weaken their oracles.
 
-The order is risk-first and keeps acceptance visible early. Do not start a
-milestone until the previous one's acceptance is green or its blocker is
-recorded.
+**Acceptance**: `cylinder(3,10)` → volume `90π ≈ 282.74 ± 1%`, bbox
+`(−3,−3,0)..(3,3,10)`, watertight, manifold, every face on `Surface::Cylinder`.
+`cone(3,10)` → `30π ≈ 94.25 ± 1%`, bbox `(−3,−3,0)..(3,3,10)`, watertight,
+manifold, faces on `Surface::Cone`. A Rust unit test asserts the surface variants
+and the face/edge counts, and that every edge carries two coedges.
 
-## M5.0 — Coincident union/intersection (planar)
+## Step 2 — standard patch grid (§4.3 step 0)
 
-- Extend Phase 4.5 (`spec/boolean-ops.md` §7) beyond difference: resolve
-  coincident planar patches for `union` and `intersection` using the outward
-  normal (aligned/anti-aligned) and the keep table.
-- Remove the current `Unsupported` for these cases; keep difference behaviour
-  and all existing tests intact.
-- **Acceptance:** two overlapping cubes (e.g. 10³ at origin and 10³ translated
-  `(5,0,0)`): union volume `1500 ± 0.1%`, intersection `500 ± 0.1%`, both
-  watertight/manifold and one solid; touching (anti-aligned) face cases behave
-  per the rule table. Operands remain usable.
+- Dispatch in `mesh_face` on the surface type: structured grid for cylinder/cone
+  lateral patches (and revolution patches later), rim-plus-fan (or rim plus
+  concentric rings) for disks, pole-collapsed grid for hemispheres.
+- The grid's **boundary row must be exactly** the §3 edge samples; only interior
+  rows are free. Boundary edges are never split by refinement.
+- Seams are unconstrained; features are decided by dihedral angle.
+- Keep the existing ear-clipping path for `Plane`/`Extrusion`; this step must not
+  change planar meshes.
 
-## M5.1 — Curved primitives, meshing, and PIS
+**Acceptance**: cylinder and cone meshes are unchanged in volume/watertightness
+but visibly structured (triangle count grows with `angular_deflection` tightening
+and with a finer `linear_deflection`); planar and glyph meshes bit-identical in
+volume and triangle count to before this step.
 
-- Surfaces per `spec/geometry.md` §3.2–3.4: cylinder, cone, sphere; revolution
-  per §3.7. Compiler primitives and the Python API (`cylinder`, `cone`,
-  `sphere`, `revolve`) per `spec/python-api.md`.
-- Transforms: respect the surface-substitution table (`geometry.md` §5).
-  Non-uniform scale that needs NURBS remains `Unsupported` before Tier 3.
-- Curved meshing: uv boundary sampling plus longest-edge bisection refinement
-  (`meshing-export.md` §4.3), never splitting shared b-rep boundary edges.
-  Sphere pole degeneracies handled as the spec describes.
-- `raycast`/`pis` for cylinder, cone, sphere (and revolution where needed);
-  on-boundary checks.
-- **Acceptance:** sphere `r=5` volume `523.60 ± 1%`; cylinder `r=3,h=10`
-  volume `282.74 ± 1%`; cone `r=3,h=10` volume `94.25 ± 1%`; all watertight and
-  outward-oriented. Ray/PIS unit tests for hits, misses, tangencies, and
-  on-boundary points.
+## Step 3 — exact sphere
 
-## M5.2 — Plane–curved SSI and curved-face splitting
+- `build_sphere_exact(radius, xform)`: two hemispheres on `Surface::Sphere`,
+  equator split into two half-arcs shared between them, each pole modelled as a
+  **degenerate edge** (constant 3D curve, full-`u` pcurve) so the loop is equator
+  plus pole edge (`geometry.md` §3.4).
+- Pole meshing: one vertex per pole, used on both loop sides; no duplicate pole
+  vertex, no zero-area triangle.
+- Python `js.sphere` calls this; delete the icosahedral builder.
 
-- Plane–cylinder SSI: circle for a perpendicular plane, ellipse for a tilted
-  plane (`boolean-ops.md` §3.2). Plane–sphere at least for the acceptance cut;
-  cone as needed. At least one curved–curved case for M5 completeness.
-- Curved-face trimming/splitting with the existing uv arrangement: pcurves on
-  cylinder/cone/sphere, cut edges shared by both faces, node snapping.
-- **Acceptance:** cube 20³ minus cylinder `r=3` overlapping the top 5 mm:
-  removed `45π ≈ 141.37`; result `7858.63 ± 1%`; watertight and one solid.
+**Acceptance**: `sphere(5)` → `4/3π125 ≈ 523.60 ± 1%`, bbox
+`(−5,−5,−5)..(5,5,5)`, watertight, manifold, every face on `Surface::Sphere`,
+exactly one mesh vertex at each pole (assert by counting vertices at the pole
+position). Halving `linear_deflection` does not increase volume error and does
+increase the triangle count.
 
-## M5.3 — Multi-solid, selection, and M5 close-out
+## Step 4 — curved-surface tests
 
-- Multi-solid shell reassembly for a cut that separates one solid into two
-  (already structurally present; verify with the acceptance case).
-- Selection operators and Python bindings: `select_largest`,
-  `select_closest_to`, `select_contains` (`python-api.md` §5), evaluating to
-  0 or 1 solid.
-- **Acceptance:** cylinder `r=5,h=20` minus block `z ∈ [-1,1]` → `num_solids()
-  == 2`; sum of volumes `450π ≈ 1413.72 ± 1%`; each component watertight.
-  Selection picks the component containing the probe, `select_largest` picks the
-  larger, disjoint `select_contains` returns empty. All M5 acceptance cases in
-  `acceptance.md` §8 are green.
+Rust tier-(a) tests:
 
-## M6 (bonus, only after all M5 acceptance is green)
+- PIS: clearly inside, clearly outside, and on-boundary points for each surface;
+- raycast: hit, miss, and a tangent ray for cylinder and sphere;
+- `project_uv` / `distance_to_face_surface` sanity;
+- builder topology: counts per primitive and the two-coedge invariant.
 
-- Torus primitive and meshing/PIS; volume `2π²Rr² ± 1%`.
-- Constrained NURBS fallback for one non-uniform-scaled surface (e.g. sphere →
-  ellipsoid): watertight, volume within 1% of the analytic ellipsoid.
-- Tangency policy: two cubes touching at a face, union → clean join or a
-  documented `Unsupported`; no sliver.
-- Deflection sweep: halving deflection reduces sphere volume error; b-rep
-  topology counts stay stable.
-- Regression corpus: every earlier acceptance case still green.
+## Step 5 — optional, only with budget to spare
 
-## Stretch cleanup (only if it does not jeopardize M5/M6)
+Seam-aware `project_to_surface` for `Surface::{Cylinder, Cone, Sphere}`, the
+first prerequisite for curved SSI. Do **not** start the SSI itself.
 
-- `MeshViewer`: backface culling + feature-edge-only wireframe (the two
-  backlogged viewer issues in `notes/run-status.md`).
-- Hand-written `python/jefscad/_jefscad.pyi` listing every public name.
-- Transform of a boolean/select node; arc profile segments in extrusions.
-- Do these as small, separate commits and do not weaken acceptance for them.
+# Acceptance (definition of done)
 
-# Tier definitions of done
+- All Step 1–4 acceptance above, with the curved booleans `Unsupported` and the
+  §8 curved cases strict-`xfail`.
+- No tessellated builder remains in the public API (grep-level check plus the Rust
+  surface-variant assertions).
+- `cargo test` green with **zero ignored**; `pytest` green with only the expected
+  strict `xfail`s from Step 1.
 
-Declare exactly one tier, based on the lowest unmet criterion.
+# Tier declaration
 
-**Tier 2 — curved/general CSG (must hit)**
-- Tier 1.5 remains accepted (no regressions; `cargo test`/`pytest -v` green).
-- M5.0–M5.3 acceptance green, including cylinder/cone/sphere volumes, cube −
-  cylinder, cylinder cut in two, selection, and overlapping-cube union/
-  intersection.
-
-**Tier 3 — breadth/hardening**
-- Tier 2 plus all M6 items green.
-
-If a later-tier feature exists but an earlier criterion fails, declare the
-earlier tier. Report partial features as “present but not accepted”, naming the
-failing test. A partial but clean, tested result is preferred over a large
-broken one.
+Report **Tier 1.5**: the §8 curved booleans cannot pass on exact surfaces until
+curved SSI and curved-face splitting land. State "Tier 2 re-earned on exact
+surfaces: pending", name the pending work, and do not claim Tier 2. Tier 1 cases
+and the contact/loop-topology work must stay green.
 
 # Test contract
 
-- Tier (a): inline `#[cfg(test)] mod test` per module; may be rewritten as
-  internals change.
-- Tier (b): `tests/` black-box Python tests against the public API; once
-  committed, do not weaken, skip, or delete.
-- Oracles: watertightness from triangle edge incidence, manifold orientation,
-  divergence-theorem volume vs analytic values, containment probes, STL/OBJ
-  round-trip. Never use the kernel's mesher as the only oracle.
-- Every milestone ends with the full `cargo test` and `pytest -v` runs recorded
-  in `notes/run-status.md`.
+- Tier (a) inline Rust tests may be rewritten as internals change; tier (b)
+  `tests/` Python tests may not be weakened, skipped or deleted. Converting a
+  curved case to `xfail(strict=True)` with a recorded reason is the sanctioned
+  temporary form; strictness is required so it fails when it starts passing.
+- Oracles: watertightness from triangle incidence, manifold orientation,
+  divergence-theorem volume against analytic values, bbox, containment probes.
+- Ambiguities: choose the simplest option consistent with the cited spec
+  sections, record it in `notes/design-decisions.md`, continue.
+
+# Process guards
+
+- **No tessellation in the b-rep.** If a face would need many planar patches to
+  represent a curved surface, stop and report.
+- Do not reintroduce a faceted builder "temporarily" to keep a boolean working.
+- Do not add a weld/repair pass, and do not unify coincident geometry across
+  solids that stay separate.
+- Keep each step in its own commit; step 2 must not alter planar meshes.
+- If the cylinder/cone builder does not validate quickly, stop and report the
+  failing edge and the surface parameters rather than iterating blindly.
 
 # Budget and stop rules
 
-- **Spend cap: $6.00.** Track with `uv run ~/tools/spend.py --cap 6`. A non-zero
-  exit is a stop signal, not a suggestion.
-- Check spend at every milestone boundary and after any long debugging loop.
-- At **$4.50**, freeze new features: finish the current milestone's acceptance,
-  consolidate tests, and begin the summary.
-- At **$5.50**, stop feature work entirely: fix only build/test breakage, write
-  the report, push.
-- At **$6.00** or a non-zero `spend.py`, stop immediately, even mid-milestone,
-  and report the last coherent state.
-- The cap bounds money, not time. If the session approaches its context limit,
-  stop at a coherent milestone and report rather than starting a milestone that
-  cannot be finished.
-- If blocked, record the blocker, then either move to the next highest-value
-  item or stop. Do not stretch a milestone indefinitely.
-- Do not spend budget on performance tuning, cosmetic refactors, STEP/NURBS
-  breadth, or documentation beyond the required notes.
-
-# Stop and report
-
-Stop when the goal is met, the cap is exceeded, or work is blocked or the
-context limit is near. Then:
-
-1. Run the full suite one final time and record exact results.
-2. Update `notes/run-status.md` and write `notes/unsupervised-<date>.md` with:
-   tier reached and why; milestones completed; what works and what does not;
-   test counts and failures; final spend; design decisions and surprises; what
-   you would do next; what a wiki proposal would have said (do not write one).
-3. Commit the summary on the work branch and push the branch.
-4. Email **jefwagner@gmail.com only**, subject
-   `[jefscad2] unsupervised run <date>`, with the same content plus the final
-   spend line. Use `msmtp -t < summary-email.txt`.
-5. If `msmtp` fails, say so in the committed summary and stop; do not retry in a
-   loop.
+- Cap **$4.00** this session; `uv run ~/tools/spend.py --cap 4` (if the counter
+  continues from $5.49 instead of restarting, use `--cap 9.5`).
+- Check spend after each step.
+- At **$3.00** start the summary alongside the current step; start no new step.
+- At **$3.25** freeze: finish the current step, consolidate, summary.
+- At **$3.75** stop feature work: fix only breakage, write, push.
+- At **$4.00** or a non-zero `spend.py`, stop immediately and report.
 
 # Non-goals
 
-- STEP export or import; arbitrary NURBS surfaces beyond the spec's constrained
-  fallback; text shaping/kerning (`rustybuzz`); the OpenSCAD language or file
-  format; a desktop GUI; exact Shewchuk predicates; performance work;
-  multi-font/unicode coverage beyond a single glyph outline.
-- Do not copy code or tests from `~/projects/jefscad`; it is unavailable and
-  this is a clean-room build from `spec/`.
-- Do not expand the Python API beyond `spec/python-api.md` without recording the
-  reason.
+- Curved SSI, curved-face splitting, curved coincident groups, `revolve`, NURBS
+  fallback, M6, STEP, performance work, viewer changes beyond the dihedral
+  feature rule already specified.
+- Do not edit `goal.md` or `AGENTS.md` (except an outright error, noted). Do not
+  write `~/wiki/`.
+
+# Stop and report
+
+1. Run the full suite; record exact counts and the tier statement.
+2. Update `notes/run-status.md`; write `notes/unsupervised-<date>.md` with tier,
+   steps completed, what works, what does not, counts, final spend, decisions and
+   surprises, next steps, and what a wiki proposal would have said.
+3. Commit on the work branch and push it.
+4. Email **jefwagner@gmail.com only**, subject `[jefscad2] unsupervised run
+   <date>`, same content plus the final spend line, via
+   `msmtp -t < summary-email.txt`. If it fails, say so in the committed summary
+   and stop.
 
 # First action
 
-After approval: confirm the devcontainer and tools, record the starting commit
-and spend baseline, commit the approved goal, create
-`agent/run-2026-10-19` from `main`, read `spec/index.md` and the relevant
-pages, then begin M5.0.
+Confirm the baseline (64 passed / 0 ignored, 66 passed / 0 xfailed, fmt and clippy
+clean), record the starting commit and the spend baseline in
+`notes/run-status.md`, commit the approved goal, then begin Step 1 with
+`build_cylinder_exact`.

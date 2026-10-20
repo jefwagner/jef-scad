@@ -94,7 +94,8 @@ assert m.is_watertight()
 assert abs(m.volume() - 8000) < 1e-6 * 8000
 ```
 
-- Cube 20³: volume 8000, watertight, bbox `(-10,-10,-10)..(10,10,10)`.
+- Cube 20³: volume 8000, watertight, bbox `(0,0,0)..(20,20,20)`. Linear
+  dimensions run `0 -> L`; circular dimensions are centred on the axis.
 - Extruded 10×10 square, height 5: volume 500, watertight.
 - Extruded square with a centered 4×4 hole, height 5: volume
   `(100-16)*5 = 420`, watertight, and the mesh has a genuine hole (a ray through
@@ -121,7 +122,7 @@ assert abs(m.volume() - 8000) < 1e-6 * 8000
 ### Python acceptance (`tests/test_boolean_planar.py`)
 
 **Cube − axis-aligned box.**
-`cube = cuboid(20,20,20)`; `box = cuboid(5,5,10).translate(0,0,5)` (box spans
+`cube = cuboid(20,20,20)`; `box = cuboid(5,5,10).translate(7.5,7.5,15)` (box spans
 `z=0..10`, overlapping the cube’s top half). Removed volume = `5*5*5 = 125`.
 Result volume `7875 ± 0.1%`, watertight, one solid.
 
@@ -130,8 +131,9 @@ Same box rotated 30° about z before translating. The rotated square stays insid
 the 20×20 top face. Removed volume 125; result 7875, watertight.
 
 **Containment probes.**
-A point in the hole `(0,0,7.5)` is outside the result; a point in the material
-`(9,9,0)` is inside; a point in the untouched center `(0,0,-5)` is inside.
+A point in the hole `(10,10,17.5)` is outside the result; a point in the
+material `(9,9,0)` is inside; a point in the untouched lower half `(0,0,5)` is
+inside.
 
 **Coincident rules (unit-level).**
 Difference with anti-aligned touching faces leaves the base unchanged; difference
@@ -224,6 +226,32 @@ Manual checklist (recorded in `notes/run-status.md`, not automated):
 - Union of two overlapping cubes: volume less than the sum, equal to the union
   computed analytically; watertight.
 - Intersection of two overlapping cubes: expected overlap volume; watertight.
+
+### Contact cases
+
+Two 10³ cubes at the origin and translated, per `boolean-ops.md` §7.5. Contact
+dimension decides the rule, so these four cases together pin the boundary
+between `§7.1` and `§7.5`:
+
+| Offset | Contact | Union | Intersection | Difference |
+|---|---|---|---|---|
+| `(10, 0, 0)` | face (dim 2) | one solid, volume 2000, watertight | empty | volume 1000 |
+| `(10, 10, 0)` | curve (dim 1) | `num_solids() == 2`, 2000 total, each watertight | empty | volume 1000, minuend faces intact |
+| `(10, 10, 10)` | point (dim 0) | `num_solids() == 2`, 2000 total, each watertight | empty | volume 1000, minuend faces intact |
+| `(5, 0, 0)` | volume (dim 3) | 1500 ± 0.1% | 500 ± 0.1% | 500 ± 0.1% |
+
+For the two `num_solids() == 2` rows, the components must not share a b-rep edge
+or vertex: coincident geometry across solids that stay separate is not unified
+(`boolean-ops.md` §7.4). `select_contains` must pick the component containing the
+probe.
+
+### Nested regions
+
+A coincident patch whose footprint has an island inside a hole (the planar
+analogue of a glyph counter: square outer, square hole, smaller square inside the
+hole) resolves to two faces — the outer-with-hole and the island. Volume and
+solid count match the analytic value and the mesh is watertight. This pins the
+containment-depth rule that assigns loops to outers and holes.
 
 ## 9. M6 — Tier 3
 

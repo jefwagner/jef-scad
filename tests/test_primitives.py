@@ -52,7 +52,7 @@ def test_cuboid_mesh():
     assert m.is_watertight()
     assert m.is_manifold()
     assert abs(m.volume() - 8000) < 1e-6 * 8000
-    assert m.bounds() == ((-10.0, -10.0, -10.0), (10.0, 10.0, 10.0))
+    assert m.bounds() == ((0.0, 0.0, 0.0), (20.0, 20.0, 20.0))
 
 
 def test_extruded_square():
@@ -100,10 +100,10 @@ def test_node_immutability_and_reuse():
     assert a.num_solids() == 1
     assert b.num_solids() == 1
     lo, hi = a.mesh().bounds()
-    assert hi[2] == pytest.approx(10.0)
+    assert hi[2] == pytest.approx(20.0)
     lo_b, hi_b = b.mesh().bounds()
-    assert lo_b[2] == pytest.approx(-5.0)
-    assert hi_b[2] == pytest.approx(15.0)
+    assert lo_b[2] == pytest.approx(5.0)
+    assert hi_b[2] == pytest.approx(25.0)
 
 
 def test_rotation_and_uniform_scale():

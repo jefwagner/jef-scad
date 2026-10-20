@@ -76,24 +76,68 @@ Let `c = n·dir`.
   Either it misses the profile plane (no intersection) or contains a ruling line
   (degenerate/tangent); emit no transversal SSI. Report a degeneracy only if the
   caller requires a crossing.
-- If the profile segment is an arc, the affine image is an ellipse; this is
-  `Unsupported` before Tier 3. Glyph profiles are lines/quadratics only.
+- If the profile segment is an arc, the affine image is an **elliptical arc**:
+  emit `SsiKind::Ellipse` with the arc's angle range mapped to the conic
+  parameter. (Reachable once extrusions accept arc profile segments; the
+  extrusion builder still rejects them, see `design-decisions.md`.)
 
 **Plane–cylinder (Tier 2).**
 `C(u,v) = p0 + r(cos u·ref + sin u·perp) + v·axis`, plane `n·p = d`.
-If `|n·axis| > tolerance`:
+If `|n·axis| > angular_tolerance`:
 `v(u) = (d - n·p0 - r(n·ref·cos u + n·perp·sin u))/(n·axis)`.
-The curve is an ellipse (or a line if the plane is parallel to the axis). Emit an
-`SsiCurve3` variant `{ cylinder, plane, u0, u1 }` with analytic `eval`/`dt`.
-If `n·axis ≈ 0`, the intersection is a pair of ruling lines or empty; handle the
+The intersection is an **ellipse** in 3D — a circle when the plane is
+perpendicular to the axis. Emit `SsiKind::Ellipse` with `center`, `normal`,
+`ref_dir`, `a`, `b` derived from `r`, `n` and `axis`, and a domain equal to the
+`u` range clipped to the face. The plane-side pcurve is that same ellipse in the
+plane's `uv`. The cylinder-side pcurve is the sinusoid
+`v(u) = c0 + c1·cos u + c2·sin u`, for which no authored `Curve2` kind exists:
+store it as a sampled pcurve whose chord error is below
+`eps_rel · ref_scale`. The **edge stays exact**; only the pcurve is sampled.
+If `n·axis ≈ 0` the intersection is a pair of ruling lines or empty; handle the
 tangent/parallel case explicitly (Tier 2 MAY return `Unsupported` for the
-two-line case if it is not needed by acceptance).
+two-line case if acceptance does not need it).
 
-**Plane–cone/sphere, curved–curved (Tier 2/3).**
-Use the analytic conic/quadratic form where available; otherwise a refined
-polyline SSI is permitted **only** for curved–curved cases. A polyline SSI MUST
-be refined until its chord error against both surfaces is below
-`eps_rel * ref_scale`, and must be marked as approximate in diagnostics.
+**Plane–sphere (Tier 2).**
+`S(u,v) = c + r(cos v(cos u·ref + sin u·perp) + sin v·axis)`.
+For `n·p = d` the intersection is a circle whenever `|d - n·c| < r`: emit
+`SsiKind::Ellipse` with `a == b`. Empty when `|d - n·c| > r`. Exact tangency
+(`= r`) is a single point, i.e. a degeneracy, not a curve.
+
+**Plane–cone (Tier 2, ellipse and line only).**
+`K(u,v) = apex + v·axis + v·k(cos u·ref + sin u·perp)`.
+Substituting into `n·p = d` gives `v(u) = d' / (1 + m·cos(u − φ))` for constants
+`d'`, `m`, `φ`. When the denominator has no zero over the clipped `u` range the
+section is an **ellipse**; emit `SsiKind::Ellipse`. Otherwise it is a parabola or
+hyperbola: **`Unsupported` until the numeric SSI curve lands**, and it must not
+be approximated by a polyline edge. A plane through the apex is degenerate (one
+or two ruling lines).
+
+**Curved–curved (Tier 3).**
+Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
+curved–curved pair: if the marcher degenerates (tangency, no seed, no
+convergence) report the degeneracy instead of falling back to a chord chain.
+
+**Selection policy.** Choose the most exact representation available:
+
+1. analytic SSI (`Line`, `Ellipse`, isoline / bezier-on-extrusion) via the pair
+   table;
+2. `Numeric` for any pair not in the table (Tier 3);
+3. `Polyline` only where a case above explicitly permits it.
+
+| Pair | Tier | Curve |
+|---|---|---|
+| plane × plane | 1 | `Line` |
+| plane × extrusion | 1 | affine image of the profile: line / quad / cubic, `IsolineOnExtrusion`, `BezierOnExtrusion`, or `Ellipse` for an arc profile |
+| plane × cylinder | 2 | `Ellipse` (circle when perpendicular) |
+| plane × sphere | 2 | `Ellipse` with `a == b` |
+| plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Unsupported` |
+| cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
+| NURBS × anything | 3 | `Numeric` |
+
+**Exactness of the split result.** A curved face split by an SSI curve keeps
+that curve as the new edge: no polyline edge may be created from an analytic
+SSI. Where a pcurve has no authored form (the cylinder-side sinusoid above) only
+the pcurve is sampled, with chord error bounded by `eps_rel · ref_scale`.
 
 ### 3.3 Edge–face and edge–edge intersection points
 
@@ -213,13 +257,37 @@ Determine `aligned` (outward normals point the same way) or `anti_aligned`.
 
 ### 7.1 Rules
 
-| Operation | Relation | Result |
+The rules are stated as set algebra on the members’ **outlines** in the shared
+surface, where `A_outline` / `B_outline` mean the footprint of the face’s
+domain on that surface (holes subtracted). Exact coincidence, where the outlines
+are identical or one contains the other, is the special case that collapses to
+keep-one-and-drop-the-other. Partial overlap is defined by the same rules; see
+§7.3 for how the merged region is built.
+
+| Operation | Relation | Result on the shared surface |
 |---|---|---|
-| difference A−B | aligned | destroy the shared patch: B’s patch removed; A’s patch becomes a hole boundary. The hole boundary comes from the regular intersection pipeline, not from this rule. |
-| difference A−B | anti-aligned | A unchanged at the shared patch (touching only); B’s patch removed. |
-| union A∪B | anti-aligned | shared patch becomes interior: remove it from both. |
-| union A∪B | aligned | degenerate overlapping union; return `Unsupported` unless one solid contains the other, in which case return the larger. |
-| intersection A∩B | either | keep the shared patch once, with the surviving face’s orientation; do not duplicate. |
+| difference A−B | aligned | `A_outline \ B_outline`: B’s patch is removed; A keeps the part not covered by B, whose inner boundary becomes a hole. No new curve is invented: the inner boundary is B’s outline, which in the flush case is the same geometry the SSI/edge pipeline produces. |
+| difference A−B | anti-aligned | `A_outline`: A unchanged at the shared patch (touching only); B’s patch removed. |
+| union A∪B | aligned | `A_outline ∪ B_outline`: one merged face; partially overlapping members collapse into a single patch. |
+| union A∪B | anti-aligned | `A_outline △ B_outline`: the contact region becomes interior and is removed from both. |
+| intersection A∩B | aligned | `A_outline ∩ B_outline`: keep the shared patch once, with the surviving face’s orientation; do not duplicate. |
+| intersection A∩B | anti-aligned | `∅`: contact only. The two solids lie on opposite sides of the plane, so the overlap there has zero volume and must not be emitted as a face. |
+
+Notes:
+
+- Containment needs no special case. If B is entirely inside A, the merged
+  outline is A’s, and B’s non-coincident faces are discarded by classification
+  in Phase 5.
+- Planar groups are always resolvable, so `Unsupported` is no longer a legal
+  outcome for them.
+- An anti-aligned intersection group contributes no face. If the solids only
+  touch, the whole result is empty and Phase 6 emits an empty solid set; that is
+  not an error.
+- Non-planar coincident groups (identical cylinder, cone, sphere, or extrusion
+  profile/height) remain `Unsupported` in Tier 2 unless the domains are
+  identical, in which case one copy survives by the same rule.
+- The reference cases for partial overlap are the overlapping-cube union and
+  intersection in `acceptance.md` §8.
 
 ### 7.2 Dice flush case
 
@@ -252,6 +320,154 @@ For a poke-through subtractor (glyph top above the cube top), there is no
 coincidence: the top cap is outside the cube and is discarded by classification;
 the side walls are split at the top plane; the cube top face gets the outline as
 an inner loop from the split.
+
+This is the contained-outline instance of the §7.1 difference row
+(`B_outline ⊂ A_outline`); the inner loop is `A_outline \ B_outline`.
+
+### 7.3 Coplanar groups and outline algebra
+
+A **coplanar group** is the set of faces of A and B whose surfaces coincide
+within tolerance and whose domains share positive area. Groups are formed per
+coincident surface and may contain partially overlapping members; a face joins
+at most one group per operation.
+
+Resolve each group as one 2D problem in that surface’s parameter space:
+
+1. Project every loop of every member face into the surface’s `uv` frame as a
+   closed chain. Outer loops add area; inner loops subtract it.
+2. Form the region implied by the operation and relation using the §7.1 algebra:
+   union, intersection, or difference of the members’ outlines.
+3. Emit **at most one** face per group from that region: outer loops CCW, inner
+   loops CW, face sense taken from the surviving member’s outward normal. Drop
+   every original member face and its coedges.
+4. Never duplicate a patch: after the pass each boundary edge carries exactly
+   two coedges.
+
+Boundary provenance is the delicate part. The merged region’s boundary is made
+of pieces of the members’ original edges. Where two outlines cross, the crossing
+vertex is computed **once in the group’s `uv` frame** (2D segment/curve
+intersection) and shared by every incident loop; the corresponding edge is split
+at that vertex so the adjacent, non-coplanar face keeps referring to the same
+edge and vertex. Because both outlines live in one plane, this split does not
+need 3D vertex snapping: the two faces’ boundary curves are already `pcurve`s,
+and the crossing is exact in `uv`.
+
+Ordering within the pipeline: the group pass sits between Phase 4 (cycles) and
+Phase 5 (classification), replacing the face-level keep/drop of the original
+Phase 4.5. Members’ non-coincident neighbours are untouched and still classified
+by PIS.
+
+Reference checks for a 2D implementation, before any 3D wiring: two unit squares
+offset by half a side in `u`, treated as **aligned** members — union area `1.5`,
+intersection `0.5`, difference `0.5` (`A` minus `B`, the left half only),
+symmetric difference `1.0`, all with outer loops CCW. For the same squares treated as
+**anti-aligned**, the intersection group must emit no face at all (area `0`),
+while union and difference behave as the table states.
+
+### 7.4 Patch identity
+
+Resolving a coplanar group means agreeing which vertex and which edge each
+boundary piece is, across two operands that were built independently. Identity
+is decided **once, up front**, in a table owned by the group pass. Nothing is
+reconciled afterwards: no post-hoc vertex snapping and no edge merge pass.
+
+Invariants:
+
+1. **One vertex per point.** Vertices are interned by 3D position within
+   tolerance, so a crossing point contributed by one operand and a corner
+   contributed by the other are the same vertex.
+2. **One edge per vertex pair.** A boundary segment is interned by its unordered
+   vertex pair, so an overlapping rim piece supplied by both operands is one
+   edge, and the faces on both sides of it share that edge.
+3. **Splits are planned, not discovered.** Member edges are registered together
+   with the crossings already computed for the group, producing one table edge
+   per piece with its exact parameter range. The b-rep edges are split once,
+   from that plan.
+4. **Provenance, not pcurves.** A table edge records the b-rep edge and its
+   parameter range. Its pcurve on the emitted face is *derived at emission* by
+   projecting the edge's curve onto the face's surface over the curve’s **full
+   parameter domain**. No pcurve is stored in the table.
+
+Why the full domain matters: `split_edges` gives sub-edges the parent curve and
+a sub-range of its parameters, and reuses the parent pcurve. A pcurve built from
+the sub-edge’s endpoints is therefore inconsistent with `curve3.eval(t)`.
+
+**Scope of identity.** These invariants govern the members of a group that is
+being replaced by a merged face. Coincident geometry belonging to solids that
+the operation keeps separate is expected and must **not** be unified: each solid
+retains its own vertex and edge objects even where they occupy the same
+position. Unifying across solids would break the one-solid-one-DCEL guarantee
+(see §7.5).
+
+Scope and extension:
+
+- Tier 2 resolves **planar** groups whose member boundaries are straight lines.
+  Groups with curved boundaries keep the Phase 4.5 keep/drop rule.
+- Supporting curved coincident surfaces later does **not** change invariants
+  1–4. It needs: (a) a surface `uv` map, including a period for wrapping
+  parameters; (b) seam handling, either by requiring members to be split at the
+  seam or by a periodic arrangement; (c) polyline sampling of curved boundary
+  segments for the topology decision, with crossings refined against the exact
+  curve.
+- Because identity is keyed on 3D points and on edge provenance, the table
+  itself survives that extension unchanged. Storing pcurves in the table would
+  break that and force a rework.
+
+### 7.5 Degenerate contact
+
+Two solids may meet in a set of dimension lower than a face: along a curve, or at
+a single vertex. Such contact carries no volume, so it is not an intersection and
+it removes nothing under difference.
+
+The rule is chosen by the **dimension of the contact set** `A ∩ B`:
+
+| Dimension of A ∩ B | Rule |
+|---|---|
+| 3 (positive volume) | ordinary boolean (§3–§6) |
+| 2 (positive-area coincident patch) | §7.1, merged or kept/dropped by relation |
+| ≤ 1 (curve or point) | this section: the operands stay separate |
+
+For dimension ≤ 1:
+
+| Operation | Result |
+|---|---|
+| intersection A∩B | empty; if that is the only contact, the result is empty |
+| difference A−B | `A` unchanged; likewise `B−A` |
+| union A∪B | the operands remain **separate solids** in the result set |
+
+Rationale: a b-rep solid satisfies the DCEL invariants — every edge has exactly
+two coedges and every vertex has a manifold link. At a curve contact four faces
+meet along the shared line, and at a vertex contact six meet at the point, so a
+single solid cannot represent the union. Representing it as two solids is the
+manifold-preserving answer, not a limitation to be worked around.
+
+Face contact (dimension 2) is different: the shared patch becomes interior and
+the result may be one manifold solid (§7.1), which is why the rule above is stated
+by dimension of contact rather than as “any touching”.
+
+**How the dimension ≤ 1 case is realised.** No separate detection pass is
+required. The predicate is the normative characterisation; the outcome follows
+from two local rules that are each independently justified:
+
+1. **A cut lying on a face’s own boundary contributes no split.** It cannot
+   divide that face; the split belongs to the neighbouring face’s arrangement.
+   (Cuts that terminate on a rim are otherwise a source of dangling edges.)
+2. **Classification keeps or drops on strict `Inside` only.** `OnBoundary` is
+   never treated as a witness of overlap. A sample that lands on the boundary
+   means the arrangement did not separate the cells and is an error, not a
+   verdict.
+
+With these, curve and vertex contact produce no cuts at all: intersection finds
+no interior witness and is empty, difference keeps every face of the minuend,
+and union keeps every face of both operands — which share no b-rep edge, so
+reassembly yields two components, each watertight.
+
+**Identity.** Coincident geometry across solids that stay separate must not be
+unified (§7.4). The same holds for a single solid that curves round and touches
+itself: the touch keeps two distinct face and edge objects, each edge still
+carrying two coedges, so the data structure remains valid even though the point
+set is non-manifold there. Splitting such a solid into separate shells is not
+attempted; which side of the touch would form a component is an arbitrary choice.
 
 ## 8. Phase 5 — classification
 

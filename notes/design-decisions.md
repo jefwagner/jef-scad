@@ -34,9 +34,11 @@
   for the intersection line, while pcurves/domain tests use the surface's
   natural `(s,t)` coordinates (unclamped line projection so off-segment points
   are outside the face).
-- **Union/intersection with coplanar faces is deferred.** Overlapping boxes that
-  share a face plane need the Phase 4.5 coincidence rules; M2 tests only
-  difference (and disjoint union/intersection).
+- **Union/intersection with coplanar faces was deferred at M2** (only difference
+  and disjoint union/intersection were tested). **Superseded 2026-10-19:**
+  `spec/boolean-ops.md` §7.1 now states the coincidence rules as outline
+  algebra and §7.3 defines the coplanar-group pass, so coplanar union and
+  intersection are in scope and are not `Unsupported` for planar groups.
 - **Spec inconsistency (box placement).** `acceptance.md` says
   `cuboid(5,5,10).translate(0,0,5)` spans z=0..10 and removes 125, but that box
   is 10 deep inside the cube (250). The tests use `translate(0,0,10)` (box spans
@@ -51,11 +53,13 @@
   (AntiAligned) ruled faces the strip pairing traverses edges opposite to the
   stored loop, so the mesher falls back to uv ear clipping there; this keeps
   cap/wall orientation consistent.
-- **Flush coincidence is difference-only.** Union/intersection with coincident
-  faces still returns `Unsupported`; the Tier 1 flush case (aligned difference)
-  and the anti-aligned touch rule are handled. A-cells whose sample lies inside
-  the coincident B face are dropped by the shared-patch rule, not by PIS
-  (which would report OnBoundary).
+- **Flush coincidence was difference-only at Tier 1** (union/intersection
+  returned `Unsupported`; the aligned-difference flush case and the
+  anti-aligned touch rule were handled, with A-cells sampled inside the
+  coincident B face dropped by the shared-patch rule rather than by PIS, which
+  would report `OnBoundary`). **Superseded 2026-10-19:** §7.1/§7.3 of
+  `boolean-ops.md` define aligned union/intersection and the anti-aligned cases
+  as outline algebra; only *non-planar* coincident groups remain `Unsupported`.
 - **Viewer payloads are plain Python dicts.** `Path2D.to_payload()` exposes
   segment types and control points so the JS renderer can emit analytic SVG
   (`A`/`Q`/`C` commands). Mesh payloads use the existing `Mesh` getters; no
@@ -63,3 +67,214 @@
 - **The 2D-canvas MeshViewer uses painter sorting, not a z-buffer.** Adequate
   for inspection and avoids WebGL/three.js; the manual checklist is the only
   visual acceptance.
+- **M5.c blocked at the time: partial coincident patches + boundary-terminating
+  SSI.** Union and intersection of two cubes offset along one axis are not
+  implemented. The operands share four face planes over only part of their area,
+  so the shared patch must be trimmed: one side keeps the whole planar face, the
+  other keeps only its non-overlapping part. Trimming inside the 3D arrangement
+  requires cuts whose endpoints land on the face rim (and, for difference, cuts
+  along lines where the partner's neighbouring faces meet the plane — SSI
+  segments that lie on a face boundary). Attempts that added those chords and
+  split rim edges either collapsed to a single candidate cell or left
+  orphan/duplicated edges, and the watertight check rejected the result. The
+  underlying failure is a 2-cycle: an unsplit rim edge is not a node, so the
+  chord's half-edge steps straight back and the cycle is discarded.
+  **Resolution 2026-10-19:** rather than repairing 3D rim vertices, coincident
+  faces are resolved as a 2D §7.3 coplanar-group pass in the shared surface,
+  where crossings are exact in `uv` and the split vertex is computed once. The
+  two Python acceptance tests are committed as `xfail(strict=True)` and the two
+  inline Rust tests remain `#[ignore]`d **as temporary work items for the next
+  run**; they are to be removed when the group pass lands. Nothing was weakened
+  or deleted.
+- **Difference of faceted solids covered the Tier 2 acceptance — SUPERSEDED
+  2026-10-19.** `cylinder()`/`cone()` were 64-gon extrusions/pyramids, so
+  cube−cylinder and cylinder-cut-in-two were planar booleans. That met the 1%
+  oracles but contradicted the founding principle: a tessellation must never be
+  the b-rep. The tessellated builders are being removed in favour of
+  `Surface::{Cylinder, Cone, Sphere}` faces (`spec/geometry.md` §3.2–3.4), which
+  means those acceptance cases become `Unsupported` until curved SSI lands and
+  Tier 2 is re-earned on exact surfaces (see `notes/run-status.md`).
+- **Sphere was a subdivided icosahedron — SUPERSEDED 2026-10-19.** It emitted
+  1280 planar triangles (0.86% error at r=5), i.e. a mesh stored as the b-rep,
+  which is exactly the OpenSCAD behaviour this project exists to avoid. The
+  analytic sphere returns as two hemisphere patches on `Surface::Sphere` with
+  degenerate pole edges (`spec/geometry.md` §3.4).
+- **`mesh_solid_set` samples only edges used by the selected faces.** Previously
+  every edge in the context was sampled, so a boolean result carried vertices
+  from discarded geometry and its mesh bounding box was too large (e.g. a cut
+  cylinder still reported x,y ∈ ±10 from the removed block). This also fixes
+  per-solid bboxes used by `select_closest_to`.
+- **Selection operators.** `select_largest` ranks by meshed volume,
+  `select_closest_to` by AABB distance, `select_contains` by PIS (Inside or
+  OnBoundary). `select_contains` on a point outside every solid returns an empty
+  solid set, and `Node.mesh()` on an empty set raises `RuntimeError`.
+- **M5.c step 2 (3D wiring) blocked on vertex/edge identity.** The §7.3 2D core
+  is implemented and tested (`src/coplanar.rs`), and the group regions it returns
+  are correct: cube − box with a coincident top cap yields the right volume
+  (7640 = 8000 − 360), watertight and manifold, and the offset-cube difference
+  produces the expected six faces. What fails is turning a region loop back into
+  b-rep coedges when the two operands have overlapping coordinates.
+  Specifically: A's split at a crossing and B's own corner are two vertices at
+  the same point, and the edge that a neighbouring face references may be
+  unsplit or identified with the other duplicate, so a region segment either
+  matches no edge ("open result: edge N has 1 coedges") or matches one whose
+  parameterization disagrees with the pcurve we attach ("pcurve is inconsistent
+  with its 3D curve"). Three attempts each moved the failure rather than
+  removing it: (a) splitting the members' edges at region vertices and looking
+  edges up by vertex pair; (b) the same with snapped split vertices; (c) a weld
+  pass that unifies vertices by proximity and edges by vertex pair, flipping
+  coedge orientation and reversing pcurves when the surviving edge runs the
+  other way. The real requirement is a single canonical vertex/edge table owned
+  by the group pass (assign each unique 3D point one vertex once, then build
+  every coedge from that table with explicit orientation and a
+  full-domain pcurve), rather than per-segment lookups against mutable global
+  state. The integration work was reverted to keep the tree green; the xfails
+  and `#[ignore]`s remain and nothing was weakened.
+- **M5.c resolved with the §7.4 identity table.** The group pass builds a
+  `patch::SurfaceTable` (crossings first, then member rims), resolves the §7.3
+  region loops into table indices, commits once, and emits. Two details were
+  needed beyond the sketch: (a) `split_edges` must snap split vertices onto
+  existing ones, otherwise a crossing shared with the other operand becomes a
+  second vertex and the table sees duplicate edges — gated so it only happens
+  when a straight-line coplanar group exists, keeping the curved paths
+  untouched; (b) the splitter must reuse an existing edge between the same two
+  vertices, since each group owns its own table and two groups can produce the
+  same boundary piece. Reuse is limited to straight edges: reusing a curved one
+  would swap a differently parameterized edge under an existing pcurve.
+- **Nested regions fall back to the legacy rule.** A region with more than two
+  loops (an island inside a hole, e.g. the `A` glyph's counter) needs even-odd
+  loop assignment that the group pass does not do; those pairs keep the Phase
+  4.5 keep/drop behaviour. The flush glyph therefore still runs the old path,
+  which is why it remains green.
+- **Kissing cubes (anti-aligned, sharing an edge line): union is not handled.**
+  The contact face is dropped correctly, but the two solids' coplanar *side*
+  faces are abutting neighbours rather than an overlapping pair, so no group
+  covers them and the crease edge is not shared by both. Committed as
+  `xfail(strict=True)`. Kissing intersection (empty result) works.
+- **Diagonal overlap is out of scope.** Overlapping cubes offset in all three
+  axes still fail (boundary-terminating SSI); the two Rust tests now use the
+  spec's one-axis offset instead of an arbitrary `(1,1,1)` translation, and
+  assert volumes.
+- **Contact is resolved by the coplanar pass, not a detection pass.** §7.5 needed
+  no separate "is this contact-only?" test. The rule table is applied by the
+  group pass, gated on two facts computed from the outlines:
+  (a) *abutting* coplanar faces (zero-area outline intersection) are merged only
+  when the operands also share a positive-area patch somewhere — otherwise
+  merging would glue solids that touch along a curve or point, which is exactly
+  the non-manifold union §7.5 forbids; (b) an anti-aligned abutment is a fold in
+  any case, so one merged face cannot carry both normals.
+  Anti-aligned difference re-emits A's footprint unchanged, and anti-aligned
+  intersection emits nothing.
+- **Step-1 vertex snapping is gated on positive-area contact.** It exists to weld
+  crossing vertices for the group pass; applying it when the operands only touch
+  along a curve or point would unify vertices *across* the two solids, which
+  §7.4/§7.5 forbid. Contact cases now keep separate vertex and edge objects and
+  the union is two components.
+- **Duplicate edges were the recurring failure.** Splitting a shared boundary
+  from two different groups, each with its own table, produced two edges between
+  the same vertex pair; every creation path (splitter, member fallback, synthetic
+  edges) now reuses an existing edge first. No post-hoc weld pass was needed.
+- **Nested regions need no explicit depth computation.** The 2D pass walks every
+  region boundary with the region on its left, so winding already encodes nesting
+  parity: an island inside a hole comes out counter-clockwise and is an outer.
+  Holes are attached to the innermost containing outer. The only real bug was
+  that `emit_patch_face` returned just the first face it built.
+- **Tier wording during the exact-surface transition.** Tier 2 was declared on
+  faceted primitives (runs 4–5). Removing them means the §8 curved cases cannot
+  pass until plane–curved SSI and curved-face splitting land, so runs that touch
+  curved primitives report **Tier 1.5** and state "Tier 2 re-earned on exact
+  surfaces: pending" rather than presenting a regression as a new limitation.
+- **Curves are a taxonomy, not one type** (`spec/geometry.md` §6): authored
+  exact, analytic SSI (line / ellipse / isoline), numeric SSI, polyline last.
+  The conic parameter is the eccentric anomaly; parabola and hyperbola stay
+  `Unsupported` until the numeric marcher exists, and an analytic SSI must never
+  produce a polyline edge.
+- **A seam between two smooth patches is not a special edge.** Mesh refinement
+  may swap or collapse it, and it is not drawn in the viewer; constrained
+  features and wireframe are decided by dihedral angle, never by b-rep edge
+  identity (`spec/meshing-export.md` §4.3).
+- **Convention: linear dimensions `0 → L`, circular dimensions centred.**
+  `cuboid(w,d,h)` spans `(0,0,0)..(w,d,h)`; `extrude`/`cone` bases sit at `z=0`;
+  `sphere` is centred at the origin; a cylinder of radius `r` occupies `±r`
+  laterally. Rationale: extruded/linear primitives already started at `0`, and a
+  centred circular section is the only convention that keeps a radius symmetric.
+  Blast radius was ~25 test/probe/glyph/dice edits, done in `ceb28a8`.
+  `spec/python-api.md` and `spec/acceptance.md` are normative for this.
+- **No tessellation in the b-rep — standing rule.** A curved surface is
+  represented by a `Surface` variant with trimmed faces; a polyhedral
+  approximation is never the model. This retires the earlier 64-gon cylinder/cone
+  and icosahedral sphere (see the superseded entries above) and is the guard to
+  apply whenever a boolean or a mesher is tempted to "just facets".
+- **Exact curved primitive topology.** Cylinder: two lateral half-faces on
+  `Surface::Cylinder` (`u ∈ [0,π]` and `[π,2π]`) sharing two seam lines, plus two
+  planar caps whose rims are **two half-arcs on the same edges** as the lateral
+  faces — 4 faces, 6 edges. Cone: the same construction with the apex on
+  `Surface::Cone` (`axis` points apex → base, `v > 0`) — 3 faces, 4 edges.
+  Sphere: two hemispheres on `Surface::Sphere`, the equator split into two
+  half-arcs shared between them, poles interior to each hemisphere. Lateral
+  pcurves are **straight lines in `(u,v)`** (u is the angle, v the height), which
+  is what lets the ordinary triangulation path mesh cylinder and cone; caps use
+  `Arc2` in their plane frame. Half-faces avoid periodic pcurves and a seam edge
+  appearing twice in one face.
+- **Sphere pole is a uv degeneracy, and it gates the sphere builder.** A
+  hemisphere's domain is `u ∈ [0,2π]`, `v ∈ [0,π/2]` with the pole row collapsed
+  to a point, modelled per `geometry.md` §3.4 as a **degenerate edge** (constant
+  3D curve, full-`u` pcurve) so the loop is equator + pole edge. The generic
+  ear-clipping triangulation degenerates on that zero-area uv polygon, so the
+  `meshing-export.md` §4.3 **standard patch grid must land together with the
+  sphere builder**, not after it. Cylinder and cone do not have this problem.
+- **Exact curved primitives are not boolean-capable yet.** Until plane–curved SSI
+  and curved-face splitting land (`boolean-ops.md` §3.2), a boolean with an exact
+  curved operand returns `Unsupported`; the §8 curved acceptance tests become
+  `xfail(strict=True)` with that reason, and the tier statement is "Tier 2
+  re-earned on exact surfaces: pending". Never silently tessellate an operand to
+  keep a boolean working.
+- **Curved-surface PIS/raycast must be tested as first-class.** `raycast.rs` and
+  `pis.rs` already handle `Cylinder`/`Cone`/`Sphere`, but those paths have never
+  been load-bearing (the primitives were faceted). Once the builders are exact,
+  they carry classification, so they need hits, misses, tangency and on-boundary
+  tests.
+
+## Run 7 decisions (2026-10-20)
+
+- **Exact curved builders landed, with the caps still planar.** Cylinder: two
+  lateral half-faces on `Surface::Cylinder` plus two planar caps, 4 faces / 6
+  edges. Cone: two lateral half-faces on `Surface::Cone` plus the base cap,
+  3 faces / 4 edges; the apex is a normal shared vertex and the collapsed apex
+  row is implicit between the two seam coedges, so there is no zero-length apex
+  edge. Sphere: two full-`u` hemispheres on `Surface::Sphere`, sharing the two
+  equator half-arcs, 2 faces / 6 edges. The phrase "every face on
+  `Surface::Cylinder`" in the goal is read as "every lateral face"; the caps are
+  planar by the same goal's topology instruction.
+- **The pole edge is used twice in its hemisphere loop.** Each hemisphere owns
+  a degenerate pole edge (constant 3D curve, full-`u` pcurve). A loop must close
+  at the pole, but an edge used once would violate the two-coedge invariant
+  because the pole is not shared with the other hemisphere. The loop therefore
+  emits the same pole edge once Forward and once Reverse; the two coedges have
+  opposite orientation and the pole stays a single vertex. The mesher sees a
+  collapsed row and emits one fan vertex, not a duplicate.
+- **The §4.3 grid is the meshing path for curved faces.** `mesh_face` dispatches
+  cylinder/cone/sphere faces to a structured uv grid whose boundary rows and
+  columns are exactly the §3 edge samples. Interior vertices are new; a collapsed
+  apex/pole row becomes a fan. Planar and extrusion faces keep ear clipping and
+  the ruled strip, so planar/glyph meshes are unchanged. Cylinder and cone seams
+  are straight lines, so their grids have one `v` interval; refinement along the
+  curved direction comes from boundary sampling.
+- **Curved-face pcurves follow edge parameterization, not geometric endpoints.**
+  Arc edges are parameterized by angle, so a lateral line pcurve is stored as a
+  direction of one `u` per unit `t` (e.g. `(0,0)->(1,0)` on a half-arc), while a
+  seam line of domain `t in [0,1]` spans the full height. Caps use `Arc2` pcurves
+  in the cap plane frame and rely on `FaceSense::AntiAligned` at the bottom.
+- **Boolean maps are ordered now.** The cube-minus-box test was intermittently
+  non-watertight under parallel `cargo test` because split-edge and cycle order
+  came from randomized `HashMap` iteration. `boolean.rs` uses `BTreeMap` /
+  `BTreeSet`, making the suite deterministic. This was a latent bug exposed, not
+  introduced, by run 7.
+- **Ray-cone quadratic was wrong and is fixed.** The `b` coefficient added the
+  cross-product term `(D×c)·(a×c)`, which equals the linear coefficient already
+  present; hits landed far outside the cone. PIS/raycast tests for the exact
+  cylinder, cone and sphere are now tier-(a) first-class coverage.
+- **Curved projection is seam-aware, SSI is not started.** `project_to_surface`
+  now handles cylinder/cone/sphere with `u.rem_euclid(tau)`; `boolean()` returns
+  `Unsupported` immediately when either operand has an exact curved face. The
+  seven §8 curved CSG/select cases are strict `xfail`s with the agreed reason.

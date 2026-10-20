@@ -13,13 +13,17 @@ example).
 import jefscad as js
 
 # Primitives
-js.cuboid(dx, dy, dz) -> Node          # centered at origin
-js.sphere(r) -> Node                   # centered at origin
-js.cylinder(r, h) -> Node              # centered at origin, axis +z
-js.cone(r, h) -> Node                  # centered at origin, base at -h/2, apex +h/2
+js.cuboid(dx, dy, dz) -> Node          # spans (0,0,0)..(dx,dy,dz)
+js.sphere(r) -> Node                   # centered at the origin
+js.cylinder(r, h) -> Node              # base at the origin, axis +z, to (0,0,h)
+js.cone(r, h) -> Node                  # base at z=0, apex at (0,0,h), axis +z
 js.extrude(path, height) -> Node       # profile in xy, extrudes +z
 js.revolve(path, angle=360.0) -> Node  # profile in xz (r,z), revolves about z
 js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
+# Convention: linear dimensions run 0 -> L; circular dimensions are centred on
+# the axis. So extrusions put the path base at z=0 and grow to z=h, while
+# cylinders, cones and spheres are centred in the two lateral directions.
+
 # TTF outline -> normalized, optionally scaled-to-fit and centered
 
 # Booleans
