@@ -1,6 +1,7 @@
 # Unsupervised run 6 — 2026-10-19 (exact surfaces: convention only)
 
-**Tier: 1.5 (transition).** Only Step 1 of the approved goal landed: the
+**Tier: 2 retained; the exact-surface transition has not started.** Only Step 1
+of the approved goal landed: the
 coordinate convention. Steps 2–4 (exact cylinder/cone/sphere builders, curved
 meshing, curved-surface tests) were not completed — the session's context ran out
 mid-way through the cylinder builder and the half-written code was reverted.
@@ -43,8 +44,8 @@ mid-way through the cylinder builder and the half-written code was reverted.
 - Cylinder and cone are straightforward by contrast: their half-face boundaries
   are straight lines in `(u,v)`, so the existing triangulation path can mesh them
   as soon as the builders exist.
-- The identity-table/week-of-paths pattern held up: the only real work in Step 1
-  was mechanical re-baselining, ~25 test edits.
+- Step 1 was almost entirely mechanical re-baselining (about 25 test edits); the
+  kernel change itself was a handful of lines.
 
 ## Next steps (run 7)
 
