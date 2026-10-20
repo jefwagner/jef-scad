@@ -371,9 +371,19 @@ Scope and extension:
 
 ### 7.5 Degenerate contact
 
-Two solids may meet in a set of dimension lower than a face: along an edge, or at
+Two solids may meet in a set of dimension lower than a face: along a curve, or at
 a single vertex. Such contact carries no volume, so it is not an intersection and
 it removes nothing under difference.
+
+The rule is chosen by the **dimension of the contact set** `A ∩ B`:
+
+| Dimension of A ∩ B | Rule |
+|---|---|
+| 3 (positive volume) | ordinary boolean (§3–§6) |
+| 2 (positive-area coincident patch) | §7.1, merged or kept/dropped by relation |
+| ≤ 1 (curve or point) | this section: the operands stay separate |
+
+For dimension ≤ 1:
 
 | Operation | Result |
 |---|---|
@@ -382,23 +392,38 @@ it removes nothing under difference.
 | union A∪B | the operands remain **separate solids** in the result set |
 
 Rationale: a b-rep solid satisfies the DCEL invariants — every edge has exactly
-two coedges and every vertex has a manifold link. At an edge contact four faces
+two coedges and every vertex has a manifold link. At a curve contact four faces
 meet along the shared line, and at a vertex contact six meet at the point, so a
 single solid cannot represent the union. Representing it as two solids is the
 manifold-preserving answer, not a limitation to be worked around.
 
-Coincident geometry across solids that are kept separate must not be unified
-(§7.4): the two solids in the union above appear as two solids with their own
-coincident edges, and each satisfies the DCEL invariants on its own.
-
-Contact along a face is different: the shared patch becomes interior and the
-result may be one manifold solid (§7.1), which is why the rule above is stated
+Face contact (dimension 2) is different: the shared patch becomes interior and
+the result may be one manifold solid (§7.1), which is why the rule above is stated
 by dimension of contact rather than as “any touching”.
 
-Pairs are detected **before** SSI and the arrangement: pushing a line or point
-contact through that machinery produces cuts that terminate nowhere and leave
-dangling edges. Contact-only pairs are answered by the table above and skipped
-by the rest of the pipeline.
+**How the dimension ≤ 1 case is realised.** No separate detection pass is
+required. The predicate is the normative characterisation; the outcome follows
+from two local rules that are each independently justified:
+
+1. **A cut lying on a face’s own boundary contributes no split.** It cannot
+   divide that face; the split belongs to the neighbouring face’s arrangement.
+   (Cuts that terminate on a rim are otherwise a source of dangling edges.)
+2. **Classification keeps or drops on strict `Inside` only.** `OnBoundary` is
+   never treated as a witness of overlap. A sample that lands on the boundary
+   means the arrangement did not separate the cells and is an error, not a
+   verdict.
+
+With these, curve and vertex contact produce no cuts at all: intersection finds
+no interior witness and is empty, difference keeps every face of the minuend,
+and union keeps every face of both operands — which share no b-rep edge, so
+reassembly yields two components, each watertight.
+
+**Identity.** Coincident geometry across solids that stay separate must not be
+unified (§7.4). The same holds for a single solid that curves round and touches
+itself: the touch keeps two distinct face and edge objects, each edge still
+carrying two coedges, so the data structure remains valid even though the point
+set is non-manifold there. Splitting such a solid into separate shells is not
+attempted; which side of the touch would form a component is an arbitrary choice.
 
 ## 8. Phase 5 — classification
 

@@ -1,191 +1,190 @@
 # Approval status
 
 **Approved**
-2026-10-19 17:20 local time
+2026-10-19 19:41 local time
 jef
 
-Spend cap: **$9.50**. Freeze at **$8.00**. Stop at **$8.75**.
-Summary trigger at **$7.00**. Spend baseline at start: **$4.85**.
+Spend cap: **$11.00** total. Freeze at **$9.50**. Stop at **$10.25**.
+Summary trigger at **$8.50**. Spend baseline at start: **$5.09**.
 Branch: `agent/run-2026-10-19` (continuation; do not cut a new branch).
 
-Context: three earlier legs on this branch reached Tier 1.5 and landed the §7.3
-outline algebra (`src/coplanar.rs`). The remaining work is the 3D wiring, which
-failed twice on vertex/edge identity. The design for that is now settled in
-`spec/boolean-ops.md` §7.4; this goal is the implementation of it.
+Context: run 4 landed M5.c. Overlapping-cube union/intersection/difference are
+exact, watertight and manifold; `cargo test` has no ignored tests. What remains
+are three contact/loop-topology gaps plus the acceptance page:
+kissing-*face* union (one `xfail`), edge/curve contact (§7.5, specified but not
+implemented), and nested regions (currently a silent fallback to the legacy
+rule).
 
 ---
 
 # Goal
 
-Finish **M5.c**: give the coplanar-group pass a canonical vertex/edge table as
-specified in §7.4, emit merged faces from it, and retire the temporary markers
-by fixing the code:
+Close the contact and loop-topology gaps so the §7.1–§7.5 rules hold for every
+configuration we claim:
 
-- remove `#[ignore]` from `union_overlapping_cubes` and
-  `difference_overlapping_cubes`;
-- remove the two `@pytest.mark.xfail(strict=True)` markers in
-  `tests/test_tier2.py`.
+1. the acceptance page carries the contact and nested-region cases;
+2. nested loops are assigned by containment depth, removing the >2-loop
+   fallback;
+3. abutting coplanar neighbours join a coplanar group, so kissing-face union
+   yields **one** solid and the `xfail` goes;
+4. §7.5 (curve/point contact) is realised by the two local rules — no cut that
+   lies on a face's own boundary may split it, and classification witnesses
+   overlap on strict `Inside` only.
 
-Only after M5.a–M5.c are green, and only with budget to spare, continue to
-**M5.d** (native cylinder/cone builders and uv-grid curved meshing). M5.d is not
-a Tier 2 gate.
+Only with all four green, and with budget to spare, continue to **M5.d**
+(native cylinder/cone, uv-grid curved meshing), which is not a Tier 2 gate.
 
 # Starting state
 
 - `/workspace`, devcontainer, branch `agent/run-2026-10-19`.
-- `cargo test`: 58 passed, 0 failed, 2 ignored.
-- `pytest`: 57 passed, 2 xfailed.
+- `cargo test`: 64 passed, 0 failed, **0 ignored**.
+- `pytest`: 62 passed, 1 xfailed (`test_kissing_cubes_union`).
 - `cargo fmt --check` clean; `cargo clippy --all-targets` warning-free.
-- `src/coplanar.rs` is committed and green; `boolean.rs` has **no** group-pass
-  integration (it was reverted) — the legacy face-level Phase 4.5 is what runs.
+- Run-4 commits: `064b64a` (patch table), `39b6584` (crossings), `bd05bdf`
+  (group pass wired), plus the spec commit for §7.5.
 
 # Required reading
 
-1. `spec/boolean-ops.md` §7.1–§7.4 (rules, coplanar groups, patch identity), then
-   §8–§9.
-2. `notes/design-decisions.md`: the "M5.c step 2 blocked on vertex/edge identity"
-   entry, which records the three failed attempts and why they failed.
-3. `notes/run-status.md` and `notes/unsupervised-2026-10-19c.md`.
-4. `src/coplanar.rs` — the 2D core and its six tests.
+1. `spec/boolean-ops.md` §7.1–§7.5, especially §7.5's two local rules.
+2. `spec/acceptance.md` §8 (what Tier 2 requires today).
+3. `notes/design-decisions.md`: the run-4 entry (identity table; nested-region
+   fallback; kissing-union diagnosis).
+4. `src/patch.rs` and the Phase 4.5 helpers in `src/boolean.rs`.
 
 # Work plan
 
-## Step 1 — `src/patch.rs`: the identity table
+## Step 1 — acceptance page first
 
-Implement §7.4. Proposed API (adjust names if something reads better, but keep
-the split between planning and committing):
+Add to `spec/acceptance.md` §8:
 
-```rust
-pub struct SurfaceMap { surface: SurfaceId, u_period: Option<f64> }  // None: plane
-impl SurfaceMap { fn to_uv(&self, ctx, p: Point3) -> Option<Point2>;
-                  fn from_uv(&self, ctx, uv: Point2) -> Point3; }
+- **Face contact**: two 10³ cubes, one translated `(10,0,0)` — union is **one
+  solid** of volume 2000, watertight; intersection empty.
+- **Curve contact**: one translated `(10,10,0)` — union `num_solids() == 2`,
+  each component watertight; intersection empty; difference volume unchanged.
+- **Point contact**: one translated `(10,10,10)` — same as curve contact.
+- **Nested region**: a solid with an island inside a hole (planar analogue of a
+  glyph counter) — volume and solid count correct, watertight.
 
-pub struct SurfaceTable { /* plane/surface, eps, verts, edges */ }
-pub struct TableEdge { a: usize, b: usize, uv: (Point2, Point2),
-                       origin: EdgeOrigin }
-pub enum EdgeOrigin { Member { edge: EdgeId, t0: f64, t1: f64 }, New }
+Keep them as black-box cases with the existing oracles. No implementation in
+this step.
 
-impl SurfaceTable {
-    fn new(map: SurfaceMap, eps: f64) -> Self;
-    fn vertex(&mut self, p: Point3) -> usize;   // intern by 3D distance
-    fn segment(&mut self, a: usize, b: usize) -> usize;  // unordered pair
-    fn add_member_edge(&mut self, edge: EdgeId, t0: f64, t1: f64,
-                       interior: &[usize]) -> ...;  // one table edge per piece
-    fn commit(self, ctx: &mut Context) -> Result<Committed>; // vert/edge id maps
-}
-```
+## Step 2 — containment depth in the emitter
 
-Rules: intern points with a quantised key plus neighbour probing, so an
-eps-boundary pair cannot become two vertices. Key edges on the unordered vertex
-pair. Store provenance (`edge`, `t0`, `t1`), never a pcurve. `commit` is the
-only function that mutates the `Context`; it splits each member edge once from
-the plan and creates the `New` edges.
+Replace the `region.loops.len() > 2 → NotHandled` bail-out in
+`emit_patch_face` with depth assignment:
 
-Unit tests, before any wiring: two coincident points intern to one vertex;
-`segment(a,b)` and `segment(b,a)` intern to one edge; a crossing vertex inside a
-member edge produces two table edges with the correct parameter ranges; `commit`
-creates exactly one `VertexId`/`EdgeId` per table entry and splitting is applied
-once.
+- for each loop, count how many other loops contain a probe point;
+- a loop is an **outer** when its depth is even, a **hole** when odd;
+- attach each hole to the innermost containing outer; emit one face per outer.
 
-## Step 2 — `coplanar::combine` returns a region with crossings
+Probe points must be offset into the loop's interior, not a vertex (a shared
+vertex is ambiguous when loops touch).
 
-Change `combine` to return `Region { loops, crossings }` (keep the name; update
-the six existing tests mechanically to `.loops`). `crossings` are the 2D points
-where an operand's segment met the other's; they are already computed by the
-arrangement and currently discarded. Do not add a second, lossy entry point.
+**Acceptance**: a planar island case (square outer, square hole, smaller square
+island inside the hole) emits two faces with correct winding; the flush-pocket
+and contained-outline cases stay green; the `A`-glyph flush case still passes
+(it may still use the legacy path — that is fine and expected until curved
+groups land).
 
-## Step 3 — wire the group pass into `boolean.rs`
+## Step 3 — abutting coplanar neighbours
 
-- Replace the straight-line half of Phase 4.5 with: build the `SurfaceTable`
-  from the group (crossings seeded first, then member rims), resolve the region
-  loops through `table.vertex`/`table.segment`, `commit`, then emit.
-- Keep a separate, small `emit_patch_face` function (it takes the surface, the
-  table edge indices, the loop directions and the face sense). Pcurves are
-  derived there by projecting the edge's curve over its **full** parameter
-  domain onto the face's surface.
-- Curved-boundary groups keep the legacy keep/drop rule. Do not touch the
-  difference path beyond what the group pass needs.
+Group detection currently requires `faces_overlap` (a point of one outline
+inside the other), which misses coplanar faces that merely abut along an edge.
+Extend detection to coplanar cross-operand pairs whose domains abut, and let the
+existing 2D algebra produce the merged outline (union of abutting rectangles is
+one rectangle).
 
-## Step 4 — retire the markers and add the new cases
+This is what makes kissing-face union come out as **one solid**: the shared
+contact face becomes interior (§7.1 anti-aligned union) and the two operands'
+coplanar side faces merge, so the crease edge is no longer a boundary edge.
 
-- Remove the two `#[ignore]` attributes and the two `xfail` markers.
-- Add kissing-cube cases: union volume is the sum and watertight; intersection is
-  empty (`num_solids() == 0`, `mesh()` raises).
-- Add a contained-outline case (small cube on a big cube's face) for union and
-  difference, to prove the algebra reduces to the old keep/drop.
-- Record in `notes/design-decisions.md` that the weld pass was **not**
-  resurrected: identity is decided up front, not repaired.
+**Acceptance**: kissing cubes union → `num_solids() == 1`, volume 2000,
+watertight/manifold; delete the `xfail` marker. Kissing intersection stays empty.
+
+## Step 4 — §7.5 realisation (curve and point contact)
+
+Implement the two local rules:
+
+1. **No splitting from a boundary-located cut.** When building a face's cut
+   list, drop a cut whose midpoint lies on that face's rim — it cannot divide the
+   face, and applying it produces dangling edges. Keep cuts whose midpoint is
+   strictly interior.
+2. **Strict `Inside` only.** Classification must not treat `OnBoundary` as a
+   witness of overlap. Leave the current `Topology` error in place for a sample
+   that lands on the boundary; only relax it if a contact case actually hits it,
+   and record why.
+
+**Acceptance**: for both the `(10,10,0)` and `(10,10,10)` cases — union
+`num_solids() == 2` with each component watertight and manifold, total volume
+2000; intersection `num_solids() == 0` and `mesh()` raises; difference volume
+1000 with the minuend's faces intact; `select_contains` picks the component
+containing a probe. No shared b-rep edge or vertex between the two components.
 
 ## Step 5 — optional M5.d, only with budget to spare
 
 Native `build_cylinder`/`build_cone` on `Surface::Cylinder`/`Cone` plus uv-grid
-curved meshing per `meshing-export.md` §4.3. Curved acceptance volumes must still
-pass with the analytic builders.
+curved meshing per `meshing-export.md` §4.3. Curved acceptance volumes must keep
+passing with the analytic builders.
 
 # Acceptance
 
-- §7.4 invariants hold and are covered by the `patch.rs` unit tests.
-- `cargo test` green with **zero ignored** tests.
-- `pytest` green with **zero xfail** markers.
-- Overlapping cubes: union `1500 ± 0.1%`, intersection `500 ± 0.1%`, both
-  watertight and manifold, one solid each.
-- Kissing cubes: union = sum of volumes, watertight; intersection empty.
-- Tier 1 / 1.5 suite still green, including the flush and poke-through glyph
-  cases (the guard for the path being replaced).
-- No `Unsupported` from any planar coincident group.
+- `cargo test` green, **zero ignored**; `pytest` green with **zero xfail**.
+- Steps 1–4 acceptance above all green.
+- Tier 2 cases from run 4 unchanged: overlapping-cube union 1500, intersection
+  500, difference 500, all exact and watertight; flush and poke glyphs green.
+- No `Unsupported` from a planar coincident or contact case.
 
 # Tier declaration
 
-**Tier 2** requires Tier 1.5 still accepted plus all M5.a–M5.c acceptance above.
-M5.d is not a gate. Do not declare Tier 2 while anything above is red; report
-partial work as "present but not accepted", naming the failing test.
+**Tier 2** is already met per `spec/acceptance.md` §8. If steps 1–4 land, state
+"Tier 2, contact and loop-topology gaps closed"; if a step fails, keep Tier 2 and
+name the gap as "present but not accepted". M5.d is not a gate. Do not claim
+Tier 3 (M6 is untouched).
 
 # Test contract
 
 - Tier (a) inline Rust tests may be rewritten as internals change; tier (b)
   `tests/` Python tests may not be weakened, skipped, or deleted. Removing an
-  `xfail`/`#[ignore]` because the code was fixed is required; removing one
-  because the test is inconvenient is forbidden.
+  `xfail` because the code was fixed is required.
 - Oracles: watertightness from triangle edge incidence, manifold orientation,
   divergence-theorem volume against analytic values, solid counts, containment
-  probes. Never the kernel's mesher as the only oracle.
-- If the spec is ambiguous, choose the simplest option consistent with §7.1–§7.4,
-  record it in `notes/design-decisions.md`, and continue.
+  probes. Never the kernel's mesher alone.
+- If the spec is ambiguous, choose the simplest option consistent with
+  §7.1–§7.5, record it in `notes/design-decisions.md`, continue.
 
 # Process guards
 
-- Do **not** add a post-hoc weld/repair pass. Identity is planned, then applied.
-- Do **not** store pcurves or uv loops in the table.
-- Do **not** re-derive union/intersection through `a ∪ (b − a)`.
-- Do **not** attempt 3D rim-vertex surgery on the arrangement.
-- If wiring still fails after the table, stop and report with the failing edge
-  and the table contents at that point; do not iterate blindly.
+- Do **not** add a weld/repair pass, and do **not** unify coincident geometry
+  across solids that stay separate (§7.4/§7.5).
+- Do **not** disable the `OnBoundary` error to make a test pass.
+- Do **not** widen the group pass to curved boundaries; that is the deferred
+  §7.4 extension.
+- If step 3 regresses planar or glyph behaviour, stop and report the failing
+  case rather than iterating blindly.
 
 # Budget and stop rules
 
-- Cap **$9.50** for the session; `uv run ~/tools/spend.py --cap 9.5`.
-- Baseline at start $4.85; headroom to the cap is about $4.65.
-- Check spend after Step 1, after the first acceptance run in Step 3, and at
-  every step boundary.
-- At **$7.00** start the summary alongside the current step; start no new step.
-- At **$8.00** freeze features: finish the current step, consolidate, summary.
-- At **$8.75** stop feature work entirely: fix only breakage, write, push.
-- At **$9.50** or a non-zero `spend.py`, stop immediately.
+- Cap **$11.00** total; `uv run ~/tools/spend.py --cap 11`. Baseline $5.09.
+- Check spend after each step.
+- At **$8.50** start the summary alongside the current step; start no new step.
+- At **$9.50** freeze features: finish the current step, consolidate, summary.
+- At **$10.25** stop feature work: fix only breakage, write, push.
+- At **$11.00** or a non-zero `spend.py`, stop immediately and report.
 
 # Non-goals
 
-- Non-planar coincident groups (only the §7.4 extension notes are expected).
-- STEP, arbitrary NURBS, torus/M6 before M5.c is green, performance work,
-  cosmetic refactors, viewer changes.
+- Curved coincident groups (surface uv map, seam windows, polyline sampling).
+- M6 (torus, NURBS fallback, tangency policy), STEP, performance work, cosmetic
+  refactors, viewer changes.
 - Do not edit `goal.md` or `AGENTS.md` (except an outright error, noted). Do not
   write `~/wiki/`.
 
 # Stop and report
 
-1. Run the full suite; record exact counts and the tier declaration.
+1. Run the full suite; record exact counts and the tier statement.
 2. Update `notes/run-status.md` and write `notes/unsupervised-<date>.md`: tier,
-   steps completed, what works, what does not, test counts, final spend, design
-   decisions and surprises, next steps, and what a wiki proposal would have said.
+   steps completed, what works, what does not, counts, final spend, decisions and
+   surprises, next steps, and what a wiki proposal would have said.
 3. Commit on the work branch and push it.
 4. Email **jefwagner@gmail.com only**, subject `[jefscad2] unsupervised run
    <date>`, same content plus the final spend line, via
@@ -194,7 +193,7 @@ partial work as "present but not accepted", naming the failing test.
 
 # First action
 
-Confirm the baseline (58 passed / 2 ignored, 57 passed / 2 xfailed, fmt and
-clippy clean), record the starting commit and the $4.85 spend baseline in
+Confirm the baseline (64 passed / 0 ignored, 62 passed / 1 xfailed, fmt and
+clippy clean), record the starting commit and the $5.09 spend baseline in
 `notes/run-status.md`, commit the approved goal, then begin Step 1 with the
-`patch.rs` unit tests.
+acceptance page.

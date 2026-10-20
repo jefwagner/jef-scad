@@ -252,3 +252,13 @@ The oracle (two solids, 450π) is unchanged.
 - Tier: **2 per `spec/acceptance.md` §8** (all M5.a–M5.c acceptance green). The
   kissing-union case was added by this run's goal and is *not* met; it is
   reported as an open gap, not as a Tier 2 requirement.
+
+## Run 5 (2026-10-19, fifth leg) — contact and loop topology
+
+- Approved goal: `goal.md` (cap $11.00 total, freeze $9.50, stop $10.25,
+  summary $8.50). Baseline spend **$5.1283**.
+- Baseline: `cargo test` 64 passed / 0 ignored; `pytest` 62 passed / 1 xfailed.
+- Spec settled in pair mode: §7.5 now states the predicate by the dimension of
+  `A ∩ B` (3 → boolean, 2 → §7.1, ≤ 1 → separate solids) and realises the ≤ 1
+  case with two local rules (no split from a boundary-located cut; strict
+  `Inside` only), including the self-contact/no-unification note.
