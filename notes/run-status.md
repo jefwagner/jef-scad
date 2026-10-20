@@ -388,3 +388,10 @@ The oracle (two solids, 450π) is unchanged.
   **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
 - Tier: **Tier 2 retained**; a closed curved-curved numeric boolean is present
   as a Tier-3 enabler. Tier 3 is not claimed (M6 absent).
+
+## Run 10 (2026-10-20) — open and seam-crossing numeric SSI
+
+- Approved goal: `goal.md` (cap $6.00, summary $4.50, freeze $5.00, stop
+  $5.50). Same branch `agent/run-2026-10-20`, starting commit `15f2f9f`.
+- Baseline: `cargo test` 87 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt clean; clippy warning-free; spend $0.9377 (cumulative ≈$6.34).
