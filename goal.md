@@ -1,186 +1,199 @@
 # Approval status
 
 **Approved**
-2026-10-20 17:59 local time
+2026-10-20 18:33 local time
 jef
 
 Continuation on branch `agent/run-2026-10-20` (same branch; do not cut a new
-one). Starting commit `e8b7e4c`. Do not start implementation until jef signs
+one). Starting commit `15f2f9f`. Do not start implementation until jef signs
 and dates this file.
 
-Proposed spend cap: **$4.00** this session (cumulative ≈$5.93 at the start).
-Summary trigger **$3.00**, freeze **$3.25**, stop **$3.75**.
+Approved spend cap: **$6.00** this session (cumulative ≈$6.34 at the start).
+Summary trigger **$4.50**, freeze **$5.00**, stop **$5.50**.
 
-Read `notes/unsupervised-2026-10-20b.md` (run-8 summary and next steps),
-`notes/run-status.md`, and `notes/design-decisions.md` first. The spec is
-normative; these notes record state and decisions.
+Read `notes/unsupervised-2026-10-20c.md` (run-9 summary and next steps),
+`notes/run-status.md`, and the run-8/run-9 entries in
+`notes/design-decisions.md` first. The spec is normative; these notes record
+state and decisions.
 
 ---
 
 # Goal
 
-Wire the numeric curved–curved SSI into the b-rep and boolean pipeline for
-**closed sections**, keeping Tier 2 green. The first acceptance case is a
-sphere–sphere intersection lens.
+Finish the numeric curved–curved SSI by supporting **open curves** and
+**seam/boundary-crossing cuts**, then accept two curved–curved boolean cases:
 
-The numeric marcher already exists in `src/numeric.rs` and is tested standalone,
-but it is not yet a b-rep edge. This run makes it one, discovers seeds on a
-curved–curved face pair, clips a closed numeric section, and produces a
-watertight boolean result.
+1. Two centered, perpendicular cylinders whose intersection is the Steinmetz
+   solid (closed numeric curves crossing both cylinders' seams).
+2. A short cylinder against a long perpendicular cylinder, where the numeric
+   curves are truncated by the short cylinder's end caps (open numeric arcs).
+
+This completes the numeric SSI enabler. Tier 2 must stay green. Merging to
+`main` is a separate plan-mode step after this run lands.
 
 # Starting state
 
-- `/workspace`, devcontainer, branch `agent/run-2026-10-20`, tip `e8b7e4c`.
-- `cargo test`: 85 passed, 0 failed, 0 ignored. `pytest`: 67 passed, 0 xfailed.
-  fmt clean; clippy warning-free. Experiment spend to date ≈ **$5.93**.
-- Tier 2 is re-earned on exact surfaces. Analytic `Curve3::Ssi` /
-  `Ellipse3` and projected `Curve2::Ssi` pcurves are landed. Plane–curved SSI
-  and curved-face splitting pass the curved §8 acceptance cases.
-- `src/numeric.rs` has a deterministic 3D marcher (`march`) with cached nodes,
-  Newton correction, closed/tangent/stall handling, and standalone tests. It is
-  not wired into `Curve3`, `Curve2`, or `boolean()`.
-- `Curve3` is currently `Copy`; `Surface::Extrusion` stores a `Curve2` inline.
-  This is the blocker for carrying numeric nodes.
+- `/workspace`, devcontainer, branch `agent/run-2026-10-20`, tip `15f2f9f`.
+- `cargo test`: 87 passed, 0 failed, 0 ignored. `pytest`: 68 passed, 0 xfailed.
+  fmt clean; clippy warning-free. Experiment spend to date ≈ **$6.34**.
+- Numeric curved–curved SSI works for a **closed** section wholly inside one
+  face: `Curve3::Numeric` / `Curve2::Numeric`, deterministic uv-grid seeds,
+  Newton correction, cached nodes, projected pcurves, and the sphere–sphere
+  lens acceptance case.
+- A full-`u` sphere face was replaced by four half-`u` faces so the uv
+  arrangement has distinct meridian edges; pole self-loops are skipped in the
+  arrangement graph but remain in the b-rep and mesh.
+- Trimmed curved faces use 1-to-3 centroid refinement lifted onto the surface.
+- Open numeric marches and numeric curves crossing a seam/face boundary
+  currently return `Unsupported` before the arrangement.
 
 # Required reading
 
-1. `notes/unsupervised-2026-10-20b.md` — run-8 summary and next steps.
+1. `notes/unsupervised-2026-10-20c.md` — run-9 state and next steps.
 2. `notes/run-status.md` — full test and spend ledger.
-3. `notes/design-decisions.md` — SSI curve taxonomy, projected pcurves, curved
-   splitting, pole topology, deterministic boolean maps.
+3. `notes/design-decisions.md` — run-9 numeric/seam/sphere/refinement decisions.
 4. `spec/geometry.md`:
    - §2.2–2.3 3D curves and curve-global `t`;
    - §3 surfaces, §4 pcurves;
-   - §6 curve taxonomy, §6.1 numeric SSI (seeds, marching, cached nodes,
-     determinism, degeneracy).
+   - §6 curve taxonomy, §6.1 numeric SSI (seeds, marching, correction,
+     termination, degeneracy, determinism).
 5. `spec/boolean-ops.md`:
-   - §2 the phase pipeline; §3.2 the pair-selection table and the no-polyline
-     rule for curved–curved; §3.3 edge–face/edge–edge intersection points;
+   - §2 phases; §3.2 pair selection and the no-polyline rule; §3.3 edge–face
+     and edge–edge intersection points;
    - §4 arrangement/splitting; §7.1/§7.3/§7.4 coincidence;
    - §10 PIS, §11 degeneracy policy.
-6. `spec/meshing-export.md` §3 (boundary sampling) and §4.3 (standard patch
-   grid); `spec/acceptance.md` §8 and §11; `spec/python-api.md`.
-7. `src/geom.rs`, `src/numeric.rs`, `src/boolean.rs`, `src/brep.rs`,
+6. `spec/meshing-export.md` §3 (boundary sampling) and §4.3 (patch grid).
+7. `spec/acceptance.md` §8 and §11; `spec/python-api.md`.
+8. `src/numeric.rs`, `src/geom.rs`, `src/boolean.rs`, `src/brep.rs`,
    `src/patch.rs`, `src/mesher.rs`, `src/pis.rs`, `src/raycast.rs`.
 
 # Work plan
 
-## Step 1 — numeric curve as a first-class edge and pcurve
+## Step 1 — seam-aware pcurves and boundary-clipped marching
 
-The current `Copy` curve types cannot carry numeric nodes. Refactor without
-changing authored-profile semantics:
+- **Unwrap `u` per numeric arc.** `ProjectSurface::project_uv` returns
+  `u.rem_euclid(2π)`. For a numeric arc that crosses the seam, choose an
+  unwrapped branch so the pcurve runs from the left boundary value to the right
+  boundary value (e.g. `0 → 2π`) instead of jumping back to zero. Store the
+  branch/offset in `NumericPcurve2` (or precompute the projected uv nodes), and
+  ensure the pcurve endpoint matches the edge endpoint on the chosen side.
+  Analytic `Ssi` pcurves keep their current behaviour.
+- **Clip the march to the face domain.** Add a boundary-aware marcher that stops
+  when the current point leaves either face's uv domain, in addition to the
+  existing closed-loop/seed/singular terminations. Return the terminating point
+  and whether the curve closed. The marcher must not invent a chord across a
+  boundary.
+- **Seeds near boundaries.** Keep the deterministic uv-grid sign-change seeds,
+  and add seeds from face-boundary samples (a point on one face's boundary that
+  lies on the other surface and inside its face domain). Deduplicate and pick
+  the lowest deterministic seed. No seed and tangency remain
+  `Unsupported`/`Degenerate`.
+- **Split at boundary and seam crossings.** Split a numeric trace at every
+  crossing of a seam or face-boundary edge, not just at half arc length. Each
+  resulting arc has endpoints on existing or newly split boundary vertices.
+  Reuse existing edges/vertices; do not create duplicate edges or a third
+  coedge.
+- Add Rust tests: unwrapped seam pcurve round-trips both sides, an open march
+  stops on the expected boundary, a seam-crossing arc has endpoints on the
+  split seam, and no polyline edge is produced.
 
-- Split the authored profile subset into a copyable `Profile2`
-  (`Line2`/`Arc2`/`QuadBezier2`/`CubicBezier2`). `Surface::Extrusion.profile`
-  becomes `Profile2`, so `Surface` stays `Copy`. `Path2D` may keep the richer
-  curve type internally; converting to `Profile2` is where an SSI/numeric
-  pcurve is rejected as a profile.
-- Make `Curve2` and `Curve3` `Clone` rather than `Copy` (update the handful of
-  `*ctx.curve3(...)` / profile dereference sites; `Edge` still stores ids, not
-  curves).
-- Add `Curve3::Numeric(Arc<NumericCurve>)` with `domain`, `eval`, `dt`, `bbox`,
-  `closest_point`, and `type_name`. `eval(t)` uses the cached nodes exactly as
-  `NumericCurve::eval` does; `dt` may use the cached/neighbouring node
-  direction or a finite difference.
-- Add `Curve2::Numeric(NumericPcurve2 { surface: ProjectSurface, curve:
-  Arc<NumericCurve> })`; `eval(t)` projects `curve.eval(t)` onto the surface,
-  matching the exact 3D edge.
-- Keep `Curve2::Ssi` unchanged. Do not introduce a sampled/polyline edge.
-- Add Rust tests: numeric curve eval/bbox, pcurve round-trip on both surfaces,
-  and preservation of all existing 85 Rust tests.
+**Acceptance:** open and seam-crossing numeric arcs are first-class b-rep
+edges with pcurves that match their 3D trace on both sides of the seam.
 
-**Acceptance:** a numeric curve can be stored in the b-rep as an edge, has a
-pcurve on each incident surface, and no authored-profile or planar test changes
-behaviour.
+## Step 2 — wire open/seam-crossing arcs into the boolean
 
-## Step 2 — seed discovery and closed numeric cuts in the boolean
+- Replace the numeric `Unsupported` path with a general cut path:
+  - collect seeds for the face pair;
+  - march until closed or boundary exit;
+  - split at seam and boundary crossings;
+  - create numeric cut edges for each arc, with projected pcurves for both
+    incident faces;
+  - split the boundary edges at the arc endpoints (using the existing
+    split-edge identity rules) and attach the new coedges to both faces.
+- The arrangement must see each arc as a valid boundary-to-boundary or
+  boundary-to-interior path. Closed arcs still use the disk/annulus path from
+  run 9; open arcs create one cut per face piece.
+- Keep all existing checks: every edge exactly two coedges, no weld/repair pass,
+  no polyline SSI, no tessellated operand. Open numeric curves that cannot be
+  closed into a face loop must return a clear `Degenerate`/`Topology` error,
+  never a silently broken shell.
+- Add Rust topology tests for a seam-crossing open arc and for a boundary
+  endpoint shared by the numeric edge and a split rim/cap edge. Keep the
+  sphere–sphere lens green.
 
-- Make the numeric module expose a deterministic seed finder for a face pair:
-  sample one face's `uv` grid (fixed deterministic resolution), compare the
-  signed distance to the other surface at neighbouring samples, bisect sign
-  changes, Newton-correct, and deduplicate. Return a seed and a non-zero tangent
-  direction; report `Degenerate` for tangency and `Unsupported` when no seed is
-  found.
-- Add a closed-march path: call `numeric::march` from a seed, require
-  `closed == true`, and split the cached nodes at half arc length into two
-  numeric arcs between the same two endpoint vertices (the same construction
-  used for plane–sphere circles). The edge stays exact; both arcs carry
-  projected numeric pcurves.
-- Attach the two cut edges to both incident faces so the existing arrangement
-  can form the disk and outer-with-hole candidates. Keep every edge at exactly
-  two coedges.
-- For this run, an open numeric curve or one that crosses a face boundary
-  (cylinder/cone seams) returns a clean `Unsupported`, not a polyline and not a
-  silently clipped approximation. Record that in the summary.
-- Add Rust tests for deterministic seed selection, closed arc endpoints,
-  two-coedge incidence, and a numeric pcurve that matches the 3D edge.
+**Acceptance:** a closed seam-crossing numeric section and an open
+boundary-terminated section both enter the arrangement and produce two-coedge
+edges.
 
-**Acceptance:** a closed numeric section is accepted by the face arrangement;
-a no-seed or open case returns `Unsupported`/`Degenerate` cleanly.
+## Step 3 — curved–curved acceptance cases and regression
 
-## Step 3 — sphere–sphere boolean acceptance and regression
+### Case A — Steinmetz solid (closed, seam-crossing)
 
-Wire the closed numeric cut into `boolean()` for a curved–curved pair with no
-analytic entry.
+Two exact cylinders, radius `1`, length `4`, both centered at the origin with
+perpendicular axes:
 
-Use two exact spheres:
+- A: axis `+z`, `z ∈ [-2, 2]`;
+- B: axis `+x`, `x ∈ [-2, 2]` (a 90° rotation of the same cylinder).
 
-- A: radius `8`, centre `(0,0,0)`;
-- B: radius `4`, centre `(1, 2.5, 3)`.
+The intersection is the Steinmetz solid with analytic volume
 
-The surface-intersection circle is small and lies entirely inside one
-half-`u` face and one hemisphere of both spheres, so its pcurve is a closed
-loop away from the seams/equator. The intersection volume is analytically
+`16/3 r³ = 16/3 ≈ 5.333333`.
 
-`π (r1+r2-d)^2 [d^2 + 2d(r1+r2) - 3(r1-r2)^2] / (12d)
- = 268.05843877687386` with `d = sqrt(16.25)`.
+Python acceptance:
 
-Add a Python acceptance test:
+- one solid, watertight, manifold;
+- volume `16/3 ± 1%`;
+- bbox `(-1,-1,-1)..(1,1,1)`;
+- no polyline edge; all existing 68 Python tests remain green (this goal adds two).
 
-- `js.intersection(A, B)` → one solid, watertight, manifold;
-- volume `268.058 ± 1%`;
-- bbox `(-3,-1.5,-1)..(5,6.5,7)`;
-- no polyline edge; all existing 67 Python tests remain green.
+### Case B — truncated Steinmetz (open numeric arcs)
 
-Implementation note: the original z-offset example in the approved draft put
-the circle on a sphere latitude, which maps to a full-`u` line in that face's
-uv domain. The builder was split into four half-`u` sphere faces (keeping the
-same closed-surface topology) and the acceptance centre was chosen so the
-numeric pcurve is a proper closed loop. This is the same curved-curved case,
-not a weaker one.
+Use the same perpendicular cylinders, but A has length `1` and is centered at
+the origin (`z ∈ [-0.5, 0.5]`); B remains radius `1`, length `4`, axis `+x`.
+The numeric curves leave the short cylinder's lateral face through its end
+caps, so the boolean consumes open numeric arcs.
 
-Also add Rust tests for the closed boolean topology and the two-coedge
-invariant. Keep the Tier-2 curved, planar, glyph and contact acceptance green.
+The clipped Steinmetz volume is
 
-**Acceptance:** the sphere–sphere lens is watertight and manifold, with the
-analytic volume/bbox above; the numeric cut is an exact edge with projected
-pcurves and no tessellation.
+`V = 2 ∫_0^h A(z) dz`, with `h = 0.5` and
+`A(z) = 2 [ z√(1-z²) + asin(√(1-z²)) ]`,
+giving **3.0976014168** to 10 significant figures.
+
+Python acceptance:
+
+- one solid, watertight, manifold;
+- volume `3.0976014168 ± 1%`;
+- bbox `(-1,-1,-0.5)..(1,1,0.5)`;
+- the result contains no `Unsupported`/`Degenerate`; the open numeric arcs are
+  terminated on the cap rims, not closed with chords;
+- all existing tests remain green.
+
+Add Rust tier-(a) tests for the seam pcurve branch, open march termination,
+boundary vertex identity, and the two-coedge invariant on both cases.
 
 # Definition of done
 
 - Step 1–3 acceptance green.
-- `cargo test` green with **zero ignored**; `pytest` green with **zero xfailed**.
-- All prior Tier-2 curved acceptance and planar/glyph/contact cases stay green.
-- A numeric curved–curved edge is carried by the b-rep and consumed by the
-  boolean arrangement for a closed section.
-- Open/boundary-crossing numeric sections remain an explicit `Unsupported`, not
-  a polyline and not a hidden approximation.
+- `cargo test` green with **zero ignored**; `pytest` green with **zero
+  xfailed**.
+- All prior Tier-1/1.5 and Tier-2 cases remain green, including the
+  sphere–sphere numeric lens and contact/selection cases.
+- Numeric curved–curved SSI supports closed and open/seam-crossing sections;
+  no polyline fallback and no tessellation.
+- Every edge has two coedges; boundary arcs terminate on split boundary
+  vertices; no weld/repair pass was added.
 - `cargo fmt --check` clean; `cargo clippy --all-targets` warning-free.
-- No tessellated builder and no polyline SSI edge anywhere.
 
 # Tier declaration
 
-**Tier 2 retained.** The numeric curved–curved boolean is a Tier-3 enabler, but
-Tier 3 is not claimed because M6 (torus, NURBS fallback, deflection sweep) is
-absent. Report "Tier 3 enabler present, Tier 3 not claimed" if Step 3 lands.
-If any Step 1–3 acceptance fails, report Tier 2 and name the missing numeric
-wiring rather than overstating the result.
+**Tier 2 retained.** Completing numeric open/seam-crossing SSI is a Tier-3
+enabler. Tier 3 is **not** claimed because M6 (torus, NURBS fallback, deflection
+sweep) remains absent. Report "Tier 3 enabler present, Tier 3 not claimed".
 
 # Test contract
 
 - Tier (a) inline Rust tests may be rewritten as internals change. Tier (b)
-  `tests/` Python tests may be weakened only by an approved strict-`xfail`
-  conversion, which this goal does not contemplate.
+  Python tests may not be weakened, skipped or deleted.
 - Oracles: watertightness from triangle incidence, manifold orientation,
   divergence-theorem volume against analytic values, bbox, solid count,
   containment probes, and pcurve/edge round-trips.
@@ -189,47 +202,47 @@ wiring rather than overstating the result.
 
 # Process guards
 
-- **No tessellation in the b-rep.** The numeric edge is exact through its cached
-  nodes; only pcurve projection is allowed.
-- **No polyline SSI.** Open numeric sections return `Unsupported` for this run.
-- Do not add a weld/repair pass; do not unify coincident geometry across solids
+- **No tessellation in the b-rep.** Numeric edges stay exact through their
+  cached nodes; only pcurve projection is allowed.
+- **No polyline SSI.** An open numeric curve is split and attached; it is never
+  approximated by a chord chain.
+- Do not add a weld/repair pass. Do not unify coincident geometry across solids
   that stay separate.
 - Every edge-creation path must reuse existing vertices/edges where they
   coincide; every edge must end with exactly two coedges.
 - Keep each step in its own commit. Do not change planar/glyph meshes while
-  adding numeric wiring.
-- If the `Profile2` refactor or the first numeric cut does not validate quickly,
-  stop and report the failing curve/edge and surface parameters rather than
-  iterating blindly.
+  adding seam-aware numeric cuts.
+- If the first seam-crossing arc does not validate quickly, stop and report the
+  failing curve, seam and surface parameters rather than iterating blindly.
 - Do not edit `goal.md` or `AGENTS.md` (except an outright error, noted).
 
 # Non-goals
 
-- Open numeric SSI crossing cylinder/cone face seams (cylinder × cylinder).
 - Curved coincident partial-domain algebra.
 - Torus, NURBS fallback, M6, STEP, viewer changes, performance work.
-- `revolve`, non-uniform-scaled curved surfaces, reflection transforms.
-- A second curved–curved acceptance case; add it only if the first is green and
-  budget remains.
+- A general solution for self-intersecting SSI curves or multiple disjoint
+  numeric loops beyond the two acceptance cases.
+- Merging `agent/run-2026-10-20` to `main`; that is the next plan-mode step
+  after this run lands.
 
 # Budget and stop rules
 
-- Cap **$4.00** this session; use `uv run ~/tools/spend.py --cap 4.00` (or
-  `--cap 9.93` if the counter continues from ≈$5.93).
+- Cap **$6.00** this session; use `uv run ~/tools/spend.py --cap 6.00` (or
+  `--cap 12.34` if the counter continues from ≈$6.34).
 - Check spend after each step.
-- At **$3.00** start the summary alongside the current step; start no new step.
-- At **$3.25** freeze: finish the current step, consolidate, write the summary.
-- At **$3.75** stop feature work: fix only breakage, write, push.
-- At **$4.00** or a non-zero `spend.py`, stop immediately and report.
+- At **$4.50** start the summary alongside the current step; start no new step.
+- At **$5.00** freeze: finish the current step, consolidate, write the summary.
+- At **$5.50** stop feature work: fix only breakage, write, push.
+- At **$6.00** or a non-zero `spend.py`, stop immediately and report.
 
 # Stop and report
 
-1. Run the full suite; record exact counts, the tier statement, and whether the
-   sphere–sphere numeric boolean is green.
+1. Run the full suite; record exact counts, the tier statement, and whether both
+   Steinmetz cases are green.
 2. Update `notes/run-status.md`; write `notes/unsupervised-<date>.md` with tier,
    steps completed, what works, what does not, counts, final spend, decisions,
    surprises, and next steps.
-3. Commit on `agent/run-2026-10-20` and push it.
+3. Commit on `agent/run-2026-10-20` and push it. Do **not** merge to `main`.
 4. Email **jefwagner@gmail.com only**, subject
    `[jefscad2] unsupervised run <date>`, same content plus the final spend line,
    via `msmtp -t < summary-email.txt`. If it fails, say so in the committed
@@ -237,7 +250,7 @@ wiring rather than overstating the result.
 
 # First action
 
-Confirm the baseline on `agent/run-2026-10-20`: `cargo test` 85 passed /
-0 ignored, `pytest` 67 passed / 0 xfailed, fmt and clippy clean. Record the
+Confirm the baseline on `agent/run-2026-10-20`: `cargo test` 87 passed /
+0 ignored, `pytest` 68 passed / 0 xfailed, fmt and clippy clean. Record the
 starting commit and spend baseline in `notes/run-status.md`, then begin Step 1
-with the `Profile2` split and `Curve3::Numeric`.
+with the unwrapped numeric pcurve and the boundary-aware marcher.
