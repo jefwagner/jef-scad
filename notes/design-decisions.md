@@ -389,3 +389,19 @@
 - The primitive is deliberately independent of the arrangement and is the
   correct foundation for the next step. Do not revive the negative-cycle
   reinterpretation.
+
+## Run 12 blocker (2026-10-20)
+
+- The crossing-node experiment is reverted. Detecting approximate intersections
+  between numeric node polylines and splitting both curves at the closest
+  parameters produced clustered but non-identical crossing points. Even with a
+  larger cut snap, the arrangement received duplicate/zero-length numeric edges
+  at the crossing and still left cap-rim edges with one coedge.
+- The missing abstraction is a proper **planar graph builder**: canonicalize
+  crossing points, split edges once at the canonical vertex, and remove
+  zero-length pieces before any arrangement/splitting. Approximate pairwise
+  polyline nearest points are not sufficient.
+- The run-11 `split_loop_with_cut` primitive remains the best foundation, but it
+  must consume the noded graph, not raw approximate crossings.
+- No unverified open-path code is left enabled; open numeric sections still
+  return `Unsupported`. Tier 2 remains green.

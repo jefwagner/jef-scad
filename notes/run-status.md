@@ -439,3 +439,15 @@ The oracle (two solids, 450π) is unchanged.
   Same branch `agent/run-2026-10-20`, starting commit `58d88c2`.
 - Baseline: `cargo test` 89 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt clean; clippy warning-free; spend $1.4460 (cumulative ≈$6.75).
+
+### Run 12 outcome (crossing noding attempt blocked)
+
+- Attempted pairwise numeric-polyline intersection noding, canonical correction
+  and open-cut wiring. The experiment was reverted: crossing points clustered
+  without becoming one vertex, leaving duplicate/zero-length numeric edges and
+  missing cap faces.
+- Existing suite remains green: `cargo test` 89 passed / 0 ignored, `pytest`
+  68 passed / 0 xfailed; fmt/clippy clean.
+- Steinmetz cases still not green; open numeric sections remain `Unsupported`.
+- Tier: **2 retained**. The next attempt needs a proper planar graph builder
+  with canonical crossing vertices, not approximate pairwise nearest points.
