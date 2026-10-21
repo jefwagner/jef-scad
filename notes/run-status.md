@@ -487,3 +487,12 @@ The oracle (two solids, 450π) is unchanged.
   ignored, `pytest` 68 passed / 0 xfailed; fmt/clippy clean.
 - Tier: **2 retained**. Next attempt must focus on region extraction/candidate
   closure, not noding.
+
+## Run 15 (2026-10-20) — resilient numeric face-splitting (extended run)
+
+- Approved goal: `goal.md` (cap $12.00, summary $8.00, freeze $10.00, stop
+  $11.00). Same branch `agent/run-2026-10-20`, starting commit `6771702`.
+- Baseline: `cargo test` 90 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt/clippy clean; spend $1.7617 (cumulative ≈$6.76).
+- Invariants apply to committed results; transient graph/DCEL state may be
+  invalid but must not enter a SolidSet or be passed to validation/PIS/meshing.
