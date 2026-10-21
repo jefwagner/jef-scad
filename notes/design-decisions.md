@@ -417,3 +417,15 @@
   segment, carrying canonical crossing ids back to the 3D sub-edges/pcurves, and
   running region extraction/classification remain unwired. Open numeric SSI
   still returns `Unsupported`; Steinmetz is not green.
+
+## Run 14 blocker (2026-10-20)
+
+- The uv-to-numeric crossing bridge was attempted: numeric cut edges projected
+  to face uv, intersected with `uv_intersection`, split at canonical points,
+  endpoints corrected, and open cuts re-enabled through the arrangement.
+- It still produced an open result (cap-rim edges with one coedge). Crossing
+  vertices are now shared, so the remaining failure is in **region extraction /
+  candidate closure**, not noding: the arrangement leaves lateral pieces that
+  reach the cylinder end caps, whose cap faces are not emitted.
+- The experiment was reverted. Open numeric SSI remains `Unsupported`; the
+  Steinmetz cases are not green.

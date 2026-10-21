@@ -477,3 +477,13 @@ The oracle (two solids, 450π) is unchanged.
   Same branch `agent/run-2026-10-20`, starting commit `df017dd`.
 - Baseline: `cargo test` 90 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt clean; clippy warning-free; spend $1.6606.
+
+### Run 14 outcome (uv bridge attempted; regions still open)
+
+- Tried the uv-to-numeric crossing bridge and re-enabled open cuts. Canonical
+  crossing points were shared, but the result still had unmatched cap-rim edges
+  with one coedge, so the noded graph is not being closed into regions.
+- Reverted the experiment; existing suite green: `cargo test` 90 passed / 0
+  ignored, `pytest` 68 passed / 0 xfailed; fmt/clippy clean.
+- Tier: **2 retained**. Next attempt must focus on region extraction/candidate
+  closure, not noding.
