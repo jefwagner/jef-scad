@@ -451,3 +451,10 @@ The oracle (two solids, 450π) is unchanged.
 - Steinmetz cases still not green; open numeric sections remain `Unsupported`.
 - Tier: **2 retained**. The next attempt needs a proper planar graph builder
   with canonical crossing vertices, not approximate pairwise nearest points.
+
+## Run 13 (2026-10-20) — canonical uv cut graph (Steinmetz)
+
+- Approved goal: `goal.md` (cap $6.00, summary $4.50, freeze $5.00, stop $5.50).
+  Same branch `agent/run-2026-10-20`, starting commit `bb47adc`.
+- Baseline: `cargo test` 89 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt clean; clippy warning-free; spend $1.5653 (cumulative ≈$6.76).
