@@ -496,3 +496,11 @@ The oracle (two solids, 450π) is unchanged.
   fmt/clippy clean; spend $1.7617 (cumulative ≈$6.76).
 - Invariants apply to committed results; transient graph/DCEL state may be
   invalid but must not enter a SolidSet or be passed to validation/PIS/meshing.
+
+### Run 15 outcome (R1 landed; face splitting blocked)
+
+- Canonical march spacing and tighter eval correction; step-count independence
+  and memoryless-eval tests added.
+- Counts: `cargo test` 92 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt/clippy clean.
+- Open numeric face splitting/Steinmetz still not green. Tier 2 retained.

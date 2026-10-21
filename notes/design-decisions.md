@@ -429,3 +429,14 @@
   reach the cylinder end caps, whose cap faces are not emitted.
 - The experiment was reverted. Open numeric SSI remains `Unsupported`; the
   Steinmetz cases are not green.
+
+## Run 15 partial (2026-10-20)
+
+- **Numeric curves are now step-count independent.** `march`/`march_segment`
+  ignore the caller step and use a canonical spacing `0.01 * seed_scale`, so the
+  same seed/surfaces produce the same cached nodes and the same `eval(t)`.
+  Eval correction is tightened to `eps_rel * 1e-3 * scale` and is memoryless.
+- Tests cover step-count independence (0.2 vs 0.0125 requested) and 100
+  interleaved evals; existing numeric tests remain green.
+- Face splitting with numeric curves is still not landed; open numeric SSI
+  remains `Unsupported`. R1 is complete; R2/Strategy ladder work remains.
