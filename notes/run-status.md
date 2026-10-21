@@ -470,3 +470,10 @@ The oracle (two solids, 450π) is unchanged.
 - Counts: `cargo test` 90 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt/clippy clean.
 - Tier: **2 retained**; Steinmetz cases still not green.
+
+## Run 14 (2026-10-20) — uv crossing ids to numeric cut edges (Steinmetz)
+
+- Approved goal: `goal.md` (cap $6.00, summary $4.50, freeze $5.00, stop $5.50).
+  Same branch `agent/run-2026-10-20`, starting commit `df017dd`.
+- Baseline: `cargo test` 90 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt clean; clippy warning-free; spend $1.6606.
