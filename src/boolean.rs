@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::brep::{
-    CoEdge, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, Provenance, ShellId,
-    SolidSetId, SurfaceId, VertexId, face_uv_contours,
+    CoEdge, CoEdgeId, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation,
+    Provenance, ShellId, SolidSetId, SurfaceId, VertexId, face_uv_contours,
 };
 use crate::error::{JefscadError, Result, topology, unsupported};
 use crate::geom::{
@@ -2177,6 +2177,80 @@ fn cycle_points(half_edges: &[OutHalfEdge], cycle: &[usize]) -> Vec<Point2> {
     pts
 }
 
+/// Split an outer loop into two loops with an open cut path. The cut coedges
+/// must form a contiguous path from one loop vertex to another. The cut is
+/// inserted once in each direction; boundary chains keep their coedges.
+#[allow(dead_code)] // wired into open numeric cuts in the next step
+fn split_loop_with_cut(
+    ctx: &mut Context,
+    outer: LoopId,
+    cut: &[CoEdgeId],
+) -> Result<Option<(LoopId, LoopId)>> {
+    if cut.is_empty() {
+        return Ok(None);
+    }
+    let coedges = ctx.loop_(outer).coedges.clone();
+    if coedges.len() < 3 {
+        return Ok(None);
+    }
+    let start_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v0,
+            Orientation::Reverse => e.v1,
+        }
+    };
+    let end_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v1,
+            Orientation::Reverse => e.v0,
+        }
+    };
+    let a = start_of(ctx, cut[0]);
+    let b = end_of(ctx, *cut.last().unwrap());
+    if a == b {
+        return Ok(None);
+    }
+    let starts: Vec<_> = coedges.iter().map(|&c| start_of(ctx, c)).collect();
+    let Some(i) = starts.iter().position(|&v| v == a) else {
+        return Ok(None);
+    };
+    let Some(j) = starts.iter().position(|&v| v == b) else {
+        return Ok(None);
+    };
+    if i == j {
+        return Ok(None);
+    }
+    let mut chain1 = Vec::new();
+    let mut k = i;
+    while k != j {
+        chain1.push(coedges[k]);
+        k = (k + 1) % coedges.len();
+    }
+    let mut chain2 = Vec::new();
+    let mut k = j;
+    while k != i {
+        chain2.push(coedges[k]);
+        k = (k + 1) % coedges.len();
+    }
+    let mut loop1 = chain1;
+    for &cid in cut.iter().rev() {
+        let c = *ctx.coedge(cid);
+        loop1.push(ctx.add_coedge(c.edge, c.orientation.flipped(), c.pcurve));
+    }
+    let mut loop2 = chain2;
+    for &cid in cut {
+        let c = *ctx.coedge(cid);
+        loop2.push(ctx.add_coedge(c.edge, c.orientation, c.pcurve));
+    }
+    let l1 = ctx.add_loop(loop1, true);
+    let l2 = ctx.add_loop(loop2, true);
+    Ok(Some((l1, l2)))
+}
+
 fn reverse_hes(hes: &mut Vec<OutHalfEdge>) {
     hes.reverse();
     for h in hes.iter_mut() {
@@ -3297,5 +3371,79 @@ mod tests {
         assert!((bbox.max.x - 5.0).abs() < 1e-6);
         assert!((bbox.max.y - 6.5).abs() < 1e-6);
         assert!((bbox.max.z - 7.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn loop_split_with_cut_keeps_two_coedges_and_contiguity() {
+        use crate::compiler::build_cuboid;
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let top = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Plane(p) if (p.p0.z - 10.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let face = ctx.face(top).clone();
+        let coedges = ctx.loop_(face.outer).coedges.clone();
+        assert_eq!(coedges.len(), 4);
+        let start_of = |ctx: &Context, cid: CoEdgeId| -> VertexId {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v0,
+                Orientation::Reverse => e.v1,
+            }
+        };
+        let a = start_of(&ctx, coedges[0]);
+        let b = start_of(&ctx, coedges[2]);
+        let pa = ctx.vertex(a).point;
+        let pb = ctx.vertex(b).point;
+        let plane = match ctx.surface(face.surface) {
+            Surface::Plane(p) => *p,
+            _ => unreachable!(),
+        };
+        let uv = |p: Point3| {
+            Point2::new(
+                (p - plane.p0).dot(plane.u_dir),
+                (p - plane.p0).dot(plane.v_dir),
+            )
+        };
+        let c3 = ctx.add_curve3(Curve3::line(pa, pb));
+        let edge = ctx.add_edge(c3, a, b, 0.0, 1.0);
+        let pc = ctx.add_curve2(Curve2::line(uv(pa), uv(pb)));
+        let cut = ctx.add_coedge(edge, Orientation::Forward, pc);
+        let (l1, l2) = split_loop_with_cut(&mut ctx, face.outer, &[cut])
+            .unwrap()
+            .unwrap();
+        ctx.rebuild_indices();
+        let c1 = ctx.loop_(l1).coedges.clone();
+        let c2 = ctx.loop_(l2).coedges.clone();
+        assert_eq!(c1.len(), 3);
+        assert_eq!(c2.len(), 3);
+        let end_of = |ctx: &Context, cid: CoEdgeId| -> VertexId {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v1,
+                Orientation::Reverse => e.v0,
+            }
+        };
+        for loop_ in [&c1, &c2] {
+            for i in 0..loop_.len() {
+                let j = (i + 1) % loop_.len();
+                assert_eq!(end_of(&ctx, loop_[i]), start_of(&ctx, loop_[j]));
+            }
+        }
+        let cut_uses: Vec<_> = c1
+            .iter()
+            .chain(c2.iter())
+            .filter(|&&cid| ctx.coedge(cid).edge == edge)
+            .map(|&cid| ctx.coedge(cid).orientation)
+            .collect();
+        assert_eq!(cut_uses.len(), 2);
+        assert_ne!(cut_uses[0], cut_uses[1]);
     }
 }
