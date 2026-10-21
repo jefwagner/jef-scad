@@ -2177,6 +2177,73 @@ fn cycle_points(half_edges: &[OutHalfEdge], cycle: &[usize]) -> Vec<Point2> {
     pts
 }
 
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
+struct UvSeg {
+    a: Point2,
+    b: Point2,
+}
+
+#[allow(dead_code)]
+fn uv_intersection(a: UvSeg, b: UvSeg, tol: f64) -> Option<(f64, f64)> {
+    let r = a.b - a.a;
+    let s = b.b - b.a;
+    let den = r.cross(s);
+    if den.abs() <= tol {
+        return None;
+    }
+    let q = b.a - a.a;
+    let t = q.cross(s) / den;
+    let u = q.cross(r) / den;
+    if t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0 {
+        Some((t, u))
+    } else {
+        None
+    }
+}
+
+/// Canonical 2D uv noding: split every segment at pairwise intersections and
+/// return the shared crossing points plus the split segments.
+#[allow(dead_code)]
+fn node_uv_segments(segments: &[UvSeg], tol: f64) -> (Vec<UvSeg>, Vec<Point2>) {
+    let mut crossings: Vec<Point2> = Vec::new();
+    let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); segments.len()];
+    for i in 0..segments.len() {
+        for j in (i + 1)..segments.len() {
+            if let Some((t, u)) = uv_intersection(segments[i], segments[j], tol) {
+                let p = segments[i].a + (segments[i].b - segments[i].a) * t;
+                let cp = crossings
+                    .iter()
+                    .find(|q| q.distance(p) <= tol)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        crossings.push(p);
+                        p
+                    });
+                cuts[i].push(t);
+                cuts[j].push(u);
+                let _ = cp;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, seg) in segments.iter().enumerate() {
+        let mut ts = cuts[i].clone();
+        ts.push(0.0);
+        ts.push(1.0);
+        ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        ts.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+        for w in ts.windows(2) {
+            let a = seg.a + (seg.b - seg.a) * w[0];
+            let b = seg.a + (seg.b - seg.a) * w[1];
+            if a.distance(b) > tol {
+                out.push(UvSeg { a, b });
+            }
+        }
+    }
+    (out, crossings)
+}
+
 /// Split an outer loop into two loops with an open cut path. The cut coedges
 /// must form a contiguous path from one loop vertex to another. The cut is
 /// inserted once in each direction; boundary chains keep their coedges.
@@ -3445,5 +3512,49 @@ mod tests {
             .collect();
         assert_eq!(cut_uses.len(), 2);
         assert_ne!(cut_uses[0], cut_uses[1]);
+    }
+
+    #[test]
+    fn uv_crossing_chords_node_to_four_regions() {
+        let rect = [
+            UvSeg {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(4.0, 0.0),
+            },
+            UvSeg {
+                a: Point2::new(4.0, 0.0),
+                b: Point2::new(4.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(4.0, 3.0),
+                b: Point2::new(0.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(0.0, 3.0),
+                b: Point2::new(0.0, 0.0),
+            },
+        ];
+        let chords = [
+            UvSeg {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(4.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(0.0, 3.0),
+                b: Point2::new(4.0, 0.0),
+            },
+        ];
+        let mut segs = rect.to_vec();
+        segs.extend_from_slice(&chords);
+        let (noded, crossings) = node_uv_segments(&segs, 1e-9);
+        assert_eq!(crossings.len(), 1);
+        assert!(crossings[0].distance(Point2::new(2.0, 1.5)) < 1e-9);
+        // 4 boundary + 4 chord halves.
+        assert_eq!(noded.len(), 8);
+        // V = 4 corners + 1 crossing; E = 8; interior faces = E - V + 1.
+        let v = 5usize;
+        let e = noded.len();
+        assert_eq!(e - v + 1, 4);
+        assert!(noded.iter().all(|s| s.a.distance(s.b) > 1e-9));
     }
 }
