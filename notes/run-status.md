@@ -411,3 +411,10 @@ The oracle (two solids, 450π) is unchanged.
   **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
 - Tier: **2 retained**. This run did not complete the declared Tier-3 enabler;
   report the open-cut arrangement blocker explicitly.
+
+## Run 11 (2026-10-20) — explicit face-loop splitting for open numeric cuts
+
+- Approved goal: `goal.md` (cap $6.00, summary $4.50, freeze $5.00, stop $5.50).
+  Same branch `agent/run-2026-10-20`, starting commit `4110e1b`.
+- Baseline: `cargo test` 88 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt clean; clippy warning-free; spend $1.3418 (cumulative ≈$6.70).
