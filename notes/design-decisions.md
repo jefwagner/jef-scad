@@ -405,3 +405,15 @@
   must consume the noded graph, not raw approximate crossings.
 - No unverified open-path code is left enabled; open numeric sections still
   return `Unsupported`. Tier 2 remains green.
+
+## Run 13 partial (2026-10-20)
+
+- **2D uv noding gate landed.** `uv_intersection` uses the 2D segment
+  parameters, and `node_uv_segments` canonicalizes crossings and drops
+  zero-length pieces. The gate test (rectangle plus two crossing chords) yields
+  one shared crossing, 8 noded edges and four interior regions by Euler count.
+  This is the correct replacement for the reverted 3D nearest-point noding.
+- **Numeric integration did not land.** Mapping each numeric cut edge to a uv
+  segment, carrying canonical crossing ids back to the 3D sub-edges/pcurves, and
+  running region extraction/classification remain unwired. Open numeric SSI
+  still returns `Unsupported`; Steinmetz is not green.

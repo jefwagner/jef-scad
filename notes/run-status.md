@@ -458,3 +458,15 @@ The oracle (two solids, 450π) is unchanged.
   Same branch `agent/run-2026-10-20`, starting commit `bb47adc`.
 - Baseline: `cargo test` 89 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt clean; clippy warning-free; spend $1.5653 (cumulative ≈$6.76).
+
+### Run 13 outcome (uv noding gate only; numeric wiring blocked)
+
+- Added `uv_intersection` / `node_uv_segments` and the two-crossing-chords gate
+  test: one canonical crossing, 8 noded edges, four interior regions by Euler
+  count, no zero-length pieces.
+- Numeric open cuts are still gated. Mapping numeric cut edges to these uv
+  segments and propagating canonical vertices back to the 3D numeric sub-edges
+  is the remaining wiring.
+- Counts: `cargo test` 90 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt/clippy clean.
+- Tier: **2 retained**; Steinmetz cases still not green.
