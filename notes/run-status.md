@@ -418,3 +418,17 @@ The oracle (two solids, 450π) is unchanged.
   Same branch `agent/run-2026-10-20`, starting commit `4110e1b`.
 - Baseline: `cargo test` 88 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt clean; clippy warning-free; spend $1.3418 (cumulative ≈$6.70).
+
+### Run 11 outcome (loop-split primitive only; acceptance blocked)
+
+- Added and unit-tested `split_loop_with_cut`: one planar top face plus a
+  boundary-to-boundary diagonal yields two contiguous loops, three coedges per
+  loop, and two oppositely oriented coedges on the cut edge.
+- Open numeric paths are still not wired into this primitive. The clipped
+  segments must be grouped per face, the boundary endpoints split/reused, and
+  the resulting loops fed through classification; that remains the blocker.
+- Steinmetz Case A/B are not green; open numeric segments still return
+  `Unsupported`.
+- Final counts: `cargo test` **89 passed, 0 failed, 0 ignored**; `pytest`
+  **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
+- Tier: **2 retained**. The Tier-3 enabler remains incomplete.

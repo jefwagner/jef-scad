@@ -373,3 +373,19 @@
 - **Steinmetz acceptance did not land.** Both the centered and truncated cases
   reach the numeric tracing/seed stage, but the boolean stops at the open-cut
   gate. Tier 2 remains green; no Tier-3 enabler is claimed for open sections.
+
+## Run 11 partial (2026-10-20)
+
+- **Explicit loop split primitive landed.** `split_loop_with_cut` splits an
+  outer loop at two boundary vertices and inserts a contiguous cut path once in
+  each direction. The planar unit test asserts loop contiguity, three coedges
+  per resulting loop, and exactly two oppositely oriented coedges on the cut
+  edge. Boundary chains keep their existing coedges and pcurves.
+- **Numeric integration did not land.** Grouping the clipped open numeric
+  segments into per-face boundary-to-boundary paths, constructing the face
+  candidates from the split loops, and attaching the seam-branch pcurves still
+  need wiring. The open numeric boolean therefore remains `Unsupported`; the
+  Steinmetz acceptance cases are still not green.
+- The primitive is deliberately independent of the arrangement and is the
+  correct foundation for the next step. Do not revive the negative-cycle
+  reinterpretation.
