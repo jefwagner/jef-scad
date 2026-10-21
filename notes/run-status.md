@@ -432,3 +432,10 @@ The oracle (two solids, 450π) is unchanged.
 - Final counts: `cargo test` **89 passed, 0 failed, 0 ignored**; `pytest`
   **68 passed, 0 xfailed**; fmt clean; clippy warning-free.
 - Tier: **2 retained**. The Tier-3 enabler remains incomplete.
+
+## Run 12 (2026-10-20) — node open numeric cut graphs (Steinmetz)
+
+- Approved goal: `goal.md` (cap $6.00, summary $4.50, freeze $5.00, stop $5.50).
+  Same branch `agent/run-2026-10-20`, starting commit `58d88c2`.
+- Baseline: `cargo test` 89 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
+  fmt clean; clippy warning-free; spend $1.4460 (cumulative ≈$6.75).
