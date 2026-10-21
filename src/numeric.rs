@@ -146,7 +146,7 @@ impl NumericCurve {
         // its pcurve projection round-trips.
         let scale = q.length().max(1.0);
         let tol = Tolerance::default();
-        let eps = tol.eps_rel * scale;
+        let eps = tol.eps_rel * scale * 1e-3;
         let _ = correct(&self.surface_a, &self.surface_b, &mut q, eps, &tol);
         q
     }
@@ -202,8 +202,11 @@ pub fn march(
     tol: &Tolerance,
 ) -> Result<NumericCurve> {
     let scale = seed.length().max(1.0);
-    let step = if step > 0.0 { step } else { 0.05 * scale };
-    let eps = tol.eps_rel * scale;
+    // The node spacing is canonical, not caller-chosen: the same seed/surfaces
+    // must produce the same cached curve regardless of the requested step.
+    let _requested_step = step;
+    let step = (0.01 * scale).max(1e-4);
+    let eps = tol.eps_rel * scale * 1e-3;
     let (na, ra) = closest_and_normal(&surface_a, seed).ok_or(JefscadError::Unsupported(
         "numeric SSI: unsupported surface A".into(),
     ))?;
@@ -296,8 +299,9 @@ where
 {
     let inside = |p: Point3| inside_a(p) && inside_b(p);
     let scale = seed.length().max(1.0);
-    let step = if step > 0.0 { step } else { 0.05 * scale };
-    let eps = tol.eps_rel * scale;
+    let _requested_step = step;
+    let step = (0.01 * scale).max(1e-4);
+    let eps = tol.eps_rel * scale * 1e-3;
     let mut p = seed;
     correct(&surface_a, &surface_b, &mut p, eps, tol)?;
     if !inside(p) {
@@ -693,5 +697,58 @@ mod tests {
         assert!(last.point.y >= -1e-9);
         assert!(curve.nodes.len() > 8);
         assert!(curve.max_residual() < 1e-7);
+    }
+
+    #[test]
+    fn eval_is_independent_of_requested_step_count() {
+        let (a, b) = crossing_spheres();
+        let coarse = march(
+            a,
+            b,
+            Point3::new(3.0, 4.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            0.2,
+            800,
+            &Tolerance::default(),
+        )
+        .unwrap();
+        let fine = march(
+            a,
+            b,
+            Point3::new(3.0, 4.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            0.0125,
+            800,
+            &Tolerance::default(),
+        )
+        .unwrap();
+        assert_eq!(coarse.nodes.len(), fine.nodes.len());
+        let total = coarse.domain().1;
+        for k in 1..32 {
+            let t = total * k as f64 / 32.0;
+            assert!(coarse.eval(t).distance(fine.eval(t)) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn eval_is_memoryless() {
+        let (a, b) = crossing_spheres();
+        let curve = march(
+            a,
+            b,
+            Point3::new(3.0, 4.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            0.05,
+            800,
+            &Tolerance::default(),
+        )
+        .unwrap();
+        let total = curve.domain().1;
+        let t = 0.37 * total;
+        let first = curve.eval(t);
+        for k in 0..100 {
+            let _ = curve.eval(total * k as f64 / 100.0);
+        }
+        assert_eq!(first, curve.eval(t));
     }
 }
