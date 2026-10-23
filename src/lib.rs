@@ -17,6 +17,7 @@ pub mod boolean;
 pub mod brep;
 pub mod compiler;
 pub mod coplanar;
+pub mod dcel;
 pub mod error;
 pub mod export;
 pub mod font;
