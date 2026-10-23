@@ -912,4 +912,51 @@ mod tests {
             assert!(d > 1e-3 && d < std::f64::consts::PI);
         }
     }
+
+    #[test]
+    fn steinmetz_crossing_sectors_form_four_halfedge_loops() {
+        use crate::geom::ProjectSurface;
+        let (a, b) = steinmetz_cylinders();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),   // curve 1, +
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),  // curve 2, +
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2), // curve 1, -
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),  // curve 2, -
+        ];
+        let proj = ProjectSurface::from_surface(&a).unwrap();
+        let p_uv = proj.project_uv(p).unwrap();
+        let mut rays: Vec<(f64, usize)> = Vec::new();
+        for (i, branch) in branches.iter().enumerate() {
+            let mut seed = p + *branch * 0.02;
+            seed = correct_point(a, b, seed, &Tolerance::default()).unwrap();
+            let trace =
+                march_to_singular(a, b, seed, -*branch, 1e-3, 5000, &Tolerance::default()).unwrap();
+            let q = trace.curve.nodes.last().unwrap().point;
+            let r = continue_from(a, b, q, trace.tangent, 0.05, &Tolerance::default()).unwrap();
+            let uv = proj.project_uv(r).unwrap();
+            let d = uv - p_uv;
+            assert!(d.length() > 1e-6);
+            rays.push((d.v.atan2(d.u), i % 2));
+        }
+        rays.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        assert_eq!(rays.len(), 4);
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            let gap = rays[n].0 - rays[k].0 + if n == 0 { std::f64::consts::TAU } else { 0.0 };
+            assert!(gap > 1e-3 && gap < std::f64::consts::PI);
+            // A sector at a degree-4 crossing is bounded by adjacent rays from
+            // different curves. Opposite rays (k and k+2) are the same curve.
+            assert_ne!(
+                rays[k].1, rays[n].1,
+                "sector must turn from one curve to the other"
+            );
+            assert_eq!(
+                rays[k].1,
+                rays[(k + 2) % 4].1,
+                "opposite rays are one smooth curve"
+            );
+        }
+    }
 }
