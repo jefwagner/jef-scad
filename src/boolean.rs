@@ -3557,4 +3557,141 @@ mod tests {
         assert_eq!(e - v + 1, 4);
         assert!(noded.iter().all(|s| s.a.distance(s.b) > 1e-9));
     }
+
+    #[test]
+    fn planar_crossing_emits_four_faces_from_dcel() {
+        use crate::compiler::build_cuboid;
+        use crate::dcel::Dcel;
+        use std::collections::BTreeMap;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let top = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Plane(p) if (p.p0.z - 10.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let face = ctx.face(top).clone();
+        let plane = match ctx.surface(face.surface) {
+            Surface::Plane(p) => *p,
+            _ => unreachable!(),
+        };
+        let uv = |p: Point3| {
+            Point2::new(
+                (p - plane.p0).dot(plane.u_dir),
+                (p - plane.p0).dot(plane.v_dir),
+            )
+        };
+        let coedges = ctx.loop_(face.outer).coedges.clone();
+        let mut nodes: BTreeMap<VertexId, crate::dcel::NodeId> = BTreeMap::new();
+        let mut node_vertices: Vec<VertexId> = Vec::new();
+        let mut dcel = Dcel::new();
+        let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+        let node_for = |ctx: &Context,
+                        dcel: &mut Dcel,
+                        v: VertexId,
+                        nodes: &mut BTreeMap<VertexId, crate::dcel::NodeId>,
+                        node_vertices: &mut Vec<VertexId>| {
+            *nodes.entry(v).or_insert_with(|| {
+                let p = ctx.vertex(v).point;
+                let id = dcel.add_node(uv(p), p);
+                node_vertices.push(v);
+                id
+            })
+        };
+        for &cid in &coedges {
+            let c = *ctx.coedge(cid);
+            let e = *ctx.edge(c.edge);
+            payloads.push((c.edge, c.pcurve));
+            let idx = payloads.len() - 1;
+            let n0 = node_for(&ctx, &mut dcel, e.v0, &mut nodes, &mut node_vertices);
+            let n1 = node_for(&ctx, &mut dcel, e.v1, &mut nodes, &mut node_vertices);
+            dcel.add_edge(n0, n1, idx);
+        }
+        let center = ctx.add_vertex(plane.p0 + plane.u_dir * 5.0 + plane.v_dir * 5.0);
+        let center_node = dcel.add_node(Point2::new(5.0, 5.0), ctx.vertex(center).point);
+        node_vertices.push(center);
+        nodes.insert(center, center_node);
+        let corners: Vec<VertexId> = coedges
+            .iter()
+            .map(|&cid| {
+                let c = ctx.coedge(cid);
+                let e = ctx.edge(c.edge);
+                match c.orientation {
+                    Orientation::Forward => e.v0,
+                    Orientation::Reverse => e.v1,
+                }
+            })
+            .collect();
+        let center_uv = Point2::new(5.0, 5.0);
+        for &corner in &corners {
+            let pc = ctx.vertex(corner).point;
+            let c3 = ctx.add_curve3(Curve3::line(ctx.vertex(center).point, pc));
+            let edge = ctx.add_edge(c3, center, corner, 0.0, 1.0);
+            let pcurve = ctx.add_curve2(Curve2::line(center_uv, uv(pc)));
+            payloads.push((edge, pcurve));
+            let idx = payloads.len() - 1;
+            let cn = node_for(&ctx, &mut dcel, corner, &mut nodes, &mut node_vertices);
+            dcel.add_edge(center_node, cn, idx);
+        }
+        dcel.build();
+        let positive = dcel.positive_cycles();
+        assert_eq!(positive.len(), 4);
+        let start_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v0,
+                Orientation::Reverse => e.v1,
+            }
+        };
+        let end_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v1,
+                Orientation::Reverse => e.v0,
+            }
+        };
+        let mut total_area = 0.0;
+        let mut cut_uses: BTreeMap<usize, Vec<Orientation>> = BTreeMap::new();
+        for cycle in &positive {
+            let mut loop_coedges = Vec::new();
+            for &he in &cycle.half_edges {
+                let h = *dcel.half_edge(he);
+                let e = *dcel.edge(h.edge);
+                let (edge, pcurve) = payloads[e.payload];
+                let origin = node_vertices[h.origin.0];
+                let oe = *ctx.edge(edge);
+                let orientation = if oe.v0 == origin {
+                    Orientation::Forward
+                } else {
+                    Orientation::Reverse
+                };
+                cut_uses.entry(edge.0).or_default().push(orientation);
+                loop_coedges.push(ctx.add_coedge(edge, orientation, pcurve));
+            }
+            let lid = ctx.add_loop(loop_coedges.clone(), true);
+            for i in 0..loop_coedges.len() {
+                let j = (i + 1) % loop_coedges.len();
+                assert_eq!(
+                    end_of(&ctx, loop_coedges[i]),
+                    start_of(&ctx, loop_coedges[j])
+                );
+            }
+            let area = crate::brep::face_area_in_uv(&ctx, lid);
+            assert!(area > 0.0);
+            total_area += area;
+        }
+        assert!((total_area - 100.0).abs() < 1e-9);
+        for (eid, uses) in cut_uses {
+            if eid >= coedges.len() && ctx.edge(EdgeId(eid)).v0 == center {
+                assert_eq!(uses.len(), 2);
+                assert_ne!(uses[0], uses[1]);
+            }
+        }
+    }
 }

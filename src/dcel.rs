@@ -34,9 +34,9 @@ pub struct HalfEdge {
     pub origin: NodeId,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Cycle {
-    pub half_edges: usize,
+    pub half_edges: Vec<HalfEdgeId>,
     pub area: f64,
 }
 
@@ -147,14 +147,14 @@ impl Dcel {
             }
             let mut h = HalfEdgeId(start);
             let mut area = 0.0;
-            let mut count = 0;
+            let mut half_edges = Vec::new();
             let mut guard = 0;
             loop {
                 if visited[h.0] {
                     break;
                 }
                 visited[h.0] = true;
-                count += 1;
+                half_edges.push(h);
                 let he = &self.half_edges[h.0];
                 let e = &self.edges[he.edge];
                 let dest = if he.origin == e.a { e.b } else { e.a };
@@ -165,11 +165,8 @@ impl Dcel {
                     break;
                 }
             }
-            if count > 0 {
-                out.push(Cycle {
-                    half_edges: count,
-                    area,
-                });
+            if !half_edges.is_empty() {
+                out.push(Cycle { half_edges, area });
             }
         }
         out
@@ -228,7 +225,7 @@ mod tests {
         assert!((total - 12.0).abs() < 1e-12);
         // Each sector is bounded by two spokes and one boundary edge.
         for c in &positive {
-            assert_eq!(c.half_edges, 3);
+            assert_eq!(c.half_edges.len(), 3);
         }
     }
 }
