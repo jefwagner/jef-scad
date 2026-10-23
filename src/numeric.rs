@@ -189,6 +189,27 @@ pub fn correct_point(
     Ok(q)
 }
 
+/// Continue one branch across a singular crossing using its own tangent.
+/// The point is Newton-corrected back to both surfaces at a tolerance well
+/// below the kernel tolerance.
+pub fn continue_from(
+    surface_a: Surface,
+    surface_b: Surface,
+    p: Point3,
+    tangent: Point3,
+    delta: f64,
+    tol: &Tolerance,
+) -> Result<Point3> {
+    let dir = tangent
+        .normalize()
+        .ok_or_else(|| JefscadError::Degenerate("branch continuation: zero tangent".into()))?;
+    let scale = p.length().max(1.0);
+    let eps = tol.eps_rel * scale * 1e-3;
+    let mut q = p + dir * delta;
+    correct(&surface_a, &surface_b, &mut q, eps, tol)?;
+    Ok(q)
+}
+
 /// March the intersection of two surfaces starting from a point on both.
 ///
 /// `seed_dir` fixes the initial direction; it is used verbatim up to sign.
@@ -484,6 +505,7 @@ fn solve3(rows: [Point3; 3], rhs: [f64; 3]) -> Option<Point3> {
 mod tests {
     use super::*;
     use crate::geom::Cylinder;
+    use crate::linalg::Point2;
 
     fn crossing_spheres() -> (Surface, Surface) {
         (
@@ -750,5 +772,75 @@ mod tests {
             let _ = curve.eval(total * k as f64 / 100.0);
         }
         assert_eq!(first, curve.eval(t));
+    }
+
+    fn steinmetz_cylinders() -> (Surface, Surface) {
+        (
+            Surface::Cylinder(Cylinder {
+                p0: Point3::ZERO,
+                axis: Point3::new(0.0, 0.0, 1.0),
+                ref_dir: Point3::new(1.0, 0.0, 0.0),
+                radius: 1.0,
+            }),
+            Surface::Cylinder(Cylinder {
+                p0: Point3::ZERO,
+                axis: Point3::new(1.0, 0.0, 0.0),
+                ref_dir: Point3::new(0.0, 1.0, 0.0),
+                radius: 1.0,
+            }),
+        )
+    }
+
+    #[test]
+    fn steinmetz_degree_four_crossing_continuation() {
+        use crate::geom::ProjectSurface;
+        let (a, b) = steinmetz_cylinders();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let root2 = 2.0_f64.sqrt();
+        let tangents = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let proj = ProjectSurface::from_surface(&a).unwrap();
+        let mut rays = Vec::new();
+        for (i, t) in tangents.iter().enumerate() {
+            let q = continue_from(a, b, p, *t, 1e-3, &Tolerance::default()).unwrap();
+            let (_, ra) = super::closest_and_normal(&a, q).unwrap();
+            let (_, rb) = super::closest_and_normal(&b, q).unwrap();
+            assert!(ra.abs() < 1e-11 && rb.abs() < 1e-11);
+            let na = super::normal_at(&a, q).unwrap();
+            let nb = super::normal_at(&b, q).unwrap();
+            let crossed = na.cross(nb).normalize().unwrap();
+            assert!(crossed.dot(*t).abs() > 0.999);
+            let uv = proj.project_uv(q).unwrap();
+            let mut ray = uv - Point2::new(std::f64::consts::FRAC_PI_2, 0.0);
+            ray = ray * (1.0 / ray.length());
+            rays.push((ray.v.atan2(ray.u), i));
+        }
+        rays.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        // Four distinct outgoing rays around the crossing.
+        assert_eq!(rays.len(), 4);
+        for k in 0..4 {
+            let d = rays[(k + 1) % 4].0 - rays[k].0;
+            let d = if d < 0.0 {
+                d + std::f64::consts::TAU
+            } else {
+                d
+            };
+            assert!(d > 1e-3 && d < std::f64::consts::PI);
+        }
+        // Smooth continuation pairs are the opposite rays (0<->2, 1<->3
+        // after sorting for this symmetric case is not assumed; check dot).
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                let dot = rays[i].0.cos() * rays[j].0.cos() + rays[i].0.sin() * rays[j].0.sin();
+                let same_curve = (i % 2) == (j % 2);
+                if same_curve {
+                    assert!(dot < -0.9, "same-curve rays should be opposite");
+                }
+            }
+        }
     }
 }
