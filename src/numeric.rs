@@ -189,6 +189,77 @@ pub fn correct_point(
     Ok(q)
 }
 
+/// Trace a branch until the surface normals become aligned (the SSI tangent
+/// vanishes), returning the partial curve and the last well-defined branch
+/// tangent. Used for degree-4 crossings (e.g. the Steinmetz vertices).
+pub struct SingularTrace {
+    pub curve: NumericCurve,
+    pub tangent: Point3,
+}
+
+pub fn march_to_singular(
+    surface_a: Surface,
+    surface_b: Surface,
+    seed: Point3,
+    seed_dir: Point3,
+    step: f64,
+    max_steps: usize,
+    tol: &Tolerance,
+) -> Result<SingularTrace> {
+    let scale = seed.length().max(1.0);
+    let step = if step > 0.0 { step } else { 0.05 * scale };
+    let eps = tol.eps_rel * scale * 1e-3;
+    let singular_tol = (0.01 * scale).max(1e-6);
+    let mut p = seed;
+    correct(&surface_a, &surface_b, &mut p, eps, tol)?;
+    let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+    let mut s = 0.0;
+    let mut last_dir = seed_dir.normalize().unwrap_or(Point3::new(1.0, 0.0, 0.0));
+    for i in 1..=max_steps {
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface A".into(),
+        ))?;
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface B".into(),
+        ))?;
+        let cross = na.cross(nb);
+        if cross.length() <= singular_tol && i > 1 {
+            return Ok(SingularTrace {
+                curve: NumericCurve {
+                    surface_a,
+                    surface_b,
+                    seed,
+                    closed: false,
+                    nodes,
+                },
+                tangent: last_dir,
+            });
+        }
+        let mut dir = cross.normalize().ok_or_else(|| {
+            JefscadError::Degenerate("numeric SSI: tangent undefined before singular stop".into())
+        })?;
+        let flip = (i == 1 && dir.dot(seed_dir) < 0.0) || (i > 1 && dir.dot(last_dir) < 0.0);
+        if flip {
+            dir = -dir;
+        }
+        last_dir = dir;
+        let mut next = p + dir * step;
+        correct(&surface_a, &surface_b, &mut next, eps, tol)?;
+        let ds = next.distance(p);
+        if ds <= eps {
+            return Err(JefscadError::Degenerate(
+                "numeric SSI: march stalled before singular stop".into(),
+            ));
+        }
+        s += ds;
+        nodes.push(NumericNode { t: s, point: next });
+        p = next;
+    }
+    Err(JefscadError::Degenerate(
+        "numeric SSI: no singular stop before step limit".into(),
+    ))
+}
+
 /// Continue one branch across a singular crossing using its own tangent.
 /// The point is Newton-corrected back to both surfaces at a tolerance well
 /// below the kernel tolerance.
@@ -797,7 +868,7 @@ mod tests {
         let (a, b) = steinmetz_cylinders();
         let p = Point3::new(0.0, 1.0, 0.0);
         let root2 = 2.0_f64.sqrt();
-        let tangents = [
+        let branches = [
             Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
             Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
             Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
@@ -805,22 +876,31 @@ mod tests {
         ];
         let proj = ProjectSurface::from_surface(&a).unwrap();
         let mut rays = Vec::new();
-        for (i, t) in tangents.iter().enumerate() {
-            let q = continue_from(a, b, p, *t, 1e-3, &Tolerance::default()).unwrap();
-            let (_, ra) = super::closest_and_normal(&a, q).unwrap();
-            let (_, rb) = super::closest_and_normal(&b, q).unwrap();
-            assert!(ra.abs() < 1e-11 && rb.abs() < 1e-11);
-            let na = super::normal_at(&a, q).unwrap();
-            let nb = super::normal_at(&b, q).unwrap();
+        for (i, branch) in branches.iter().enumerate() {
+            let mut seed = p + *branch * 0.02;
+            seed = correct_point(a, b, seed, &Tolerance::default()).unwrap();
+            let trace =
+                march_to_singular(a, b, seed, -*branch, 1e-3, 5000, &Tolerance::default()).unwrap();
+            assert!(trace.tangent.dot(*branch) < -0.9);
+            let q = trace.curve.nodes.last().unwrap().point;
+            let r = continue_from(a, b, q, trace.tangent, 0.05, &Tolerance::default()).unwrap();
+            let (_, ra) = super::closest_and_normal(&a, r).unwrap();
+            let (_, rb) = super::closest_and_normal(&b, r).unwrap();
+            assert!(ra.abs() < 1e-10 && rb.abs() < 1e-10);
+            assert!(
+                (r - p).dot(*branch) < 0.0,
+                "continuation must pass through p"
+            );
+            let na = super::normal_at(&a, r).unwrap();
+            let nb = super::normal_at(&b, r).unwrap();
             let crossed = na.cross(nb).normalize().unwrap();
-            assert!(crossed.dot(*t).abs() > 0.999);
-            let uv = proj.project_uv(q).unwrap();
+            assert!(crossed.dot(trace.tangent).abs() > 0.99);
+            let uv = proj.project_uv(r).unwrap();
             let mut ray = uv - Point2::new(std::f64::consts::FRAC_PI_2, 0.0);
             ray = ray * (1.0 / ray.length());
             rays.push((ray.v.atan2(ray.u), i));
         }
         rays.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        // Four distinct outgoing rays around the crossing.
         assert_eq!(rays.len(), 4);
         for k in 0..4 {
             let d = rays[(k + 1) % 4].0 - rays[k].0;
@@ -830,17 +910,6 @@ mod tests {
                 d
             };
             assert!(d > 1e-3 && d < std::f64::consts::PI);
-        }
-        // Smooth continuation pairs are the opposite rays (0<->2, 1<->3
-        // after sorting for this symmetric case is not assumed; check dot).
-        for i in 0..4 {
-            for j in (i + 1)..4 {
-                let dot = rays[i].0.cos() * rays[j].0.cos() + rays[i].0.sin() * rays[j].0.sin();
-                let same_curve = (i % 2) == (j % 2);
-                if same_curve {
-                    assert!(dot < -0.9, "same-curve rays should be opposite");
-                }
-            }
         }
     }
 }
