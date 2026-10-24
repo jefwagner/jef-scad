@@ -4122,4 +4122,44 @@ mod tests {
             }));
         }
     }
+
+    #[test]
+    fn diagnose_b1_boundary_split() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let _a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let cyl: Vec<_> = ctx
+            .faces_of_set(b)
+            .into_iter()
+            .filter(|&f| matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)))
+            .collect();
+        assert_eq!(cyl.len(), 2);
+        let pts = [
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(-1.0, 0.0, 1.0),
+            Point3::new(-1.0, 0.0, -1.0),
+        ];
+        for f in cyl {
+            let before = ctx.loop_(ctx.face(f).outer).coedges.len();
+            let _ = split_face_boundary_at_many(&mut ctx, f, &pts, 1e-6, &Tolerance::default());
+            let after = ctx.loop_(ctx.face(f).outer).coedges.len();
+            eprintln!(
+                "B face {:?} uv {:?} coedges {} -> {}",
+                f,
+                face_uv_range(&ctx, f),
+                before,
+                after
+            );
+        }
+    }
 }
