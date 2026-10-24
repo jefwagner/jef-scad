@@ -24,6 +24,11 @@ pub struct Edge {
     pub b: NodeId,
     /// Caller-owned payload (b-rep edge id, branch id, …).
     pub payload: usize,
+    /// Optional uv tangents at the endpoints, overriding the chord direction
+    /// for angular ordering. Needed when a curved edge leaves a degree-4
+    /// crossing with a tangent that differs from its chord.
+    pub dir_a: Option<Point2>,
+    pub dir_b: Option<Point2>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,10 +65,27 @@ impl Dcel {
     }
 
     pub fn add_edge(&mut self, a: NodeId, b: NodeId, payload: usize) -> usize {
+        self.add_edge_with_tangents(a, b, payload, None, None)
+    }
+
+    pub fn add_edge_with_tangents(
+        &mut self,
+        a: NodeId,
+        b: NodeId,
+        payload: usize,
+        dir_a: Option<Point2>,
+        dir_b: Option<Point2>,
+    ) -> usize {
         assert!(a != b, "dcel: self-edge is not supported");
         self.built = false;
         let edge = self.edges.len();
-        self.edges.push(Edge { a, b, payload });
+        self.edges.push(Edge {
+            a,
+            b,
+            payload,
+            dir_a,
+            dir_b,
+        });
         let h0 = self.half_edges.len();
         let h1 = h0 + 1;
         self.half_edges.push(HalfEdge {
@@ -131,6 +153,13 @@ impl Dcel {
     fn direction(&self, h: HalfEdgeId) -> Point2 {
         let he = &self.half_edges[h.0];
         let e = &self.edges[he.edge];
+        if he.origin == e.a {
+            if let Some(d) = e.dir_a {
+                return d;
+            }
+        } else if let Some(d) = e.dir_b {
+            return d;
+        }
         let dest = if he.origin == e.a { e.b } else { e.a };
         self.nodes[dest.0].uv - self.nodes[he.origin.0].uv
     }
