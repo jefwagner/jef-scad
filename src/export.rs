@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::error::{JefscadError, Result, invalid};
 use crate::linalg::Point3;
-use crate::mesher::Mesh;
+use crate::mesh::{IndexedMesh, Mesh};
 
 fn io_err(e: impl std::fmt::Display) -> JefscadError {
     JefscadError::Io(e.to_string())
@@ -17,14 +17,15 @@ fn facet_normal(a: Point3, b: Point3, c: Point3) -> Point3 {
 }
 
 pub fn export_stl(mesh: &Mesh, path: &Path, binary: bool) -> Result<()> {
+    let indexed = mesh.to_indexed();
     if binary {
-        write_stl_binary(mesh, path)
+        write_stl_binary(&indexed, path)
     } else {
-        write_stl_ascii(mesh, path)
+        write_stl_ascii(&indexed, path)
     }
 }
 
-fn write_stl_binary(mesh: &Mesh, path: &Path) -> Result<()> {
+fn write_stl_binary(mesh: &IndexedMesh, path: &Path) -> Result<()> {
     let mut file = File::create(path).map_err(io_err)?;
     let mut header = [0u8; 80];
     let text = b"jefscad binary STL";
@@ -48,7 +49,7 @@ fn write_stl_binary(mesh: &Mesh, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_stl_ascii(mesh: &Mesh, path: &Path) -> Result<()> {
+fn write_stl_ascii(mesh: &IndexedMesh, path: &Path) -> Result<()> {
     let mut file = File::create(path).map_err(io_err)?;
     writeln!(file, "solid jefscad").map_err(io_err)?;
     for t in &mesh.triangles {
@@ -83,7 +84,8 @@ pub fn read_stl(path: &Path) -> Result<Mesh> {
 
 fn read_stl_binary(data: &[u8]) -> Result<Mesh> {
     let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
-    let mut mesh = Mesh::default();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
     let mut weld: std::collections::HashMap<(u64, u64, u64), u32> =
         std::collections::HashMap::new();
     let mut offset = 84;
@@ -107,16 +109,16 @@ fn read_stl_binary(data: &[u8]) -> Result<Mesh> {
             );
             let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits());
             let id = *weld.entry(key).or_insert_with(|| {
-                let id = mesh.vertices.len() as u32;
-                mesh.vertices.push(p);
+                let id = vertices.len() as u32;
+                vertices.push(p);
                 id
             });
             *slot = id;
         }
-        mesh.triangles.push(tri);
+        triangles.push(tri);
         offset += 50;
     }
-    Ok(mesh)
+    Mesh::from_indexed(&vertices, &triangles)
 }
 
 fn read_stl_ascii(data: &[u8]) -> Result<Mesh> {
@@ -124,7 +126,8 @@ fn read_stl_ascii(data: &[u8]) -> Result<Mesh> {
     if !text.contains("facet") && !text.contains("vertex") {
         return invalid("not an STL file");
     }
-    let mut mesh = Mesh::default();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
     let mut weld: std::collections::HashMap<(u64, u64, u64), u32> =
         std::collections::HashMap::new();
     let mut current: Vec<u32> = Vec::new();
@@ -142,8 +145,8 @@ fn read_stl_ascii(data: &[u8]) -> Result<Mesh> {
             let p = Point3::new(nums[0], nums[1], nums[2]);
             let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits());
             let id = *weld.entry(key).or_insert_with(|| {
-                let id = mesh.vertices.len() as u32;
-                mesh.vertices.push(p);
+                let id = vertices.len() as u32;
+                vertices.push(p);
                 id
             });
             current.push(id);
@@ -151,24 +154,25 @@ fn read_stl_ascii(data: &[u8]) -> Result<Mesh> {
             if current.len() != 3 {
                 return invalid("facet does not have three vertices");
             }
-            mesh.triangles.push([current[0], current[1], current[2]]);
+            triangles.push([current[0], current[1], current[2]]);
             current.clear();
         }
     }
-    Ok(mesh)
+    Mesh::from_indexed(&vertices, &triangles)
 }
 
 pub fn export_obj(mesh: &Mesh, path: &Path) -> Result<()> {
+    let indexed = mesh.to_indexed();
     let mut file = File::create(path).map_err(io_err)?;
-    for v in &mesh.vertices {
+    for v in &indexed.vertices {
         writeln!(file, "v {:e} {:e} {:e}", v.x, v.y, v.z).map_err(io_err)?;
     }
-    if let Some(normals) = &mesh.normals {
+    if let Some(normals) = &indexed.normals {
         for n in normals {
             writeln!(file, "vn {:e} {:e} {:e}", n.x, n.y, n.z).map_err(io_err)?;
         }
     }
-    for t in &mesh.triangles {
+    for t in &indexed.triangles {
         writeln!(file, "f {} {} {}", t[0] + 1, t[1] + 1, t[2] + 1).map_err(io_err)?;
     }
     Ok(())
@@ -177,7 +181,8 @@ pub fn export_obj(mesh: &Mesh, path: &Path) -> Result<()> {
 pub fn read_obj(path: &Path) -> Result<Mesh> {
     let file = File::open(path).map_err(io_err)?;
     let reader = BufReader::new(file);
-    let mut mesh = Mesh::default();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
     for line in reader.lines() {
         let line = line.map_err(io_err)?;
         let line = line.trim();
@@ -190,7 +195,7 @@ pub fn read_obj(path: &Path) -> Result<Mesh> {
             if nums.len() < 3 {
                 return invalid("bad vertex line in OBJ");
             }
-            mesh.vertices.push(Point3::new(nums[0], nums[1], nums[2]));
+            vertices.push(Point3::new(nums[0], nums[1], nums[2]));
         } else if let Some(rest) = line.strip_prefix("f ") {
             let mut face = Vec::new();
             for token in rest.split_whitespace() {
@@ -204,10 +209,10 @@ pub fn read_obj(path: &Path) -> Result<Mesh> {
             if face.len() != 3 {
                 return invalid("only triangular OBJ faces are supported");
             }
-            mesh.triangles.push([face[0], face[1], face[2]]);
+            triangles.push([face[0], face[1], face[2]]);
         }
     }
-    Ok(mesh)
+    Mesh::from_indexed(&vertices, &triangles)
 }
 
 #[cfg(test)]
@@ -258,8 +263,8 @@ mod tests {
         export_obj(&mesh, &path).unwrap();
         let re = read_obj(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        assert_eq!(re.vertices.len(), mesh.vertices.len());
-        assert_eq!(re.triangles.len(), mesh.triangles.len());
+        assert_eq!(re.vertex_count(), mesh.vertex_count());
+        assert_eq!(re.face_count(), mesh.face_count());
         assert!((re.volume() - 8000.0).abs() < 1e-9);
     }
 }

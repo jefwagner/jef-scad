@@ -1,24 +1,17 @@
-//! B-rep to indexed triangle mesh.
+//! B-rep to half-edge mesh.
 //!
 //! Boundary edges are sampled once and reused by both adjacent faces, so a mesh
 //! is watertight by construction. Triangulation happens in the face's uv domain;
-//! vertices are referenced by their shared mesh id and never welded afterwards.
+//! triangles are emitted into the internal DCEL, and an indexed triangle list is
+//! produced only at output boundaries.
 
 use std::collections::HashMap;
 
 use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
 use crate::error::{Result, degenerate, topology};
 use crate::linalg::{Aabb, Point2, Point3};
-use crate::mesh::{Mesh as DcelMesh, MeshBuilder as DcelMeshBuilder};
+use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder};
 use crate::predicates::{Sign, orient2d};
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Mesh {
-    pub vertices: Vec<Point3>,
-    pub triangles: Vec<[u32; 3]>,
-    pub normals: Option<Vec<Point3>>,
-    pub uvs: Option<Vec<[f64; 2]>>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshParams {
@@ -46,114 +39,6 @@ impl Default for MeshParams {
     }
 }
 
-impl Mesh {
-    pub fn signed_volume(&self) -> f64 {
-        let mut v = 0.0;
-        for t in &self.triangles {
-            let a = self.vertices[t[0] as usize];
-            let b = self.vertices[t[1] as usize];
-            let c = self.vertices[t[2] as usize];
-            v += a.dot(b.cross(c));
-        }
-        v / 6.0
-    }
-
-    pub fn volume(&self) -> f64 {
-        self.signed_volume().abs()
-    }
-
-    /// Rebuild undirected edge incidence from the triangle list.
-    pub fn is_watertight(&self) -> bool {
-        let mut counts: HashMap<(u32, u32), usize> = HashMap::new();
-        for t in &self.triangles {
-            for i in 0..3 {
-                let a = t[i];
-                let b = t[(i + 1) % 3];
-                if a == b {
-                    return false;
-                }
-                let key = if a < b { (a, b) } else { (b, a) };
-                *counts.entry(key).or_insert(0) += 1;
-            }
-        }
-        !counts.is_empty() && counts.values().all(|&c| c == 2)
-    }
-
-    /// Watertight plus consistent orientation: each undirected edge is
-    /// traversed once in each direction.
-    pub fn is_manifold(&self) -> bool {
-        let mut dirs: HashMap<(u32, u32), i32> = HashMap::new();
-        for t in &self.triangles {
-            for i in 0..3 {
-                let a = t[i];
-                let b = t[(i + 1) % 3];
-                if a == b {
-                    return false;
-                }
-                let key = if a < b { (a, b) } else { (b, a) };
-                let delta = if a < b { 1 } else { -1 };
-                *dirs.entry(key).or_insert(0) += delta;
-            }
-        }
-        !dirs.is_empty() && dirs.values().all(|&d| d == 0)
-    }
-
-    pub fn bbox(&self) -> Aabb {
-        Aabb::from_points(&self.vertices)
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if self.vertices.is_empty() || self.triangles.is_empty() {
-            return topology("mesh is empty");
-        }
-        for (i, t) in self.triangles.iter().enumerate() {
-            for &idx in t {
-                if idx as usize >= self.vertices.len() {
-                    return topology(format!("triangle {i} references a missing vertex"));
-                }
-            }
-            if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
-                return topology(format!("triangle {i} is degenerate"));
-            }
-            let a = self.vertices[t[0] as usize];
-            let b = self.vertices[t[1] as usize];
-            let c = self.vertices[t[2] as usize];
-            if (b - a).cross(c - a).length() <= 1e-14 {
-                return topology(format!("triangle {i} has zero area"));
-            }
-        }
-        if !self.is_watertight() {
-            return topology("mesh is not watertight");
-        }
-        if !self.is_manifold() {
-            #[cfg(test)]
-            {
-                let mut dirs: HashMap<(u32, u32), (i32, Vec<usize>)> = HashMap::new();
-                for (ti, t) in self.triangles.iter().enumerate() {
-                    for i in 0..3 {
-                        let a = t[i];
-                        let b = t[(i + 1) % 3];
-                        let key = if a < b { (a, b) } else { (b, a) };
-                        let e = dirs.entry(key).or_insert((0, Vec::new()));
-                        e.0 += if a < b { 1 } else { -1 };
-                        e.1.push(ti);
-                    }
-                }
-                for (k, (d, ts)) in &dirs {
-                    if *d != 0 {
-                        eprintln!(
-                            "[mesh] bad edge {:?} dir {} tris {:?} v {:?} {:?}",
-                            k, d, ts, self.vertices[k.0 as usize], self.vertices[k.1 as usize]
-                        );
-                    }
-                }
-            }
-            return topology("mesh has inconsistent orientation");
-        }
-        Ok(())
-    }
-}
-
 /// Mesh every solid in a solid set into one indexed triangle mesh.
 fn edges_of_set_faces(ctx: &Context, set: SolidSetId) -> std::collections::HashSet<EdgeId> {
     let mut out = std::collections::HashSet::new();
@@ -173,11 +58,7 @@ fn edges_of_set_faces(ctx: &Context, set: SolidSetId) -> std::collections::HashS
     out
 }
 
-pub fn mesh_solid_set_dcel(
-    ctx: &Context,
-    set: SolidSetId,
-    params: &MeshParams,
-) -> Result<DcelMesh> {
+pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
     if params.linear_deflection <= 0.0 {
         return degenerate("linear deflection must be positive");
     }
@@ -208,17 +89,6 @@ pub fn mesh_solid_set_dcel(
         return topology("mesh has inconsistent orientation");
     }
     Ok(mesh)
-}
-
-pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
-    let dcel = mesh_solid_set_dcel(ctx, set, params)?;
-    let indexed = dcel.to_indexed();
-    Ok(Mesh {
-        vertices: indexed.vertices,
-        triangles: indexed.triangles,
-        normals: None,
-        uvs: None,
-    })
 }
 
 struct MeshBuilder<'a> {
@@ -718,7 +588,7 @@ impl<'a> MeshBuilder<'a> {
         out
     }
 
-    fn finish(self) -> DcelMesh {
+    fn finish(self) -> Mesh {
         self.dcel.finish()
     }
 }
@@ -1004,7 +874,7 @@ mod tests {
         let b = m.bbox();
         assert!(b.min.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9);
         assert!(b.max.distance(Point3::new(20.0, 20.0, 20.0)) < 1e-9);
-        assert_eq!(m.triangles.len(), 12);
+        assert_eq!(m.face_count(), 12);
     }
 
     #[test]
@@ -1095,7 +965,7 @@ mod tests {
         let set = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
-        let mesh = mesh_solid_set_dcel(&ctx, set, &MeshParams::default()).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
         assert_eq!(mesh.feature_edges().len(), 12);
         for (_, edge) in mesh.edges() {
             if let Some(source) = edge.source {
@@ -1112,7 +982,7 @@ mod tests {
             crate::compiler::build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
         ctx.rebuild_indices();
         ctx.validate_set(set).unwrap();
-        let mesh = mesh_solid_set_dcel(&ctx, set, &MeshParams::default()).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
         let mut feature = 0;
         let mut smooth_boundary = 0;
         for (_, edge) in mesh.edges() {

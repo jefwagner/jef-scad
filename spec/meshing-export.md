@@ -5,10 +5,22 @@ mesh-time parameter; the b-rep never stores a tessellation.
 
 ## 1. Mesh data model
 
-The public mesh is an indexed triangle mesh:
+The internal mesh is a DCEL/half-edge structure so adjacency and refinement are
+first-class:
 
 ```rust
 pub struct Mesh {
+    vertices: Vec<MeshVertex>,   // position, optional uv, optional normal
+    half_edges: Vec<HalfEdge>,   // origin, twin, next, prev, face, edge
+    edges: Vec<MeshEdge>,        // one per undirected edge, feature/locked flags
+    faces: Vec<MeshFace>,        // one per triangle, one half-edge
+}
+```
+
+The indexed triangle form is **output-only** and is never stored as the mesh:
+
+```rust
+pub struct IndexedMesh {
     pub vertices: Vec<Point3>,
     pub triangles: Vec<[u32; 3]>,     // CCW when viewed from outside
     pub normals: Option<Vec<Point3>>, // per-vertex, optional
@@ -16,16 +28,10 @@ pub struct Mesh {
 }
 ```
 
-Internally the mesher builds a DCEL/half-edge structure so adjacency is explicit:
-
-```rust
-pub struct MeshDcel {
-    vertices: Vec<MeshVertex>,   // position, optional uv, optional normal
-    half_edges: Vec<HalfEdge>,   // origin, twin, next, face
-    edges: Vec<MeshEdge>,        // one per undirected edge
-    faces: Vec<MeshFace>,        // one per triangle, one half-edge
-}
-```
+`Mesh::to_indexed()` produces the output form for STL/OBJ export, Python
+accessors, and viewer payloads. `read_stl` / `read_obj` parse a temporary indexed
+form and immediately call `Mesh::from_indexed()`; the triangle list is not
+retained.
 
 ### Invariants (MUST)
 
@@ -38,8 +44,10 @@ pub struct MeshDcel {
 6. No zero-area triangles (`area > eps_rel * ref_scale²`).
 7. Shared b-rep edges use the **same** mesh vertex IDs on both adjacent faces.
 
-`Mesh::validate()` checks 1–6 and is called before export in tests and in debug
-builds.
+`Mesh::validate()` checks the DCEL invariants and `validate_closed()` additionally
+requires a watertight solid. The independent `is_watertight()` / `is_manifold()`
+helpers rebuild incidence from `to_indexed()` so they can catch a DCEL bug rather
+than trusting the structure they are validating.
 
 ## 2. Parameters
 

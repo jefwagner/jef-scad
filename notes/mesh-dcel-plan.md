@@ -288,12 +288,13 @@ when refinement can reserve/reject cross-face interior diagonals explicitly.
 
 ### Phase 4 — output/consumers
 
-- [ ] Switch `export_stl` / `export_obj` to `to_indexed()`.
-- [ ] Switch Python `Mesh` getters to `to_indexed()`.
-- [ ] Switch `MeshViewer` payload to `to_indexed()`.
-- [ ] Switch `read_stl` / `read_obj` to build a DCEL.
-- [ ] Update Rust tests that currently inspect `m.triangles` / `m.vertices`.
-- [ ] Keep the full existing `cargo test` and `pytest` suites green.
+- [x] Switch `export_stl` / `export_obj` to `to_indexed()`.
+- [x] Switch Python `Mesh` getters to `to_indexed()`.
+- [x] Switch `MeshViewer` payload to `to_indexed()` via the Python getters.
+- [x] Switch `read_stl` / `read_obj` to build a DCEL.
+- [x] Update Rust tests that currently inspect `m.triangles` / `m.vertices`.
+- [x] Keep the full existing `cargo test` suite green.
+- [x] Keep the `pytest` suite green after the extension rebuild.
 
 ### Phase 5 — refinement
 
@@ -363,10 +364,14 @@ when refinement can reserve/reject cross-face interior diagonals explicitly.
 - Phase 3 complete except `used_diagonals`: `MeshBuilder` now emits triangles
   into the DCEL, links edges through the builder edge map, records source-face
   provenance, and inherits feature/locked state from b-rep `EdgeClass`.
-  `mesh_solid_set_dcel` is the new internal-DCEL path; `mesh_solid_set` still
-  converts to the legacy triangle soup for current consumers. Removing
-  `used_diagonals` was attempted and reverted after the truncated Steinmetz
-  case produced a non-manifold cross-face diagonal.
+  `mesh_solid_set_dcel` was the new internal-DCEL path; the legacy triangle-soup
+  wrapper was removed in Phase 4. Removing `used_diagonals` was attempted and
+  reverted after the truncated Steinmetz case produced a non-manifold cross-face
+  diagonal.
+- Phase 4 complete: `mesh::Mesh` is now the return type of `mesh_solid_set`.
+  Export, Python `Mesh` accessors, and viewer payloads use `to_indexed()`;
+  `read_stl` / `read_obj` build a DCEL immediately. The legacy `mesher::Mesh`
+  triangle-soup type has been removed.
 
 ## Risks
 

@@ -1237,6 +1237,7 @@ mod tests {
         );
         for pole in [Point3::new(0.0, 0.0, 5.0), Point3::new(0.0, 0.0, -5.0)] {
             let n = mesh
+                .to_indexed()
                 .vertices
                 .iter()
                 .filter(|p| p.distance(pole) < 1e-9)
@@ -1264,7 +1265,7 @@ mod tests {
             let m0 = crate::mesher::mesh_solid_set(&ctx, set, &coarse).unwrap();
             let m1 = crate::mesher::mesh_solid_set(&ctx, set, &fine).unwrap();
             assert!(
-                m1.triangles.len() > m0.triangles.len(),
+                m1.face_count() > m0.face_count(),
                 "finer deflection must add triangles"
             );
             assert!(m1.is_watertight() && m1.is_manifold());

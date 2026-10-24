@@ -17,7 +17,8 @@ use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::font::glyph_path;
 use crate::linalg::{Mat4, Point3};
-use crate::mesher::{Mesh, MeshParams, mesh_solid_set};
+use crate::mesh::Mesh;
+use crate::mesher::{MeshParams, mesh_solid_set};
 use crate::path::PathData;
 use crate::pis;
 use crate::tolerance::Tolerance;
@@ -566,12 +567,18 @@ pub struct PyMesh {
 impl PyMesh {
     #[getter]
     fn vertices(&self) -> Vec<(f64, f64, f64)> {
-        self.mesh.vertices.iter().map(|p| (p.x, p.y, p.z)).collect()
+        self.mesh
+            .to_indexed()
+            .vertices
+            .iter()
+            .map(|p| (p.x, p.y, p.z))
+            .collect()
     }
 
     #[getter]
     fn triangles(&self) -> Vec<(u32, u32, u32)> {
         self.mesh
+            .to_indexed()
             .triangles
             .iter()
             .map(|t| (t[0], t[1], t[2]))
@@ -581,6 +588,7 @@ impl PyMesh {
     #[getter]
     fn normals(&self) -> Option<Vec<(f64, f64, f64)>> {
         self.mesh
+            .to_indexed()
             .normals
             .as_ref()
             .map(|ns| ns.iter().map(|n| (n.x, n.y, n.z)).collect())
@@ -619,8 +627,8 @@ impl PyMesh {
     fn __repr__(&self) -> String {
         format!(
             "Mesh(vertices={}, triangles={})",
-            self.mesh.vertices.len(),
-            self.mesh.triangles.len()
+            self.mesh.vertex_count(),
+            self.mesh.face_count()
         )
     }
 }
