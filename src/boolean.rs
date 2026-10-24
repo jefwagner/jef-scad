@@ -3041,6 +3041,44 @@ mod tests {
     use crate::mesher::{MeshParams, mesh_solid_set};
     use crate::path::PathData;
 
+    fn split_face_boundary_at_many(
+        ctx: &mut Context,
+        face: FaceId,
+        points: &[Point3],
+        snap: f64,
+        tol: &Tolerance,
+    ) -> Vec<VertexId> {
+        let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
+        for &p in points {
+            let mut best: Option<(EdgeId, f64, f64)> = None;
+            for lid in std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let edge = ctx.coedge(cid).edge;
+                    let e = *ctx.edge(edge);
+                    if e.v0 == e.v1 {
+                        continue;
+                    }
+                    let (t, d) = ctx.curve3(e.curve).closest_point(p);
+                    if d <= snap && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                        best = Some((edge, t, d));
+                    }
+                }
+            }
+            if let Some((edge, t, _)) = best {
+                let e = *ctx.edge(edge);
+                let span = (e.t1 - e.t0).abs().max(1e-12);
+                if (t - e.t0).abs() > 1e-9 * span && (t - e.t1).abs() > 1e-9 * span {
+                    splits.entry(edge).or_default().push(t);
+                }
+            }
+        }
+        if !splits.is_empty() {
+            split_edges(ctx, &splits, snap, tol).unwrap();
+            ctx.rebuild_indices();
+        }
+        points.iter().map(|&p| snap_vertex(ctx, p, snap)).collect()
+    }
+
     fn merged_cube_box(
         box_size: (f64, f64, f64),
         xform: Mat4,
@@ -3693,5 +3731,36 @@ mod tests {
                 assert_ne!(uses[0], uses[1]);
             }
         }
+    }
+
+    #[test]
+    fn cylinder_face_splits_both_points_on_each_seam() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        ctx.rebuild_indices();
+        let face = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) && {
+                    let (_, u1, _, _) = face_uv_range(&ctx, f);
+                    u1 <= std::f64::consts::PI + 1e-6
+                }
+            })
+            .unwrap();
+        let tol = Tolerance::default();
+        let pts = [
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(-1.0, 0.0, 1.0),
+            Point3::new(-1.0, 0.0, -1.0),
+        ];
+        let verts = split_face_boundary_at_many(&mut ctx, face, &pts, 1e-6, &tol);
+        assert_eq!(verts.len(), 4);
+        let unique: std::collections::BTreeSet<_> = verts.iter().copied().collect();
+        assert_eq!(unique.len(), 4);
+        assert_eq!(ctx.loop_(ctx.face(face).outer).coedges.len(), 8);
     }
 }
