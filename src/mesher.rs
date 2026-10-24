@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
 use crate::error::{Result, degenerate, topology};
 use crate::linalg::{Aabb, Point2, Point3};
+use crate::mesh::{Mesh as DcelMesh, MeshBuilder as DcelMeshBuilder};
 use crate::predicates::{Sign, orient2d};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -172,7 +173,11 @@ fn edges_of_set_faces(ctx: &Context, set: SolidSetId) -> std::collections::HashS
     out
 }
 
-pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
+pub fn mesh_solid_set_dcel(
+    ctx: &Context,
+    set: SolidSetId,
+    params: &MeshParams,
+) -> Result<DcelMesh> {
     if params.linear_deflection <= 0.0 {
         return degenerate("linear deflection must be positive");
     }
@@ -195,14 +200,30 @@ pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Re
         }
     }
     let mesh = builder.finish();
-    mesh.validate()?;
+    mesh.validate_closed()?;
+    if !mesh.is_watertight() {
+        return topology("mesh is not watertight");
+    }
+    if !mesh.is_manifold() {
+        return topology("mesh has inconsistent orientation");
+    }
     Ok(mesh)
+}
+
+pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Result<Mesh> {
+    let dcel = mesh_solid_set_dcel(ctx, set, params)?;
+    let indexed = dcel.to_indexed();
+    Ok(Mesh {
+        vertices: indexed.vertices,
+        triangles: indexed.triangles,
+        normals: None,
+        uvs: None,
+    })
 }
 
 struct MeshBuilder<'a> {
     params: &'a MeshParams,
-    vertices: Vec<Point3>,
-    triangles: Vec<[u32; 3]>,
+    dcel: DcelMeshBuilder,
     vertex_ids: HashMap<VertexId, u32>,
     edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>,
     /// Interior diagonals already used by a previous face. Reusing one would
@@ -214,8 +235,7 @@ impl<'a> MeshBuilder<'a> {
     fn new(params: &'a MeshParams) -> Self {
         Self {
             params,
-            vertices: Vec::new(),
-            triangles: Vec::new(),
+            dcel: DcelMeshBuilder::new(),
             vertex_ids: HashMap::new(),
             edge_samples: HashMap::new(),
             used_diagonals: std::collections::HashSet::new(),
@@ -223,16 +243,14 @@ impl<'a> MeshBuilder<'a> {
     }
 
     fn push_vertex(&mut self, p: Point3) -> u32 {
-        let id = self.vertices.len() as u32;
-        self.vertices.push(p);
-        id
+        self.dcel.add_vertex(p, None)
     }
 
     fn brep_vertex_id(&mut self, ctx: &Context, v: VertexId) -> u32 {
         if let Some(&id) = self.vertex_ids.get(&v) {
             return id;
         }
-        let id = self.push_vertex(ctx.vertex(v).point);
+        let id = self.dcel.add_vertex(ctx.vertex(v).point, Some(v));
         self.vertex_ids.insert(v, id);
         id
     }
@@ -241,9 +259,9 @@ impl<'a> MeshBuilder<'a> {
         let edges: Vec<_> = ctx
             .edges()
             .filter(|(id, _)| wanted.contains(id))
-            .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1))
+            .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1, e.class))
             .collect();
-        for (eid, curve_id, t0, t1, v0, v1) in edges {
+        for (eid, curve_id, t0, t1, v0, v1, class) in edges {
             let curve = ctx.curve3(curve_id);
             let mut ts = Vec::new();
             let mut depth = 0;
@@ -262,6 +280,12 @@ impl<'a> MeshBuilder<'a> {
                     self.push_vertex(p)
                 };
                 samples.push((t, vid));
+            }
+            for pair in samples.windows(2) {
+                let (a, b) = (pair[0].1, pair[1].1);
+                if a != b {
+                    self.dcel.mark_boundary_edge(a, b, class, Some(eid));
+                }
             }
             self.edge_samples.insert(eid, samples);
         }
@@ -329,7 +353,9 @@ impl<'a> MeshBuilder<'a> {
             }
         }
         let _ = surface;
-        self.triangles.extend(tris);
+        for tri in tris {
+            self.dcel.add_triangle(tri, Some(face_id))?;
+        }
         Ok(())
     }
 
@@ -692,13 +718,8 @@ impl<'a> MeshBuilder<'a> {
         out
     }
 
-    fn finish(self) -> Mesh {
-        Mesh {
-            vertices: self.vertices,
-            triangles: self.triangles,
-            normals: None,
-            uvs: None,
-        }
+    fn finish(self) -> DcelMesh {
+        self.dcel.finish()
     }
 }
 
@@ -1066,5 +1087,46 @@ mod tests {
         ctx.validate().unwrap();
         let m = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
         assert!(m.is_watertight());
+    }
+
+    #[test]
+    fn dcel_mesh_inherits_brep_edge_classes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set_dcel(&ctx, set, &MeshParams::default()).unwrap();
+        assert_eq!(mesh.feature_edges().len(), 12);
+        for (_, edge) in mesh.edges() {
+            if let Some(source) = edge.source {
+                let class = ctx.edge(source).class;
+                assert_eq!(edge.feature, class.is_feature());
+                assert_eq!(edge.locked, class.is_feature());
+            } else {
+                assert!(!edge.feature);
+            }
+        }
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            crate::compiler::build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set_dcel(&ctx, set, &MeshParams::default()).unwrap();
+        let mut feature = 0;
+        let mut smooth_boundary = 0;
+        for (_, edge) in mesh.edges() {
+            if let Some(source) = edge.source {
+                let class = ctx.edge(source).class;
+                assert_eq!(edge.feature, class.is_feature());
+                if class.is_feature() {
+                    feature += 1;
+                } else {
+                    smooth_boundary += 1;
+                }
+            }
+        }
+        assert!(feature > 0, "expected feature rim edges");
+        assert!(smooth_boundary > 0, "expected smooth seam edges");
     }
 }

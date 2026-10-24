@@ -263,23 +263,28 @@ Rules:
 
 ### Phase 2 — DCEL core
 
-- [ ] Add `src/mesh.rs` with `Mesh`, `MeshVertex`, `HalfEdge`, `MeshEdge`,
+- [x] Add `src/mesh.rs` with `Mesh`, `MeshVertex`, `HalfEdge`, `MeshEdge`,
   `MeshFace`, and typed IDs.
-- [ ] Implement `from_indexed`, `to_indexed`, `validate`, `volume`,
+- [x] Implement `from_indexed`, `to_indexed`, `validate`, `volume`,
   `signed_volume`, `bbox`, `is_watertight`, `is_manifold`.
-- [ ] Implement feature-edge query from `MeshEdge.feature`.
-- [ ] Add DCEL unit tests for cube, open mesh, non-manifold rejection, and
+- [x] Implement feature-edge query from `MeshEdge.feature`.
+- [x] Add DCEL unit tests for cube, open mesh, non-manifold rejection, and
   indexed round-trip.
 
 ### Phase 3 — mesher builder
 
-- [ ] Replace `MeshBuilder`'s triangle vector with the DCEL builder.
-- [ ] Add `add_triangle` with edge-map linking.
+- [x] Replace `MeshBuilder`'s triangle vector with the DCEL builder.
+- [x] Add `add_triangle` with edge-map linking.
 - [ ] Remove `used_diagonals`.
-- [ ] Make ear clipping, standard patches, and ruled strips emit through the
+- [x] Make ear clipping, standard patches, and ruled strips emit through the
   builder.
-- [ ] Set `MeshEdge.feature` from source b-rep `EdgeClass`; interior edges are
+- [x] Set `MeshEdge.feature` from source b-rep `EdgeClass`; interior edges are
   not features.
+
+`used_diagonals` remains for now: removing it made the truncated Steinmetz
+mesh produce a cross-face interior diagonal with more than two incident faces.
+It is still a triangulation-selection guard, not the DCEL edge table. Revisit
+when refinement can reserve/reject cross-face interior diagonals explicitly.
 
 ### Phase 4 — output/consumers
 
@@ -350,6 +355,18 @@ Rules:
   sphere, smooth profile seams, and a plane/cylinder boolean cut. Synthetic
   coplanar patch pieces default to `Smooth`; existing outer feature edges keep
   their original class.
+- Phase 2 complete: added `src/mesh.rs` with the internal half-edge DCEL,
+  output-only `IndexedMesh`, structural validation, independent
+  watertight/manifold oracles, volume/bbox, and feature-edge queries. The old
+  mesher still returns the legacy triangle-soup `Mesh`; switching consumers is
+  Phase 3/4.
+- Phase 3 complete except `used_diagonals`: `MeshBuilder` now emits triangles
+  into the DCEL, links edges through the builder edge map, records source-face
+  provenance, and inherits feature/locked state from b-rep `EdgeClass`.
+  `mesh_solid_set_dcel` is the new internal-DCEL path; `mesh_solid_set` still
+  converts to the legacy triangle soup for current consumers. Removing
+  `used_diagonals` was attempted and reverted after the truncated Steinmetz
+  case produced a non-manifold cross-face diagonal.
 
 ## Risks
 
