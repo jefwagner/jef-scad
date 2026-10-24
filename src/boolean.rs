@@ -37,6 +37,23 @@ struct CutSeg {
     face_pcurves: Vec<(FaceId, Curve2Id)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumericEndKind {
+    Boundary,
+    Singular,
+}
+
+#[derive(Clone, Debug)]
+struct NumericBranchSegment {
+    curve: crate::numeric::NumericCurve,
+    start_kind: NumericEndKind,
+    end_kind: NumericEndKind,
+    start_tangent: Point3,
+    end_tangent: Point3,
+    start_point: Point3,
+    end_point: Point3,
+}
+
 pub fn boolean(
     mut ctx: Context,
     a: SolidSetId,
@@ -113,9 +130,17 @@ pub fn boolean(
             } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
                 plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
             } else if let (Some(pl), Surface::Cylinder(cyl)) = (planar_surface(&surf_a), &surf_b) {
-                plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
+                if pl.normal().dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(1.0) {
+                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                } else {
+                    plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
+                }
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
+                if pl.normal().dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(1.0) {
+                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                } else {
+                    plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
+                }
             } else if let (Some(pl), Surface::Cone(cone)) = (planar_surface(&surf_a), &surf_b) {
                 plane_cone_cuts(&mut ctx, fa, fb, &pl, cone, snap, &mut cuts)?;
             } else if let (Surface::Cone(cone), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
@@ -136,6 +161,27 @@ pub fn boolean(
                 return unsupported("boolean: unsupported surface pair");
             }
         }
+    }
+    // Split every face boundary at cut endpoints. Numeric arcs terminate on
+    // seams and cap rims here; the analytic cuts may also have endpoints that
+    // were not discovered by edge-face intersection.
+    let mut boundary_points: Vec<(FaceId, Vec<Point3>)> = Vec::new();
+    for c in &cuts {
+        let e = *ctx.edge(c.edge);
+        let curve = ctx.curve3(e.curve);
+        let p0 = curve.eval(e.t0);
+        let p1 = curve.eval(e.t1);
+        for &(f, _) in &c.face_pcurves {
+            if let Some((_, pts)) = boundary_points.iter_mut().find(|(ff, _)| *ff == f) {
+                pts.push(p0);
+                pts.push(p1);
+            } else {
+                boundary_points.push((f, vec![p0, p1]));
+            }
+        }
+    }
+    for (f, points) in boundary_points {
+        split_face_boundary_at_many(&mut ctx, f, &points, snap, &tol)?;
     }
     ctx.rebuild_indices();
 
@@ -1761,6 +1807,7 @@ fn numeric_ssi_cuts(
     let step = (0.004 * scale).max(1e-4);
     let mut covered: Vec<Point3> = Vec::new();
     let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
+    let mut march_failed = false;
     for (seed, dir) in seeds {
         if covered.iter().any(|p| p.distance(seed) <= step * 0.75) {
             continue;
@@ -1778,6 +1825,7 @@ fn numeric_ssi_cuts(
         let Ok(curve) =
             crate::numeric::march(*surf_a, *surf_b, seed, dir, step, 5000, &ctx.tolerance)
         else {
+            march_failed = true;
             continue;
         };
         for n in &curve.nodes {
@@ -1786,13 +1834,492 @@ fn numeric_ssi_cuts(
         let clipped = clip_numeric_to_pair(ctx, fa, fb, surf_a, surf_b, &curve, step);
         segments.extend(clipped);
     }
-    if segments.iter().any(|(_, closed)| !*closed) {
-        return unsupported(
-            "boolean: open numeric SSI needs face-split wiring; seam/boundary arcs are not accepted yet",
-        );
+    // The closed-curve path is exact and cheap when the SSI does not hit a
+    // singular crossing or leave the face pair. Otherwise fall back to the
+    // branch marcher, which handles open and singular-terminated arcs.
+    if !march_failed && !segments.is_empty() && segments.iter().all(|(_, closed)| *closed) {
+        for (curve, _closed) in segments {
+            add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
+        }
+        return Ok(());
     }
-    for (curve, _closed) in segments {
+    numeric_branch_cuts(ctx, fa, fb, surf_a, surf_b, snap, cuts)
+}
+
+fn numeric_branch_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    use crate::numeric::{BranchTrace, MarchStop, NumericCurve, NumericNode};
+
+    let seeds = find_numeric_seeds(ctx, fa, fb, surf_a, surf_b);
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let scale = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(1.0);
+    let step = (0.004 * scale).max(1e-4);
+    let covered_tol = 0.03 * scale;
+    let cluster_tol = 0.03 * scale;
+    let mut covered: Vec<Point3> = Vec::new();
+    let mut open: Vec<NumericBranchSegment> = Vec::new();
+    let mut closed: Vec<NumericCurve> = Vec::new();
+
+    for (seed, dir) in seeds {
+        if covered.iter().any(|p| p.distance(seed) <= covered_tol) {
+            continue;
+        }
+        let covered_by_edge = ctx.edges().any(|(id, e)| {
+            if !matches!(ctx.curve3(e.curve), Curve3::Numeric(_)) {
+                return false;
+            }
+            (face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+                && ctx.curve3(e.curve).closest_point(seed).1 <= step * 0.5
+        });
+        if covered_by_edge {
+            continue;
+        }
+
+        let inside_a = |p: Point3| face_contains_3d(ctx, fa, surf_a, p);
+        let inside_b = |p: Point3| face_contains_3d(ctx, fb, surf_b, p);
+        let mut back: Option<BranchTrace> = None;
+        let mut fwd: Option<BranchTrace> = None;
+        let mut closed_trace: Option<BranchTrace> = None;
+        for (k, d) in [dir, -dir].into_iter().enumerate() {
+            let trace = crate::numeric::march_branch(
+                *surf_a,
+                *surf_b,
+                seed,
+                d,
+                step,
+                5000,
+                &ctx.tolerance,
+                inside_a,
+                inside_b,
+            );
+            let Ok(trace) = trace else {
+                continue;
+            };
+            if trace.stop == MarchStop::Closed {
+                closed_trace = Some(trace);
+                break;
+            }
+            if k == 0 {
+                back = Some(trace);
+            } else {
+                fwd = Some(trace);
+            }
+        }
+        if let Some(trace) = closed_trace {
+            let curve = trace.curve.close_curve();
+            for n in &curve.nodes {
+                covered.push(n.point);
+            }
+            closed.push(curve);
+            continue;
+        }
+        let (Some(back), Some(fwd)) = (back, fwd) else {
+            continue;
+        };
+
+        // `back` was marched along -dir, so reverse it to make both halves run
+        // from the far end through the seed to the other far end.
+        let mut nodes = back.curve.reversed().nodes;
+        let shift = nodes.last().map(|n| n.t).unwrap_or(0.0);
+        for n in fwd.curve.nodes.iter().skip(1) {
+            nodes.push(NumericNode {
+                t: shift + n.t,
+                point: n.point,
+            });
+        }
+        let curve = NumericCurve {
+            surface_a: fwd.curve.surface_a,
+            surface_b: fwd.curve.surface_b,
+            seed: nodes.first().map(|n| n.point).unwrap_or(seed),
+            closed: false,
+            nodes,
+        };
+        let Some(start_point) = curve.nodes.first().map(|n| n.point) else {
+            continue;
+        };
+        let Some(end_point) = curve.nodes.last().map(|n| n.point) else {
+            continue;
+        };
+        let segment = NumericBranchSegment {
+            curve,
+            start_kind: match back.stop {
+                MarchStop::Singular => NumericEndKind::Singular,
+                _ => NumericEndKind::Boundary,
+            },
+            end_kind: match fwd.stop {
+                MarchStop::Singular => NumericEndKind::Singular,
+                _ => NumericEndKind::Boundary,
+            },
+            start_tangent: back.tangent,
+            end_tangent: fwd.tangent,
+            start_point,
+            end_point,
+        };
+        for n in &segment.curve.nodes {
+            covered.push(n.point);
+        }
+        open.push(segment);
+    }
+
+    // Multiple branches meet at a singular crossing. Their terminal points are
+    // each close to the crossing but not identical; take the least-squares
+    // intersection of the terminal tangent lines as one canonical point.
+    let mut singular_ends: Vec<(usize, bool, Point3, Point3)> = Vec::new();
+    for (i, s) in open.iter().enumerate() {
+        if s.start_kind == NumericEndKind::Singular {
+            singular_ends.push((i, true, s.start_point, s.start_tangent));
+        }
+        if s.end_kind == NumericEndKind::Singular {
+            singular_ends.push((i, false, s.end_point, s.end_tangent));
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..singular_ends.len() {
+        let mut found = None;
+        for (g, group) in groups.iter().enumerate() {
+            if group
+                .iter()
+                .any(|&j| singular_ends[j].2.distance(singular_ends[i].2) <= cluster_tol)
+            {
+                found = Some(g);
+                break;
+            }
+        }
+        match found {
+            Some(g) => groups[g].push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    for group in groups {
+        let lines: Vec<(Point3, Point3)> = group
+            .iter()
+            .map(|&i| (singular_ends[i].2, singular_ends[i].3))
+            .collect();
+        let Some(point) = line_intersection_ls(&lines) else {
+            continue;
+        };
+        for &i in &group {
+            let (seg, is_start, _, _) = singular_ends[i];
+            if is_start {
+                open[seg].start_point = point;
+            } else {
+                open[seg].end_point = point;
+            }
+        }
+    }
+
+    for curve in closed {
         add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
+    }
+    for mut segment in open {
+        // A singular crossing is a degree-4 node. Give every cut that touches
+        // one its singular endpoint as the edge start, so the DCEL orders all
+        // four rays with the forward endpoint tangent.
+        if segment.end_kind == NumericEndKind::Singular
+            && segment.start_kind != NumericEndKind::Singular
+        {
+            segment.curve = segment.curve.reversed();
+            std::mem::swap(&mut segment.start_point, &mut segment.end_point);
+            std::mem::swap(&mut segment.start_kind, &mut segment.end_kind);
+            std::mem::swap(&mut segment.start_tangent, &mut segment.end_tangent);
+        }
+        if segment.start_kind == NumericEndKind::Boundary {
+            segment.start_point = snap_boundary_endpoint(
+                ctx,
+                surf_a,
+                surf_b,
+                segment.start_point,
+                segment.start_tangent,
+                0.01 * scale,
+                1e-6 * scale,
+            );
+        }
+        if segment.end_kind == NumericEndKind::Boundary {
+            segment.end_point = snap_boundary_endpoint(
+                ctx,
+                surf_a,
+                surf_b,
+                segment.end_point,
+                segment.end_tangent,
+                0.01 * scale,
+                1e-6 * scale,
+            );
+        }
+        if let Some(first) = segment.curve.nodes.first_mut() {
+            first.point = segment.start_point;
+        }
+        if let Some(last) = segment.curve.nodes.last_mut() {
+            last.point = segment.end_point;
+        }
+        segment.curve.seed = segment.start_point;
+        add_numeric_open_cut(ctx, fa, fb, segment.curve, surf_a, surf_b, snap, cuts)?;
+    }
+    Ok(())
+}
+
+fn snap_boundary_endpoint(
+    ctx: &Context,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    p: Point3,
+    tangent: Point3,
+    tol: f64,
+    surface_tol: f64,
+) -> Point3 {
+    let dir = tangent.normalize();
+    let mut best: Option<(f64, Point3)> = None;
+    for (_, v) in ctx.vertices() {
+        let d = v.point.distance(p);
+        if d <= 1e-15 || d > tol {
+            continue;
+        }
+        let (Some(da), Some(db)) = (
+            crate::numeric::signed_distance(surf_a, v.point),
+            crate::numeric::signed_distance(surf_b, v.point),
+        ) else {
+            continue;
+        };
+        if da.abs() > surface_tol || db.abs() > surface_tol {
+            continue;
+        }
+        if let Some(dir) = dir {
+            let along = (v.point - p).dot(dir);
+            if along <= 0.0 || along < 0.9 * d {
+                continue;
+            }
+        }
+        if best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, v.point));
+        }
+    }
+    best.map(|(_, q)| q).unwrap_or(p)
+}
+
+fn line_intersection_ls(lines: &[(Point3, Point3)]) -> Option<Point3> {
+    if lines.len() < 2 {
+        return None;
+    }
+    let mut a = [[0.0_f64; 3]; 3];
+    let mut b = [0.0_f64; 3];
+    let mut used = 0usize;
+    for &(q, d) in lines {
+        let Some(d) = d.normalize() else {
+            continue;
+        };
+        let qi = [q.x, q.y, q.z];
+        let di = [d.x, d.y, d.z];
+        let dq = d.dot(q);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += if i == j { 1.0 } else { 0.0 } - di[i] * di[j];
+            }
+            b[i] += qi[i] - di[i] * dq;
+        }
+        used += 1;
+    }
+    if used < 2 {
+        return None;
+    }
+    solve3x3(a, b).map(|x| Point3::new(x[0], x[1], x[2]))
+}
+
+fn solve3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
+    for col in 0..3 {
+        let mut pivot = col;
+        for row in col + 1..3 {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][col].abs() <= 1e-14 {
+            return None;
+        }
+        if pivot != col {
+            a.swap(pivot, col);
+            b.swap(pivot, col);
+        }
+        for row in col + 1..3 {
+            let f = a[row][col] / a[col][col];
+            for c in col..3 {
+                a[row][c] -= f * a[col][c];
+            }
+            b[row] -= f * b[col];
+        }
+    }
+    let mut x = [0.0_f64; 3];
+    for i in (0..3).rev() {
+        let mut s = b[i];
+        for j in i + 1..3 {
+            s -= a[i][j] * x[j];
+        }
+        x[i] = s / a[i][i];
+    }
+    Some(x)
+}
+
+fn add_numeric_open_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    mut curve: crate::numeric::NumericCurve,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let (t0, t1) = curve.domain();
+    if t1 - t0 <= 1e-12 || curve.nodes.len() < 2 {
+        return Ok(());
+    }
+    // A numeric endpoint can sit a few ulps off a face boundary. Project it
+    // onto the boundary edge first so the split vertex and the edge curve are
+    // geometrically identical.
+    let p0 = project_to_face_boundary(ctx, &[fa, fb], curve.eval(t0), snap);
+    let p1 = project_to_face_boundary(ctx, &[fa, fb], curve.eval(t1), snap);
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(());
+    }
+    // Snapping may have merged this terminal with another branch's terminal.
+    // Make the curve endpoint exactly the shared vertex so the b-rep edge and
+    // its vertices agree.
+    let vp0 = ctx.vertex(va).point;
+    let vp1 = ctx.vertex(vb).point;
+    if let Some(first) = curve.nodes.first_mut() {
+        first.point = vp0;
+    }
+    if let Some(last) = curve.nodes.last_mut() {
+        last.point = vp1;
+    }
+    curve.seed = vp0;
+
+    let proj_a = ProjectSurface::from_surface(surf_a)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+    let proj_b = ProjectSurface::from_surface(surf_b)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+    let shift_a = numeric_u_shift(ctx, fa);
+    let shift_b = numeric_u_shift(ctx, fb);
+    let arc = Arc::new(curve);
+
+    let existing = ctx.edges().find_map(|(id, e)| {
+        let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+        if !same {
+            return None;
+        }
+        let c3 = ctx.curve3(e.curve);
+        if !matches!(c3, Curve3::Numeric(_)) {
+            return None;
+        }
+        let mid_old = c3.eval(0.5 * (e.t0 + e.t1));
+        let mid_new = arc.eval(0.5 * (t0 + t1));
+        (mid_old.distance(mid_new) <= snap * 10.0).then_some(id)
+    });
+    if let Some(edge) = existing {
+        let mut face_pcurves = Vec::new();
+        for (f, proj, shift) in [(fa, proj_a, shift_a), (fb, proj_b, shift_b)] {
+            if !face_has_edge(ctx, f, edge) {
+                let pc = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+                    surface: proj,
+                    curve: arc.clone(),
+                    u_shift: shift,
+                }));
+                face_pcurves.push((f, pc));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            cuts.push(CutSeg { edge, face_pcurves });
+        }
+        return Ok(());
+    }
+
+    let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+    let edge = ctx.add_edge(c3, va, vb, 0.0, t1);
+    let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+        surface: proj_a,
+        curve: arc.clone(),
+        u_shift: shift_a,
+    }));
+    let pcb = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+        surface: proj_b,
+        curve: arc,
+        u_shift: shift_b,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(())
+}
+
+fn project_to_face_boundary(ctx: &Context, faces: &[FaceId], p: Point3, snap: f64) -> Point3 {
+    let mut best: Option<(f64, Point3)> = None;
+    for &face in faces {
+        for lid in std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = *ctx.edge(ctx.coedge(cid).edge);
+                if e.v0 == e.v1 {
+                    continue;
+                }
+                let curve = ctx.curve3(e.curve);
+                let (t, d) = curve.closest_point(p);
+                if d <= snap && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+                    let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+                    best = Some((d, curve.eval(t)));
+                }
+            }
+        }
+    }
+    best.map(|(_, q)| q).unwrap_or(p)
+}
+
+fn split_face_boundary_at_many(
+    ctx: &mut Context,
+    face: FaceId,
+    points: &[Point3],
+    snap: f64,
+    tol: &Tolerance,
+) -> Result<()> {
+    let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
+    for &p in points {
+        let mut best: Option<(EdgeId, f64, f64)> = None;
+        for lid in std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let edge = ctx.coedge(cid).edge;
+                let e = *ctx.edge(edge);
+                if e.v0 == e.v1 {
+                    continue;
+                }
+                let (t, d) = ctx.curve3(e.curve).closest_point(p);
+                if d <= snap && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                    best = Some((edge, t, d));
+                }
+            }
+        }
+        if let Some((edge, t, _)) = best {
+            let e = *ctx.edge(edge);
+            let span = (e.t1 - e.t0).abs().max(1e-12);
+            if (t - e.t0).abs() > 1e-9 * span && (t - e.t1).abs() > 1e-9 * span {
+                splits.entry(edge).or_default().push(t);
+            }
+        }
+    }
+    if !splits.is_empty() {
+        split_edges(ctx, &splits, snap, tol)?;
+        ctx.rebuild_indices();
     }
     Ok(())
 }
@@ -2890,10 +3417,14 @@ fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
         return None;
     }
     let tol = Tolerance::default();
+    let contours: Vec<Vec<Point2>> = std::iter::once(outer.to_vec())
+        .chain(holes.iter().cloned())
+        .collect();
+    let mut best: Option<(f64, Point2)> = None;
     for w in vs.windows(2) {
         let v = 0.5 * (w[0] + w[1]);
         let mut xs = Vec::new();
-        for contour in std::iter::once(outer).chain(holes.iter().map(|h| h.as_slice())) {
+        for contour in &contours {
             for i in 0..contour.len() {
                 let a = contour[i];
                 let b = contour[(i + 1) % contour.len()];
@@ -2907,23 +3438,40 @@ fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
         for pair in xs.chunks(2) {
             if pair.len() == 2 {
                 let p = Point2::new(0.5 * (pair[0] + pair[1]), v);
-                if matches!(
-                    pip2d::classify_sampled(
-                        p,
-                        &[outer.to_vec()]
-                            .into_iter()
-                            .chain(holes.iter().cloned())
-                            .collect::<Vec<_>>(),
-                        &tol
-                    ),
+                if !matches!(
+                    pip2d::classify_sampled(p, &contours, &tol),
                     Ok(Containment::Inside)
                 ) {
-                    return Some(p);
+                    continue;
+                }
+                // Prefer the sample farthest from every contour. Thin lobes
+                // otherwise put the scanline midpoint right on a corner, where
+                // PIS can misclassify a point that is actually interior.
+                let mut clearance = f64::INFINITY;
+                for contour in &contours {
+                    for i in 0..contour.len() {
+                        let a = contour[i];
+                        let b = contour[(i + 1) % contour.len()];
+                        clearance = clearance.min(point_segment_distance(p, a, b));
+                    }
+                }
+                if best.map(|(bc, _)| clearance > bc).unwrap_or(true) {
+                    best = Some((clearance, p));
                 }
             }
         }
     }
-    None
+    best.map(|(_, p)| p)
+}
+
+fn point_segment_distance(p: Point2, a: Point2, b: Point2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    if len2 <= 1e-30 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
 
 fn planes_coincident(a: &Plane, b: &Plane, snap: f64) -> bool {
@@ -2981,10 +3529,17 @@ fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
 
 fn point_on_face(ctx: &Context, f: FaceId, p: Point3) -> bool {
     let surf = ctx.surface(ctx.face(f).surface);
-    match project_to_surface(surf, p) {
-        Some(uv) => inside_face(ctx, f, uv),
-        None => false,
+    let Some(uv) = project_to_surface(surf, p) else {
+        return false;
+    };
+    // `project_uv` returns parameters even for a point far off the surface.
+    // Check the actual surface distance before treating the projection as a
+    // coincidence.
+    let scale = ctx.face_bbox(f).diagonal().max(1.0);
+    if surf.eval(uv.u, uv.v).distance(p) > 10.0 * ctx.tolerance.eps_rel * scale {
+        return false;
     }
+    inside_face(ctx, f, uv)
 }
 
 fn point_in_face_domain(ctx: &Context, face: FaceId, uv: Point2) -> bool {
@@ -3487,6 +4042,99 @@ mod tests {
         assert!((bbox.max.x - 5.0).abs() < 1e-6);
         assert!((bbox.max.y - 6.5).abs() < 1e-6);
         assert!((bbox.max.z - 7.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cube_minus_cylinder_at_top_face() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let cube = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let cyl =
+            build_cylinder_exact(&mut ctx, 3.0, 5.0, Mat4::translation(10.0, 10.0, 15.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, cube, cyl, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        let expected = 8000.0 - 45.0 * std::f64::consts::PI;
+        assert!((mesh.volume() - expected).abs() / expected < 0.01);
+    }
+
+    #[test]
+    fn steinmetz_centered_intersection_is_one_solid() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight(), "Steinmetz mesh not watertight");
+        assert!(mesh.is_manifold(), "Steinmetz mesh not manifold");
+        let expected = 16.0 / 3.0;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {expected} err {}%",
+            mesh.volume(),
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.y + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.z + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.x - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.y - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.z - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+    }
+
+    #[test]
+    fn steinmetz_truncated_intersection_is_one_solid() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 1.0, Mat4::translation(0.0, 0.0, -0.5)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(
+            mesh.is_watertight(),
+            "truncated Steinmetz mesh not watertight"
+        );
+        assert!(mesh.is_manifold(), "truncated Steinmetz mesh not manifold");
+        let expected = 3.097_601_416_8;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {expected} err {}%",
+            mesh.volume(),
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.y + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.z + 0.5).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.x - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.y - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.z - 0.5).abs() < 1e-6, "bbox {bbox:?}");
     }
 
     #[test]

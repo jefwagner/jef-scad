@@ -203,6 +203,9 @@ struct MeshBuilder<'a> {
     triangles: Vec<[u32; 3]>,
     vertex_ids: HashMap<VertexId, u32>,
     edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>,
+    /// Interior diagonals already used by a previous face. Reusing one would
+    /// make the same mesh edge belong to two different faces' interiors.
+    used_diagonals: std::collections::HashSet<(u32, u32)>,
 }
 
 impl<'a> MeshBuilder<'a> {
@@ -213,6 +216,7 @@ impl<'a> MeshBuilder<'a> {
             triangles: Vec::new(),
             vertex_ids: HashMap::new(),
             edge_samples: HashMap::new(),
+            used_diagonals: std::collections::HashSet::new(),
         }
     }
 
@@ -294,7 +298,7 @@ impl<'a> MeshBuilder<'a> {
                         l.reverse();
                     }
                 }
-                triangulate_with_holes(&all_loops)?
+                triangulate_with_holes(&all_loops, &mut self.used_diagonals)?
             }
         };
         // A trimmed curved face (for example the annulus left by a closed
@@ -752,7 +756,10 @@ fn polygon_area_loop(pts: &[(Point2, u32)]) -> f64 {
     a
 }
 
-fn triangulate_with_holes(loops: &[Vec<(Point2, u32)>]) -> Result<Vec<[u32; 3]>> {
+fn triangulate_with_holes(
+    loops: &[Vec<(Point2, u32)>],
+    used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+) -> Result<Vec<[u32; 3]>> {
     if loops.is_empty() {
         return Ok(Vec::new());
     }
@@ -767,7 +774,7 @@ fn triangulate_with_holes(loops: &[Vec<(Point2, u32)>]) -> Result<Vec<[u32; 3]>>
     for hole in &holes {
         poly = bridge_hole(&poly, hole)?;
     }
-    ear_clip(&poly)
+    ear_clip(&poly, used_diagonals)
 }
 
 fn bridge_hole(poly: &[(Point2, u32)], hole: &[(Point2, u32)]) -> Result<Vec<(Point2, u32)>> {
@@ -858,9 +865,13 @@ fn segments_properly_intersect(a: Point2, b: Point2, c: Point2, d: Point2) -> bo
     o1 != o2 && o3 != o4
 }
 
-fn ear_clip(poly: &[(Point2, u32)]) -> Result<Vec<[u32; 3]>> {
+fn ear_clip(
+    poly: &[(Point2, u32)],
+    used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+) -> Result<Vec<[u32; 3]>> {
     let mut idx: Vec<usize> = (0..poly.len()).collect();
     let mut tris = Vec::new();
+    let mut local: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
     let mut guard = 0usize;
     while idx.len() > 3 {
         guard += 1;
@@ -868,48 +879,62 @@ fn ear_clip(poly: &[(Point2, u32)]) -> Result<Vec<[u32; 3]>> {
             return degenerate("ear clipping failed");
         }
         let n = idx.len();
-        let mut clipped = false;
-        for i in 0..n {
-            let prev = idx[(i + n - 1) % n];
-            let cur = idx[i];
-            let next = idx[(i + 1) % n];
-            let a = poly[prev].0;
-            let b = poly[cur].0;
-            let c = poly[next].0;
-            if orient2d(a, b, c) != Sign::Pos {
-                continue;
-            }
-            if (b - a).cross(c - a).abs() <= 1e-16 {
-                continue;
-            }
-            let mut contains = false;
-            for &other in &idx {
-                if other == prev || other == cur || other == next {
+        let scan = |forbid_used: bool| -> Option<(usize, (u32, u32))> {
+            for i in 0..n {
+                let prev = idx[(i + n - 1) % n];
+                let cur = idx[i];
+                let next = idx[(i + 1) % n];
+                let a = poly[prev].0;
+                let b = poly[cur].0;
+                let c = poly[next].0;
+                if orient2d(a, b, c) != Sign::Pos {
                     continue;
                 }
-                // Duplicated bridge vertices carry the same mesh id.
-                if poly[other].1 == poly[prev].1
-                    || poly[other].1 == poly[cur].1
-                    || poly[other].1 == poly[next].1
-                {
+                if (b - a).cross(c - a).abs() <= 1e-16 {
                     continue;
                 }
-                if point_in_triangle(poly[other].0, a, b, c) {
-                    contains = true;
-                    break;
+                let mut contains = false;
+                for &other in &idx {
+                    if other == prev || other == cur || other == next {
+                        continue;
+                    }
+                    // Duplicated bridge vertices carry the same mesh id.
+                    if poly[other].1 == poly[prev].1
+                        || poly[other].1 == poly[cur].1
+                        || poly[other].1 == poly[next].1
+                    {
+                        continue;
+                    }
+                    if point_in_triangle(poly[other].0, a, b, c) {
+                        contains = true;
+                        break;
+                    }
                 }
+                if contains {
+                    continue;
+                }
+                let p = poly[prev].1;
+                let q = poly[next].1;
+                let diag = if p < q { (p, q) } else { (q, p) };
+                if forbid_used && used_diagonals.contains(&diag) && !local.contains(&diag) {
+                    continue;
+                }
+                return Some((i, diag));
             }
-            if contains {
-                continue;
-            }
-            tris.push([poly[prev].1, poly[cur].1, poly[next].1]);
-            idx.remove(i);
-            clipped = true;
-            break;
-        }
-        if !clipped {
+            None
+        };
+        let Some((i, diag)) = scan(true).or_else(|| scan(false)) else {
             return degenerate("ear clipping stalled (no valid ear)");
+        };
+        let prev = idx[(i + n - 1) % n];
+        let cur = idx[i];
+        let next = idx[(i + 1) % n];
+        tris.push([poly[prev].1, poly[cur].1, poly[next].1]);
+        if diag.0 != diag.1 {
+            local.insert(diag);
+            used_diagonals.insert(diag);
         }
+        idx.remove(i);
     }
     if idx.len() == 3 {
         let a = poly[idx[0]].0;

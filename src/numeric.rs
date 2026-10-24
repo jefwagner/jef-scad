@@ -486,6 +486,246 @@ where
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarchStop {
+    /// Returned to the seed after at least one full turn.
+    Closed,
+    /// Left either face domain.
+    Boundary,
+    /// Approached a point where the two surface normals are parallel.
+    Singular,
+}
+
+#[derive(Clone, Debug)]
+pub struct BranchTrace {
+    pub curve: NumericCurve,
+    pub stop: MarchStop,
+    /// Last well-defined branch tangent, pointing in the march direction.
+    pub tangent: Point3,
+    /// `|normal_a x normal_b|` at the stop.
+    pub cross: f64,
+}
+
+/// March one branch of the intersection in a single direction.
+///
+/// Unlike `march_segment`, this tolerates a singular crossing: as the normal
+/// cross product collapses it backtracks the step so the terminal point stays
+/// on a well-conditioned part of the branch. The returned tangent is the
+/// direction of the branch at that terminal point.
+pub fn march_branch<FA, FB>(
+    surface_a: Surface,
+    surface_b: Surface,
+    seed: Point3,
+    seed_dir: Point3,
+    _requested_step: f64,
+    max_steps: usize,
+    tol: &Tolerance,
+    inside_a: FA,
+    inside_b: FB,
+) -> Result<BranchTrace>
+where
+    FA: Fn(Point3) -> bool,
+    FB: Fn(Point3) -> bool,
+{
+    let inside = |p: Point3| inside_a(p) && inside_b(p);
+    let scale = seed.length().max(1.0);
+    let step = (0.01 * scale).max(1e-4);
+    let eps = tol.eps_rel * scale * 1e-3;
+    let singular_stop = 1e-6 * scale;
+    let adapt_threshold = 0.05 * scale;
+    let min_step = 1e-9 * scale;
+
+    let mut p = seed;
+    correct(&surface_a, &surface_b, &mut p, eps, tol)?;
+    if !inside(p) {
+        return Err(JefscadError::Unsupported(
+            "numeric SSI: branch seed is outside the face domains".into(),
+        ));
+    }
+    let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+    let mut s = 0.0;
+    let mut last_dir: Option<Point3> = seed_dir.normalize();
+    let mut current_step = step;
+    let mut prev_cross: Option<f64> = None;
+    let mut prev_ds = 0.0;
+
+    for i in 1..=max_steps {
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface A".into(),
+        ))?;
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+            "numeric SSI: unsupported surface B".into(),
+        ))?;
+        let cross = na.cross(nb);
+        let cross_len = cross.length();
+        let tangent =
+            last_dir.unwrap_or_else(|| cross.normalize().unwrap_or(Point3::new(1.0, 0.0, 0.0)));
+        if cross_len <= singular_stop {
+            return Ok(BranchTrace {
+                curve: NumericCurve {
+                    surface_a,
+                    surface_b,
+                    seed,
+                    closed: false,
+                    nodes,
+                },
+                stop: MarchStop::Singular,
+                tangent,
+                cross: cross_len,
+            });
+        }
+        let mut dir = cross.normalize().expect("non-zero cross");
+        let flip = (i == 1 && seed_dir.length() > 0.0 && dir.dot(seed_dir) < 0.0)
+            || (i > 1 && last_dir.is_some_and(|prev| dir.dot(prev) < 0.0));
+        if flip {
+            dir = -dir;
+        }
+        last_dir = Some(dir);
+
+        let near_singular = cross_len < adapt_threshold;
+        let slope = match prev_cross {
+            Some(pc) if pc > cross_len && prev_ds > 0.0 => Some((pc - cross_len) / prev_ds),
+            _ => None,
+        };
+        let approaching = near_singular && slope.is_some();
+        let mut trial_step = current_step;
+        if let Some(slope) = slope
+            && near_singular
+            && slope > 0.0
+        {
+            // Keep each step well short of the estimated crossing so the march
+            // cannot jump over the singular point and continue on the far branch.
+            trial_step = trial_step.min(0.25 * cross_len / slope).max(min_step);
+        }
+        let (next, next_cross) = loop {
+            let mut candidate = p + dir * trial_step;
+            if let Err(err) = correct(&surface_a, &surface_b, &mut candidate, eps, tol) {
+                if near_singular {
+                    return Ok(BranchTrace {
+                        curve: NumericCurve {
+                            surface_a,
+                            surface_b,
+                            seed,
+                            closed: false,
+                            nodes,
+                        },
+                        stop: MarchStop::Singular,
+                        tangent: dir,
+                        cross: cross_len,
+                    });
+                }
+                return Err(err);
+            }
+            if !inside(candidate) {
+                // Bisect the last inside/outside pair, correcting every midpoint.
+                let mut lo = p;
+                let mut hi = candidate;
+                for _ in 0..60 {
+                    let mut mid = lo.lerp(hi, 0.5);
+                    let _ = correct(&surface_a, &surface_b, &mut mid, eps, tol);
+                    if inside(mid) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let mut edge = lo;
+                let _ = correct(&surface_a, &surface_b, &mut edge, eps, tol);
+                let ds = edge.distance(p);
+                if ds > eps {
+                    s += ds;
+                    nodes.push(NumericNode { t: s, point: edge });
+                }
+                return Ok(BranchTrace {
+                    curve: NumericCurve {
+                        surface_a,
+                        surface_b,
+                        seed,
+                        closed: false,
+                        nodes,
+                    },
+                    stop: MarchStop::Boundary,
+                    tangent: dir,
+                    cross: cross_len,
+                });
+            }
+            let (na2, _) = closest_and_normal(&surface_a, candidate).ok_or(
+                JefscadError::Unsupported("numeric SSI: unsupported surface A".into()),
+            )?;
+            let (nb2, _) = closest_and_normal(&surface_b, candidate).ok_or(
+                JefscadError::Unsupported("numeric SSI: unsupported surface B".into()),
+            )?;
+            let candidate_cross = na2.cross(nb2).length();
+            if !approaching
+                || candidate_cross <= cross_len * 0.999
+                || candidate_cross <= singular_stop
+            {
+                break (candidate, candidate_cross);
+            }
+            trial_step *= 0.5;
+            if trial_step <= min_step {
+                return Ok(BranchTrace {
+                    curve: NumericCurve {
+                        surface_a,
+                        surface_b,
+                        seed,
+                        closed: false,
+                        nodes,
+                    },
+                    stop: MarchStop::Singular,
+                    tangent: dir,
+                    cross: cross_len,
+                });
+            }
+        };
+
+        let ds = next.distance(p);
+        if ds <= eps {
+            return Ok(BranchTrace {
+                curve: NumericCurve {
+                    surface_a,
+                    surface_b,
+                    seed,
+                    closed: false,
+                    nodes,
+                },
+                stop: MarchStop::Singular,
+                tangent: dir,
+                cross: next_cross,
+            });
+        }
+        s += ds;
+        nodes.push(NumericNode { t: s, point: next });
+        prev_cross = Some(cross_len);
+        prev_ds = ds;
+        p = next;
+        current_step = if approaching {
+            trial_step.max(min_step)
+        } else {
+            step
+        };
+        if i >= 6 && p.distance(seed) <= step * 0.5 {
+            nodes.pop();
+            return Ok(BranchTrace {
+                curve: NumericCurve {
+                    surface_a,
+                    surface_b,
+                    seed,
+                    closed: true,
+                    nodes,
+                },
+                stop: MarchStop::Closed,
+                tangent: dir,
+                cross: next_cross,
+            });
+        }
+    }
+
+    Err(JefscadError::Degenerate(
+        "numeric SSI: branch march reached its step limit".into(),
+    ))
+}
+
 fn correct(
     surface_a: &Surface,
     surface_b: &Surface,
@@ -860,6 +1100,41 @@ mod tests {
                 radius: 1.0,
             }),
         )
+    }
+
+    #[test]
+    fn branch_march_stops_at_both_steinmetz_crossings() {
+        let (a, b) = steinmetz_cylinders();
+        let tol = Tolerance::default();
+        let seed = Point3::new(0.5, 0.75_f64.sqrt(), 0.5);
+        let na = normal_at(&a, seed).unwrap();
+        let nb = normal_at(&b, seed).unwrap();
+        let dir = na.cross(nb).normalize().unwrap();
+        let mut stops = Vec::new();
+        for d in [dir, -dir] {
+            let trace = march_branch(a, b, seed, d, 0.01, 5000, &tol, |_| true, |_| true).unwrap();
+            assert_eq!(trace.stop, MarchStop::Singular);
+            assert!(trace.curve.max_residual() < 1e-7);
+            let end = trace.curve.nodes.last().unwrap().point;
+            stops.push((end, trace.tangent));
+        }
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let q = Point3::new(0.0, -1.0, 0.0);
+        assert!(
+            stops.iter().any(|(end, _)| end.distance(p) < 1e-4),
+            "no stop near the +y crossing: {stops:?}"
+        );
+        assert!(
+            stops.iter().any(|(end, _)| end.distance(q) < 1e-4),
+            "no stop near the -y crossing: {stops:?}"
+        );
+        let branch = Point3::new(1.0, 0.0, 1.0) / 2.0_f64.sqrt();
+        for (_, tangent) in stops {
+            assert!(
+                tangent.normalize().unwrap().dot(branch).abs() > 0.9,
+                "terminal tangent is not the ellipse branch"
+            );
+        }
     }
 
     #[test]
