@@ -959,4 +959,130 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn two_cylinder_half_face_numeric_crossing_partitions_four_regions() {
+        use crate::dcel::Dcel;
+        use crate::geom::ProjectSurface;
+        use std::collections::BTreeMap;
+        let (a, b) = steinmetz_cylinders();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let p_uv = Point2::new(std::f64::consts::FRAC_PI_2, 0.0);
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let proj = ProjectSurface::from_surface(&a).unwrap();
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        let inside = |q: Point3| {
+            let Some(uv) = proj.project_uv(q) else {
+                return false;
+            };
+            uv.u >= -1e-9
+                && uv.u <= std::f64::consts::PI + 1e-9
+                && uv.v >= -2.0 - 1e-9
+                && uv.v <= 2.0 + 1e-9
+        };
+        let mut dcel = Dcel::new();
+        let p_node = dcel.add_node(p_uv, p);
+        let left_bottom = dcel.add_node(Point2::new(0.0, -2.0), Point3::new(1.0, 0.0, -2.0));
+        let right_bottom = dcel.add_node(
+            Point2::new(std::f64::consts::PI, -2.0),
+            Point3::new(-1.0, 0.0, -2.0),
+        );
+        let right_top = dcel.add_node(
+            Point2::new(std::f64::consts::PI, 2.0),
+            Point3::new(-1.0, 0.0, 2.0),
+        );
+        let left_top = dcel.add_node(Point2::new(0.0, 2.0), Point3::new(1.0, 0.0, 2.0));
+        let mut left: Vec<(f64, crate::dcel::NodeId)> = vec![(-2.0, left_bottom), (2.0, left_top)];
+        let mut right: Vec<(f64, crate::dcel::NodeId)> =
+            vec![(-2.0, right_bottom), (2.0, right_top)];
+        for (branch, t) in branches.iter().enumerate() {
+            let q = continue_from(a, b, p, *t, 1e-3, &Tolerance::default()).unwrap();
+            let trace = march_segment(
+                a,
+                b,
+                q,
+                *t,
+                0.01,
+                5000,
+                &Tolerance::default(),
+                inside,
+                |_| true,
+            )
+            .unwrap();
+            let mut uv_pts = vec![p_uv];
+            for n in &trace.nodes {
+                uv_pts.push(proj.project_uv(n.point).unwrap());
+            }
+            let last = *uv_pts.last().unwrap();
+            let (side, x) = if last.u < half_pi {
+                (&mut left, 0.0)
+            } else {
+                (&mut right, std::f64::consts::PI)
+            };
+            let v = last.v.clamp(-2.0, 2.0);
+            let endpoint = side
+                .iter()
+                .find(|(vv, _)| (*vv - v).abs() < 1e-6)
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| {
+                    let pt = a.eval(x, v);
+                    let id = dcel.add_node(Point2::new(x, v), pt);
+                    side.push((v, id));
+                    id
+                });
+            let last_idx = uv_pts.len() - 1;
+            let mut prev = p_node;
+            for (k, uv) in uv_pts.iter().enumerate().skip(1) {
+                let id = if k == last_idx {
+                    endpoint
+                } else {
+                    let pt = a.eval(uv.u, uv.v);
+                    dcel.add_node(*uv, pt)
+                };
+                dcel.add_edge(prev, id, branch);
+                prev = id;
+            }
+        }
+        left.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        right.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for side in [&left, &right] {
+            for w in side.windows(2) {
+                dcel.add_edge(w[0].1, w[1].1, 99);
+            }
+        }
+        dcel.add_edge(left_bottom, right_bottom, 99);
+        dcel.add_edge(right_top, left_top, 99);
+        dcel.build();
+        let positive = dcel.positive_cycles();
+        assert_eq!(
+            positive.len(),
+            4,
+            "two crossing arcs should give four regions"
+        );
+        let area: f64 = positive.iter().map(|c| c.area).sum();
+        let expected = std::f64::consts::PI * 4.0;
+        assert!((area - expected).abs() < 1e-6, "area {area} vs {expected}");
+        let mut uses: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for c in &positive {
+            for he in &c.half_edges {
+                let edge_index = dcel.half_edge(*he).edge;
+                let e = dcel.edge(edge_index);
+                let e = uses.entry(edge_index).or_insert((e.payload, 0));
+                e.1 += 1;
+            }
+        }
+        for (_, (payload, count)) in uses {
+            if payload < 4 {
+                assert_eq!(count, 2, "branch edge should have two sides");
+            } else {
+                assert_eq!(count, 1, "boundary edge should have one interior side");
+            }
+        }
+    }
 }
