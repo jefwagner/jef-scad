@@ -3763,4 +3763,210 @@ mod tests {
         assert_eq!(unique.len(), 4);
         assert_eq!(ctx.loop_(ctx.face(face).outer).coedges.len(), 8);
     }
+
+    #[test]
+    fn cylinder_half_face_dcel_emits_four_faces() {
+        use crate::compiler::build_cylinder_exact;
+        use crate::dcel::Dcel;
+        use crate::geom::{NumericPcurve2, ProjectSurface};
+        use crate::numeric::{NumericCurve, NumericNode};
+        use std::sync::Arc;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        ctx.rebuild_indices();
+        let face = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) && {
+                    let (_, u1, _, _) = face_uv_range(&ctx, f);
+                    u1 <= std::f64::consts::PI + 1e-6
+                }
+            })
+            .unwrap();
+        let a_surf = *ctx.surface(ctx.face(face).surface);
+        let b_surf = Surface::Cylinder(Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(1.0, 0.0, 0.0),
+            ref_dir: Point3::new(0.0, 1.0, 0.0),
+            radius: 1.0,
+        });
+        let proj = ProjectSurface::from_surface(&a_surf).unwrap();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let tol = Tolerance::default();
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let inside = |q: Point3| {
+            let Some(uv) = proj.project_uv(q) else {
+                return false;
+            };
+            uv.u >= -1e-9
+                && uv.u <= std::f64::consts::PI + 1e-9
+                && uv.v >= -1e-9
+                && uv.v <= 4.0 + 1e-9
+        };
+        let mut curves = Vec::new();
+        let mut ends = Vec::new();
+        for t in branches {
+            let q = crate::numeric::continue_from(a_surf, b_surf, p, t, 1e-3, &tol).unwrap();
+            let trace = crate::numeric::march_segment(
+                a_surf,
+                b_surf,
+                q,
+                t,
+                0.01,
+                5000,
+                &tol,
+                inside,
+                |_| true,
+            )
+            .unwrap();
+            let end = trace.nodes.last().unwrap().point;
+            ends.push(end);
+            let gap = p.distance(q);
+            let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+            for n in &trace.nodes {
+                nodes.push(NumericNode {
+                    t: n.t + gap,
+                    point: n.point,
+                });
+            }
+            curves.push(NumericCurve {
+                surface_a: a_surf,
+                surface_b: b_surf,
+                seed: p,
+                closed: false,
+                nodes,
+            });
+        }
+        let snap = 1e-6;
+        let endpoints = split_face_boundary_at_many(&mut ctx, face, &ends, snap, &tol);
+        let p_vertex = ctx.add_vertex(p);
+        let mut cut_edges = Vec::new();
+        for (curve, &end_vertex) in curves.into_iter().zip(&endpoints) {
+            let arc = Arc::new(curve.clone());
+            let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+            let edge = ctx.add_edge(c3, p_vertex, end_vertex, 0.0, curve.domain().1);
+            let pc = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                surface: proj,
+                curve: arc,
+                u_shift: 0.0,
+            }));
+            cut_edges.push((edge, pc));
+        }
+        ctx.rebuild_indices();
+        let face = ctx.face(face).clone();
+        let mut dcel = Dcel::new();
+        let mut node_of: std::collections::BTreeMap<VertexId, crate::dcel::NodeId> =
+            std::collections::BTreeMap::new();
+        let mut node_vertices: Vec<VertexId> = Vec::new();
+        let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+        let mut node_for = |ctx: &Context, dcel: &mut Dcel, v: VertexId| {
+            *node_of.entry(v).or_insert_with(|| {
+                let pt = ctx.vertex(v).point;
+                let uv = proj.project_uv(pt).unwrap();
+                let id = dcel.add_node(uv, pt);
+                node_vertices.push(v);
+                id
+            })
+        };
+        let tangent = |ctx: &Context, edge: EdgeId, pc: Curve2Id, start: bool| -> Option<Point2> {
+            let e = *ctx.edge(edge);
+            ctx.curve2(pc)
+                .dt(if start { e.t0 } else { e.t1 })
+                .normalize()
+        };
+        for &cid in &ctx.loop_(face.outer).coedges {
+            let c = *ctx.coedge(cid);
+            let e = *ctx.edge(c.edge);
+            payloads.push((c.edge, c.pcurve));
+            let idx = payloads.len() - 1;
+            let n0 = node_for(&ctx, &mut dcel, e.v0);
+            let n1 = node_for(&ctx, &mut dcel, e.v1);
+            dcel.add_edge_with_tangents(
+                n0,
+                n1,
+                idx,
+                tangent(&ctx, c.edge, c.pcurve, true),
+                tangent(&ctx, c.edge, c.pcurve, false),
+            );
+        }
+        let p_node = node_for(&ctx, &mut dcel, p_vertex);
+        for &(edge, pc) in &cut_edges {
+            let e = *ctx.edge(edge);
+            payloads.push((edge, pc));
+            let idx = payloads.len() - 1;
+            let n1 = node_for(&ctx, &mut dcel, e.v1);
+            dcel.add_edge_with_tangents(
+                p_node,
+                n1,
+                idx,
+                tangent(&ctx, edge, pc, true),
+                tangent(&ctx, edge, pc, false),
+            );
+        }
+        dcel.build();
+        let positive = dcel.positive_cycles();
+        assert_eq!(positive.len(), 4);
+        let start_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v0,
+                Orientation::Reverse => e.v1,
+            }
+        };
+        let end_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v1,
+                Orientation::Reverse => e.v0,
+            }
+        };
+        let mut total = 0.0;
+        let mut uses: std::collections::BTreeMap<EdgeId, Vec<Orientation>> =
+            std::collections::BTreeMap::new();
+        for cycle in &positive {
+            let mut cs = Vec::new();
+            for he in &cycle.half_edges {
+                let h = *dcel.half_edge(*he);
+                let e = *dcel.edge(h.edge);
+                let (edge, pc) = payloads[e.payload];
+                let origin = node_vertices[h.origin.0];
+                let oe = *ctx.edge(edge);
+                let orientation = if oe.v0 == origin {
+                    Orientation::Forward
+                } else {
+                    Orientation::Reverse
+                };
+                if cut_edges.iter().any(|(ce, _)| *ce == edge) {
+                    uses.entry(edge).or_default().push(orientation);
+                }
+                cs.push(ctx.add_coedge(edge, orientation, pc));
+            }
+            let lid = ctx.add_loop(cs.clone(), true);
+            for i in 0..cs.len() {
+                assert_eq!(end_of(&ctx, cs[i]), start_of(&ctx, cs[(i + 1) % cs.len()]));
+            }
+            total += crate::brep::face_area_in_uv(&ctx, lid);
+            ctx.add_face(face.surface, lid, Vec::new(), face.sense, face.prov);
+        }
+        assert!(
+            (total - std::f64::consts::PI * 4.0).abs() < 1e-3,
+            "area {total}"
+        );
+        assert_eq!(uses.len(), 4);
+        for (_, o) in uses {
+            assert_eq!(o.len(), 2);
+            assert_ne!(o[0], o[1]);
+        }
+    }
 }
