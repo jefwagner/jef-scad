@@ -217,7 +217,7 @@ pub fn boolean(
                     .map(|(_, pc)| (c.edge, *pc))
             })
             .collect();
-        let mut cs = build_face_candidates(&ctx, f, &face_cuts, from_b, &tol)?;
+        let mut cs = split_face_candidates(&ctx, f, &face_cuts, from_b, &tol)?;
         candidates.append(&mut cs);
     }
 
@@ -1929,7 +1929,232 @@ struct Candidate {
     hole_pts: Vec<Vec<Point2>>,
 }
 
-fn build_face_candidates(
+/// General face splitter: build a transient DCEL from the face boundary and
+/// every cut edge on the face, enumerate the directed cycles, assign holes by
+/// containment, and return one candidate per bounded region.
+///
+/// Preconditions (checked by the caller): every cut endpoint is already a
+/// b-rep vertex, and every boundary edge is already split at those endpoints.
+/// The DCEL itself is transient and may contain dangling half-edges.
+fn split_face_candidates(
+    ctx: &Context,
+    face_id: FaceId,
+    cut_edges: &[(EdgeId, Curve2Id)],
+    from_b: bool,
+    tol: &Tolerance,
+) -> Result<Vec<Candidate>> {
+    use crate::dcel::Dcel;
+
+    fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
+        let mut pts: Vec<Point2> = Vec::new();
+        for h in hes {
+            for &p in &h.points {
+                let keep = match pts.last() {
+                    None => true,
+                    Some(q) => q.distance(p) > 1e-12,
+                };
+                if keep {
+                    pts.push(p);
+                }
+            }
+        }
+        if pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= 1e-12 {
+            pts.pop();
+        }
+        pts
+    }
+
+    fn contiguous(hes: &[OutHalfEdge]) -> bool {
+        if hes.is_empty() {
+            return false;
+        }
+        (0..hes.len()).all(|i| hes[i].end == hes[(i + 1) % hes.len()].start)
+    }
+
+    let face = ctx.face(face_id).clone();
+    let outer_sign = match face.sense {
+        FaceSense::Aligned => 1.0,
+        FaceSense::AntiAligned => -1.0,
+    };
+
+    // One pcurve per edge on this face. Boundary edges take precedence over
+    // cut edges when the same edge is already part of the loop.
+    let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = *ctx.coedge(cid);
+            let e = *ctx.edge(c.edge);
+            // A pole edge is a constant self-loop; it carries no area and the
+            // neighbouring meridian seams meet at the same pole vertex.
+            if e.v0 == e.v1 {
+                continue;
+            }
+            if seen.insert(c.edge.0) {
+                payloads.push((c.edge, c.pcurve));
+            }
+        }
+    }
+    for &(edge, pc) in cut_edges {
+        let e = *ctx.edge(edge);
+        if e.v0 == e.v1 || seen.contains(&edge.0) {
+            continue;
+        }
+        let curve2 = ctx.curve2(pc);
+        for k in 0..=16 {
+            let t = e.t0 + (e.t1 - e.t0) * k as f64 / 16.0;
+            let uv = curve2.eval(t);
+            if !matches!(
+                crate::brep::point_in_face(ctx, face_id, uv, tol),
+                Containment::Inside | Containment::OnBoundary
+            ) {
+                return topology("boolean: cut pcurve leaves its face uv domain");
+            }
+        }
+        seen.insert(edge.0);
+        payloads.push((edge, pc));
+    }
+
+    // A representative uv per vertex, taken from an incident pcurve endpoint.
+    // Edge directions are supplied explicitly below, so this is only needed to
+    // give the transient nodes a stable location.
+    let mut node_uv: BTreeMap<VertexId, Point2> = BTreeMap::new();
+    for &(edge, pc) in &payloads {
+        let e = *ctx.edge(edge);
+        let curve2 = ctx.curve2(pc);
+        node_uv.entry(e.v0).or_insert_with(|| curve2.eval(e.t0));
+        node_uv.entry(e.v1).or_insert_with(|| curve2.eval(e.t1));
+    }
+
+    let mut dcel = Dcel::new();
+    let mut node_of: BTreeMap<VertexId, crate::dcel::NodeId> = BTreeMap::new();
+    let mut node_vertices: Vec<VertexId> = Vec::new();
+    for (idx, &(edge, pc)) in payloads.iter().enumerate() {
+        let e = *ctx.edge(edge);
+        let curve2 = ctx.curve2(pc);
+        let mut node_for = |v: VertexId| {
+            *node_of.entry(v).or_insert_with(|| {
+                let uv = node_uv.get(&v).copied().unwrap_or(Point2::new(0.0, 0.0));
+                let id = dcel.add_node(uv, ctx.vertex(v).point);
+                node_vertices.push(v);
+                id
+            })
+        };
+        let n0 = node_for(e.v0);
+        let n1 = node_for(e.v1);
+        let dir_a = curve2.dt(e.t0).normalize();
+        // Match the convention used by the existing DCEL path: `dir_b` is the
+        // tangent at the far endpoint in the edge's stored direction.
+        let dir_b = curve2.dt(e.t1).normalize();
+        dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
+    }
+    dcel.build();
+
+    // Enumerate every directed cycle. Positive (`area * outer_sign > 0`) cycles
+    // are bounded regions; negative ones are the reverse traversal of a loop
+    // and may become holes of a containing positive cycle.
+    let mut positives: Vec<(Vec<OutHalfEdge>, Vec<Point2>, f64)> = Vec::new();
+    let mut negatives: Vec<(Vec<OutHalfEdge>, Vec<Point2>)> = Vec::new();
+    for cycle in dcel.cycles() {
+        let mut hes = Vec::with_capacity(cycle.half_edges.len());
+        for &he in &cycle.half_edges {
+            let h = *dcel.half_edge(he);
+            let e = *dcel.edge(h.edge);
+            let (edge, pc) = payloads[e.payload];
+            let oe = *ctx.edge(edge);
+            let origin = node_vertices[h.origin.0];
+            let orientation = if oe.v0 == origin {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            let (start, end) = match orientation {
+                Orientation::Forward => (oe.v0, oe.v1),
+                Orientation::Reverse => (oe.v1, oe.v0),
+            };
+            let curve2 = ctx.curve2(pc);
+            let n = 16;
+            let mut points = Vec::with_capacity(n + 1);
+            for k in 0..=n {
+                let f = k as f64 / n as f64;
+                let t = match orientation {
+                    Orientation::Forward => oe.t0 + (oe.t1 - oe.t0) * f,
+                    Orientation::Reverse => oe.t1 + (oe.t0 - oe.t1) * f,
+                };
+                points.push(curve2.eval(t));
+            }
+            let angle = angle_of(&points);
+            hes.push(OutHalfEdge {
+                edge,
+                pcurve: pc,
+                orientation,
+                start,
+                end,
+                points,
+                angle,
+            });
+        }
+        if !contiguous(&hes) {
+            return topology("boolean: DCEL cycle emitted a non-contiguous loop");
+        }
+        let pts = points_of(&hes);
+        let area = polygon_area(&pts);
+        if area.abs() <= 1e-15 {
+            continue;
+        }
+        if area * outer_sign > 0.0 {
+            positives.push((hes, pts, area));
+        } else {
+            negatives.push((hes, pts));
+        }
+    }
+
+    let mut out = Vec::new();
+    for pi in 0..positives.len() {
+        let (outer_hes, outer_pts, area) = positives[pi].clone();
+        let mut holes = Vec::new();
+        let mut hole_pts = Vec::new();
+        for (neg_hes, neg_pts) in &negatives {
+            let Some(probe) = neg_pts.first().copied() else {
+                continue;
+            };
+            if !matches!(
+                pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
+                Ok(Containment::Inside)
+            ) {
+                continue;
+            }
+            // Only the smallest containing positive cycle claims the hole.
+            let claimed = (0..positives.len()).any(|j| {
+                j != pi
+                    && positives[j].2.abs() < area.abs()
+                    && matches!(
+                        pip2d::classify_sampled(probe, std::slice::from_ref(&positives[j].1), tol),
+                        Ok(Containment::Inside)
+                    )
+            });
+            if !claimed {
+                holes.push((neg_pts.clone(), neg_hes.clone()));
+                hole_pts.push(neg_pts.clone());
+            }
+        }
+        out.push(Candidate {
+            parent: face_id,
+            surface: face.surface,
+            sense: face.sense,
+            provenance: face.prov,
+            from_b,
+            outer_pts,
+            outer_hes,
+            holes,
+            hole_pts,
+        });
+    }
+    Ok(out)
+}
+
+#[allow(dead_code)] // legacy arrangement; superseded by split_face_candidates
+fn build_face_candidates_legacy(
     ctx: &Context,
     face_id: FaceId,
     cut_edges: &[(EdgeId, Curve2Id)],
@@ -2249,8 +2474,28 @@ fn node_uv_segments(segments: &[UvSeg], tol: f64) -> (Vec<UvSeg>, Vec<Point2>) {
 /// `cut_edges` are edges already created for this face; the face boundary must
 /// already contain the split vertices at every cut endpoint. The DCEL is
 /// transient; every emitted loop is contiguity-checked before a Face is added.
-#[allow(dead_code)] // wired into the boolean face-split path next
+#[allow(dead_code)] // used by the face-splitting gates and the numeric path
 fn emit_face_pieces(
+    ctx: &mut Context,
+    face_id: FaceId,
+    cut_edges: &[(EdgeId, Curve2Id)],
+) -> Result<Vec<FaceId>> {
+    let candidates = split_face_candidates(ctx, face_id, cut_edges, false, &ctx.tolerance)?;
+    let mut faces = Vec::new();
+    for c in candidates {
+        let outer = emit_loop(ctx, &c.outer_hes, true);
+        let inners = c
+            .holes
+            .iter()
+            .map(|(_, hes)| emit_loop(ctx, hes, false))
+            .collect();
+        faces.push(ctx.add_face(c.surface, outer, inners, c.sense, c.provenance));
+    }
+    Ok(faces)
+}
+
+#[allow(dead_code)] // legacy splitter; superseded by split_face_candidates
+fn emit_face_pieces_legacy(
     ctx: &mut Context,
     face_id: FaceId,
     cut_edges: &[(EdgeId, Curve2Id)],
