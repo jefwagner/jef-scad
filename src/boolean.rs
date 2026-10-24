@@ -2296,6 +2296,17 @@ fn emit_face_pieces(
     }
     for &(edge, pc) in cut_edges {
         let e = *ctx.edge(edge);
+        let curve2 = ctx.curve2(pc);
+        for k in 0..=16 {
+            let t = e.t0 + (e.t1 - e.t0) * k as f64 / 16.0;
+            let uv = curve2.eval(t);
+            if !matches!(
+                crate::brep::point_in_face(ctx, face_id, uv, &ctx.tolerance),
+                Containment::Inside | Containment::OnBoundary
+            ) {
+                return topology("boolean: cut pcurve leaves its face uv domain");
+            }
+        }
         payloads.push((edge, pc));
         let idx = payloads.len() - 1;
         let n0 = node_for(ctx, &mut dcel, e.v0);
@@ -2309,6 +2320,21 @@ fn emit_face_pieces(
         );
     }
     dcel.build();
+    let cycles = dcel.positive_cycles();
+    if std::env::var("JEF_DEBUG").is_ok() {
+        for (ci, c) in cycles.iter().enumerate() {
+            let mut desc = Vec::new();
+            for he in &c.half_edges {
+                let h = *dcel.half_edge(*he);
+                let e = *dcel.edge(h.edge);
+                desc.push((
+                    payloads[e.payload].0,
+                    if h.origin == e.a { 'F' } else { 'R' },
+                ));
+            }
+            eprintln!("cycle {ci} area {} edges {:?}", c.area, desc);
+        }
+    }
     let start_of = |ctx: &Context, cid: CoEdgeId| {
         let c = ctx.coedge(cid);
         let e = ctx.edge(c.edge);
@@ -2326,7 +2352,7 @@ fn emit_face_pieces(
         }
     };
     let mut faces = Vec::new();
-    for cycle in dcel.positive_cycles() {
+    for cycle in cycles {
         let mut coedges = Vec::new();
         for he in &cycle.half_edges {
             let h = *dcel.half_edge(*he);
@@ -4103,6 +4129,7 @@ mod tests {
         let unique: std::collections::BTreeSet<_> = av.iter().copied().collect();
         assert_eq!(unique.len(), 4);
         let pv = ctx.add_vertex(p);
+        let mut cuts_b0 = Vec::new();
         for (curve, &end_vertex) in curves.into_iter().zip(&av) {
             let arc = Arc::new(curve.clone());
             let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
@@ -4115,12 +4142,19 @@ mod tests {
                 curve: arc.clone(),
                 u_shift: 0.0,
             }));
-            let _ = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
-                surface: proj_b,
-                curve: arc,
-                u_shift: 0.0,
-            }));
+            cuts_b0.push((
+                edge,
+                ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                    surface: proj_b,
+                    curve: arc,
+                    u_shift: 0.0,
+                })),
+            ));
         }
+        ctx.rebuild_indices();
+        // These branches were clipped only to A; B0's pcurve leaves its uv
+        // domain. The emitter must reject that rather than wrap the pcurve.
+        assert!(emit_face_pieces(&mut ctx, b_face, &cuts_b0).is_err());
     }
 
     #[test]
