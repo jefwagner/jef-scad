@@ -4138,6 +4138,7 @@ mod tests {
         let unique: std::collections::BTreeSet<_> = av.iter().copied().collect();
         assert_eq!(unique.len(), 4);
         let pv = ctx.add_vertex(p);
+        let mut cuts_a = Vec::new();
         let mut cuts_b0 = Vec::new();
         for (curve, &end_vertex) in curves.into_iter().zip(&av) {
             let arc = Arc::new(curve.clone());
@@ -4146,23 +4147,73 @@ mod tests {
             let e = ctx.edge(edge);
             assert_eq!(e.v0, pv);
             assert_eq!(e.v1, end_vertex);
-            let _ = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
-                surface: proj_a,
-                curve: arc.clone(),
-                u_shift: 0.0,
-            }));
+            cuts_a.push((
+                edge,
+                ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                    surface: proj_a,
+                    curve: arc.clone(),
+                    u_shift: 0.0,
+                })),
+            ));
             cuts_b0.push((
                 edge,
                 ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
                     surface: proj_b,
-                    curve: arc,
+                    curve: arc.clone(),
                     u_shift: 0.0,
                 })),
             ));
         }
         ctx.rebuild_indices();
-        let b0_faces = emit_face_pieces(&mut ctx, b_face, &cuts_b0).unwrap();
-        assert_eq!(b0_faces.len(), 4);
+        let mut cand = Vec::new();
+        cand.extend(
+            emit_face_pieces(&mut ctx, a_face, &cuts_a)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f, b_set)),
+        );
+        cand.extend(
+            emit_face_pieces(&mut ctx, b_face, &cuts_b0)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f, a_set)),
+        );
+        let keep = |ctx: &Context, face: FaceId, other| {
+            let contours = crate::brep::face_uv_contours(ctx, face);
+            let Some(sample) = sample_region(&contours[0], &contours[1..]) else {
+                return false;
+            };
+            let p3 = ctx.surface(ctx.face(face).surface).eval(sample.u, sample.v);
+            matches!(
+                pis::classify_set(p3, ctx, other, &ctx.tolerance),
+                Ok(Containment::Inside)
+            )
+        };
+        let kept: Vec<_> = cand
+            .into_iter()
+            .filter(|&(f, other)| keep(&ctx, f, other))
+            .map(|(f, _)| f)
+            .collect();
+        assert!(!kept.is_empty());
+        let cut_ids: std::collections::BTreeSet<_> = cuts_a.iter().map(|(e, _)| *e).collect();
+        let mut uses: std::collections::BTreeMap<EdgeId, Vec<Orientation>> =
+            std::collections::BTreeMap::new();
+        for &f in &kept {
+            let cf = ctx.face(f).clone();
+            for lid in std::iter::once(&cf.outer).chain(cf.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let c = *ctx.coedge(cid);
+                    if cut_ids.contains(&c.edge) {
+                        uses.entry(c.edge).or_default().push(c.orientation);
+                    }
+                }
+            }
+        }
+        assert_eq!(uses.len(), 4);
+        for (_, o) in uses {
+            assert_eq!(o.len(), 2);
+            assert_ne!(o[0], o[1]);
+        }
     }
 
     #[test]
