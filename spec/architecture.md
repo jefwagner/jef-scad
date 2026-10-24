@@ -19,6 +19,7 @@ This page defines the Rust data model and lifecycle. Geometry details are in
 | `raycast` | ray vs surface | PIS parity policy |
 | `pis` | point-in-solid | selection policy |
 | `boolean` | SSI, split, classify, reassemble | mesh triangulation |
+| `mesh` | half-edge DCEL, mesh validation, indexed output | b-rep construction |
 | `mesher` | b-rep → mesh, refinement | export formatting |
 | `export` | STL/OBJ text/binary | geometry decisions |
 | `font` | font outline → `PathData` | CSG |

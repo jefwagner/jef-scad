@@ -23,6 +23,7 @@ pub mod export;
 pub mod font;
 pub mod geom;
 pub mod linalg;
+pub mod mesh;
 pub mod mesher;
 pub mod numeric;
 pub mod patch;
