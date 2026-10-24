@@ -440,3 +440,55 @@
   interleaved evals; existing numeric tests remain green.
 - Face splitting with numeric curves is still not landed; open numeric SSI
   remains `Unsupported`. R1 is complete; R2/Strategy ladder work remains.
+
+## Run 16 (2026-10-24) — general open numeric SSI and Steinmetz
+
+- **The DCEL splitter is now the general face path.** `split_face_candidates`
+  builds the transient graph from the face boundary (outer + inners) and every
+  cut edge, assigns holes by containment, applies the face-sense winding, and
+  checks loop contiguity. The older arrangement/emitter implementations were
+  removed.
+- **No cylinder×cylinder boolean path was added.** `numeric::march_branch` is a
+  surface-agnostic branch marcher: it stops at a domain boundary, closes on the
+  seed, or approaches a normal-parallel crossing. Near a singular crossing the
+  step is shortened from the measured cross-product slope so the march cannot
+  jump over the crossing and continue on the far side. The terminal branch
+  tangent is returned for vertex canonicalization.
+- **Open numeric SSI goes through the normal boolean pipeline.** The original
+  closed-curve path is kept when every clipped segment is closed and no march
+  failed. Otherwise the face pair falls back to bidirectional branch tracing;
+  the two halves are joined through the seed, and open or singular-ended arcs
+  become normal `CutSeg`s.
+- **Singular crossings are canonicalized generically.** Terminal stops are
+  clustered, the crossing point is the least-squares intersection of the
+  terminal tangent lines, and every cut touching that crossing starts there so
+  the DCEL orders all rays with the forward endpoint tangent. Consequence: an
+  arc with a singular crossing at *both* ends is not yet split at its midpoint;
+  only one end is guaranteed the forward tangent. No current acceptance case
+  needs that.
+- **Boundary terminals are snapped in two stages.** A numeric endpoint within
+  snap of a face boundary edge is first projected onto the exact boundary curve,
+  then snapped to an existing vertex that lies on both surfaces and ahead along
+  the branch tangent. The second step bridges the gap to the sampled polygon
+  used by `point_in_face`, which otherwise stops cap-ruling traces ~1% short.
+- **Degenerate plane×cylinder sections use the numeric fallback.** Planes
+  parallel to the cylinder axis no longer return `Unsupported`; the general
+  numeric tracer produces the ruling lines. The truncated Steinmetz cap cuts
+  use this path.
+- **Coincidence requires actual surface proximity.** `point_on_face` previously
+  accepted any point whose projection landed in the face's uv domain. It now
+  also checks the distance to the surface (`project_uv` + `eval`). This was a
+  latent bug exposed by the improved region sampler.
+- **Region samples maximize contour clearance.** `sample_region` no longer takes
+  the first scanline midpoint. It chooses the candidate farthest from every
+  contour, so thin lobes do not put the PIS sample on a corner.
+- **Adjacent faces cannot share an interior ear-clipping diagonal.** The mesher
+  records diagonals introduced by ear clipping and skips a candidate diagonal
+  already used inside another face (falling back if the polygon cannot avoid
+  it). This fixed the truncated Steinmetz's shared-diagonal non-manifold edge.
+- **Acceptance.** Centered bicylinder: one watertight/manifold solid, volume
+  `16/3 ± 1%`, bbox `(-1,-1,-1)..(1,1,1)`. Truncated bicylinder: one solid,
+  volume `3.0976014168 ± 1%`, bbox `(-1,-1,-0.5)..(1,1,0.5)`. Both are Rust
+  tests and Python acceptance tests. Final counts: `cargo test` 108 passed,
+  `pytest` 70 passed, fmt/clippy clean. Tier 2 is retained; Tier 3 is not
+  claimed.
