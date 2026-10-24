@@ -1,0 +1,219 @@
+# Mesh viewer: WebGL primary, canvas fallback
+
+Status: active  
+Branch: `viewer-webgl`  
+Related: `spec/python-api.md`, `spec/meshing-export.md`,
+`notes/mesh-dcel-plan.md`, `notes/run-status.md`, `notes/design-decisions.md`
+
+## Goal
+
+Make `MeshViewer` stable and responsive for large meshes, and render only real
+feature edges by default.
+
+Primary problems to fix:
+
+1. Some camera angles show through triangles or flicker because the current
+   renderer is a CPU painter's algorithm with average-depth sorting.
+2. The Steinmetz mesh is nearly unresponsive because every mouse move rebuilds
+   and redraws tens of thousands of polygons in JavaScript.
+
+Baseline mesh sizes:
+
+| Mesh | Vertices | Triangles |
+|---|---:|---:|
+| cube | 8 | 12 |
+| engraved die | 30 | 56 |
+| sphere | 1,986 | 3,968 |
+| Steinmetz | 30,134 | 60,264 |
+
+The Steinmetz case is the performance gate.
+
+## Decisions
+
+- WebGL is the primary renderer when available.
+- The 2D canvas renderer remains as an offline fallback.
+- No three.js, CDN, network access, or runtime dependency download.
+- Mesh payloads use MessagePack, with compact JSON as fallback.
+- DCEL feature edges are sent from Rust/Python; authored meshes do not compute
+  viewer features from dihedral angle.
+- Feature-only wireframe is the default.
+- Full triangle wireframe remains available as a debug mode.
+- Camera interaction must not rebuild geometry or re-read the payload.
+
+This changes the earlier "no WebGL requirement" decision. The new requirement is
+"no WebGL dependency or network requirement; WebGL is used when available, with
+an offline canvas fallback."
+
+## Root causes in the current viewer
+
+`python/jefscad/viewers.py` currently:
+
+- re-reads the full `_mesh` payload on every redraw;
+- recomputes the bounding box, projections, face normals, and depth keys;
+- creates one JS object per triangle;
+- sorts all triangles by average depth;
+- fills every triangle and strokes every triangle edge when wireframe is on;
+- redraws synchronously from every `mousemove`.
+
+Average-depth painter sorting cannot reliably order arbitrary triangles. It
+also cannot guarantee occlusion for long thin triangles or nearly coplanar
+faces. Backface culling and better sort keys help, but only a per-pixel depth
+buffer fixes it robustly.
+
+The Python payload path also calls `mesh.vertices`, `mesh.triangles`, and
+`mesh.normals` separately, each of which currently converts the DCEL to indexed
+data. The Steinmetz mesh is therefore converted three times before the widget is
+constructed.
+
+## Architecture
+
+### Payload
+
+One Python-to-JS payload, produced once per mesh:
+
+```text
+version
+vertices:      flat float array [x,y,z, ...]
+triangles:     flat uint array  [i0,i1,i2, ...]
+face_normals:  flat float array [nx,ny,nz, ...] (one per triangle)
+feature_edges: flat uint array  [a0,b0, a1,b1, ...]
+bbox_min, bbox_max
+```
+
+- Add a single Rust/Python conversion path (no repeated `to_indexed()` calls).
+- Encode with MessagePack into a `bytes` traitlet.
+- JS decodes with a vendored/inlined minimal MessagePack decoder supporting the
+  subset used here: maps, arrays, ints, floats, strings, and bin.
+- If MessagePack encoding is unavailable, fall back to a compact JSON string
+  traitlet.
+- Keep the payload deterministic for tests.
+
+### WebGL renderer
+
+Single canvas, WebGL 1 or WebGL 2 from the browser; no external library.
+
+- Static GPU buffers created once from the decoded payload:
+  - triangle positions (face-expanded or indexed),
+  - per-face normals,
+  - feature-edge line segments.
+- Flat shading from per-face normals.
+- GPU depth test for correct occlusion.
+- Feature edges drawn as a line overlay with depth bias/polygon offset to avoid
+  z-fighting.
+- Camera updates only change uniforms:
+  - yaw, pitch, zoom,
+  - model/view/projection matrices,
+  - light direction.
+- Input is coalesced through `requestAnimationFrame`; at most one redraw per
+  frame.
+- Wireframe toggle:
+  - default: feature edges only;
+  - debug: full triangle wireframe.
+- If WebGL context creation fails, use the canvas fallback.
+
+### Canvas fallback
+
+Keep the existing 2D renderer for small meshes and environments without WebGL.
+
+- Precompute and cache all static scene data.
+- Coalesce redraws with `requestAnimationFrame`.
+- Backface-cull closed-mesh triangles using projected winding.
+- Sort by a better depth key (far depth/centroid, deterministic tie-break).
+- Draw only feature edges by default.
+- Keep full triangle wireframe as debug mode.
+- Document that large meshes are slow in this path.
+
+### Feature edges
+
+- Add a Python-visible payload path that includes `MeshEdge.feature` from the
+  DCEL.
+- Feature edges are vertex-ID pairs, resolved to positions in JS.
+- For imported meshes without b-rep provenance, use the existing fallback rule
+  (dihedral threshold or explicit data if added later).
+- Add `feature_angle` as a radian-valued viewer parameter for the fallback path.
+
+## Work breakdown
+
+### V0 — baseline and acceptance
+
+- [ ] Record cube, dice, sphere, and Steinmetz payload sizes and counts.
+- [ ] Add a manual checklist for stability, occlusion, and responsiveness.
+- [ ] Confirm the Steinmetz mesh is the performance gate.
+
+### V1 — payload and static scene preparation
+
+- [ ] Add `msgpack` to the Python dependency list and devcontainer setup script.
+- [ ] Add a single Python/Rust conversion that returns vertices, triangles,
+  face normals, feature edges, and bbox in one pass.
+- [ ] Add MessagePack encode/decode path with compact JSON fallback.
+- [ ] Vendor/inline a minimal JS MessagePack decoder.
+- [ ] Cache decoded buffers in JS; never rebuild them on camera movement.
+- [ ] Add payload tests: counts, feature-edge pairs, bbox, and deterministic
+  encoding.
+
+### V2 — WebGL renderer
+
+- [ ] Create a WebGL context inside `MeshViewer`.
+- [ ] Build static triangle and feature-line buffers once.
+- [ ] Implement flat shading and directional lighting.
+- [ ] Implement z-buffer occlusion.
+- [ ] Implement orbit, zoom, reset, and wireframe toggle.
+- [ ] Draw feature edges with depth bias.
+- [ ] Add full-triangle wireframe debug mode.
+- [ ] Fall back to canvas if WebGL is unavailable.
+
+### V3 — canvas fallback improvements
+
+- [ ] Cache static geometry and bbox.
+- [ ] Use `requestAnimationFrame` input coalescing.
+- [ ] Backface-cull closed meshes.
+- [ ] Improve depth sorting.
+- [ ] Draw feature edges only by default.
+- [ ] Keep full wireframe as debug mode.
+
+### V4 — acceptance
+
+- [ ] `pytest` payload tests pass.
+- [ ] `node --check` accepts the viewer ES modules.
+- [ ] No network/fetch/import-from-URL paths.
+- [ ] Manual marimo checks:
+  - cube: 12 feature edges, no face diagonals;
+  - engraved die: glyph outline visible, no triangulation clutter;
+  - sphere: smooth, no feature wires;
+  - Steinmetz: responsive drag/zoom, no see-through from multiple angles;
+  - wireframe debug toggle still works.
+
+## Test strategy
+
+- Python:
+  - one conversion per payload;
+  - expected feature-edge count for cube, cylinder, sphere, and Steinmetz;
+  - MessagePack round-trip;
+  - compact JSON fallback;
+  - payload serializable/syncable by anywidget.
+- JS:
+  - `node --check` for renderer modules;
+  - pure helper tests for camera/projection math where practical;
+  - no network access.
+- Manual:
+  - WebGL cannot be exercised by node/`pytest`; the Steinmetz responsiveness
+    and occlusion checks must be recorded manually.
+
+## Risks and open questions
+
+- MessagePack requires a JS decoder. If no suitable permissively licensed
+  decoder is vendored, implement the small subset we emit.
+- Binary payloads through anywidget need verification; compact JSON remains the
+  fallback.
+- WebGL availability differs across notebook front ends. Canvas fallback must
+  still construct and render small meshes.
+- Feature-edge rendering must avoid z-fighting with triangle fills.
+- Full-triangle wireframe on 60k triangles is debug-only; do not use it as the
+  default acceptance path.
+- If WebGL is unavailable and the mesh is very large, the viewer may remain
+  slow; document that limitation rather than pretending the fallback is
+  equivalent.
+
+## Progress log
+
+- Plan captured on `viewer-webgl`; no implementation started.
