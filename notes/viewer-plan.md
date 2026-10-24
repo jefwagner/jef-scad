@@ -28,6 +28,31 @@ Baseline mesh sizes:
 
 The Steinmetz case is the performance gate.
 
+## Recorded baseline
+
+Measured against the current pre-WebGL viewer path:
+
+| Mesh | Vertices | Triangles | Mesh time | `_mesh_payload` time | Current JSON size |
+|---|---:|---:|---:|---:|---:|
+| cube | 8 | 12 | 0.5 ms | <0.1 ms | 0.3 KB |
+| engraved die | 30 | 56 | 156.8 ms | 0.1 ms | 1.5 KB |
+| sphere | 1,986 | 3,968 | 38.3 ms | 7.3 ms | 172.3 KB |
+| Steinmetz | 30,134 | 60,264 | 613.7 ms | 121.2 ms | 2,840.3 KB |
+
+Notes:
+
+- `_mesh_payload` currently performs three separate DCEL→indexed conversions
+  (`vertices`, `triangles`, `normals`). The payload time includes that waste.
+- JSON size is the compact current dict serialization. MessagePack is not yet a
+  dependency, so its payload size is not measured.
+- Current renderer redraws synchronously on every `mousemove`, rebuilds the
+  bbox/projections/normals/depth objects, sorts by average depth, and strokes
+  every triangle edge while wireframe is on.
+- Reported baseline failures: Steinmetz drag/zoom is nearly unresponsive, and
+  some camera angles show through triangles or flicker.
+
+The Steinmetz mesh is confirmed as the performance gate.
+
 ## Decisions
 
 - WebGL is the primary renderer when available.
@@ -136,9 +161,21 @@ Keep the existing 2D renderer for small meshes and environments without WebGL.
 
 ### V0 — baseline and acceptance
 
-- [ ] Record cube, dice, sphere, and Steinmetz payload sizes and counts.
-- [ ] Add a manual checklist for stability, occlusion, and responsiveness.
-- [ ] Confirm the Steinmetz mesh is the performance gate.
+- [x] Record cube, dice, sphere, and Steinmetz payload sizes and counts.
+- [x] Add a manual checklist for stability, occlusion, and responsiveness.
+- [x] Confirm the Steinmetz mesh is the performance gate.
+
+Baseline manual checklist (record environment and results when comparing
+before/after):
+
+1. Display cube, dice, sphere, and Steinmetz meshes in marimo/Jupyter.
+2. Orbit each mesh through at least front, side, top, and one oblique view.
+   Record any angle where triangles show through or flicker.
+3. Drag and zoom the Steinmetz mesh; record whether the interaction is usable.
+4. Toggle wireframe; record triangulation clutter and frame responsiveness.
+5. Record browser/front end and machine details with the result.
+
+The target checklist for the finished viewer is in V4.
 
 ### V1 — payload and static scene preparation
 
@@ -217,3 +254,6 @@ Keep the existing 2D renderer for small meshes and environments without WebGL.
 ## Progress log
 
 - Plan captured on `viewer-webgl`; no implementation started.
+- V0 baseline recorded: counts, mesh/payload timings, current JSON payload sizes,
+  and the reported Steinmetz responsiveness/see-through failures. Steinmetz is
+  confirmed as the performance gate.
