@@ -202,14 +202,17 @@ directly comparable to the old JSON payload size.
 
 ### V2 — WebGL renderer
 
-- [ ] Create a WebGL context inside `MeshViewer`.
-- [ ] Build static triangle and feature-line buffers once.
-- [ ] Implement flat shading and directional lighting.
-- [ ] Implement z-buffer occlusion.
-- [ ] Implement orbit, zoom, reset, and wireframe toggle.
-- [ ] Draw feature edges with depth bias.
-- [ ] Add full-triangle wireframe debug mode.
-- [ ] Fall back to canvas if WebGL is unavailable.
+- [x] Create a WebGL context inside `MeshViewer`.
+- [x] Build static triangle and feature-line buffers once.
+- [x] Implement flat shading and directional lighting.
+- [x] Implement z-buffer occlusion.
+- [x] Implement orbit, zoom, reset, and wireframe toggle.
+- [x] Draw feature edges with depth bias.
+- [x] Add full-triangle wireframe debug mode.
+- [x] Fall back to canvas if WebGL is unavailable.
+
+Wire controls: `w` toggles feature wires; `W` toggles the full-triangle debug
+wireframe. Manual browser/marimo validation is still pending.
 
 ### V3 — canvas fallback improvements
 
@@ -272,3 +275,10 @@ directly comparable to the old JSON payload size.
 - V1 complete: MessagePack payload plus compact JSON fallback, one-pass viewer
   payload from the DCEL, face normals, feature edges, bbox, inline JS MessagePack
   decoder, and static JS scene cache. Payload and decoder tests pass.
+- V2 implemented: WebGL renderer with static triangle/feature buffers, GPU depth
+  testing, flat shading, feature-line overlay, full-wire debug mode, and canvas
+  fallback. Automated JS/Python tests pass; manual WebGL acceptance remains
+  pending.
+- V2 follow-up: `MeshViewer` now accepts a `Node` by meshing it on demand. The
+  stale `notes/viewer-smoke.py` glyph placement was fixed so it builds the same
+  centered top-face engraving as the dice example.

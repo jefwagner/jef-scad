@@ -15,16 +15,18 @@ def _():
 
 @app.cell
 def _(Path2DViewer, js, mo):
-    p = js.font_glyph("tests/data/DejaVuSans.ttf", "Q", target_size=20, margin=0.25)
+    p = js.font_glyph("tests/data/DejaVuSans.ttf", "Q", target_size=20, margin=0.15)
     mo.ui.anywidget(Path2DViewer(p))
     return (p,)
 
 
 @app.cell
 def _(js, p):
-    depth = 3.0
-    eng = js.extrude(p, depth).translate(0,0,-depth).translate(0,0,10)
-    m = js.difference(js.cuboid(20,20,20), eng).mesh()
+    size = 20.0
+    depth = 1.0
+    engraving = js.extrude(p, depth).translate(size / 2, size / 2, size - depth)
+    die = js.difference(js.cuboid(size, size, size), engraving)
+    m = die.mesh()
     return (m,)
 
 

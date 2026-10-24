@@ -53,6 +53,14 @@ def test_mesh_viewer_json_fallback(monkeypatch):
     assert len(payload["feature_edges"]) == 2 * 12
 
 
+def test_mesh_viewer_accepts_node():
+    from jefscad.viewers import MeshViewer
+
+    w = MeshViewer(js.cuboid(2, 2, 2))
+    payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
+    assert len(payload["triangles"]) == 3 * 12
+
+
 def test_mesh_viewer_accepts_stl_path(tmp_path):
     from jefscad.viewers import MeshViewer
 

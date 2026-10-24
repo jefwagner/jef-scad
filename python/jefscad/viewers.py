@@ -196,76 +196,331 @@ function sceneFromPayload(m){
   return {verts, tris, faceNormals, featureEdges, lo, hi, center, diag};
 }
 
+function uniqueTriangleEdges(tris){
+  const seen = new Set(), out = [];
+  for(const t of tris){
+    for(let k=0;k<3;k++){
+      const a = t[k], b = t[(k+1)%3];
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if(seen.has(key)) continue;
+      seen.add(key);
+      out.push([a,b]);
+    }
+  }
+  return out;
+}
+
+function lineData(edges, verts){
+  const out = [];
+  for(const [a,b] of edges){
+    const va = verts[a], vb = verts[b];
+    if(!va || !vb) continue;
+    out.push(va[0],va[1],va[2], vb[0],vb[1],vb[2]);
+  }
+  return new Float32Array(out);
+}
+
+function triangleData(scene){
+  const pos = [], nrm = [];
+  for(let i=0;i<scene.tris.length;i++){
+    const t = scene.tris[i], n = scene.faceNormals[i] || [0,0,1];
+    for(const vi of t){
+      const v = scene.verts[vi];
+      pos.push(v[0],v[1],v[2]);
+      nrm.push(n[0],n[1],n[2]);
+    }
+  }
+  return {positions:new Float32Array(pos), normals:new Float32Array(nrm)};
+}
+
+function compileShader(gl, type, source){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, source);
+  gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+    console.error("jefscad viewer shader:", gl.getShaderInfoLog(sh));
+    gl.deleteShader(sh);
+    return null;
+  }
+  return sh;
+}
+
+function makeProgram(gl, vsSource, fsSource){
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
+  if(!vs || !fs){ if(vs) gl.deleteShader(vs); if(fs) gl.deleteShader(fs); return null; }
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs); gl.deleteShader(fs);
+  if(!gl.getProgramParameter(program, gl.LINK_STATUS)){
+    console.error("jefscad viewer program:", gl.getProgramInfoLog(program));
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+const MESH_VERTEX_SHADER = `
+attribute vec3 a_position;
+attribute vec3 a_normal;
+uniform vec3 u_center;
+uniform vec2 u_canvas;
+uniform float u_cos_yaw;
+uniform float u_sin_yaw;
+uniform float u_cos_pitch;
+uniform float u_sin_pitch;
+uniform float u_scale;
+uniform float u_diag;
+uniform float u_depth_bias;
+varying vec3 v_normal;
+void main(){
+  vec3 p = a_position - u_center;
+  float x1 = u_cos_yaw*p.x - u_sin_yaw*p.y;
+  float y1 = u_sin_yaw*p.x + u_cos_yaw*p.y;
+  float y2 = u_cos_pitch*y1 - u_sin_pitch*p.z;
+  float z2 = u_sin_pitch*y1 + u_cos_pitch*p.z;
+  float sx = u_canvas.x*0.5 + x1*u_scale;
+  float sy = u_canvas.y*0.5 - y2*u_scale;
+  float ndc_x = (sx / u_canvas.x)*2.0 - 1.0;
+  float ndc_y = 1.0 - (sy / u_canvas.y)*2.0;
+  float ndc_z = -z2 / u_diag + u_depth_bias;
+  gl_Position = vec4(ndc_x, ndc_y, ndc_z, 1.0);
+  v_normal = a_normal;
+}
+`;
+
+const MESH_FRAGMENT_SHADER = `
+precision mediump float;
+varying vec3 v_normal;
+uniform vec3 u_light;
+void main(){
+  vec3 n = normalize(v_normal);
+  float shade = min(1.0, 0.35 + 0.65*abs(dot(n, u_light)));
+  vec3 base = vec3(120.0/255.0, 150.0/255.0, 210.0/255.0);
+  vec3 add = vec3(90.0/255.0, 80.0/255.0, 0.0);
+  gl_FragColor = vec4(base + add*shade, 1.0);
+}
+`;
+
+const LINE_FRAGMENT_SHADER = `
+precision mediump float;
+uniform vec3 u_color;
+void main(){ gl_FragColor = vec4(u_color, 1.0); }
+`;
+
+function createWebGLRenderer(model, W, H, initialScene){
+  const wrap = document.createElement("div");
+  wrap.style.cssText = `position:relative;width:${W}px;height:${H}px;background:#fff;`;
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  canvas.style.cssText = "display:block;cursor:grab;";
+  const bar = document.createElement("div");
+  bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
+  wrap.appendChild(canvas); wrap.appendChild(bar);
+
+  const gl = canvas.getContext("webgl", {antialias:true, alpha:false})
+          || canvas.getContext("experimental-webgl", {antialias:true, alpha:false});
+  if(!gl) return null;
+
+  const triProgram = makeProgram(gl, MESH_VERTEX_SHADER, MESH_FRAGMENT_SHADER);
+  const lineProgram = makeProgram(gl, MESH_VERTEX_SHADER, LINE_FRAGMENT_SHADER);
+  if(!triProgram || !lineProgram) return null;
+
+  const triLoc = {
+    position: gl.getAttribLocation(triProgram, "a_position"),
+    normal: gl.getAttribLocation(triProgram, "a_normal"),
+  };
+  const lineLoc = {
+    position: gl.getAttribLocation(lineProgram, "a_position"),
+  };
+  const triPosBuf = gl.createBuffer();
+  const triNrmBuf = gl.createBuffer();
+  const featureBuf = gl.createBuffer();
+  const fullBuf = gl.createBuffer();
+  let triangleCount = 0, featureCount = 0, fullCount = 0;
+  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, debugWire = false, drag = null;
+
+  const common = (program, depthBias) => {
+    gl.uniform3f(gl.getUniformLocation(program, "u_center"), currentScene.center[0], currentScene.center[1], currentScene.center[2]);
+    gl.uniform2f(gl.getUniformLocation(program, "u_canvas"), W, H);
+    gl.uniform1f(gl.getUniformLocation(program, "u_cos_yaw"), Math.cos(yaw));
+    gl.uniform1f(gl.getUniformLocation(program, "u_sin_yaw"), Math.sin(yaw));
+    gl.uniform1f(gl.getUniformLocation(program, "u_cos_pitch"), Math.cos(pitch));
+    gl.uniform1f(gl.getUniformLocation(program, "u_sin_pitch"), Math.sin(pitch));
+    gl.uniform1f(gl.getUniformLocation(program, "u_scale"), Math.min(W,H)*0.42/currentScene.diag*zoom);
+    gl.uniform1f(gl.getUniformLocation(program, "u_diag"), currentScene.diag);
+    gl.uniform1f(gl.getUniformLocation(program, "u_depth_bias"), depthBias);
+  };
+
+  let currentScene = initialScene;
+  const rebuildBuffers = () => {
+    const tri = triangleData(currentScene);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, tri.positions, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triNrmBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, tri.normals, gl.STATIC_DRAW);
+    triangleCount = tri.positions.length / 3;
+
+    const feature = lineData(currentScene.featureEdges, currentScene.verts);
+    gl.bindBuffer(gl.ARRAY_BUFFER, featureBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, feature, gl.STATIC_DRAW);
+    featureCount = feature.length / 3;
+
+    const full = lineData(uniqueTriangleEdges(currentScene.tris), currentScene.verts);
+    gl.bindBuffer(gl.ARRAY_BUFFER, fullBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, full, gl.STATIC_DRAW);
+    fullCount = full.length / 3;
+  };
+
+  const redraw = () => {
+    gl.viewport(0,0,W,H);
+    gl.clearColor(0.98,0.98,0.98,1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+
+    gl.useProgram(triProgram);
+    common(triProgram, 0.0);
+    gl.uniform3f(gl.getUniformLocation(triProgram, "u_light"), 0.35, 0.45, 0.82);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triPosBuf);
+    gl.enableVertexAttribArray(triLoc.position);
+    gl.vertexAttribPointer(triLoc.position, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triNrmBuf);
+    gl.enableVertexAttribArray(triLoc.normal);
+    gl.vertexAttribPointer(triLoc.normal, 3, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.0, 1.0);
+    gl.drawArrays(gl.TRIANGLES, 0, triangleCount);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+
+    const drawLines = debugWire || wire;
+    if(drawLines && (debugWire ? fullCount : featureCount) > 0){
+      gl.useProgram(lineProgram);
+      common(lineProgram, 0.0005);
+      gl.uniform3f(gl.getUniformLocation(lineProgram, "u_color"), 0.08, 0.16, 0.31);
+      gl.bindBuffer(gl.ARRAY_BUFFER, debugWire ? fullBuf : featureBuf);
+      gl.enableVertexAttribArray(lineLoc.position);
+      gl.vertexAttribPointer(lineLoc.position, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.LINES, 0, debugWire ? fullCount : featureCount);
+    }
+    const mode = debugWire ? "full wire" : (wire ? "feature wire" : "wire off");
+    bar.textContent = `${currentScene.verts.length} vertices, ${currentScene.tris.length} triangles, ${mode}`;
+  };
+
+  const reload = () => {
+    currentScene = sceneFromPayload(readMeshPayload(model));
+    rebuildBuffers();
+    redraw();
+  };
+
+  canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
+  window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
+  canvas.addEventListener("mousemove", e => {
+    if(!drag) return;
+    yaw += (e.clientX-drag.x)*0.01;
+    pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
+    drag = {x:e.clientX, y:e.clientY};
+    redraw();
+  });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); redraw(); }, {passive:false});
+  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
+  canvas.addEventListener("keydown", e => {
+    if(e.key === "w"){ wire = !wire; redraw(); }
+    else if(e.key === "W"){ debugWire = !debugWire; redraw(); }
+  });
+  canvas.tabIndex = 0;
+  model.on("change:_mesh_msgpack", reload);
+  model.on("change:_mesh_json", reload);
+  rebuildBuffers();
+
+  return {wrap, redraw};
+}
+
+function renderCanvas(model, el, W, H, initialScene){
+  const wrap = document.createElement("div");
+  wrap.style.cssText = `position:relative;width:${W}px;height:${H}px;background:#fff;`;
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  canvas.style.cssText = "display:block;cursor:grab;";
+  const bar = document.createElement("div");
+  bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
+  wrap.appendChild(canvas); wrap.appendChild(bar); el.appendChild(wrap);
+  const ctx = canvas.getContext("2d");
+  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, drag = null;
+  let scene = initialScene;
+
+  const redraw = () => {
+    const {verts, tris, faceNormals, center, diag} = scene;
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
+    if(!verts.length){ bar.textContent = "empty mesh"; return; }
+    const scale = Math.min(W,H)*0.42/diag*zoom;
+    const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
+    const proj = v => {
+      const x=v[0]-center[0], y=v[1]-center[1], z=v[2]-center[2];
+      const x1 = cy*x - sy*y, y1 = sy*x + cy*y;
+      const y2 = cp*y1 - sp*z, z2 = sp*y1 + cp*z;
+      return [W/2 + x1*scale, H/2 - y2*scale, z2];
+    };
+    const pv = verts.map(proj);
+    const faces = tris.map((t,i) => {
+      const n = faceNormals[i] || [0,0,1];
+      const depth = (pv[t[0]][2]+pv[t[1]][2]+pv[t[2]][2])/3;
+      return {t, n, depth, i};
+    });
+    faces.sort((a,b)=>a.depth-b.depth);
+    const light = norm([0.35,0.45,0.82]);
+    for(const f of faces){
+      const [i,j,k] = f.t;
+      const shade = Math.min(1, 0.35 + 0.65*Math.abs(dot(f.n, light)));
+      const fill = `rgb(${Math.round(120+90*shade)},${Math.round(150+80*shade)},${Math.round(210)})`;
+      ctx.beginPath();
+      ctx.moveTo(pv[i][0], pv[i][1]);
+      ctx.lineTo(pv[j][0], pv[j][1]);
+      ctx.lineTo(pv[k][0], pv[k][1]);
+      ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+      if(wire){ ctx.strokeStyle = "rgba(20,40,80,.35)"; ctx.lineWidth = 0.6; ctx.stroke(); }
+    }
+    bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${scene.featureEdges.length} feature edges`;
+  };
+
+  const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); redraw(); };
+  canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
+  window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
+  canvas.addEventListener("mousemove", e => {
+    if(!drag) return;
+    yaw += (e.clientX-drag.x)*0.01;
+    pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
+    drag = {x:e.clientX, y:e.clientY};
+    redraw();
+  });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); redraw(); }, {passive:false});
+  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
+  canvas.addEventListener("keydown", e => { if(e.key==="w"||e.key==="W"){ wire=!wire; redraw(); } });
+  canvas.tabIndex = 0;
+  model.on("change:_mesh_msgpack", reload);
+  model.on("change:_mesh_json", reload);
+  redraw();
+}
+
 export { decodeMsgpack };
 
 export default {
   render({model, el}){
     const W = model.get("width"), H = model.get("height");
-    const wrap = document.createElement("div");
-    wrap.style.cssText = `position:relative;width:${W}px;height:${H}px;background:#fff;`;
-    const canvas = document.createElement("canvas");
-    canvas.width = W; canvas.height = H;
-    canvas.style.cssText = "display:block;cursor:grab;";
-    const bar = document.createElement("div");
-    bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
-    wrap.appendChild(canvas); wrap.appendChild(bar); el.appendChild(wrap);
-    const ctx = canvas.getContext("2d");
-    let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, drag = null;
-    let scene = sceneFromPayload(readMeshPayload(model));
-
-    const redraw = () => {
-      const {verts, tris, faceNormals, center, diag} = scene;
-      ctx.clearRect(0,0,W,H);
-      ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
-      if(!verts.length){ bar.textContent = "empty mesh"; return; }
-      const scale = Math.min(W,H)*0.42/diag*zoom;
-      const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
-      const proj = v => {
-        const x=v[0]-center[0], y=v[1]-center[1], z=v[2]-center[2];
-        const x1 = cy*x - sy*y, y1 = sy*x + cy*y;
-        const y2 = cp*y1 - sp*z, z2 = sp*y1 + cp*z;
-        return [W/2 + x1*scale, H/2 - y2*scale, z2];
-      };
-      const pv = verts.map(proj);
-      const faces = tris.map((t,i) => {
-        const n = faceNormals[i] || [0,0,1];
-        const depth = (pv[t[0]][2]+pv[t[1]][2]+pv[t[2]][2])/3;
-        return {t, n, depth, i};
-      });
-      faces.sort((a,b)=>a.depth-b.depth);
-      const light = norm([0.35,0.45,0.82]);
-      for(const f of faces){
-        const [i,j,k] = f.t;
-        const shade = Math.min(1, 0.35 + 0.65*Math.abs(dot(f.n, light)));
-        const fill = `rgb(${Math.round(120+90*shade)},${Math.round(150+80*shade)},${Math.round(210)})`;
-        ctx.beginPath();
-        ctx.moveTo(pv[i][0], pv[i][1]);
-        ctx.lineTo(pv[j][0], pv[j][1]);
-        ctx.lineTo(pv[k][0], pv[k][1]);
-        ctx.closePath();
-        ctx.fillStyle = fill; ctx.fill();
-        if(wire){ ctx.strokeStyle = "rgba(20,40,80,.35)"; ctx.lineWidth = 0.6; ctx.stroke(); }
-      }
-      bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${scene.featureEdges.length} feature edges`;
-    };
-
-    const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); redraw(); };
-    canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
-    window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
-    canvas.addEventListener("mousemove", e => {
-      if(!drag) return;
-      yaw += (e.clientX-drag.x)*0.01;
-      pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
-      drag = {x:e.clientX, y:e.clientY};
-      redraw();
-    });
-    canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); redraw(); }, {passive:false});
-    canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
-    canvas.addEventListener("keydown", e => { if(e.key==="w"||e.key==="W"){ wire=!wire; redraw(); } });
-    canvas.tabIndex = 0;
-    model.on("change:_mesh_msgpack", reload);
-    model.on("change:_mesh_json", reload);
-    redraw();
+    const scene = sceneFromPayload(readMeshPayload(model));
+    const webgl = createWebGLRenderer(model, W, H, scene);
+    if(webgl){
+      el.appendChild(webgl.wrap);
+      webgl.redraw();
+    } else {
+      renderCanvas(model, el, W, H, scene);
+    }
   }
 }
 """
@@ -278,6 +533,10 @@ def _path_payload(path) -> dict:
 def _mesh_payload(mesh) -> dict:
     if isinstance(mesh, str):
         mesh = js.read_stl(mesh)
+    elif isinstance(mesh, js.Node):
+        mesh = mesh.mesh()
+    if not hasattr(mesh, "to_viewer_payload"):
+        raise TypeError("MeshViewer expects a Mesh, Node, or STL path")
     return mesh.to_viewer_payload()
 
 

@@ -282,8 +282,9 @@ MeshViewer(mesh, width=700, height=500)
   JSON string trait is the fallback when MessagePack is unavailable. The
   payload is produced in one conversion pass; JS must not rebuild geometry on
   camera movement.
-- The Python side accepts a `Mesh` or the result of `read_stl`; payload arrays
-  are flat sequences rather than numpy arrays for anywidget portability.
+- The Python side accepts a `Mesh`, a `Node` (meshed on demand), or the result
+  of `read_stl`; payload arrays are flat sequences rather than numpy arrays for
+  anywidget portability.
 
 ### 8.3 Notebook and marimo smoke tests
 
