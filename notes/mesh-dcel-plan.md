@@ -1,6 +1,6 @@
 # Internal half-edge mesh + b-rep edge classification
 
-Status: active  
+Status: finished (Phases 0–5 complete; Phase 6 deferred)  
 Branch: `mesh-dcel`  
 Related: `spec/meshing-export.md`, `spec/architecture.md`,
 `notes/design-decisions.md`, `notes/handoff-run7.md`, `notes/run-status.md`
@@ -309,7 +309,11 @@ Current policy: per-face refinement splits interior faces only; `flip_edge`
 rejects any edge with b-rep source provenance, plus locked/feature edges. A
 future global remeshing mode can relax the smooth-seam case deliberately.
 
-### Phase 6 — viewer
+### Phase 6 — viewer (deferred)
+
+Moved to a separate `viewer-webgl` track. The new plan covers WebGL-primary
+rendering with a canvas fallback, msgpack payloads with compact JSON fallback,
+and DCEL feature edges. The items below are retained as input to that plan.
 
 - [ ] Draw only feature edges when the mesh has provenance.
 - [ ] For imported meshes, fall back to a configurable dihedral threshold.
@@ -381,6 +385,9 @@ future global remeshing mode can relax the smooth-seam case deliberately.
   sub-edges inherit feature/locked/source; new interior diagonals are
   unfeatured. Flips reject locked/feature/b-rep-boundary edges, require uv-space
   convexity, and reject an already-existing replacement diagonal.
+- Phase 6 deferred: viewer work moved to a separate `viewer-webgl` track. The
+  new plan will cover WebGL-primary rendering, canvas fallback, msgpack payloads
+  with compact JSON fallback, and DCEL feature edges.
 
 ## Risks
 
