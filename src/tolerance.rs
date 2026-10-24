@@ -4,6 +4,10 @@
 
 use crate::linalg::Point3;
 
+/// Maximum angle between adjacent tangents/normals for a smooth b-rep edge.
+/// This is a continuity tolerance, not a display or mesh-quality threshold.
+pub const TANGENT_ANGLE_EPS: f64 = 1e-7;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tolerance {
     pub eps_rel: f64,

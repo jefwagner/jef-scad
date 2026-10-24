@@ -6,7 +6,7 @@
 use crate::error::{JefscadError, Result, topology};
 use crate::geom::{Curve2, Curve3, Surface};
 use crate::linalg::{Aabb, Point2, Point3};
-use crate::tolerance::Tolerance;
+use crate::tolerance::{TANGENT_ANGLE_EPS, Tolerance};
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -45,6 +45,35 @@ pub enum FaceSense {
     AntiAligned,
 }
 
+/// Geometric role of a b-rep edge. `Feature` is a real hard crease;
+/// `Smooth` is a continuity-preserving seam or tangent continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeClass {
+    Feature,
+    Smooth,
+}
+
+impl EdgeClass {
+    pub fn is_feature(self) -> bool {
+        matches!(self, Self::Feature)
+    }
+
+    pub fn from_angle(angle_rad: f64) -> Self {
+        if angle_rad <= TANGENT_ANGLE_EPS {
+            Self::Smooth
+        } else {
+            Self::Feature
+        }
+    }
+
+    pub fn from_tangents_2d(a: Point2, b: Point2) -> Self {
+        match (a.normalize(), b.normalize()) {
+            (Some(a), Some(b)) => Self::from_angle(a.cross(b).atan2(a.dot(b)).abs()),
+            _ => Self::Feature,
+        }
+    }
+}
+
 impl FaceSense {
     pub fn flipped(self) -> Self {
         match self {
@@ -72,6 +101,7 @@ pub struct Edge {
     pub v1: VertexId,
     pub t0: f64,
     pub t1: f64,
+    pub class: EdgeClass,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +293,7 @@ impl Context {
         v1: VertexId,
         t0: f64,
         t1: f64,
+        class: EdgeClass,
     ) -> EdgeId {
         self.indices_valid = false;
         EdgeId(self.edges.push(Edge {
@@ -271,6 +302,7 @@ impl Context {
             v1,
             t0,
             t1,
+            class,
         }))
     }
 
@@ -352,6 +384,7 @@ impl Context {
                 map.vertex[e.v1.0],
                 e.t0,
                 e.t1,
+                e.class,
             ));
         }
         for c in src.coedges.iter() {
@@ -944,6 +977,51 @@ impl Context {
     }
 }
 
+fn face_outward_normal_at(ctx: &Context, face_id: FaceId, point: Point3) -> Option<Point3> {
+    let face = ctx.face(face_id);
+    let surface = ctx.surface(face.surface);
+    let uv = surface.project_uv(point)?;
+    let normal = surface.normal(uv.u, uv.v)?;
+    Some(match face.sense {
+        FaceSense::Aligned => normal,
+        FaceSense::AntiAligned => -normal,
+    })
+}
+
+/// Classify an edge from the exact outward normals of its two adjacent faces.
+/// Samples a few interior edge points so a singularity at one endpoint does not
+/// decide the class. If no normal pair can be evaluated, classify conservatively
+/// as a feature.
+pub fn classify_edge_between_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve: &Curve3,
+    t0: f64,
+    t1: f64,
+) -> EdgeClass {
+    let mut evaluated = false;
+    let mut max_angle = 0.0_f64;
+    for k in 1..=3 {
+        let t = t0 + (t1 - t0) * k as f64 / 4.0;
+        let point = curve.eval(t);
+        let (Some(na), Some(nb)) = (
+            face_outward_normal_at(ctx, fa, point),
+            face_outward_normal_at(ctx, fb, point),
+        ) else {
+            continue;
+        };
+        evaluated = true;
+        let angle = na.cross(nb).length().atan2(na.dot(nb));
+        max_angle = max_angle.max(angle);
+    }
+    if evaluated {
+        EdgeClass::from_angle(max_angle)
+    } else {
+        EdgeClass::Feature
+    }
+}
+
 /// Convenience for building one solid set containing one shell/solid.
 pub fn add_single_solid(ctx: &mut Context, faces: Vec<FaceId>, source_csg_id: u64) -> SolidSetId {
     let shell = ctx.add_shell(faces, true);
@@ -1054,6 +1132,45 @@ mod tests {
             assert_eq!(cs.len(), 2);
             assert_ne!(ctx.face_of_coedge(cs[0]), ctx.face_of_coedge(cs[1]));
         }
+    }
+
+    #[test]
+    fn edge_class_uses_surface_continuity() {
+        let mut ctx = Context::new(Tolerance::default());
+        let p0 = ctx.add_surface(Surface::plane(
+            Point3::ZERO,
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ));
+        let p0_again = ctx.add_surface(Surface::plane(
+            Point3::ZERO,
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ));
+        let theta = 18.0_f64.to_radians();
+        let p18 = ctx.add_surface(Surface::plane(
+            Point3::ZERO,
+            Point3::new(theta.cos(), 0.0, theta.sin()),
+            Point3::new(0.0, 1.0, 0.0),
+        ));
+        let prov = Provenance {
+            source_csg_id: 0,
+            geom_id: 0,
+        };
+        let loop_ = ctx.add_loop(Vec::new(), true);
+        let f0 = ctx.add_face(p0, loop_, Vec::new(), FaceSense::Aligned, prov);
+        let f0_again = ctx.add_face(p0_again, loop_, Vec::new(), FaceSense::Aligned, prov);
+        let f18 = ctx.add_face(p18, loop_, Vec::new(), FaceSense::Aligned, prov);
+        let curve = Curve3::line(Point3::ZERO, Point3::new(0.0, 1.0, 0.0));
+
+        assert_eq!(
+            classify_edge_between_faces(&ctx, f0, f0_again, &curve, 0.0, 1.0),
+            EdgeClass::Smooth
+        );
+        assert_eq!(
+            classify_edge_between_faces(&ctx, f0, f18, &curve, 0.0, 1.0),
+            EdgeClass::Feature
+        );
     }
 
     #[test]

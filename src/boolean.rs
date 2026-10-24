@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use crate::brep::{
     CoEdge, CoEdgeId, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation,
-    Provenance, ShellId, SolidSetId, SurfaceId, VertexId, face_uv_contours,
+    Provenance, ShellId, SolidSetId, SurfaceId, VertexId, classify_edge_between_faces,
+    face_uv_contours,
 };
 use crate::error::{JefscadError, Result, topology, unsupported};
 use crate::geom::{
@@ -552,6 +553,7 @@ fn split_edges(
                     verts[i + 1],
                     t_bounds[i],
                     t_bounds[i + 1],
+                    e.class,
                 ),
             });
         }
@@ -862,8 +864,9 @@ fn add_curve_cut(
         }
         return Ok(());
     }
+    let class = classify_edge_between_faces(ctx, fa, fb, &curve3, 0.0, 1.0);
     let c3 = ctx.add_curve3(curve3);
-    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0);
+    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0, class);
     let pca = ctx.add_curve2(pc_a);
     let pcb = ctx.add_curve2(pc_b);
     cuts.push(CutSeg {
@@ -1122,8 +1125,9 @@ fn add_ssi_cut(
     let proj_b = ProjectSurface::from_surface(surface_b).ok_or_else(|| {
         JefscadError::Unsupported("boolean: cannot project SSI onto face B".into())
     })?;
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::Ssi(curve), curve.t0, curve.t1);
     let c3 = ctx.add_curve3(Curve3::Ssi(curve));
-    let edge = ctx.add_edge(c3, va, vb, curve.t0, curve.t1);
+    let edge = ctx.add_edge(c3, va, vb, curve.t0, curve.t1, class);
     let pca = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
         surface: proj_a,
         curve,
@@ -1655,8 +1659,11 @@ fn add_numeric_closed_cut(
     let shift_b = numeric_u_shift(ctx, fb);
     for (a, b, v0, v1) in [(0.0, 0.5, va, vh), (0.5, 1.0, vh, va)] {
         let sub = Arc::new(closed.subcurve(a, b));
+        let t1 = sub.domain().1;
+        let class =
+            classify_edge_between_faces(ctx, fa, fb, &Curve3::Numeric(sub.clone()), 0.0, t1);
         let c3 = ctx.add_curve3(Curve3::Numeric(sub.clone()));
-        let edge = ctx.add_edge(c3, v0, v1, 0.0, sub.domain().1);
+        let edge = ctx.add_edge(c3, v0, v1, 0.0, t1, class);
         let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
             surface: proj_a,
             curve: sub.clone(),
@@ -2246,8 +2253,9 @@ fn add_numeric_open_cut(
         return Ok(());
     }
 
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::Numeric(arc.clone()), 0.0, t1);
     let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
-    let edge = ctx.add_edge(c3, va, vb, 0.0, t1);
+    let edge = ctx.add_edge(c3, va, vb, 0.0, t1, class);
     let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
         surface: proj_a,
         curve: arc.clone(),
@@ -2377,8 +2385,9 @@ fn add_cut_segment(
         .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face B".into()))?;
     let uvb1 = project_to_surface(surf_b, b3)
         .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face B".into()))?;
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::line(a3, b3), 0.0, 1.0);
     let c3 = ctx.add_curve3(Curve3::line(a3, b3));
-    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0);
+    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0, class);
     let pca = ctx.add_curve2(Curve2::line(uva0, uva1));
     let pcb = ctx.add_curve2(Curve2::line(uvb0, uvb1));
     let _ = tol;
@@ -3602,6 +3611,7 @@ impl Orientation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brep::EdgeClass;
     use crate::compiler::{build_cuboid, build_extrusion};
     use crate::linalg::Mat4;
     use crate::mesher::{MeshParams, mesh_solid_set};
@@ -4020,6 +4030,42 @@ mod tests {
         assert!(mesh.is_watertight() && mesh.is_manifold());
         let expected = 8000.0 - 45.0 * std::f64::consts::PI;
         assert!((mesh.volume() - expected).abs() / expected < 0.01);
+
+        let result_faces = ctx.faces_of_set(set);
+        let mut plane_cylinder = 0;
+        let mut cylinder_cylinder = 0;
+        for e in ctx.edges_of_set(set) {
+            let faces: Vec<_> = ctx
+                .faces_of_edge(e)
+                .iter()
+                .copied()
+                .filter(|f| result_faces.contains(f))
+                .collect();
+            if faces.len() != 2 {
+                continue;
+            }
+            let a = ctx.surface(ctx.face(faces[0]).surface);
+            let b = ctx.surface(ctx.face(faces[1]).surface);
+            let plane_cyl = (matches!(a, Surface::Plane(_)) && matches!(b, Surface::Cylinder(_)))
+                || (matches!(a, Surface::Cylinder(_)) && matches!(b, Surface::Plane(_)));
+            let cyl_cyl = matches!(a, Surface::Cylinder(_)) && matches!(b, Surface::Cylinder(_));
+            if plane_cyl {
+                assert!(
+                    ctx.edge(e).class.is_feature(),
+                    "plane/cylinder cut edge must be a feature"
+                );
+                plane_cylinder += 1;
+            }
+            if cyl_cyl {
+                assert!(
+                    !ctx.edge(e).class.is_feature(),
+                    "cylinder/cylinder seam must stay smooth"
+                );
+                cylinder_cylinder += 1;
+            }
+        }
+        assert!(plane_cylinder > 0, "expected plane/cylinder cut edges");
+        assert!(cylinder_cylinder > 0, "expected cylinder seam edges");
     }
 
     #[test]
@@ -4138,7 +4184,7 @@ mod tests {
             )
         };
         let c3 = ctx.add_curve3(Curve3::line(pa, pb));
-        let edge = ctx.add_edge(c3, a, b, 0.0, 1.0);
+        let edge = ctx.add_edge(c3, a, b, 0.0, 1.0, EdgeClass::Feature);
         let pc = ctx.add_curve2(Curve2::line(uv(pa), uv(pb)));
         let cut = ctx.add_coedge(edge, Orientation::Forward, pc);
         let (l1, l2) = split_loop_with_cut(&mut ctx, face.outer, &[cut])
@@ -4289,7 +4335,7 @@ mod tests {
         for &corner in &corners {
             let pc = ctx.vertex(corner).point;
             let c3 = ctx.add_curve3(Curve3::line(ctx.vertex(center).point, pc));
-            let edge = ctx.add_edge(c3, center, corner, 0.0, 1.0);
+            let edge = ctx.add_edge(c3, center, corner, 0.0, 1.0, EdgeClass::Feature);
             let pcurve = ctx.add_curve2(Curve2::line(center_uv, uv(pc)));
             payloads.push((edge, pcurve));
             let idx = payloads.len() - 1;
@@ -4473,7 +4519,14 @@ mod tests {
         for (curve, &end_vertex) in curves.into_iter().zip(&endpoints) {
             let arc = Arc::new(curve.clone());
             let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
-            let edge = ctx.add_edge(c3, p_vertex, end_vertex, 0.0, curve.domain().1);
+            let edge = ctx.add_edge(
+                c3,
+                p_vertex,
+                end_vertex,
+                0.0,
+                curve.domain().1,
+                EdgeClass::Feature,
+            );
             let pc = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
                 surface: proj,
                 curve: arc,
@@ -4620,7 +4673,14 @@ mod tests {
         for (curve, &end_vertex) in curves.into_iter().zip(&av) {
             let arc = Arc::new(curve.clone());
             let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
-            let edge = ctx.add_edge(c3, pv, end_vertex, 0.0, curve.domain().1);
+            let edge = ctx.add_edge(
+                c3,
+                pv,
+                end_vertex,
+                0.0,
+                curve.domain().1,
+                EdgeClass::Feature,
+            );
             let e = ctx.edge(edge);
             assert_eq!(e.v0, pv);
             assert_eq!(e.v1, end_vertex);

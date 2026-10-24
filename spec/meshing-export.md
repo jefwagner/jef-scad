@@ -155,10 +155,12 @@ without changing the boundary.
 **Seam edges are not special.** A seam between two smooth patches of the same
 surface (the two half-faces of a cylinder or cone) is an ordinary mesh edge: it
 may be swapped or collapsed by refinement, it carries no constraint, and it is
-not drawn as a wireframe feature. Constrained features are decided by the
-**dihedral angle** between adjacent facets or faces, never by b-rep edge
-identity — so a cap rim is sharp and constrained while a lateral seam is smooth
-and free. The same rule drives the wireframe in the mesh viewer.
+not drawn as a wireframe feature. Feature edges come from the source b-rep
+`EdgeClass` (surface continuity), not from a mesh dihedral threshold and not
+from b-rep edge identity alone — a cap rim is `Feature`, while a lateral seam is
+`Smooth`. The mesh edge inherits the source class. Dihedral thresholding is only
+a fallback for imported meshes with no b-rep provenance. The same classification
+drives the wireframe in the mesh viewer.
 
 ## 5. Normals and orientation
 

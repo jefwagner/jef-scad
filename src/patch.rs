@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use crate::brep::{CoEdge, Context, EdgeId, LoopId, Orientation, SurfaceId, VertexId};
+use crate::brep::{CoEdge, Context, EdgeClass, EdgeId, LoopId, Orientation, SurfaceId, VertexId};
 use crate::error::Result;
 use crate::geom::{Curve3, Plane, Surface};
 use crate::linalg::{Point2, Point3};
@@ -259,7 +259,7 @@ impl SurfaceTable {
                         let a3 = ctx.vertex(va).point;
                         let b3 = ctx.vertex(vb).point;
                         let c3 = ctx.add_curve3(Curve3::line(a3, b3));
-                        ctx.add_edge(c3, va, vb, 0.0, 1.0)
+                        ctx.add_edge(c3, va, vb, 0.0, 1.0, e.class)
                     }),
                 });
             }
@@ -276,7 +276,9 @@ impl SurfaceTable {
                 let a3 = ctx.vertex(va).point;
                 let b3 = ctx.vertex(vb).point;
                 let c3 = ctx.add_curve3(Curve3::line(a3, b3));
-                ctx.add_edge(c3, va, vb, 0.0, 1.0)
+                // Synthetic pieces in a coplanar patch are internal splits;
+                // outer feature edges are reused above when they exist.
+                ctx.add_edge(c3, va, vb, 0.0, 1.0, EdgeClass::Smooth)
             }));
         }
 
@@ -373,7 +375,14 @@ fn split_edge(
         });
         chain.push(match existing {
             Some(id) => id,
-            None => ctx.add_edge(e.curve, verts[i], verts[i + 1], bounds[i], bounds[i + 1]),
+            None => ctx.add_edge(
+                e.curve,
+                verts[i],
+                verts[i + 1],
+                bounds[i],
+                bounds[i + 1],
+                e.class,
+            ),
         });
     }
     let refs: Vec<(LoopId, usize, CoEdge)> = ctx

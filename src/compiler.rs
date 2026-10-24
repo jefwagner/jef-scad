@@ -6,7 +6,7 @@
 //! scaling (cuboids) are supported before Tier 3.
 
 use crate::brep::{
-    Context, FaceId, FaceSense, LoopId, Orientation, Provenance, SolidSetId, VertexId,
+    Context, EdgeClass, FaceId, FaceSense, LoopId, Orientation, Provenance, SolidSetId, VertexId,
     add_single_solid,
 };
 use crate::error::{Result, invalid, unsupported};
@@ -71,6 +71,16 @@ pub fn build_extrusion(
     let scaled = scaled.finish()?;
     let origin = xform.transform_point(Point3::ZERO);
     build_extrusion_impl(ctx, &scaled, origin, u, v, w, height * scale, 0)
+}
+
+/// Classify the vertical edge at profile vertex `i` from the tangents of the
+/// incoming and outgoing profile segments. A polygon corner is a feature; a
+/// tangent continuation (for example two arcs of the same circle) is smooth.
+fn profile_vertex_class(segments: &[Curve2], i: usize) -> EdgeClass {
+    let n = segments.len();
+    let prev = &segments[(i + n - 1) % n];
+    let next = &segments[i];
+    EdgeClass::from_tangents_2d(prev.dt(prev.domain().1), next.dt(next.domain().0))
 }
 
 fn rectangle_from_origin(dx: f64, dy: f64) -> PathData {
@@ -199,8 +209,8 @@ fn build_extrusion_impl(
 
         let c3_bottom = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, 0.0));
         let c3_top = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, height));
-        let bottom_edge = ctx.add_edge(c3_bottom, v0b, v1b, t0, t1);
-        let top_edge = ctx.add_edge(c3_top, v0t, v1t, t0, t1);
+        let bottom_edge = ctx.add_edge(c3_bottom, v0b, v1b, t0, t1, EdgeClass::Feature);
+        let top_edge = ctx.add_edge(c3_top, v0t, v1t, t0, t1, EdgeClass::Feature);
         rec.bottom_edge = Some(bottom_edge);
         rec.top_edge = Some(top_edge);
         let _ = rec.seg;
@@ -216,7 +226,8 @@ fn build_extrusion_impl(
             let p = contour.segments[i].eval(contour.segments[i].domain().0);
             let p3 = origin + u * p.u + v * p.v;
             let c3 = ctx.add_curve3(Curve3::line(p3, p3 + w * height));
-            list.push(ctx.add_edge(c3, bottom_verts[ci][i], top_verts[ci][i], 0.0, 1.0));
+            let class = profile_vertex_class(&contour.segments, i);
+            list.push(ctx.add_edge(c3, bottom_verts[ci][i], top_verts[ci][i], 0.0, 1.0, class));
         }
         vertical_edges.push(list);
     }
@@ -455,7 +466,7 @@ pub fn build_pyramid(
         let v0 = base_verts[i];
         let v1 = base_verts[(i + 1) % n];
         let c3 = ctx.add_curve3(map_curve_to_3d(seg, origin, u, v, w, 0.0));
-        let edge = ctx.add_edge(c3, v0, v1, 0.0, 1.0);
+        let edge = ctx.add_edge(c3, v0, v1, 0.0, 1.0, EdgeClass::Feature);
         base_edges.push(edge);
     }
     for i in (0..n).rev() {
@@ -476,7 +487,7 @@ pub fn build_pyramid(
     let mut seam_edges: Vec<crate::brep::EdgeId> = Vec::with_capacity(n);
     for &vid in &base_verts {
         let c3 = ctx.add_curve3(Curve3::line(ctx.vertex(vid).point, ctx.vertex(apex).point));
-        seam_edges.push(ctx.add_edge(c3, vid, apex, 0.0, 1.0));
+        seam_edges.push(ctx.add_edge(c3, vid, apex, 0.0, 1.0, EdgeClass::Feature));
     }
 
     // Lateral faces: each triangle reuses one base edge and two seam edges.
@@ -597,12 +608,12 @@ pub fn build_cylinder_exact(
     let c_s0 = ctx.add_curve3(Curve3::line(origin + u * r, origin + w * h + u * r));
     let c_spi = ctx.add_curve3(Curve3::line(origin - u * r, origin + w * h - u * r));
 
-    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi);
-    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau);
-    let e_ta = ctx.add_edge(c_ta, t0, tpi, 0.0, pi);
-    let e_tb = ctx.add_edge(c_tb, tpi, t0, pi, tau);
-    let e_s0 = ctx.add_edge(c_s0, b0, t0, 0.0, 1.0);
-    let e_spi = ctx.add_edge(c_spi, bpi, tpi, 0.0, 1.0);
+    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi, EdgeClass::Feature);
+    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau, EdgeClass::Feature);
+    let e_ta = ctx.add_edge(c_ta, t0, tpi, 0.0, pi, EdgeClass::Feature);
+    let e_tb = ctx.add_edge(c_tb, tpi, t0, pi, tau, EdgeClass::Feature);
+    let e_s0 = ctx.add_edge(c_s0, b0, t0, 0.0, 1.0, EdgeClass::Smooth);
+    let e_spi = ctx.add_edge(c_spi, bpi, tpi, 0.0, 1.0, EdgeClass::Smooth);
 
     // Lateral pcurves are straight lines in (u,v). Arc edges are parameterized
     // by their angle, so the line direction is one unit of u per unit of t.
@@ -750,10 +761,10 @@ pub fn build_cone_exact(
     let c_s0 = ctx.add_curve3(Curve3::line(origin + u * r, apex));
     let c_spi = ctx.add_curve3(Curve3::line(origin - u * r, apex));
 
-    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi);
-    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau);
-    let e_s0 = ctx.add_edge(c_s0, b0, a, 0.0, 1.0);
-    let e_spi = ctx.add_edge(c_spi, bpi, a, 0.0, 1.0);
+    let e_ba = ctx.add_edge(c_ba, b0, bpi, 0.0, pi, EdgeClass::Feature);
+    let e_bb = ctx.add_edge(c_bb, bpi, b0, pi, tau, EdgeClass::Feature);
+    let e_s0 = ctx.add_edge(c_s0, b0, a, 0.0, 1.0, EdgeClass::Smooth);
+    let e_spi = ctx.add_edge(c_spi, bpi, a, 0.0, 1.0, EdgeClass::Smooth);
 
     let p_base_a = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
     let p_base_b = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
@@ -898,16 +909,16 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
     let c_pole_s0 = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
     let c_pole_s1 = ctx.add_curve3(Curve3::line(center - w * r, center - w * r));
 
-    let e_eq_a = ctx.add_edge(c_eq_a, e0, epi, 0.0, pi);
-    let e_eq_b = ctx.add_edge(c_eq_b, epi, e0, pi, tau);
-    let e_mer_n0 = ctx.add_edge(c_mer_n0, e0, np, 0.0, half_pi);
-    let e_mer_npi = ctx.add_edge(c_mer_npi, epi, np, 0.0, half_pi);
-    let e_mer_s0 = ctx.add_edge(c_mer_s0, e0, sp, 0.0, -half_pi);
-    let e_mer_spi = ctx.add_edge(c_mer_spi, epi, sp, 0.0, -half_pi);
-    let e_pole_n0 = ctx.add_edge(c_pole_n0, np, np, 0.0, 1.0);
-    let e_pole_n1 = ctx.add_edge(c_pole_n1, np, np, 0.0, 1.0);
-    let e_pole_s0 = ctx.add_edge(c_pole_s0, sp, sp, 0.0, 1.0);
-    let e_pole_s1 = ctx.add_edge(c_pole_s1, sp, sp, 0.0, 1.0);
+    let e_eq_a = ctx.add_edge(c_eq_a, e0, epi, 0.0, pi, EdgeClass::Smooth);
+    let e_eq_b = ctx.add_edge(c_eq_b, epi, e0, pi, tau, EdgeClass::Smooth);
+    let e_mer_n0 = ctx.add_edge(c_mer_n0, e0, np, 0.0, half_pi, EdgeClass::Smooth);
+    let e_mer_npi = ctx.add_edge(c_mer_npi, epi, np, 0.0, half_pi, EdgeClass::Smooth);
+    let e_mer_s0 = ctx.add_edge(c_mer_s0, e0, sp, 0.0, -half_pi, EdgeClass::Smooth);
+    let e_mer_spi = ctx.add_edge(c_mer_spi, epi, sp, 0.0, -half_pi, EdgeClass::Smooth);
+    let e_pole_n0 = ctx.add_edge(c_pole_n0, np, np, 0.0, 1.0, EdgeClass::Smooth);
+    let e_pole_n1 = ctx.add_edge(c_pole_n1, np, np, 0.0, 1.0, EdgeClass::Smooth);
+    let e_pole_s0 = ctx.add_edge(c_pole_s0, sp, sp, 0.0, 1.0, EdgeClass::Smooth);
+    let e_pole_s1 = ctx.add_edge(c_pole_s1, sp, sp, 0.0, 1.0, EdgeClass::Smooth);
 
     let p_eq = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
     let p_u0 = ctx.add_curve2(Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)));
@@ -1033,6 +1044,49 @@ mod tests {
     }
 
     #[test]
+    fn polygon_extrusion_marks_every_side_edge_feature() {
+        let mut ctx = Context::new(Tolerance::default());
+        let r = 10.0;
+        let mut path = PathData::new().start_contour(r, 0.0).unwrap();
+        for k in 1..20 {
+            let a = std::f64::consts::TAU * k as f64 / 20.0;
+            path = path.line_to(r * a.cos(), r * a.sin()).unwrap();
+        }
+        let path = path.close().unwrap().finish().unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.edges_of_set(set).len(), 60);
+        assert_eq!(edge_class_counts(&ctx, set), (60, 0));
+    }
+
+    #[test]
+    fn smooth_profile_seam_is_not_a_feature() {
+        let mut ctx = Context::new(Tolerance::default());
+        // Split the bottom edge into two collinear segments. The vertical edge
+        // at the shared point is a tangent continuation, not a crease.
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(5.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 10.0)
+            .unwrap()
+            .line_to(0.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(edge_class_counts(&ctx, set), (14, 1));
+    }
+
+    #[test]
     fn sphere_volume_is_within_one_percent() {
         let mut ctx = Context::new(Tolerance::default());
         let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
@@ -1058,6 +1112,19 @@ mod tests {
                 "edge {e:?} has two coedges with the same orientation"
             );
         }
+    }
+
+    fn edge_class_counts(ctx: &Context, set: SolidSetId) -> (usize, usize) {
+        let mut feature = 0;
+        let mut smooth = 0;
+        for e in ctx.edges_of_set(set) {
+            if ctx.edge(e).class.is_feature() {
+                feature += 1;
+            } else {
+                smooth += 1;
+            }
+        }
+        (feature, smooth)
     }
 
     fn surface_counts(ctx: &Context, set: SolidSetId) -> (usize, usize, usize, usize) {
@@ -1089,6 +1156,7 @@ mod tests {
         assert_eq!(faces.len(), 4);
         assert_eq!(edges.len(), 6);
         assert_eq!(surface_counts(&ctx, set), (2, 2, 0, 0));
+        assert_eq!(edge_class_counts(&ctx, set), (4, 2));
 
         let params = crate::mesher::MeshParams::default();
         let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
@@ -1119,6 +1187,7 @@ mod tests {
         assert_eq!(faces.len(), 3);
         assert_eq!(edges.len(), 4);
         assert_eq!(surface_counts(&ctx, set), (1, 0, 2, 0));
+        assert_eq!(edge_class_counts(&ctx, set), (2, 2));
 
         let params = crate::mesher::MeshParams::default();
         let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
@@ -1149,6 +1218,7 @@ mod tests {
         assert_eq!(faces.len(), 4);
         assert_eq!(edges.len(), 10);
         assert_eq!(surface_counts(&ctx, set), (0, 0, 0, 4));
+        assert_eq!(edge_class_counts(&ctx, set), (0, 10));
 
         let params = crate::mesher::MeshParams::default();
         let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();

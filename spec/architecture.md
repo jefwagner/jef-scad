@@ -94,12 +94,18 @@ Only defining fields are struct fields. Convenience references are side-tables.
 ```rust
 pub struct Vertex { pub point: Point3 }
 
+pub enum EdgeClass {
+    Feature, // real tangent discontinuity: hard crease
+    Smooth,  // same surface or tangent continuation: seam / fillet
+}
+
 pub struct Edge {
     pub curve: Curve3Id,
     pub v0: VertexId,
     pub v1: VertexId,
     pub t0: f64,          // curve-global parameter at v0
     pub t1: f64,          // curve-global parameter at v1
+    pub class: EdgeClass,
 }
 
 pub struct CoEdge {
@@ -141,6 +147,12 @@ pub struct SolidSet {
 `AntiAligned` means it is the negated surface normal. `Orientation` is purely
 topological. A face’s uv loop winding is **always** outer CCW / inner CW in the
 surface’s natural uv frame; sense does not change that convention.
+
+`EdgeClass` is defining model data. It records whether the edge is a real
+feature (tangent discontinuity) or a smooth seam/tangent continuation. Primitive
+builders set it explicitly; booleans classify new cut edges from the exact
+surface normals on both sides; split edges inherit the parent class. It is not a
+mesh dihedral threshold.
 
 `Provenance` records the source CSG node and geometry id for diagnostics and
 selection. It is defining but never affects geometry:
