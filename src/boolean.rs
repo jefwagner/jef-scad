@@ -2244,7 +2244,116 @@ fn node_uv_segments(segments: &[UvSeg], tol: f64) -> (Vec<UvSeg>, Vec<Point2>) {
     (out, crossings)
 }
 
-/// Split an outer loop into two loops with an open cut path. The cut coedges
+/// Emit the positive DCEL regions of one face as real b-rep faces.
+///
+/// `cut_edges` are edges already created for this face; the face boundary must
+/// already contain the split vertices at every cut endpoint. The DCEL is
+/// transient; every emitted loop is contiguity-checked before a Face is added.
+#[allow(dead_code)] // wired into the boolean face-split path next
+fn emit_face_pieces(
+    ctx: &mut Context,
+    face_id: FaceId,
+    cut_edges: &[(EdgeId, Curve2Id)],
+) -> Result<Vec<FaceId>> {
+    use crate::dcel::Dcel;
+    let face = ctx.face(face_id).clone();
+    let surface = *ctx.surface(face.surface);
+    let proj = ProjectSurface::from_surface(&surface)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project face into uv".into()))?;
+    let mut dcel = Dcel::new();
+    let mut node_of: BTreeMap<VertexId, crate::dcel::NodeId> = BTreeMap::new();
+    let mut node_vertices: Vec<VertexId> = Vec::new();
+    let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+    let mut node_for = |ctx: &Context, dcel: &mut Dcel, v: VertexId| {
+        *node_of.entry(v).or_insert_with(|| {
+            let point = ctx.vertex(v).point;
+            let uv = proj.project_uv(point).unwrap();
+            let id = dcel.add_node(uv, point);
+            node_vertices.push(v);
+            id
+        })
+    };
+    let tangent = |ctx: &Context, edge: EdgeId, pc: Curve2Id, start: bool| -> Option<Point2> {
+        let e = *ctx.edge(edge);
+        ctx.curve2(pc)
+            .dt(if start { e.t0 } else { e.t1 })
+            .normalize()
+    };
+    for &cid in &ctx.loop_(face.outer).coedges {
+        let c = *ctx.coedge(cid);
+        let e = *ctx.edge(c.edge);
+        payloads.push((c.edge, c.pcurve));
+        let idx = payloads.len() - 1;
+        let n0 = node_for(ctx, &mut dcel, e.v0);
+        let n1 = node_for(ctx, &mut dcel, e.v1);
+        dcel.add_edge_with_tangents(
+            n0,
+            n1,
+            idx,
+            tangent(ctx, c.edge, c.pcurve, true),
+            tangent(ctx, c.edge, c.pcurve, false),
+        );
+    }
+    for &(edge, pc) in cut_edges {
+        let e = *ctx.edge(edge);
+        payloads.push((edge, pc));
+        let idx = payloads.len() - 1;
+        let n0 = node_for(ctx, &mut dcel, e.v0);
+        let n1 = node_for(ctx, &mut dcel, e.v1);
+        dcel.add_edge_with_tangents(
+            n0,
+            n1,
+            idx,
+            tangent(ctx, edge, pc, true),
+            tangent(ctx, edge, pc, false),
+        );
+    }
+    dcel.build();
+    let start_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v0,
+            Orientation::Reverse => e.v1,
+        }
+    };
+    let end_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v1,
+            Orientation::Reverse => e.v0,
+        }
+    };
+    let mut faces = Vec::new();
+    for cycle in dcel.positive_cycles() {
+        let mut coedges = Vec::new();
+        for he in &cycle.half_edges {
+            let h = *dcel.half_edge(*he);
+            let e = *dcel.edge(h.edge);
+            let (edge, pc) = payloads[e.payload];
+            let origin = node_vertices[h.origin.0];
+            let oe = *ctx.edge(edge);
+            let orientation = if oe.v0 == origin {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            coedges.push(ctx.add_coedge(edge, orientation, pc));
+        }
+        for i in 0..coedges.len() {
+            let j = (i + 1) % coedges.len();
+            if end_of(ctx, coedges[i]) != start_of(ctx, coedges[j]) {
+                return topology("boolean: DCEL cycle emitted a non-contiguous loop");
+            }
+        }
+        let lid = ctx.add_loop(coedges, true);
+        faces.push(ctx.add_face(face.surface, lid, Vec::new(), face.sense, face.prov));
+    }
+    Ok(faces)
+}
+
+/// Split an outer loop into two loops with an open cut path./// Split an outer loop into two loops with an open cut path. The cut coedges
 /// must form a contiguous path from one loop vertex to another. The cut is
 /// inserted once in each direction; boundary chains keep their coedges.
 #[allow(dead_code)] // wired into open numeric cuts in the next step
@@ -3767,7 +3876,6 @@ mod tests {
     #[test]
     fn cylinder_half_face_dcel_emits_four_faces() {
         use crate::compiler::build_cylinder_exact;
-        use crate::dcel::Dcel;
         use crate::geom::{NumericPcurve2, ProjectSurface};
         use crate::numeric::{NumericCurve, NumericNode};
         use std::sync::Arc;
@@ -3862,102 +3970,22 @@ mod tests {
             cut_edges.push((edge, pc));
         }
         ctx.rebuild_indices();
-        let face = ctx.face(face).clone();
-        let mut dcel = Dcel::new();
-        let mut node_of: std::collections::BTreeMap<VertexId, crate::dcel::NodeId> =
-            std::collections::BTreeMap::new();
-        let mut node_vertices: Vec<VertexId> = Vec::new();
-        let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
-        let mut node_for = |ctx: &Context, dcel: &mut Dcel, v: VertexId| {
-            *node_of.entry(v).or_insert_with(|| {
-                let pt = ctx.vertex(v).point;
-                let uv = proj.project_uv(pt).unwrap();
-                let id = dcel.add_node(uv, pt);
-                node_vertices.push(v);
-                id
-            })
-        };
-        let tangent = |ctx: &Context, edge: EdgeId, pc: Curve2Id, start: bool| -> Option<Point2> {
-            let e = *ctx.edge(edge);
-            ctx.curve2(pc)
-                .dt(if start { e.t0 } else { e.t1 })
-                .normalize()
-        };
-        for &cid in &ctx.loop_(face.outer).coedges {
-            let c = *ctx.coedge(cid);
-            let e = *ctx.edge(c.edge);
-            payloads.push((c.edge, c.pcurve));
-            let idx = payloads.len() - 1;
-            let n0 = node_for(&ctx, &mut dcel, e.v0);
-            let n1 = node_for(&ctx, &mut dcel, e.v1);
-            dcel.add_edge_with_tangents(
-                n0,
-                n1,
-                idx,
-                tangent(&ctx, c.edge, c.pcurve, true),
-                tangent(&ctx, c.edge, c.pcurve, false),
-            );
-        }
-        let p_node = node_for(&ctx, &mut dcel, p_vertex);
-        for &(edge, pc) in &cut_edges {
-            let e = *ctx.edge(edge);
-            payloads.push((edge, pc));
-            let idx = payloads.len() - 1;
-            let n1 = node_for(&ctx, &mut dcel, e.v1);
-            dcel.add_edge_with_tangents(
-                p_node,
-                n1,
-                idx,
-                tangent(&ctx, edge, pc, true),
-                tangent(&ctx, edge, pc, false),
-            );
-        }
-        dcel.build();
-        let positive = dcel.positive_cycles();
-        assert_eq!(positive.len(), 4);
-        let start_of = |ctx: &Context, cid: CoEdgeId| {
-            let c = ctx.coedge(cid);
-            let e = ctx.edge(c.edge);
-            match c.orientation {
-                Orientation::Forward => e.v0,
-                Orientation::Reverse => e.v1,
-            }
-        };
-        let end_of = |ctx: &Context, cid: CoEdgeId| {
-            let c = ctx.coedge(cid);
-            let e = ctx.edge(c.edge);
-            match c.orientation {
-                Orientation::Forward => e.v1,
-                Orientation::Reverse => e.v0,
-            }
-        };
+        let faces = emit_face_pieces(&mut ctx, face, &cut_edges).unwrap();
+        assert_eq!(faces.len(), 4);
         let mut total = 0.0;
         let mut uses: std::collections::BTreeMap<EdgeId, Vec<Orientation>> =
             std::collections::BTreeMap::new();
-        for cycle in &positive {
-            let mut cs = Vec::new();
-            for he in &cycle.half_edges {
-                let h = *dcel.half_edge(*he);
-                let e = *dcel.edge(h.edge);
-                let (edge, pc) = payloads[e.payload];
-                let origin = node_vertices[h.origin.0];
-                let oe = *ctx.edge(edge);
-                let orientation = if oe.v0 == origin {
-                    Orientation::Forward
-                } else {
-                    Orientation::Reverse
-                };
-                if cut_edges.iter().any(|(ce, _)| *ce == edge) {
-                    uses.entry(edge).or_default().push(orientation);
+        for &f in &faces {
+            let cf = ctx.face(f).clone();
+            total += crate::brep::face_area_in_uv(&ctx, cf.outer);
+            for lid in std::iter::once(&cf.outer).chain(cf.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let c = *ctx.coedge(cid);
+                    if cut_edges.iter().any(|(ce, _)| *ce == c.edge) {
+                        uses.entry(c.edge).or_default().push(c.orientation);
+                    }
                 }
-                cs.push(ctx.add_coedge(edge, orientation, pc));
             }
-            let lid = ctx.add_loop(cs.clone(), true);
-            for i in 0..cs.len() {
-                assert_eq!(end_of(&ctx, cs[i]), start_of(&ctx, cs[(i + 1) % cs.len()]));
-            }
-            total += crate::brep::face_area_in_uv(&ctx, lid);
-            ctx.add_face(face.surface, lid, Vec::new(), face.sense, face.prov);
         }
         assert!(
             (total - std::f64::consts::PI * 4.0).abs() < 1e-3,
