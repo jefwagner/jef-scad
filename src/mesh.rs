@@ -49,7 +49,7 @@ pub struct HalfEdge {
     pub normal: Option<Point3>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshEdge {
     pub half_edge: HalfEdgeId,
     pub feature: bool,
@@ -79,6 +79,12 @@ pub struct IndexedMesh {
     pub triangles: Vec<[u32; 3]>,
     pub normals: Option<Vec<Point3>>,
     pub uvs: Option<Vec<[f64; 2]>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FaceSplit {
+    pub vertex: MeshVertexId,
+    pub faces: [MeshFaceId; 3],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -212,6 +218,23 @@ impl MeshBuilder {
             }
         }
         Ok(face_id)
+    }
+
+    pub fn set_face_uvs(&mut self, face: MeshFaceId, uvs: [Option<Point2>; 3]) -> Result<()> {
+        self.mesh.set_face_uvs(face, uvs)
+    }
+
+    pub fn face_uvs(&self, face: MeshFaceId) -> Result<[Option<Point2>; 3]> {
+        self.mesh.face_uvs(face)
+    }
+
+    pub fn split_face(
+        &mut self,
+        face: MeshFaceId,
+        position: Point3,
+        uv: Option<Point2>,
+    ) -> Result<FaceSplit> {
+        self.mesh.split_face(face, position, uv)
     }
 
     pub fn finish(self) -> Mesh {
@@ -391,6 +414,467 @@ impl Mesh {
 
     pub fn bbox(&self) -> Aabb {
         Aabb::from_points(&self.vertices.iter().map(|v| v.position).collect::<Vec<_>>())
+    }
+
+    fn face_half_edges(&self, face: MeshFaceId) -> Result<[HalfEdgeId; 3]> {
+        let Some(f) = self.faces.get(face.0) else {
+            return topology(format!("mesh face {face:?} does not exist"));
+        };
+        let h0 = f.half_edge;
+        let Some(he0) = self.half_edges.get(h0.0) else {
+            return topology(format!("mesh face {face:?} has a missing half-edge"));
+        };
+        let h1 = he0.next;
+        let Some(he1) = self.half_edges.get(h1.0) else {
+            return topology(format!("mesh face {face:?} has a missing half-edge"));
+        };
+        let h2 = he1.next;
+        let Some(he2) = self.half_edges.get(h2.0) else {
+            return topology(format!("mesh face {face:?} has a missing half-edge"));
+        };
+        if he2.next != h0 {
+            return topology(format!("mesh face {face:?} is not a triangle"));
+        }
+        Ok([h0, h1, h2])
+    }
+
+    pub fn set_face_uvs(&mut self, face: MeshFaceId, uvs: [Option<Point2>; 3]) -> Result<()> {
+        let hs = self.face_half_edges(face)?;
+        for (h, uv) in hs.into_iter().zip(uvs) {
+            self.half_edges[h.0].uv = uv;
+        }
+        Ok(())
+    }
+
+    pub fn face_uvs(&self, face: MeshFaceId) -> Result<[Option<Point2>; 3]> {
+        let hs = self.face_half_edges(face)?;
+        Ok(hs.map(|h| self.half_edges[h.0].uv))
+    }
+
+    fn find_edge_between(&self, a: MeshVertexId, b: MeshVertexId) -> Option<MeshEdgeId> {
+        self.edges().find_map(|(edge, _)| {
+            let (u, v) = self.edge_endpoints(edge)?;
+            if (u == a && v == b) || (u == b && v == a) {
+                Some(edge)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn refresh_outgoing(&mut self) {
+        let outgoing: Vec<Option<HalfEdgeId>> = (0..self.vertices.len())
+            .map(|i| {
+                self.half_edges
+                    .iter()
+                    .position(|h| h.origin.0 == i)
+                    .map(HalfEdgeId)
+            })
+            .collect();
+        for (vertex, outgoing) in self.vertices.iter_mut().zip(outgoing) {
+            vertex.outgoing = outgoing;
+        }
+    }
+
+    /// Split one triangle into three by inserting a vertex at `position`.
+    /// Boundary edges and their feature/locked state are preserved; the three
+    /// new interior edges are unfeatured.
+    pub fn split_face(
+        &mut self,
+        face: MeshFaceId,
+        position: Point3,
+        uv: Option<Point2>,
+    ) -> Result<FaceSplit> {
+        let [h0, h1, h2] = self.face_half_edges(face)?;
+        let a = self.half_edges[h0.0].origin;
+        let b = self.half_edges[h1.0].origin;
+        let c = self.half_edges[h2.0].origin;
+        let uv_a = self.half_edges[h0.0].uv;
+        let uv_b = self.half_edges[h1.0].uv;
+        let uv_c = self.half_edges[h2.0].uv;
+        let source = self.faces[face.0].source;
+        let normal = self.faces[face.0].normal;
+
+        let m = MeshVertexId(self.vertices.len());
+        self.vertices.push(MeshVertex {
+            position,
+            outgoing: None,
+            source: None,
+        });
+
+        let base = self.half_edges.len();
+        let h_bm = HalfEdgeId(base);
+        let h_ma = HalfEdgeId(base + 1);
+        let h_cm = HalfEdgeId(base + 2);
+        let h_mb = HalfEdgeId(base + 3);
+        let h_am = HalfEdgeId(base + 4);
+        let h_mc = HalfEdgeId(base + 5);
+
+        let e_ma = MeshEdgeId(self.edges.len());
+        let e_mb = MeshEdgeId(self.edges.len() + 1);
+        let e_mc = MeshEdgeId(self.edges.len() + 2);
+        for (half_edge, _) in [(h_ma, e_ma), (h_mb, e_mb), (h_mc, e_mc)] {
+            self.edges.push(MeshEdge {
+                half_edge,
+                feature: false,
+                locked: false,
+                source: None,
+            });
+        }
+
+        let f1 = MeshFaceId(self.faces.len());
+        let f2 = MeshFaceId(self.faces.len() + 1);
+        self.faces.push(MeshFace {
+            half_edge: h1,
+            source,
+            normal,
+        });
+        self.faces.push(MeshFace {
+            half_edge: h2,
+            source,
+            normal,
+        });
+
+        self.half_edges.push(HalfEdge {
+            origin: b,
+            twin: Some(h_mb),
+            next: h_ma,
+            prev: h0,
+            face: Some(face),
+            edge: e_mb,
+            uv: uv_b,
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: m,
+            twin: Some(h_am),
+            next: h0,
+            prev: h_bm,
+            face: Some(face),
+            edge: e_ma,
+            uv,
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: c,
+            twin: Some(h_mc),
+            next: h_mb,
+            prev: h1,
+            face: Some(f1),
+            edge: e_mc,
+            uv: uv_c,
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: m,
+            twin: Some(h_bm),
+            next: h1,
+            prev: h_cm,
+            face: Some(f1),
+            edge: e_mb,
+            uv,
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: a,
+            twin: Some(h_ma),
+            next: h_mc,
+            prev: h2,
+            face: Some(f2),
+            edge: e_ma,
+            uv: uv_a,
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: m,
+            twin: Some(h_cm),
+            next: h2,
+            prev: h_am,
+            face: Some(f2),
+            edge: e_mc,
+            uv,
+            normal: None,
+        });
+
+        self.half_edges[h0.0].next = h_bm;
+        self.half_edges[h0.0].prev = h_ma;
+        self.half_edges[h1.0].next = h_cm;
+        self.half_edges[h1.0].prev = h_mb;
+        self.half_edges[h1.0].face = Some(f1);
+        self.half_edges[h2.0].next = h_am;
+        self.half_edges[h2.0].prev = h_mc;
+        self.half_edges[h2.0].face = Some(f2);
+
+        self.vertices[m.0].outgoing = Some(h_ma);
+        Ok(FaceSplit {
+            vertex: m,
+            faces: [face, f1, f2],
+        })
+    }
+
+    /// Split an edge and both incident triangles at `position`. New sub-edges
+    /// of a source b-rep edge inherit feature/locked/source; new interior
+    /// diagonals are unfeatured.
+    pub fn split_edge(
+        &mut self,
+        edge: MeshEdgeId,
+        position: Point3,
+        uv: [Option<Point2>; 2],
+    ) -> Result<MeshVertexId> {
+        let Some(edge_data) = self.edges.get(edge.0).copied() else {
+            return topology(format!("mesh edge {edge:?} does not exist"));
+        };
+        let h0 = edge_data.half_edge;
+        let h0_next = self.half_edges[h0.0].next;
+        let h0_prev = self.half_edges[h0.0].prev;
+        let a = self.half_edges[h0.0].origin;
+        let b = self.half_edges[h0_next.0].origin;
+        if a == b {
+            return topology("cannot split a degenerate mesh edge");
+        }
+        let c = self.half_edges[h0_prev.0].origin;
+        let face0 = self.half_edges[h0.0]
+            .face
+            .ok_or_else(|| crate::error::JefscadError::Topology("split edge has no face".into()))?;
+        let uv_c = self.half_edges[h0_prev.0].uv;
+        let h1 = self.half_edges[h0.0].twin;
+        let (d, face1, uv_d, h1_next, h1_prev) = if let Some(h1) = h1 {
+            let h1_next = self.half_edges[h1.0].next;
+            let h1_prev = self.half_edges[h1.0].prev;
+            let face1 = self.half_edges[h1.0].face;
+            let d = self.half_edges[h1_prev.0].origin;
+            let uv_d = self.half_edges[h1_prev.0].uv;
+            (Some(d), face1, uv_d, Some(h1_next), Some(h1_prev))
+        } else {
+            (None, None, None, None, None)
+        };
+
+        let m = MeshVertexId(self.vertices.len());
+        self.vertices.push(MeshVertex {
+            position,
+            outgoing: None,
+            source: None,
+        });
+
+        let base = self.half_edges.len();
+        let h_mb = HalfEdgeId(base);
+        let h_mc = HalfEdgeId(base + 1);
+        let h_cm = HalfEdgeId(base + 2);
+        let h_ma = h1.map(|_| HalfEdgeId(base + 3));
+        let h_md = h1.map(|_| HalfEdgeId(base + 4));
+        let h_dm = h1.map(|_| HalfEdgeId(base + 5));
+
+        let e_mb = MeshEdgeId(self.edges.len());
+        let e_mc = MeshEdgeId(self.edges.len() + 1);
+        let e_md = h1.map(|_| MeshEdgeId(self.edges.len() + 2));
+        self.edges.push(MeshEdge {
+            half_edge: h1.unwrap_or(h_mb),
+            feature: edge_data.feature,
+            locked: edge_data.locked,
+            source: edge_data.source,
+        });
+        self.edges.push(MeshEdge {
+            half_edge: h_mc,
+            feature: false,
+            locked: false,
+            source: None,
+        });
+        if let Some(e_md) = e_md {
+            self.edges.push(MeshEdge {
+                half_edge: h_md.unwrap(),
+                feature: false,
+                locked: false,
+                source: None,
+            });
+            let _ = e_md;
+        }
+
+        let f0b = MeshFaceId(self.faces.len());
+        let f1b = h1.map(|_| MeshFaceId(self.faces.len() + 1));
+        let source0 = self.faces[face0.0].source;
+        let normal0 = self.faces[face0.0].normal;
+        self.faces.push(MeshFace {
+            half_edge: h_mb,
+            source: source0,
+            normal: normal0,
+        });
+        if let (Some(face1), Some(f1b)) = (face1, f1b) {
+            let source1 = self.faces[face1.0].source;
+            let normal1 = self.faces[face1.0].normal;
+            self.faces.push(MeshFace {
+                half_edge: h_ma.unwrap(),
+                source: source1,
+                normal: normal1,
+            });
+            let _ = f1b;
+        }
+
+        self.half_edges.push(HalfEdge {
+            origin: m,
+            twin: h1,
+            next: h0_next,
+            prev: h_cm,
+            face: Some(f0b),
+            edge: e_mb,
+            uv: uv[0],
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: m,
+            twin: Some(h_cm),
+            next: h0_prev,
+            prev: h0,
+            face: Some(face0),
+            edge: e_mc,
+            uv: uv[0],
+            normal: None,
+        });
+        self.half_edges.push(HalfEdge {
+            origin: c,
+            twin: Some(h_mc),
+            next: h_mb,
+            prev: h0_next,
+            face: Some(f0b),
+            edge: e_mc,
+            uv: uv_c,
+            normal: None,
+        });
+        if let (Some(h1), Some(h_ma), Some(h_md), Some(h_dm), Some(face1), Some(f1b)) =
+            (h1, h_ma, h_md, h_dm, face1, f1b)
+        {
+            self.half_edges.push(HalfEdge {
+                origin: m,
+                twin: Some(h0),
+                next: h1_next.unwrap(),
+                prev: h_dm,
+                face: Some(f1b),
+                edge,
+                uv: uv[1],
+                normal: None,
+            });
+            self.half_edges.push(HalfEdge {
+                origin: m,
+                twin: Some(h_dm),
+                next: h1_prev.unwrap(),
+                prev: h1,
+                face: Some(face1),
+                edge: e_md.unwrap(),
+                uv: uv[1],
+                normal: None,
+            });
+            self.half_edges.push(HalfEdge {
+                origin: d.unwrap(),
+                twin: Some(h_md),
+                next: h_ma,
+                prev: h1_next.unwrap(),
+                face: Some(f1b),
+                edge: e_md.unwrap(),
+                uv: uv_d,
+                normal: None,
+            });
+            self.half_edges[h1.0].twin = Some(h_mb);
+            self.half_edges[h1.0].next = h_md;
+            self.half_edges[h1.0].prev = h1_prev.unwrap();
+            self.half_edges[h1.0].face = Some(face1);
+            self.half_edges[h1.0].edge = e_mb;
+            self.half_edges[h1_next.unwrap().0].next = h_dm;
+            self.half_edges[h1_next.unwrap().0].prev = h_ma;
+            self.half_edges[h1_next.unwrap().0].face = Some(f1b);
+            self.half_edges[h1_prev.unwrap().0].next = h1;
+            self.half_edges[h1_prev.unwrap().0].prev = h_md;
+            self.half_edges[h1_prev.unwrap().0].face = Some(face1);
+            self.faces[face1.0].half_edge = h1;
+        }
+
+        self.half_edges[h0.0].twin = h_ma;
+        self.half_edges[h0.0].next = h_mc;
+        self.half_edges[h0.0].prev = h0_prev;
+        self.half_edges[h0_next.0].next = h_cm;
+        self.half_edges[h0_next.0].prev = h_mb;
+        self.half_edges[h0_next.0].face = Some(f0b);
+        self.half_edges[h0_prev.0].next = h0;
+        self.half_edges[h0_prev.0].prev = h_mc;
+        self.half_edges[h0_prev.0].face = Some(face0);
+
+        self.edges[edge.0].half_edge = h0;
+        self.faces[face0.0].half_edge = h0;
+        self.vertices[m.0].outgoing = Some(h_mc);
+        self.refresh_outgoing();
+        Ok(m)
+    }
+
+    /// Flip an interior edge if it is not locked and the replacement diagonal
+    /// lies inside the uv-space quadrilateral.
+    pub fn flip_edge(&mut self, edge: MeshEdgeId) -> Result<()> {
+        let Some(edge_data) = self.edges.get(edge.0).copied() else {
+            return topology(format!("mesh edge {edge:?} does not exist"));
+        };
+        if edge_data.locked || edge_data.feature || edge_data.source.is_some() {
+            return topology("cannot flip a constrained mesh edge");
+        }
+        let h0 = edge_data.half_edge;
+        let Some(h1) = self.half_edges[h0.0].twin else {
+            return topology("cannot flip a boundary mesh edge");
+        };
+        let h0_next = self.half_edges[h0.0].next;
+        let h0_prev = self.half_edges[h0.0].prev;
+        let h1_next = self.half_edges[h1.0].next;
+        let h1_prev = self.half_edges[h1.0].prev;
+        let a = self.half_edges[h0.0].origin;
+        let b = self.half_edges[h0_next.0].origin;
+        let c = self.half_edges[h0_prev.0].origin;
+        let d = self.half_edges[h1_prev.0].origin;
+        if self.find_edge_between(c, d).is_some() {
+            return topology("cannot flip edge: replacement diagonal already exists");
+        }
+
+        let (Some(uv_a), Some(uv_b), Some(uv_c), Some(uv_d)) = (
+            self.half_edges[h0.0].uv,
+            self.half_edges[h0_next.0].uv,
+            self.half_edges[h0_prev.0].uv,
+            self.half_edges[h1_prev.0].uv,
+        ) else {
+            return topology("cannot flip edge without face uv coordinates");
+        };
+        let ac = crate::predicates::orient2d(uv_c, uv_d, uv_a);
+        let bc = crate::predicates::orient2d(uv_c, uv_d, uv_b);
+        if ac == crate::predicates::Sign::Zero || bc == crate::predicates::Sign::Zero || ac == bc {
+            return topology("cannot flip edge: replacement quad is not convex in uv");
+        }
+
+        let face0 = self.half_edges[h0.0].face.unwrap();
+        let face1 = self.half_edges[h1.0].face.unwrap();
+        self.half_edges[h1.0].origin = d;
+        self.half_edges[h0.0].origin = c;
+        self.half_edges[h0.0].next = h1_prev;
+        self.half_edges[h0.0].prev = h0_next;
+        self.half_edges[h0.0].face = Some(face1);
+        self.half_edges[h0.0].uv = Some(uv_c);
+        self.half_edges[h1.0].next = h0_prev;
+        self.half_edges[h1.0].prev = h1_next;
+        self.half_edges[h1.0].face = Some(face0);
+        self.half_edges[h1.0].uv = Some(uv_d);
+        self.half_edges[h0_next.0].next = h0;
+        self.half_edges[h0_next.0].prev = h1_prev;
+        self.half_edges[h0_next.0].face = Some(face1);
+        self.half_edges[h0_prev.0].next = h1_next;
+        self.half_edges[h0_prev.0].prev = h1;
+        self.half_edges[h0_prev.0].face = Some(face0);
+        self.half_edges[h1_next.0].next = h1;
+        self.half_edges[h1_next.0].prev = h0_prev;
+        self.half_edges[h1_next.0].face = Some(face0);
+        self.half_edges[h1_prev.0].next = h0_next;
+        self.half_edges[h1_prev.0].prev = h0;
+        self.half_edges[h1_prev.0].face = Some(face1);
+        self.faces[face0.0].half_edge = h1_next;
+        self.faces[face1.0].half_edge = h1_prev;
+        self.edges[edge.0].half_edge = h0;
+        self.edges[edge.0].feature = false;
+        self.edges[edge.0].locked = false;
+        self.edges[edge.0].source = None;
+        let _ = (a, b);
+        self.refresh_outgoing();
+        Ok(())
     }
 
     /// Independent watertightness oracle: rebuild edge incidence from the
@@ -674,5 +1158,112 @@ mod tests {
         assert_eq!(mesh.feature_edge_pairs(), vec![[a.0 as u32, b.0 as u32]]);
         mesh.set_edge_locked(edge, true);
         assert!(mesh.edge(edge).locked);
+    }
+
+    #[test]
+    fn split_face_preserves_closed_mesh() {
+        let (vertices, triangles) = cube();
+        let mut mesh = Mesh::from_indexed(&vertices, &triangles).unwrap();
+        mesh.set_edge_feature(MeshEdgeId(0), true);
+        let face = MeshFaceId(0);
+        let [a, b, c] = mesh.triangle_positions(face);
+        let position = (a + b + c) * (1.0 / 3.0);
+        let split = mesh
+            .split_face(face, position, Some(Point2::new(0.5, 0.5)))
+            .unwrap();
+        assert_eq!(split.vertex, MeshVertexId(8));
+        assert_eq!(mesh.vertex_count(), 9);
+        assert_eq!(mesh.face_count(), 14);
+        assert_eq!(mesh.edge_count(), 21);
+        assert_eq!(mesh.feature_edges().len(), 1);
+        assert!(mesh.validate_closed().is_ok());
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn split_feature_edge_inherits_feature_class() {
+        let (vertices, triangles) = cube();
+        let mut mesh = Mesh::from_indexed(&vertices, &triangles).unwrap();
+        let edge = MeshEdgeId(0);
+        mesh.set_edge_feature(edge, true);
+        mesh.set_edge_locked(edge, true);
+        let (a, b) = mesh.edge_endpoints(edge).unwrap();
+        let position = (mesh.vertex(a).position + mesh.vertex(b).position) * 0.5;
+        mesh.split_edge(
+            edge,
+            position,
+            [Some(Point2::new(0.0, 0.0)), Some(Point2::new(0.5, 0.0))],
+        )
+        .unwrap();
+        assert_eq!(mesh.vertex_count(), 9);
+        assert_eq!(mesh.face_count(), 14);
+        assert_eq!(mesh.edge_count(), 21);
+        assert_eq!(mesh.feature_edges().len(), 2);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - 1.0).abs() < 1e-12);
+    }
+
+    fn square_patch() -> Mesh {
+        let vertices = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ];
+        let triangles = vec![[0, 1, 2], [0, 2, 3]];
+        let mut mesh = Mesh::from_indexed(&vertices, &triangles).unwrap();
+        mesh.set_face_uvs(
+            MeshFaceId(0),
+            [
+                Some(Point2::new(0.0, 0.0)),
+                Some(Point2::new(1.0, 0.0)),
+                Some(Point2::new(1.0, 1.0)),
+            ],
+        )
+        .unwrap();
+        mesh.set_face_uvs(
+            MeshFaceId(1),
+            [
+                Some(Point2::new(0.0, 0.0)),
+                Some(Point2::new(1.0, 1.0)),
+                Some(Point2::new(0.0, 1.0)),
+            ],
+        )
+        .unwrap();
+        mesh
+    }
+
+    #[test]
+    fn flip_replaces_an_interior_diagonal() {
+        let mut mesh = square_patch();
+        let diagonal = mesh
+            .find_edge_between(MeshVertexId(0), MeshVertexId(2))
+            .unwrap();
+        mesh.flip_edge(diagonal).unwrap();
+        assert!(
+            mesh.find_edge_between(MeshVertexId(0), MeshVertexId(2))
+                .is_none()
+        );
+        assert!(
+            mesh.find_edge_between(MeshVertexId(1), MeshVertexId(3))
+                .is_some()
+        );
+        assert_eq!(mesh.face_count(), 2);
+        assert_eq!(mesh.edge_count(), 5);
+        mesh.validate().unwrap();
+    }
+
+    #[test]
+    fn flip_rejects_locked_edge() {
+        let mut mesh = square_patch();
+        let diagonal = mesh
+            .find_edge_between(MeshVertexId(0), MeshVertexId(2))
+            .unwrap();
+        mesh.set_edge_locked(diagonal, true);
+        assert!(mesh.flip_edge(diagonal).is_err());
     }
 }

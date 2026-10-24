@@ -161,14 +161,17 @@ gives a valid coarse triangulation; refinement improves the surface approximatio
 without changing the boundary.
 
 **Seam edges are not special.** A seam between two smooth patches of the same
-surface (the two half-faces of a cylinder or cone) is an ordinary mesh edge: it
-may be swapped or collapsed by refinement, it carries no constraint, and it is
-not drawn as a wireframe feature. Feature edges come from the source b-rep
+surface (the two half-faces of a cylinder or cone) is an ordinary mesh edge and
+is not drawn as a wireframe feature. Feature edges come from the source b-rep
 `EdgeClass` (surface continuity), not from a mesh dihedral threshold and not
 from b-rep edge identity alone — a cap rim is `Feature`, while a lateral seam is
 `Smooth`. The mesh edge inherits the source class. Dihedral thresholding is only
 a fallback for imported meshes with no b-rep provenance. The same classification
 drives the wireframe in the mesh viewer.
+
+Per-face refinement currently locks every b-rep boundary edge, including smooth
+seams. A future global remeshing mode may explicitly allow smooth-seam flips;
+it must not do so accidentally in the face-local split/flip path.
 
 ## 5. Normals and orientation
 

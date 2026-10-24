@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
 use crate::error::{Result, degenerate, topology};
 use crate::linalg::{Aabb, Point2, Point3};
-use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder};
+use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder, MeshFaceId};
 use crate::predicates::{Sign, orient2d};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,10 +197,33 @@ impl<'a> MeshBuilder<'a> {
                 triangulate_with_holes(&all_loops, &mut self.used_diagonals)?
             }
         };
-        // A trimmed curved face (for example the annulus left by a closed
-        // numeric cut) cannot use the standard patch grid. Ear clipping gives a
-        // valid coarse triangulation; refine its interior by centroid splits.
-        // Shared boundary edges are never split, so watertightness is kept.
+        if face.sense == FaceSense::AntiAligned {
+            for t in &mut tris {
+                t.swap(1, 2);
+            }
+        }
+        let mut uv_by_vertex: HashMap<u32, Point2> = HashMap::new();
+        for loop_ in &all_loops {
+            for &(p, id) in loop_ {
+                uv_by_vertex.insert(id, p);
+            }
+        }
+        let mut added_faces = Vec::with_capacity(tris.len());
+        for tri in tris {
+            let uvs = [
+                uv_by_vertex.get(&tri[0]).copied(),
+                uv_by_vertex.get(&tri[1]).copied(),
+                uv_by_vertex.get(&tri[2]).copied(),
+            ];
+            let fid = self.dcel.add_triangle(tri, Some(face_id))?;
+            if uvs.iter().all(|uv| uv.is_some()) {
+                self.dcel.set_face_uvs(fid, uvs)?;
+            }
+            added_faces.push(fid);
+        }
+        // A trimmed curved face cannot use the standard patch grid. Ear
+        // clipping gives a coarse triangulation; split those faces at their uv
+        // centroids, leaving shared boundary edges untouched.
         if !used_standard_patch
             && matches!(
                 surface,
@@ -209,65 +232,34 @@ impl<'a> MeshBuilder<'a> {
                     | crate::geom::Surface::Sphere(_)
             )
         {
-            self.refine_curved_interior(&mut tris, &all_loops, surface, 5);
-        }
-        if face.sense == FaceSense::AntiAligned {
-            for t in &mut tris {
-                t.swap(1, 2);
-            }
-        }
-        // Lift: boundary vertices already exist; verify surface consistency.
-        for t in &tris {
-            for &idx in t {
-                let _ = idx;
-            }
-        }
-        let _ = surface;
-        for tri in tris {
-            self.dcel.add_triangle(tri, Some(face_id))?;
+            self.refine_curved_faces(&mut added_faces, surface, 5)?;
         }
         Ok(())
     }
 
-    /// Refine a trimmed curved face without touching its boundary edges.
-    /// Each pass splits every triangle at its projected uv centroid (1-to-3);
-    /// shared edges stay whole, so adjacent faces and triangles remain welded.
-    fn refine_curved_interior(
+    fn refine_curved_faces(
         &mut self,
-        tris: &mut Vec<[u32; 3]>,
-        loops: &[Vec<(Point2, u32)>],
+        faces: &mut Vec<MeshFaceId>,
         surface: &crate::geom::Surface,
         iterations: usize,
-    ) {
-        let mut uv: HashMap<u32, Point2> = HashMap::new();
-        for loop_ in loops {
-            for &(p, id) in loop_ {
-                uv.insert(id, p);
-            }
-        }
+    ) -> Result<()> {
         for _ in 0..iterations {
-            let mut next = Vec::with_capacity(tris.len() * 3);
-            for t in tris.iter() {
-                let a = t[0];
-                let b = t[1];
-                let c = t[2];
-                let (Some(pa), Some(pb), Some(pc)) = (
-                    uv.get(&a).copied(),
-                    uv.get(&b).copied(),
-                    uv.get(&c).copied(),
-                ) else {
-                    next.push(*t);
+            let mut next = Vec::with_capacity(faces.len() * 3);
+            for &face in faces.iter() {
+                let uvs = self.dcel.face_uvs(face)?;
+                let (Some(a), Some(b), Some(c)) = (uvs[0], uvs[1], uvs[2]) else {
+                    next.push(face);
                     continue;
                 };
-                let mid = (pa + pb + pc) * (1.0 / 3.0);
-                let id = self.push_vertex(surface.eval(mid.u, mid.v));
-                uv.insert(id, mid);
-                push_triangle(&mut next, a, b, id);
-                push_triangle(&mut next, b, c, id);
-                push_triangle(&mut next, c, a, id);
+                let mid = (a + b + c) * (1.0 / 3.0);
+                let split = self
+                    .dcel
+                    .split_face(face, surface.eval(mid.u, mid.v), Some(mid))?;
+                next.extend(split.faces);
             }
-            *tris = next;
+            *faces = next;
         }
+        Ok(())
     }
 
     /// §4.3 step 0: standard patch mesh for an untrimmed curved face.

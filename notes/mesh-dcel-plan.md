@@ -298,12 +298,16 @@ when refinement can reserve/reject cross-face interior diagonals explicitly.
 
 ### Phase 5 — refinement
 
-- [ ] Implement `split_face`; replace `refine_curved_interior`.
-- [ ] Implement `split_edge` and tests.
-- [ ] Implement `flip_edge` with `locked`/convexity/duplicate-edge checks.
-- [ ] Add feature-preservation tests across split and flip.
-- [ ] Decide whether per-face refinement locks all face-boundary edges for now;
+- [x] Implement `split_face`; replace `refine_curved_interior`.
+- [x] Implement `split_edge` and tests.
+- [x] Implement `flip_edge` with `locked`/convexity/duplicate-edge checks.
+- [x] Add feature-preservation tests across split and flip.
+- [x] Decide whether per-face refinement locks all face-boundary edges for now;
   revisit smooth-seam flips only in a global remeshing mode.
+
+Current policy: per-face refinement splits interior faces only; `flip_edge`
+rejects any edge with b-rep source provenance, plus locked/feature edges. A
+future global remeshing mode can relax the smooth-seam case deliberately.
 
 ### Phase 6 — viewer
 
@@ -372,6 +376,11 @@ when refinement can reserve/reject cross-face interior diagonals explicitly.
   Export, Python `Mesh` accessors, and viewer payloads use `to_indexed()`;
   `read_stl` / `read_obj` build a DCEL immediately. The legacy `mesher::Mesh`
   triangle-soup type has been removed.
+- Phase 5 complete: `split_face`, `split_edge`, and `flip_edge` are implemented
+  on the DCEL. Trimmed curved faces now refine by DCEL face splits. Split
+  sub-edges inherit feature/locked/source; new interior diagonals are
+  unfeatured. Flips reject locked/feature/b-rep-boundary edges, require uv-space
+  convexity, and reject an already-existing replacement diagonal.
 
 ## Risks
 

@@ -189,12 +189,13 @@
   The conic parameter is the eccentric anomaly; parabola and hyperbola stay
   `Unsupported` until the numeric marcher exists, and an analytic SSI must never
   produce a polyline edge.
-- **A seam between two smooth patches is not a special edge.** Mesh refinement
-  may swap or collapse it, and it is not drawn in the viewer. Feature edges now
-  come from b-rep `EdgeClass` (surface continuity), not from a mesh dihedral
-  threshold and not from b-rep edge identity alone; dihedral thresholding is
-  only a fallback for imported meshes without provenance
-  (`spec/meshing-export.md` §4.3).
+- **A seam between two smooth patches is not a special edge.** It is not drawn
+  in the viewer, and feature edges now come from b-rep `EdgeClass` (surface
+  continuity), not from a mesh dihedral threshold and not from b-rep edge
+  identity alone. Dihedral thresholding is only a fallback for imported meshes
+  without provenance. Per-face refinement currently locks all b-rep boundary
+  edges, including smooth seams; global smooth-seam flips are a later,
+  deliberate remeshing mode (`spec/meshing-export.md` §4.3).
 - **Convention: linear dimensions `0 → L`, circular dimensions centred.**
   `cuboid(w,d,h)` spans `(0,0,0)..(w,d,h)`; `extrude`/`cone` bases sit at `z=0`;
   `sphere` is centred at the origin; a cylinder of radius `r` occupies `±r`
