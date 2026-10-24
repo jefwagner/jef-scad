@@ -4162,4 +4162,53 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn diagnose_ssi_side_classification() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let p = Point3::new(0.5, 0.75_f64.sqrt(), 0.5);
+        let find = |ctx: &Context, set| {
+            ctx.faces_of_set(set)
+                .into_iter()
+                .find(|&f| {
+                    if !matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) {
+                        return false;
+                    }
+                    let uv = ctx.surface(ctx.face(f).surface).project_uv(p).unwrap();
+                    matches!(
+                        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+                        Containment::Inside | Containment::OnBoundary
+                    )
+                })
+                .unwrap()
+        };
+        for (label, set, other) in [("A", a, b), ("B", b, a)] {
+            let mut inside = 0;
+            let mut outside = 0;
+            let f = find(&ctx, set);
+            let surf = *ctx.surface(ctx.face(f).surface);
+            let uv = surf.project_uv(p).unwrap();
+            for (du, dv) in [(0.02, 0.0), (-0.02, 0.0), (0.0, 0.02), (0.0, -0.02)] {
+                let q = surf.eval(uv.u + du, uv.v + dv);
+                let c = pis::classify_set(q, &ctx, other, &ctx.tolerance).unwrap();
+                match c {
+                    Containment::Inside => inside += 1,
+                    Containment::Outside => outside += 1,
+                    _ => {}
+                }
+            }
+            assert!(inside > 0 && outside > 0, "{label} should have both sides");
+        }
+    }
 }
