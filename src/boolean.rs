@@ -3969,4 +3969,129 @@ mod tests {
             assert_ne!(o[0], o[1]);
         }
     }
+
+    #[test]
+    fn cylinder_pair_shares_crossing_vertices_and_cut_edges() {
+        use crate::compiler::build_cylinder_exact;
+        use crate::geom::{NumericPcurve2, ProjectSurface};
+        use crate::numeric::{NumericCurve, NumericNode};
+        use std::sync::Arc;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let a_set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b_set = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(90.0),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let find_face = |ctx: &Context, set| {
+            ctx.faces_of_set(set)
+                .into_iter()
+                .find(|&f| {
+                    if !matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) {
+                        return false;
+                    }
+                    let surf = ctx.surface(ctx.face(f).surface);
+                    let uv = surf.project_uv(p).unwrap();
+                    matches!(
+                        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+                        Containment::Inside | Containment::OnBoundary
+                    )
+                })
+                .unwrap()
+        };
+        let a_face = find_face(&ctx, a_set);
+        let b_face = find_face(&ctx, b_set);
+        let a_surf = *ctx.surface(ctx.face(a_face).surface);
+        let b_surf = Surface::Cylinder(Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(1.0, 0.0, 0.0),
+            ref_dir: Point3::new(0.0, 1.0, 0.0),
+            radius: 1.0,
+        });
+        let proj_a = ProjectSurface::from_surface(&a_surf).unwrap();
+        let b_face_surf = *ctx.surface(ctx.face(b_face).surface);
+        let proj_b = ProjectSurface::from_surface(&b_face_surf).unwrap();
+        let tol = Tolerance::default();
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let inside = |q: Point3| {
+            let Some(uv) = proj_a.project_uv(q) else {
+                return false;
+            };
+            uv.u >= -1e-9
+                && uv.u <= std::f64::consts::PI + 1e-9
+                && uv.v >= -1e-9
+                && uv.v <= 4.0 + 1e-9
+        };
+        let mut curves = Vec::new();
+        let mut ends = Vec::new();
+        for t in branches {
+            let q = crate::numeric::continue_from(a_surf, b_surf, p, t, 1e-3, &tol).unwrap();
+            let tr = crate::numeric::march_segment(
+                a_surf,
+                b_surf,
+                q,
+                t,
+                0.01,
+                5000,
+                &tol,
+                inside,
+                |_| true,
+            )
+            .unwrap();
+            let end = tr.nodes.last().unwrap().point;
+            ends.push(end);
+            let gap = p.distance(q);
+            let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+            for n in &tr.nodes {
+                nodes.push(NumericNode {
+                    t: n.t + gap,
+                    point: n.point,
+                });
+            }
+            curves.push(NumericCurve {
+                surface_a: a_surf,
+                surface_b: b_surf,
+                seed: p,
+                closed: false,
+                nodes,
+            });
+        }
+        let snap = 1e-6;
+        let av = split_face_boundary_at_many(&mut ctx, a_face, &ends, snap, &tol);
+        let bv = split_face_boundary_at_many(&mut ctx, b_face, &ends, snap, &tol);
+        assert_eq!(av, bv, "A and B must reuse the same crossing vertices");
+        let unique: std::collections::BTreeSet<_> = av.iter().copied().collect();
+        assert_eq!(unique.len(), 4);
+        let pv = ctx.add_vertex(p);
+        for (curve, &end_vertex) in curves.into_iter().zip(&av) {
+            let arc = Arc::new(curve.clone());
+            let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+            let edge = ctx.add_edge(c3, pv, end_vertex, 0.0, curve.domain().1);
+            let e = ctx.edge(edge);
+            assert_eq!(e.v0, pv);
+            assert_eq!(e.v1, end_vertex);
+            let _ = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                surface: proj_a,
+                curve: arc.clone(),
+                u_shift: 0.0,
+            }));
+            let _ = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                surface: proj_b,
+                curve: arc,
+                u_shift: 0.0,
+            }));
+        }
+    }
 }
