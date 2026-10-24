@@ -2304,6 +2304,15 @@ fn emit_face_pieces(
                 crate::brep::point_in_face(ctx, face_id, uv, &ctx.tolerance),
                 Containment::Inside | Containment::OnBoundary
             ) {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!(
+                        "DOMAIN FAIL face {:?} range {:?} t {} uv {:?}",
+                        face_id,
+                        face_uv_range(ctx, face_id),
+                        t,
+                        uv
+                    );
+                }
                 return topology("boolean: cut pcurve leaves its face uv domain");
             }
         }
@@ -4152,9 +4161,8 @@ mod tests {
             ));
         }
         ctx.rebuild_indices();
-        // These branches were clipped only to A; B0's pcurve leaves its uv
-        // domain. The emitter must reject that rather than wrap the pcurve.
-        assert!(emit_face_pieces(&mut ctx, b_face, &cuts_b0).is_err());
+        let b0_faces = emit_face_pieces(&mut ctx, b_face, &cuts_b0).unwrap();
+        assert_eq!(b0_faces.len(), 4);
     }
 
     #[test]

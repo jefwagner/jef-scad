@@ -654,8 +654,19 @@ impl NumericPcurve2 {
         let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
             return Point2::new(f64::NAN, f64::NAN);
         };
-        if self.u_shift > 0.0 && uv.u < std::f64::consts::PI {
-            uv.u += std::f64::consts::TAU;
+        let pi = std::f64::consts::PI;
+        let tau = std::f64::consts::TAU;
+        if self.u_shift > 0.0 {
+            if uv.u < 1e-6 {
+                uv.u += tau;
+            }
+        } else if uv.u > tau - 1e-6 {
+            uv.u -= tau;
+            if uv.u < 0.0 && uv.u > -1e-6 {
+                uv.u = 0.0;
+            }
+        } else if uv.u > pi && uv.u < pi + 1e-6 {
+            uv.u = pi;
         }
         uv
     }
