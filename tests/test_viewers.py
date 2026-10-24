@@ -2,6 +2,8 @@
 
 import json
 
+import msgpack
+
 import jefscad as js
 
 
@@ -27,9 +29,28 @@ def test_mesh_viewer_payload():
     mesh = js.cuboid(20, 20, 20).mesh()
     w = MeshViewer(mesh)
     assert w._esm
-    assert len(w._mesh["vertices"]) == len(mesh.vertices)
-    assert len(w._mesh["triangles"]) == len(mesh.triangles)
-    json.dumps(w._mesh)
+    assert w._mesh_msgpack
+    assert w._mesh_json == ""
+    payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
+    assert payload["version"] == 1
+    assert len(payload["vertices"]) == 3 * len(mesh.vertices)
+    assert len(payload["triangles"]) == 3 * len(mesh.triangles)
+    assert len(payload["face_normals"]) == 3 * len(mesh.triangles)
+    assert len(payload["feature_edges"]) == 2 * 12
+    assert payload["bbox"] == [0.0, 0.0, 0.0, 20.0, 20.0, 20.0]
+    json.dumps(payload)
+
+
+def test_mesh_viewer_json_fallback(monkeypatch):
+    from jefscad import viewers
+
+    monkeypatch.setattr(viewers, "msgpack", None)
+    mesh = js.cuboid(2, 2, 2).mesh()
+    w = viewers.MeshViewer(mesh)
+    assert w._mesh_msgpack == b""
+    payload = json.loads(w._mesh_json)
+    assert len(payload["triangles"]) == 3 * len(mesh.triangles)
+    assert len(payload["feature_edges"]) == 2 * 12
 
 
 def test_mesh_viewer_accepts_stl_path(tmp_path):
@@ -38,7 +59,8 @@ def test_mesh_viewer_accepts_stl_path(tmp_path):
     p = tmp_path / "cube.stl"
     js.cuboid(2, 2, 2).export_stl(str(p))
     w = MeshViewer(str(p))
-    assert len(w._mesh["triangles"]) == 12
+    payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
+    assert len(payload["triangles"]) == 3 * 12
 
 
 def test_viewers_import_without_browser():

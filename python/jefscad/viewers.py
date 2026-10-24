@@ -6,8 +6,15 @@ No CDN, WebGL, or external JS is used. `Path2DViewer` builds inline SVG;
 
 from __future__ import annotations
 
+import json
+
 import anywidget
 import traitlets
+
+try:
+    import msgpack
+except ImportError:  # pragma: no cover - fallback path is tested explicitly
+    msgpack = None
 
 import jefscad as js
 
@@ -78,6 +85,119 @@ function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]]}
 function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
 function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
 
+function asU8(x){
+  if(x instanceof Uint8Array) return x;
+  if(x instanceof ArrayBuffer) return new Uint8Array(x);
+  if(x && x.buffer instanceof ArrayBuffer) return new Uint8Array(x.buffer, x.byteOffset || 0, x.byteLength || x.buffer.byteLength);
+  if(Array.isArray(x)) return new Uint8Array(x);
+  if(typeof x === "string" && x.length){
+    const raw = atob(x), out = new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  return new Uint8Array(0);
+}
+
+function decodeMsgpack(data){
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const text = new TextDecoder();
+  let pos = 0;
+  const u8 = () => data[pos++];
+  const u16 = () => { const v = view.getUint16(pos); pos += 2; return v; };
+  const u32 = () => { const v = view.getUint32(pos); pos += 4; return v; };
+  const u64 = () => { const v = Number(view.getBigUint64(pos)); pos += 8; return v; };
+  const i8 = () => { const v = view.getInt8(pos); pos += 1; return v; };
+  const i16 = () => { const v = view.getInt16(pos); pos += 2; return v; };
+  const i32 = () => { const v = view.getInt32(pos); pos += 4; return v; };
+  const i64 = () => { const v = Number(view.getBigInt64(pos)); pos += 8; return v; };
+  const f32 = () => { const v = view.getFloat32(pos); pos += 4; return v; };
+  const f64 = () => { const v = view.getFloat64(pos); pos += 8; return v; };
+  const str = n => { const v = text.decode(data.subarray(pos, pos + n)); pos += n; return v; };
+  const bin = n => { const v = data.subarray(pos, pos + n); pos += n; return v; };
+  const arr = n => { const out = new Array(n); for(let i=0;i<n;i++) out[i] = read(); return out; };
+  const map = n => { const out = {}; for(let i=0;i<n;i++){ const k = read(); out[k] = read(); } return out; };
+  const read = () => {
+    const b = u8();
+    if(b <= 0x7f) return b;
+    if(b >= 0xe0) return b - 0x100;
+    if((b & 0xf0) === 0x80) return map(b & 0x0f);
+    if((b & 0xf0) === 0x90) return arr(b & 0x0f);
+    if((b & 0xe0) === 0xa0) return str(b & 0x1f);
+    switch(b){
+      case 0xc0: return null;
+      case 0xc2: return false;
+      case 0xc3: return true;
+      case 0xc4: return bin(u8());
+      case 0xc5: return bin(u16());
+      case 0xc6: return bin(u32());
+      case 0xca: return f32();
+      case 0xcb: return f64();
+      case 0xcc: return u8();
+      case 0xcd: return u16();
+      case 0xce: return u32();
+      case 0xcf: return u64();
+      case 0xd0: return i8();
+      case 0xd1: return i16();
+      case 0xd2: return i32();
+      case 0xd3: return i64();
+      case 0xd9: return str(u8());
+      case 0xda: return str(u16());
+      case 0xdb: return str(u32());
+      case 0xdc: return arr(u16());
+      case 0xdd: return arr(u32());
+      case 0xde: return map(u16());
+      case 0xdf: return map(u32());
+      default: throw new Error(`unsupported MessagePack byte ${b.toString(16)}`);
+    }
+  };
+  return read();
+}
+
+function readMeshPayload(model){
+  const packed = asU8(model.get("_mesh_msgpack"));
+  if(packed.length) return decodeMsgpack(packed);
+  const text = model.get("_mesh_json") || "";
+  return text ? JSON.parse(text) : {};
+}
+
+function sceneFromPayload(m){
+  const verts = [];
+  const rawVerts = m.vertices || [];
+  for(let i=0;i+2<rawVerts.length;i+=3) verts.push([rawVerts[i],rawVerts[i+1],rawVerts[i+2]]);
+
+  const tris = [];
+  const rawTris = m.triangles || [];
+  for(let i=0;i+2<rawTris.length;i+=3) tris.push([rawTris[i],rawTris[i+1],rawTris[i+2]]);
+
+  const faceNormals = [];
+  const rawNormals = m.face_normals || [];
+  for(let i=0;i+2<rawNormals.length;i+=3) faceNormals.push([rawNormals[i],rawNormals[i+1],rawNormals[i+2]]);
+  if(faceNormals.length !== tris.length){
+    faceNormals.length = 0;
+    for(const t of tris){
+      const a=verts[t[0]], b=verts[t[1]], c=verts[t[2]];
+      faceNormals.push(norm(cross(sub(b,a),sub(c,a))));
+    }
+  }
+
+  const featureEdges = [];
+  const rawFeatures = m.feature_edges || [];
+  for(let i=0;i+1<rawFeatures.length;i+=2) featureEdges.push([rawFeatures[i],rawFeatures[i+1]]);
+
+  let lo = [1e30,1e30,1e30], hi = [-1e30,-1e30,-1e30];
+  if((m.bbox || []).length >= 6){
+    lo = [m.bbox[0],m.bbox[1],m.bbox[2]];
+    hi = [m.bbox[3],m.bbox[4],m.bbox[5]];
+  } else {
+    for(const v of verts){ for(let i=0;i<3;i++){ lo[i]=Math.min(lo[i],v[i]); hi[i]=Math.max(hi[i],v[i]); } }
+  }
+  const center = [(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2])/2];
+  const diag = Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]) || 1;
+  return {verts, tris, faceNormals, featureEdges, lo, hi, center, diag};
+}
+
+export { decodeMsgpack };
+
 export default {
   render({model, el}){
     const W = model.get("width"), H = model.get("height");
@@ -91,29 +211,24 @@ export default {
     wrap.appendChild(canvas); wrap.appendChild(bar); el.appendChild(wrap);
     const ctx = canvas.getContext("2d");
     let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, drag = null;
+    let scene = sceneFromPayload(readMeshPayload(model));
 
     const redraw = () => {
-      const m = model.get("_mesh") || {};
-      const verts = m.vertices || [], tris = m.triangles || [];
+      const {verts, tris, faceNormals, center, diag} = scene;
       ctx.clearRect(0,0,W,H);
       ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
       if(!verts.length){ bar.textContent = "empty mesh"; return; }
-      let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30];
-      for(const v of verts){ for(let i=0;i<3;i++){ lo[i]=Math.min(lo[i],v[i]); hi[i]=Math.max(hi[i],v[i]); } }
-      const c = [(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2])/2];
-      const diag = Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]) || 1;
       const scale = Math.min(W,H)*0.42/diag*zoom;
       const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
       const proj = v => {
-        const x=v[0]-c[0], y=v[1]-c[1], z=v[2]-c[2];
+        const x=v[0]-center[0], y=v[1]-center[1], z=v[2]-center[2];
         const x1 = cy*x - sy*y, y1 = sy*x + cy*y;
         const y2 = cp*y1 - sp*z, z2 = sp*y1 + cp*z;
         return [W/2 + x1*scale, H/2 - y2*scale, z2];
       };
       const pv = verts.map(proj);
       const faces = tris.map((t,i) => {
-        const a=verts[t[0]], b=verts[t[1]], d=verts[t[2]];
-        const n = norm(cross(sub(b,a), sub(d,a)));
+        const n = faceNormals[i] || [0,0,1];
         const depth = (pv[t[0]][2]+pv[t[1]][2]+pv[t[2]][2])/3;
         return {t, n, depth, i};
       });
@@ -131,9 +246,10 @@ export default {
         ctx.fillStyle = fill; ctx.fill();
         if(wire){ ctx.strokeStyle = "rgba(20,40,80,.35)"; ctx.lineWidth = 0.6; ctx.stroke(); }
       }
-      bar.textContent = `${verts.length} vertices, ${tris.length} triangles`;
+      bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${scene.featureEdges.length} feature edges`;
     };
 
+    const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); redraw(); };
     canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
     window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
     canvas.addEventListener("mousemove", e => {
@@ -147,7 +263,8 @@ export default {
     canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
     canvas.addEventListener("keydown", e => { if(e.key==="w"||e.key==="W"){ wire=!wire; redraw(); } });
     canvas.tabIndex = 0;
-    model.on("change:_mesh", redraw);
+    model.on("change:_mesh_msgpack", reload);
+    model.on("change:_mesh_json", reload);
     redraw();
   }
 }
@@ -161,12 +278,16 @@ def _path_payload(path) -> dict:
 def _mesh_payload(mesh) -> dict:
     if isinstance(mesh, str):
         mesh = js.read_stl(mesh)
-    normals = mesh.normals
-    return {
-        "vertices": [list(v) for v in mesh.vertices],
-        "triangles": [list(t) for t in mesh.triangles],
-        "normals": [list(n) for n in normals] if normals else [],
-    }
+    return mesh.to_viewer_payload()
+
+
+def _encode_mesh_payload(payload: dict) -> tuple[bytes, str]:
+    if msgpack is not None:
+        try:
+            return msgpack.packb(payload, use_bin_type=True), ""
+        except Exception:
+            pass
+    return b"", json.dumps(payload, separators=(",", ":"), allow_nan=False)
 
 
 class Path2DViewer(anywidget.AnyWidget):
@@ -185,9 +306,16 @@ class MeshViewer(anywidget.AnyWidget):
     """Render a `Mesh` (or STL path) on a 2D canvas, offline."""
 
     _esm = _MESH_JS
-    _mesh = traitlets.Dict().tag(sync=True)
+    _mesh_msgpack = traitlets.Bytes().tag(sync=True)
+    _mesh_json = traitlets.Unicode("").tag(sync=True)
     width = traitlets.Int(700).tag(sync=True)
     height = traitlets.Int(500).tag(sync=True)
 
     def __init__(self, mesh, width: int = 700, height: int = 500):
-        super().__init__(_mesh=_mesh_payload(mesh), width=width, height=height)
+        packed, fallback = _encode_mesh_payload(_mesh_payload(mesh))
+        super().__init__(
+            _mesh_msgpack=packed,
+            _mesh_json=fallback,
+            width=width,
+            height=height,
+        )

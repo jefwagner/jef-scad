@@ -594,6 +594,43 @@ impl PyMesh {
             .map(|ns| ns.iter().map(|n| (n.x, n.y, n.z)).collect())
     }
 
+    /// One-pass payload for `MeshViewer`: flat arrays plus bbox and DCEL
+    /// feature edges.
+    fn to_viewer_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let indexed = self.mesh.to_indexed();
+        let mut vertices = Vec::with_capacity(indexed.vertices.len() * 3);
+        for p in &indexed.vertices {
+            vertices.extend_from_slice(&[p.x, p.y, p.z]);
+        }
+        let mut triangles = Vec::with_capacity(indexed.triangles.len() * 3);
+        for t in &indexed.triangles {
+            triangles.extend_from_slice(&[t[0], t[1], t[2]]);
+        }
+        let normals = self.mesh.face_normals();
+        let mut face_normals = Vec::with_capacity(normals.len() * 3);
+        for n in normals {
+            face_normals.extend_from_slice(&[n.x, n.y, n.z]);
+        }
+        let mut feature_edges = Vec::new();
+        for [a, b] in self.mesh.feature_edge_pairs() {
+            feature_edges.extend_from_slice(&[a, b]);
+        }
+        let bbox = self.mesh.bbox();
+        let payload = PyDict::new(py);
+        payload.set_item("version", 1)?;
+        payload.set_item("vertices", vertices)?;
+        payload.set_item("triangles", triangles)?;
+        payload.set_item("face_normals", face_normals)?;
+        payload.set_item("feature_edges", feature_edges)?;
+        payload.set_item(
+            "bbox",
+            vec![
+                bbox.min.x, bbox.min.y, bbox.min.z, bbox.max.x, bbox.max.y, bbox.max.z,
+            ],
+        )?;
+        Ok(payload.into())
+    }
+
     fn volume(&self) -> f64 {
         self.mesh.volume()
     }

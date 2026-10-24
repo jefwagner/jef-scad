@@ -179,14 +179,26 @@ The target checklist for the finished viewer is in V4.
 
 ### V1 — payload and static scene preparation
 
-- [ ] Add `msgpack` to the Python dependency list and devcontainer setup script.
-- [ ] Add a single Python/Rust conversion that returns vertices, triangles,
+- [x] Add `msgpack` to the Python dependency list and devcontainer setup script.
+- [x] Add a single Python/Rust conversion that returns vertices, triangles,
   face normals, feature edges, and bbox in one pass.
-- [ ] Add MessagePack encode/decode path with compact JSON fallback.
-- [ ] Vendor/inline a minimal JS MessagePack decoder.
-- [ ] Cache decoded buffers in JS; never rebuild them on camera movement.
-- [ ] Add payload tests: counts, feature-edge pairs, bbox, and deterministic
+- [x] Add MessagePack encode/decode path with compact JSON fallback.
+- [x] Vendor/inline a minimal JS MessagePack decoder.
+- [x] Cache decoded buffers in JS; never rebuild them on camera movement.
+- [x] Add payload tests: counts, feature-edge pairs, bbox, and deterministic
   encoding.
+
+V1 measurements with the new payload:
+
+| Mesh | Payload build | MessagePack encode | MessagePack size | Feature edges |
+|---|---:|---:|---:|---:|
+| cube | 0.1 ms | <0.1 ms | 0.7 KB | 12 |
+| engraved die | 0.1 ms | <0.1 ms | 2.6 KB | 45 |
+| sphere | 4.7 ms | 0.8 ms | 189.5 KB | 0 |
+| Steinmetz | 79.5 ms | 14.3 ms | 2,863.3 KB | 128 |
+
+The payload now includes face normals and feature edges, so its size is not
+directly comparable to the old JSON payload size.
 
 ### V2 — WebGL renderer
 
@@ -257,3 +269,6 @@ The target checklist for the finished viewer is in V4.
 - V0 baseline recorded: counts, mesh/payload timings, current JSON payload sizes,
   and the reported Steinmetz responsiveness/see-through failures. Steinmetz is
   confirmed as the performance gate.
+- V1 complete: MessagePack payload plus compact JSON fallback, one-pass viewer
+  payload from the DCEL, face normals, feature edges, bbox, inline JS MessagePack
+  decoder, and static JS scene cache. Payload and decoder tests pass.

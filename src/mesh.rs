@@ -416,6 +416,17 @@ impl Mesh {
         Aabb::from_points(&self.vertices.iter().map(|v| v.position).collect::<Vec<_>>())
     }
 
+    /// One normal per triangle face, in face order. Degenerate faces produce
+    /// the zero vector; validated meshes contain no such faces.
+    pub fn face_normals(&self) -> Vec<Point3> {
+        self.faces()
+            .map(|(face, _)| {
+                let [a, b, c] = self.triangle_positions(face);
+                (b - a).cross(c - a).normalize().unwrap_or(Point3::ZERO)
+            })
+            .collect()
+    }
+
     fn face_half_edges(&self, face: MeshFaceId) -> Result<[HalfEdgeId; 3]> {
         let Some(f) = self.faces.get(face.0) else {
             return topology(format!("mesh face {face:?} does not exist"));

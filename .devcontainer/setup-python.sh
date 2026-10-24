@@ -17,7 +17,7 @@ else
 fi
 
 # Install all required packages
-echo "→ Installing packages: ipykernel jupyter numpy marimo matplotlib plotly scipy click pytest anywidget maturin"
+echo "→ Installing packages: ipykernel jupyter numpy marimo matplotlib plotly scipy click pytest anywidget msgpack maturin"
 uv add --frozen \
     ipykernel \
     jupyter \
@@ -29,6 +29,7 @@ uv add --frozen \
     click \
     pytest \
     anywidget \
+    msgpack \
     maturin 2>/dev/null || uv add \
     ipykernel \
     jupyter \
@@ -40,6 +41,7 @@ uv add --frozen \
     click \
     pytest \
     anywidget \
+    msgpack \
     maturin
 
 echo "  ✓ Packages installed"
