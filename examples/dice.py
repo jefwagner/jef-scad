@@ -2,6 +2,7 @@
 """Engrave a font glyph into a cuboid die face and export a watertight STL."""
 
 import argparse
+import math
 import sys
 
 import jefscad as js
@@ -17,7 +18,12 @@ def main(argv=None):
     parser.add_argument("--margin", type=float, default=0.15)
     parser.add_argument("--poke-through", action="store_true")
     parser.add_argument("--linear-deflection", type=float, default=0.05)
-    parser.add_argument("--angular-deflection", type=float, default=15.0)
+    parser.add_argument(
+        "--angular-deflection",
+        type=float,
+        default=math.pi / 12.0,
+        help="max angular deflection in radians",
+    )
     args = parser.parse_args(argv)
 
     path = js.font_glyph(args.font, args.char, target_size=args.size, margin=args.margin)

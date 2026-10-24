@@ -66,7 +66,7 @@ def test_sphere_deflection_sweep():
 def test_steinmetz_bicylinder_intersection():
     """Two perpendicular radius-1 cylinders, both longer than the solid."""
     a = js.cylinder(radius=1.0, height=4.0).translate(0.0, 0.0, -2.0)
-    b = js.cylinder(radius=1.0, height=4.0).rotate_y(90.0).translate(-2.0, 0.0, 0.0)
+    b = js.cylinder(radius=1.0, height=4.0).rotate_y(math.pi / 2).translate(-2.0, 0.0, 0.0)
     result = js.intersection(a, b)
     mesh = result.mesh()
     assert result.num_solids() == 1
@@ -81,7 +81,7 @@ def test_steinmetz_bicylinder_intersection():
 def test_steinmetz_truncated_intersection():
     """The +z cylinder is short, so the intersection terminates in its caps."""
     a = js.cylinder(radius=1.0, height=1.0).translate(0.0, 0.0, -0.5)
-    b = js.cylinder(radius=1.0, height=4.0).rotate_y(90.0).translate(-2.0, 0.0, 0.0)
+    b = js.cylinder(radius=1.0, height=4.0).rotate_y(math.pi / 2).translate(-2.0, 0.0, 0.0)
     result = js.intersection(a, b)
     mesh = result.mesh()
     assert result.num_solids() == 1

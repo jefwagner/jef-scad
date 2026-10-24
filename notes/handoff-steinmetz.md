@@ -58,11 +58,11 @@ per-face-pair machinery. Read this with `spec/` — the spec is normative.
 
 ## Critical findings / traps
 
-1. **`Mat4::rotation_y` takes radians.** Python `rotate_y(90)` converts degrees;
-   Rust tests must use `FRAC_PI_2`. The B test had been using 90 radians, which
-   made the built B cylinder frame wrong. Fixed in `49ae870` with a regression
-   test asserting `p0=(-2,0,0)`, `axis=+x`, `ref_dir=-z`, and projection of
-   `(1,0,1)` to `v=3`.
+1. **`Mat4::rotation_y` and `Node.rotate_y` both take radians.** Use
+   `FRAC_PI_2` in Rust and `math.pi / 2` in Python. The B test had been using 90
+   radians, which made the built B cylinder frame wrong. Fixed in `49ae870` with
+   a regression test asserting `p0=(-2,0,0)`, `axis=+x`, `ref_dir=-z`, and
+   projection of `(1,0,1)` to `v=3`.
 2. **B1 is not the missing partner for these cut edges.** The crossing
    `p=(0,1,0)` has B0 uv `u=π/2`; B1's domain is `u∈[π,2π]`. The cut branches
    never enter B1. Any attempt to emit them on B1 fails the uv-domain guard.

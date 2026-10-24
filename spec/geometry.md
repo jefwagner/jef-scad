@@ -166,14 +166,14 @@ pub struct Revolution {
     pub axis_origin: Point3,
     pub axis: Point3,            // unit
     pub ref_dir: Point3,         // unit, perpendicular to axis, r direction at θ=0
-    pub angle: f64,              // sweep, (0, 2π]
+    pub angle_rad: f64,          // sweep, (0, 2π] radians
 }
 ```
 
 `perp = axis × ref_dir`. For profile point `(r,z)`:
 `P(r,z,θ) = axis_origin + r cos θ·ref_dir + r sin θ·perp + z·axis`.
 `eval(s,θ) = P(profile.eval(s).x, profile.eval(s).y, θ)`. Domain: `s` from the
-profile curve, `θ ∈ [0, angle]`. `normal` from `du × dv` with the face sense.
+profile curve, `θ ∈ [0, angle_rad]`. `normal` from `du × dv` with the face sense.
 STEP: `surface_of_revolution`.
 
 ## 4. Pcurves

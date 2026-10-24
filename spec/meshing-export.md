@@ -51,8 +51,8 @@ pub struct MeshParams {
 ```
 
 Defaults: `linear_deflection = bbox_diagonal * 1e-3`,
-`angular_deflection = 15° = 0.2618 rad`. The dice example uses explicit values
-(e.g. 0.05 mm linear, 15° angular) so output is printable.
+`angular_deflection = π/12 rad` (≈15°). The dice example uses explicit values
+(e.g. 0.05 mm linear, π/12 rad angular) so output is printable.
 
 Deflection is a **mesh-time** parameter. Changing it never changes the b-rep and
 never recompiles the CSG tree.

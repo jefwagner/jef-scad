@@ -88,7 +88,7 @@ def test_extruded_circle_quadratic_area():
         .close()
         .finish()
     )
-    m = js.extrude(p, 4.0).mesh(linear_deflection=0.002, angular_deflection=5)
+    m = js.extrude(p, 4.0).mesh(linear_deflection=0.002, angular_deflection=math.pi / 36)
     assert m.is_watertight()
     expected = abs(p.area()) * 4.0
     assert abs(m.volume() - expected) < 1e-4 * expected
@@ -107,12 +107,12 @@ def test_node_immutability_and_reuse():
 
 
 def test_rotation_and_uniform_scale():
-    n = js.cuboid(20, 10, 4).rotate_z(90).scale(2.0)
+    n = js.cuboid(20, 10, 4).rotate_z(math.pi / 2).scale(2.0)
     m = n.mesh()
     assert m.is_watertight()
     assert m.volume() == pytest.approx(20 * 10 * 4 * 8, rel=1e-9)
     lo, hi = m.bounds()
-    # 20x10 footprint rotated by 90 degrees becomes 10x20, scaled by 2.
+    # 20x10 footprint rotated by π/2 radians becomes 10x20, scaled by 2.
     assert hi[0] - lo[0] == pytest.approx(20.0)
     assert hi[1] - lo[1] == pytest.approx(40.0)
 

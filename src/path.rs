@@ -130,23 +130,24 @@ impl PathData {
         Ok(next)
     }
 
-    /// Append an arc sweeping CCW from `start_deg` to `end_deg`. The current
+    /// Append an arc sweeping CCW from `start_rad` to `end_rad`. The current
     /// point must already equal the arc start.
-    pub fn arc_to(&self, cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64) -> Result<Self> {
+    pub fn arc_to(&self, cx: f64, cy: f64, r: f64, start_rad: f64, end_rad: f64) -> Result<Self> {
         if !(r > 0.0) {
             return invalid("arc radius must be positive");
         }
-        let sweep = (end_deg - start_deg).rem_euclid(360.0);
-        let sweep = if sweep == 0.0 && end_deg > start_deg {
-            360.0
+        let tau = std::f64::consts::TAU;
+        let sweep = (end_rad - start_rad).rem_euclid(tau);
+        let sweep = if sweep == 0.0 && end_rad > start_rad {
+            tau
         } else {
             sweep
         };
-        if !(sweep > 0.0 && sweep <= 360.0) {
-            return invalid("arc sweep must be in (0, 360] degrees");
+        if !(sweep > 0.0 && sweep <= tau) {
+            return invalid("arc sweep must be in (0, 2π] radians");
         }
-        let t0 = start_deg.to_radians();
-        let t1 = end_deg.to_radians();
+        let t0 = start_rad;
+        let t1 = end_rad;
         let center = Point2::new(cx, cy);
         let arc_start = center + Point2::new(r * t0.cos(), r * t0.sin());
         let tol = Tolerance::default();
@@ -160,11 +161,7 @@ impl PathData {
                 center,
                 radius: r,
                 t0,
-                t1: if sweep == 360.0 {
-                    t0 + std::f64::consts::TAU
-                } else {
-                    t1
-                },
+                t1: if sweep == tau { t0 + tau } else { t1 },
             }));
             Ok(())
         })?;
@@ -582,7 +579,7 @@ mod tests {
             .unwrap()
             .line_to(2.0, 0.0)
             .unwrap()
-            .arc_to(0.0, 0.0, 2.0, 0.0, 90.0)
+            .arc_to(0.0, 0.0, 2.0, 0.0, std::f64::consts::FRAC_PI_2)
             .unwrap()
             .close()
             .unwrap()

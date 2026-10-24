@@ -127,8 +127,8 @@ assert abs(m.volume() - 8000) < 1e-6 * 8000
 Result volume `7875 ± 0.1%`, watertight, one solid.
 
 **Cube − rotated box.**
-Same box rotated 30° about z before translating. The rotated square stays inside
-the 20×20 top face. Removed volume 125; result 7875, watertight.
+Same box rotated by π/6 rad about z before translating. The rotated square stays
+inside the 20×20 top face. Removed volume 125; result 7875, watertight.
 
 **Containment probes.**
 A point in the hole `(10,10,17.5)` is outside the result; a point in the

@@ -1184,11 +1184,11 @@ mod tests {
         ctx.rebuild_indices();
         let coarse = crate::mesher::MeshParams {
             linear_deflection: 0.1,
-            angular_deflection: 30.0_f64.to_radians(),
+            angular_deflection: std::f64::consts::PI / 6.0,
         };
         let fine = crate::mesher::MeshParams {
             linear_deflection: 0.05,
-            angular_deflection: 15.0_f64.to_radians(),
+            angular_deflection: std::f64::consts::PI / 12.0,
         };
         for set in [cyl, cone, sph] {
             let m0 = crate::mesher::mesh_solid_set(&ctx, set, &coarse).unwrap();

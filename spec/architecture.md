@@ -273,7 +273,7 @@ pub enum Primitive {
     Cylinder { r: f64, h: f64 },
     Cone { r: f64, h: f64 },
     Extrude { path: PathId, height: f64 },
-    Revolve { path: PathId, angle: f64 },
+    Revolve { path: PathId, angle_rad: f64 }, // radians, (0, TAU]
 }
 ```
 

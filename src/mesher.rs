@@ -25,11 +25,13 @@ pub struct MeshParams {
     pub angular_deflection: f64,
 }
 
+const DEFAULT_ANGULAR_DEFLECTION_RAD: f64 = std::f64::consts::PI / 12.0;
+
 impl MeshParams {
     pub fn defaults_for(bbox: &Aabb) -> Self {
         Self {
             linear_deflection: bbox.diagonal().max(1e-9) * 1e-3,
-            angular_deflection: 15.0_f64.to_radians(),
+            angular_deflection: DEFAULT_ANGULAR_DEFLECTION_RAD,
         }
     }
 }
@@ -38,7 +40,7 @@ impl Default for MeshParams {
     fn default() -> Self {
         Self {
             linear_deflection: 1e-3,
-            angular_deflection: 15.0_f64.to_radians(),
+            angular_deflection: DEFAULT_ANGULAR_DEFLECTION_RAD,
         }
     }
 }

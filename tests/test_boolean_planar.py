@@ -28,7 +28,7 @@ def test_cube_minus_box_volume_and_manifoldness():
 
 
 def test_cube_minus_rotated_box():
-    result, _, _ = cube_minus_box(rotate_z=30.0)
+    result, _, _ = cube_minus_box(rotate_z=math.pi / 6)
     m = result.mesh()
     assert m.is_watertight()
     assert m.is_manifold()

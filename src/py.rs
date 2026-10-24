@@ -318,9 +318,9 @@ impl PyPath2D {
         Ok(Self::from_data(data))
     }
 
-    #[pyo3(signature = (cx, cy, r, start_deg, end_deg))]
-    fn arc_to(&self, cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64) -> PyResult<Self> {
-        let data = with_path(self.id, |p| p.arc_to(cx, cy, r, start_deg, end_deg))
+    #[pyo3(signature = (cx, cy, r, start_rad, end_rad))]
+    fn arc_to(&self, cx: f64, cy: f64, r: f64, start_rad: f64, end_rad: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| p.arc_to(cx, cy, r, start_rad, end_rad))
             .map_err(to_pyerr_path)?;
         Ok(Self::from_data(data))
     }
@@ -455,30 +455,30 @@ impl PyNode {
         }))
     }
 
-    fn rotate_x(&self, degrees: f64) -> Self {
+    fn rotate_x(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_x(degrees.to_radians()),
+            xform: Mat4::rotation_x(angle_rad),
         }))
     }
 
-    fn rotate_y(&self, degrees: f64) -> Self {
+    fn rotate_y(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_y(degrees.to_radians()),
+            xform: Mat4::rotation_y(angle_rad),
         }))
     }
 
-    fn rotate_z(&self, degrees: f64) -> Self {
+    fn rotate_z(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_z(degrees.to_radians()),
+            xform: Mat4::rotation_z(angle_rad),
         }))
     }
 
-    fn rotate(&self, axis: (f64, f64, f64), degrees: f64) -> PyResult<Self> {
+    fn rotate(&self, axis: (f64, f64, f64), angle_rad: f64) -> PyResult<Self> {
         let axis = Point3::new(axis.0, axis.1, axis.2);
-        let m = Mat4::rotation_axis(axis, degrees.to_radians())
+        let m = Mat4::rotation_axis(axis, angle_rad)
             .ok_or_else(|| PyValueError::new_err("rotation axis must be non-zero"))?;
         Ok(Self::wrap(push_node(NodeData::Transform {
             child: self.id,
@@ -509,7 +509,7 @@ impl PyNode {
             params.linear_deflection = l;
         }
         if let Some(a) = angular_deflection {
-            params.angular_deflection = a.to_radians();
+            params.angular_deflection = a;
         }
         let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
         Ok(PyMesh { mesh })

@@ -610,8 +610,8 @@ Volumes are analytic oracles; the mesh-based measurement is in `acceptance.md`.
 
 1. **Cube − box (planar, poke-through).** Cube 20³, box 5×5×10 centered on the
    top face, sunk 5 into the cube. Removed volume 125.
-2. **Cube − rotated box.** Same, box rotated 30° about z. Exercises non-parallel
-   plane–plane SSI.
+2. **Cube − rotated box.** Same, box rotated by π/6 rad about z. Exercises
+   non-parallel plane–plane SSI.
 3. **Cube − glyph extrusion (poke-through).** Glyph outline entirely inside the
    top face, subtractor top above the cube. Removed volume = footprint area ×
    depth. The top face becomes a face with an inner loop.

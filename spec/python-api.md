@@ -3,13 +3,16 @@
 The Python layer is the authoring surface. The Rust core does the work; the
 Python package is a thin wrapper plus the Tier 1.5 viewers.
 
-Angles are **degrees** at the Python boundary and radians internally. Points are
-`tuple[float, float, float]`. All lengths are model units (millimetres in the dice
-example).
+All angles are **radians** everywhere: in the Python API, the Rust core, and
+stored b-rep values. No degree conversion is performed at any boundary. Points
+are `tuple[float, float, float]`. All lengths are model units (millimetres in
+the dice example).
 
 ## 1. Module surface
 
 ```python
+import math
+
 import jefscad as js
 
 # Primitives
@@ -18,7 +21,7 @@ js.sphere(r) -> Node                   # centered at the origin
 js.cylinder(r, h) -> Node              # base at the origin, axis +z, to (0,0,h)
 js.cone(r, h) -> Node                  # base at z=0, apex at (0,0,h), axis +z
 js.extrude(path, height) -> Node       # profile in xy, extrudes +z
-js.revolve(path, angle=360.0) -> Node  # profile in xz (r,z), revolves about z
+js.revolve(path, angle_rad=math.tau) -> Node  # profile in xz (r,z), revolves about z
 js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
 # Convention: linear dimensions run 0 -> L; circular dimensions are centred on
 # the axis. So extrusions put the path base at z=0 and grow to z=h, while
@@ -66,12 +69,13 @@ stays stable. See `architecture.md` §11 for the arena and lifetime model.
 
 ```python
 node.translate(dx, dy, dz) -> Node
-node.rotate_x(degrees) -> Node
-node.rotate_y(degrees) -> Node
-node.rotate_z(degrees) -> Node
-node.rotate(axis, degrees) -> Node       # axis is a 3-vector
+node.rotate_x(angle_rad) -> Node
+node.rotate_y(angle_rad) -> Node
+node.rotate_z(angle_rad) -> Node
+node.rotate(axis, angle_rad) -> Node     # axis is a 3-vector
 node.scale(sx, sy, sz) -> Node           # also accepts scale(s)
 node.mesh(linear_deflection=None, angular_deflection=None) -> Mesh
+# angular_deflection is in radians.
 node.export_stl(path, binary=True) -> None
 node.export_obj(path) -> None
 node.num_solids() -> int
@@ -124,14 +128,14 @@ Builder rules:
 - `start_contour(x, y) -> Path2D`: returns a new path with a new open contour.
   If the receiver’s last contour is still open, raise
   `RuntimeError("previous contour is not closed")`.
-- `line_to(x, y) -> Path2D`, `arc_to(cx, cy, r, start_deg, end_deg) -> Path2D`,
+- `line_to(x, y) -> Path2D`, `arc_to(cx, cy, r, start_rad, end_rad) -> Path2D`,
   `quad_to(cx, cy, x, y) -> Path2D`,
   `cubic_to(c1x, c1y, c2x, c2y, x, y) -> Path2D` append a segment to the open
   contour and return a new path. With no open contour, raise
   `RuntimeError("no open contour")`.
-- `arc_to` sweeps CCW from `start_deg` to `end_deg`; `end_deg - start_deg` must
-  be in `(0, 360]`. The current point must already equal the arc’s start within
-  tolerance, or raise `ValueError`.
+- `arc_to` sweeps CCW from `start_rad` to `end_rad`; `end_rad - start_rad` must
+  be in `(0, 2π]` radians. The current point must already equal the arc’s start
+  within tolerance, or raise `ValueError`.
 - `close() -> Path2D` closes the open contour with a straight line back to its
   start if it is not already there; it returns a new path. `line_to_close()` is
   an alias for the common case. With no open contour, raise
