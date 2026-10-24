@@ -11,6 +11,7 @@ __pycache__/
 
 # Compiled extension + local notebook caches
 *.so
+__marimo__/
 notes/__marimo__/
 
 # Secrets
