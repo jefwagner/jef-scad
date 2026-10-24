@@ -255,17 +255,35 @@ MeshViewer(mesh, width=700, height=500)
 
 ### 8.2 `MeshViewer`
 
-- Renders `vertices`/`triangles` on an HTML canvas with a plain-JS painter’s
-  algorithm:
-  - orbit with mouse drag (yaw/pitch), zoom with wheel, reset button;
+- Uses WebGL when available and falls back to a 2D canvas renderer when it is
+  not. No three.js, CDN, network access, or runtime dependency download.
+- WebGL path:
+  - static GPU buffers for triangle positions, per-face normals, and feature
+    edges;
+  - GPU depth test for correct occlusion;
   - flat shading from facet normals, simple directional light;
-  - wireframe toggle;
-  - shows triangle/vertex counts and bounds.
-- No three.js, no WebGL requirement: 2D canvas is sufficient and offline-safe.
-- Trait payload: `_mesh` = `{"vertices": [...], "triangles": [...],
-  "normals": [...]}`; `normals` may be an empty list when unavailable.
-- The Python side accepts a `Mesh` or the result of `read_stl`; it serializes
-  arrays as plain lists (not numpy) for anywidget portability.
+  - orbit with mouse drag (yaw/pitch), zoom with wheel, reset button;
+  - feature-edge overlay with depth bias to avoid z-fighting;
+  - wireframe toggle defaults to feature edges; full triangle wireframe is a
+    debug mode;
+  - camera changes update uniforms only, coalesced through
+    `requestAnimationFrame`.
+- Canvas fallback:
+  - cached static geometry, backface culling, improved depth sorting, and rAF
+    input coalescing;
+  - same controls and feature-edge default;
+  - large meshes may remain slow; that limitation is documented rather than
+    presented as equivalent to WebGL.
+- Feature edges come from the source DCEL `MeshEdge.feature` flags. For meshes
+  without b-rep provenance, a radian-valued `feature_angle` fallback may be
+  used.
+- Trait payload: `_mesh_msgpack` bytes containing vertices, triangles,
+  face normals, feature edges, and bounds, encoded with MessagePack. A compact
+  JSON string trait is the fallback when MessagePack is unavailable. The
+  payload is produced in one conversion pass; JS must not rebuild geometry on
+  camera movement.
+- The Python side accepts a `Mesh` or the result of `read_stl`; payload arrays
+  are flat sequences rather than numpy arrays for anywidget portability.
 
 ### 8.3 Notebook and marimo smoke tests
 
@@ -274,8 +292,9 @@ MeshViewer(mesh, width=700, height=500)
 - marimo: `mo.ui.anywidget(MeshViewer(m))` must construct; marimo’s anywidget
   support is the contract.
 - Automated tests assert the widget trait payload is non-empty and serializable.
-  Actual pixel rendering is verified by the manual checklist in `acceptance.md`;
-  do not add a headless-browser dependency.
+  Actual pixel rendering, WebGL availability, and large-mesh responsiveness are
+  verified by the manual checklist in `acceptance.md`; do not add a
+  headless-browser dependency.
 
 ## 9. Stubs and docs
 

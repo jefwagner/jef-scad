@@ -31,10 +31,14 @@ Keep this file current if the spec changes before the run.
   topological propagation as the workhorse. For this run, classifying every
   candidate with PIS is simpler and sufficient; propagation is a Tier 2
   optimisation and must not change results.
-- **Viewers are plain JS/SVG/Canvas, offline.** No three.js, CDN, WebGL, or
-  headless browser. Path2D renders as SVG; Mesh renders on a 2D canvas with
-  painter sorting, orbit, zoom, and wireframe. This keeps notebook tests and the
-  container network-independent.
+- **Viewers are offline JS; WebGL is primary for meshes, Canvas is fallback.**
+  No three.js, CDN, network access, or headless-browser dependency. Path2D
+  renders as SVG. `MeshViewer` uses WebGL for GPU depth occlusion and large-mesh
+  responsiveness, with a cached/backface-culled canvas painter fallback. Mesh
+  payloads use MessagePack with compact JSON fallback, and feature edges come
+  from DCEL `MeshEdge.feature` flags. This supersedes the earlier "no WebGL
+  requirement" decision; the requirement is now "no WebGL dependency, with a
+  working offline fallback."
 - **Font winding is normalized by nesting depth.** Do not assume TrueType vs CFF
   orientation. Compute signed area and containment; force even-depth contours
   CCW and odd-depth contours CW.
