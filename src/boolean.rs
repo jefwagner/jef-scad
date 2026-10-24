@@ -4012,7 +4012,7 @@ mod tests {
             &mut ctx,
             1.0,
             4.0,
-            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(90.0),
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
         )
         .unwrap();
         ctx.rebuild_indices();

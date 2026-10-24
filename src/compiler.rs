@@ -1209,4 +1209,33 @@ mod tests {
             "halving deflection increased sphere error: {e0} -> {e1}"
         );
     }
+
+    #[test]
+    fn built_b_cylinder_uses_the_expected_frame() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let face = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)))
+            .unwrap();
+        let Surface::Cylinder(c) = *ctx.surface(ctx.face(face).surface) else {
+            unreachable!()
+        };
+        assert!(c.p0.distance(Point3::new(-2.0, 0.0, 0.0)) < 1e-12);
+        assert!(c.axis.distance(Point3::new(1.0, 0.0, 0.0)) < 1e-12);
+        assert!(c.ref_dir.distance(Point3::new(0.0, 0.0, -1.0)) < 1e-12);
+        let uv = ctx
+            .surface(ctx.face(face).surface)
+            .project_uv(Point3::new(1.0, 0.0, 1.0))
+            .unwrap();
+        assert!((uv.v - 3.0).abs() < 1e-9, "v {uv:?}");
+    }
 }
