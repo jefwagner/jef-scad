@@ -463,6 +463,22 @@ impl PyPath2D {
         Ok(Self::from_data(data))
     }
 
+    fn translated(&self, dx: f64, dy: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| Ok(p.translated(dx, dy))).map_err(to_pyerr)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn scaled(&self, s: f64) -> PyResult<Self> {
+        let data = with_path(self.id, |p| Ok(p.scaled(s))).map_err(to_pyerr)?;
+        Ok(Self::from_data(data))
+    }
+
+    fn appended(&self, other: &PyPath2D) -> PyResult<Self> {
+        let other_data = with_path(other.id, |p| Ok(p.clone())).map_err(to_pyerr_path)?;
+        let data = with_path(self.id, |p| p.appended(&other_data)).map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
     /// Full geometric payload for the Path2D viewer.
     fn to_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
         let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;

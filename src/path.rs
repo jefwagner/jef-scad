@@ -261,6 +261,16 @@ impl PathData {
         next
     }
 
+    /// Concatenate another closed contour set after this one.
+    pub fn appended(&self, other: &Self) -> Result<Self> {
+        if self.has_open_contour() || other.has_open_contour() {
+            return invalid("path has open contours");
+        }
+        let mut next = self.clone();
+        next.contours.extend(other.contours.iter().cloned());
+        Ok(next)
+    }
+
     /// Approximate even-odd point-in-path test over sampled contours.
     /// Used only for nesting classification and winding validation.
     pub fn contains_point_approx(&self, p: Point2) -> bool {
@@ -654,5 +664,17 @@ mod tests {
         let p = square().finish().unwrap();
         let r = p.reverse_contour(0).unwrap();
         assert!((r.area().unwrap() + 100.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn append_combines_closed_paths_and_rejects_open_paths() {
+        let a = square().finish().unwrap();
+        let b = a.translated(20.0, 0.0);
+        let c = a.appended(&b).unwrap();
+        assert_eq!(c.contours.len(), 2);
+        assert!((c.area().unwrap() - 200.0).abs() < 1e-12);
+
+        let open = PathData::new().start_contour(0.0, 0.0).unwrap();
+        assert!(a.appended(&open).is_err());
     }
 }
