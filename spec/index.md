@@ -65,6 +65,7 @@ The design is deliberately **STEP-mappable** (surface taxonomy in
 │   ├── pis.rs                  # point-in-solid, trinary
 │   ├── boolean.rs              # SSI, splitting, classification, reassembly
 │   ├── mesher.rs               # b-rep -> DCEL mesh, refinement
+│   ├── quality.rs              # triangle/mesh quality metrics for refinement
 │   ├── export.rs               # STL + OBJ writers/readers (readers for tests)
 │   ├── font.rs                 # ttf-parser outline -> Path2D
 │   └── py.rs                   # PyO3 bindings

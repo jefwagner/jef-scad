@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — two-stage legalize/refine API captured; implementation detail TBD
+Status: draft — R0 metrics/baseline captured; two-stage API drafted; R1+ pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -244,15 +244,41 @@ making one refinement engine serve display meshing and analysis meshing.
 - The engraved-die walls and the Steinmetz mesh remain valid and improve in
   triangle quality without changing feature edges.
 
+## R0 baseline (default MeshParams)
+
+Captured by `quality::tests::baseline_quality_snapshot`; run it with
+`cargo test baseline_quality_snapshot -- --nocapture`.
+
+| Mesh | Tris | Min angle° | Max R/edge | Max aspect | Min edge | Max edge | Total area |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| die-Q | 288 | 0.087 | 328.047 | 827.720 | 0.263009 | 28.284271 | 2480.312931 |
+| Steinmetz bicylinder (r=1) | 60,264 | 0.025 | 1135.661 | 4106.984 | 0.000052 | 2.000000 | 119.514914 |
+| sphere (r=5) | 3,968 | 5.565 | 5.156 | 10.866 | 0.048095 | 0.693086 | 313.528841 |
+
+Notes:
+
+- The die-Q max aspect (~827) matches the earlier planar-sliver observation.
+- Sphere area is close to analytic `4*pi*25 = 314.159` (about 0.2% low).
+- Steinmetz volume/topology are correct (`16/3`, watertight, manifold), but its
+  total area is about **7.5x** the analytic bicylinder area (~16). Per-source
+  face areas are each ~14.94 across 8 faces, so this is a real folded/sliver-area
+  meshing anomaly on the trimmed curved faces, not a metric bug. Investigate in
+  R3/R4; do not treat the baseline area as ground truth.
+- The predicate conformance harness in `src/predicates.rs` uses exact integer
+  determinant references for the current naive `orient2d`/`orient3d`; the same
+  cases will exercise the exact predicates later.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
 
-- [ ] **R0 — quality metrics and baseline**
-  - [ ] Add mesh quality metrics: min angle, radius-edge ratio, aspect ratio,
-        min/max edge length, and area.
-  - [ ] Capture baseline metrics for the engraved die, Steinmetz, and sphere.
-  - [ ] Add a predicate conformance test harness (naive now, exact later).
+- [x] **R0 — quality metrics and baseline**
+  - [x] Add mesh quality metrics: min angle, radius-edge ratio, aspect ratio,
+        min/max edge length, and area (`src/quality.rs`).
+  - [x] Capture baseline metrics for the engraved die, Steinmetz, and sphere
+        (table above; known Steinmetz area anomaly recorded).
+  - [x] Add a predicate conformance test harness (naive now, exact later) in
+        `src/predicates.rs`.
 
 - [ ] **R1 — predicates and flips-only legalization (planar)**
   - [ ] Extend `src/predicates.rs` with `incircle2d` and any quad/visibility

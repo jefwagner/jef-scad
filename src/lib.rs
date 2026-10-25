@@ -31,6 +31,7 @@ pub mod path;
 pub mod pip2d;
 pub mod pis;
 pub mod predicates;
+pub mod quality;
 pub mod raycast;
 pub mod tolerance;
 
