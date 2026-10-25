@@ -231,10 +231,10 @@ force_canvas=True)` forces the fallback for manual comparison.
 
 ### V4 — acceptance
 
-- [ ] `pytest` payload tests pass.
-- [ ] `node --check` accepts the viewer ES modules.
-- [ ] No network/fetch/import-from-URL paths.
-- [ ] Manual marimo checks:
+- [x] `pytest` payload tests pass.
+- [x] `node --check` accepts the viewer ES modules.
+- [x] No network/fetch/import-from-URL paths.
+- [x] Manual marimo checks:
   - cube: 12 feature edges, no face diagonals;
   - engraved die: glyph outline visible, no triangulation clutter;
   - sphere: smooth, no feature wires;
@@ -283,12 +283,14 @@ force_canvas=True)` forces the fallback for manual comparison.
   decoder, and static JS scene cache. Payload and decoder tests pass.
 - V2 implemented: WebGL renderer with static triangle/feature buffers, GPU depth
   testing, flat shading, feature-line overlay, full-wire debug mode, and canvas
-  fallback. Automated JS/Python tests pass; manual WebGL acceptance remains
-  pending.
+  fallback. Automated JS/Python tests pass; manual WebGL acceptance completed.
 - V2 follow-up: `MeshViewer` now accepts a `Node` by meshing it on demand. The
   stale `notes/viewer-smoke.py` glyph placement was fixed so it builds the same
   centered top-face engraving as the dice example.
 - V3 implemented: canvas fallback now uses cached scene data, rAF coalescing,
   closed-mesh backface culling, far-depth sorting with deterministic ties,
   feature-only default wires, and a full-wire debug mode. Automated tests pass;
-  manual fallback validation is pending.
+  manual fallback validation completed.
+- V4 complete: pytest, node syntax checks, static no-network audit, and manual
+  marimo acceptance passed. The Q-die screenshots are stored in `notes/` as
+  evidence for the deferred planar-triangulation cleanup pass.

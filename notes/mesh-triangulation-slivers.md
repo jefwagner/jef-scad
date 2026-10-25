@@ -49,11 +49,12 @@ The long diagonals are not feature edges; they are interior cap-triangulation
 edges. Feature-only wireframe should hide them. Full debug wireframe exposes
 them.
 
-Screenshots from the manual viewer check are in the repo root but were not
-committed:
+Screenshots from the manual viewer check are committed alongside this note as
+evidence for the cleanup pass:
 
-- `die-mesh.png`
-- `steinmetz-mesh.png`
+![Die mesh with cap triangulation slivers](die-mesh.png)
+
+![Steinmetz mesh for comparison](steinmetz-mesh.png)
 
 (The active model could not ingest images; the measurements above come from
 direct mesh analysis.)
