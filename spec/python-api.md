@@ -198,6 +198,13 @@ holes. Author-created paths follow the same convention.
 mesh.vertices  -> list[tuple[float, float, float]]
 mesh.triangles -> list[tuple[int, int, int]]     # 0-based, CCW from outside
 mesh.normals   -> list[tuple[float, float, float]] | None
+mesh.corner_normals -> list[tuple[float, float, float]] | None
+mesh.quality() -> dict
+mesh.legalize(max_passes=64, max_flips=1_000_000, planar_only=True) -> dict
+mesh.refine(target_size=None, min_angle_deg=25.0, max_radius_edge=2.0,
+            max_insertions=100_000, allow_boundary_split=False,
+            legalize_first=True, planar_only=True,
+            legalize_curved=False) -> dict
 mesh.volume() -> float
 mesh.is_watertight() -> bool
 mesh.is_manifold() -> bool
@@ -208,6 +215,12 @@ mesh.export_obj(path) -> None
 
 - `vertices`/`triangles` are copies or read-only views; mutating them must not
   affect the kernel model.
+- `corner_normals` are per-face-vertex normals, three per triangle in triangle
+  order; `None` if a mesh has no populated corner normals.
+- `quality()` reports triangle and mesh-wide quality metrics. `legalize()` and
+  `refine()` mutate the mesh in place and return stats dictionaries. Refinement
+  requires the b-rep context retained by meshes created from a `Node` when it is
+  surface-aware (non-planar); imported meshes reject that mode.
 - `volume()` uses the divergence theorem on the triangle mesh.
 - `is_watertight()` rebuilds edge incidence from `triangles` (not from the
   mesher’s DCEL) so it can catch mesher bugs.

@@ -21,6 +21,10 @@ use crate::mesh::Mesh;
 use crate::mesher::{MeshParams, mesh_solid_set};
 use crate::path::PathData;
 use crate::pis;
+use crate::refine::{
+    LegalizeOptions, LegalizeStats, RefineOptions, RefineStats, delaunayize_mesh, refine_mesh,
+    refine_mesh_with_context,
+};
 use crate::tolerance::Tolerance;
 
 // ---------------------------------------------------------------------------
@@ -513,7 +517,10 @@ impl PyNode {
             params.angular_deflection = a;
         }
         let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
-        Ok(PyMesh { mesh })
+        Ok(PyMesh {
+            mesh,
+            context: Some(compiled.model),
+        })
     }
 
     fn contains(&self, point: (f64, f64, f64)) -> PyResult<bool> {
@@ -561,6 +568,33 @@ impl PyNode {
 #[pyclass(name = "Mesh", module = "jefscad._jefscad")]
 pub struct PyMesh {
     mesh: Mesh,
+    /// Present for meshes produced from a `Node`; required for surface-aware
+    /// refinement. Imported STL/OBJ meshes have no b-rep context.
+    context: Option<Context>,
+}
+
+fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<PyObject> {
+    let out = PyDict::new(py);
+    out.set_item("flips", stats.flips)?;
+    out.set_item("rejected", stats.rejected)?;
+    out.set_item("illegal_remaining", stats.illegal_remaining)?;
+    out.set_item("skipped_patches", stats.skipped_patches)?;
+    Ok(out.into())
+}
+
+fn refine_stats_dict(py: Python<'_>, stats: &RefineStats) -> PyResult<PyObject> {
+    let out = PyDict::new(py);
+    match &stats.legalize {
+        Some(legalize) => out.set_item("legalize", legalize_stats_dict(py, legalize)?)?,
+        None => out.set_item("legalize", py.None())?,
+    }
+    out.set_item("inserted", stats.inserted)?;
+    out.set_item("boundary_splits", stats.boundary_splits)?;
+    out.set_item("flipped", stats.flipped)?;
+    out.set_item("rejected", stats.rejected)?;
+    out.set_item("remaining_bad", stats.remaining_bad)?;
+    out.set_item("skipped_patches", stats.skipped_patches)?;
+    Ok(out.into())
 }
 
 #[pymethods]
@@ -602,6 +636,87 @@ impl PyMesh {
             .corner_normals
             .as_ref()
             .map(|ns| ns.iter().map(|n| (n.x, n.y, n.z)).collect())
+    }
+
+    /// Aggregate triangle quality metrics for this mesh.
+    fn quality(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let q = self.mesh.quality();
+        let out = PyDict::new(py);
+        out.set_item("triangle_count", q.triangle_count)?;
+        out.set_item("degenerate_triangles", q.degenerate_triangles)?;
+        out.set_item("min_angle_deg", q.min_angle_rad.to_degrees())?;
+        out.set_item("max_angle_deg", q.max_angle_rad.to_degrees())?;
+        out.set_item(
+            "max_circumradius_to_shortest_edge",
+            q.max_circumradius_to_shortest_edge,
+        )?;
+        out.set_item("max_aspect_ratio", q.max_aspect_ratio)?;
+        out.set_item("min_edge_length", q.min_edge_length)?;
+        out.set_item("max_edge_length", q.max_edge_length)?;
+        out.set_item("total_area", q.total_area)?;
+        Ok(out.into())
+    }
+
+    /// Legalize interior edges without adding vertices. Mutates this mesh.
+    #[pyo3(signature = (max_passes=64, max_flips=1_000_000, planar_only=true))]
+    fn legalize(
+        &mut self,
+        py: Python<'_>,
+        max_passes: usize,
+        max_flips: usize,
+        planar_only: bool,
+    ) -> PyResult<PyObject> {
+        let opts = LegalizeOptions {
+            max_passes,
+            max_flips,
+            planar_only,
+        };
+        let stats = delaunayize_mesh(&mut self.mesh, &opts).map_err(to_pyerr)?;
+        legalize_stats_dict(py, &stats)
+    }
+
+    /// Refine the mesh in place. The mesh must have come from a `Node` when
+    /// surface-aware (non-planar) refinement is requested.
+    #[pyo3(signature = (target_size=None, min_angle_deg=25.0, max_radius_edge=2.0, max_insertions=100_000, allow_boundary_split=false, legalize_first=true, planar_only=true, legalize_curved=false))]
+    fn refine(
+        &mut self,
+        py: Python<'_>,
+        target_size: Option<f64>,
+        min_angle_deg: f64,
+        max_radius_edge: f64,
+        max_insertions: usize,
+        allow_boundary_split: bool,
+        legalize_first: bool,
+        planar_only: bool,
+        legalize_curved: bool,
+    ) -> PyResult<PyObject> {
+        if let Some(target) = target_size
+            && !(target > 0.0)
+        {
+            return Err(PyValueError::new_err("target_size must be positive"));
+        }
+        let opts = RefineOptions {
+            target_edge_length: target_size,
+            size_field: None,
+            min_angle_deg,
+            max_radius_edge,
+            max_insertions,
+            allow_boundary_split,
+            legalize_first,
+            planar_only,
+            legalize_curved,
+        };
+        let stats = if let Some(ctx) = &self.context {
+            refine_mesh_with_context(ctx, &mut self.mesh, &opts).map_err(to_pyerr)?
+        } else {
+            if !planar_only || legalize_curved {
+                return Err(PyValueError::new_err(
+                    "surface-aware refinement requires a mesh created from a Node",
+                ));
+            }
+            refine_mesh(&mut self.mesh, &opts).map_err(to_pyerr)?
+        };
+        refine_stats_dict(py, &stats)
     }
 
     /// One-pass payload for `MeshViewer`: flat arrays plus bbox and DCEL
@@ -830,13 +945,19 @@ fn font_glyph(
 #[pyfunction]
 fn read_stl_py(path: String) -> PyResult<PyMesh> {
     let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
-    Ok(PyMesh { mesh })
+    Ok(PyMesh {
+        mesh,
+        context: None,
+    })
 }
 
 #[pyfunction]
 fn read_obj_py(path: String) -> PyResult<PyMesh> {
     let mesh = read_obj(FsPath::new(&path)).map_err(to_pyerr)?;
-    Ok(PyMesh { mesh })
+    Ok(PyMesh {
+        mesh,
+        context: None,
+    })
 }
 
 /// The `jefscad._jefscad` extension module.

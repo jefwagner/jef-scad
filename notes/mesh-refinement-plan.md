@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0–R4 complete; R5+ pending
+Status: draft — R0–R5 complete; R6 pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -236,10 +236,22 @@ charts, locked boundary); `refine_mesh` loops faces, applies the size field, and
 aggregates stats. The no-context variants are planar-only; non-planar patches
 require a context for surface projection.
 
-Python surface: start with simple parameters (`target_size`, region/face
-selection, quality bound). Expose legalize-only and refine entry points
-separately. A true per-point Python callback is optional and should be added only
-if the sampled size-field path is insufficient.
+Python surface (implemented R5):
+
+```python
+mesh.quality() -> dict                 # triangle_count, angles, aspect, edges, area
+mesh.legalize(max_passes=64, max_flips=1_000_000, planar_only=True) -> dict
+mesh.refine(target_size=None, min_angle_deg=25.0, max_radius_edge=2.0,
+            max_insertions=100_000, allow_boundary_split=False,
+            legalize_first=True, planar_only=True,
+            legalize_curved=False) -> dict
+```
+
+Refinement mutates the `Mesh` in place. Meshes produced from a `Node` retain the
+b-rep context needed for surface-aware refinement; imported STL/OBJ meshes can
+use the planar path but reject non-planar refinement. A true per-point Python
+size callback is optional and should be added only if the constant/sampled
+size-field path is insufficient.
 
 ### 6. Solver adapter contract
 
@@ -363,6 +375,21 @@ Validation:
 - Steinmetz bicylinder, one curved patch: 2 insertions; watertight/manifold;
   all corner normals populated and unit.
 
+## R5 progress (complete)
+
+- `Mesh.quality()` exposes triangle count, min/max angles, radius-edge ratio,
+  aspect ratio, min/max edge lengths, and total area.
+- `Mesh.legalize()` exposes the flips-only stage and returns a stats dict.
+- `Mesh.refine(...)` exposes size/quality refinement and returns a stats dict,
+  including nested legalization stats.
+- `PyMesh` retains its source `Context` when created from a `Node`; imported
+  STL/OBJ meshes have no context and reject surface-aware refinement.
+- The existing viewer payload already carries per-corner normals; the refined
+  mesh payload is covered by `tests/test_refine.py`.
+- Acceptance tests cover quality metrics, legalize stats, sphere refinement
+  with target size, corner-normal payload length, invalid target size, and the
+  imported-mesh context error.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
@@ -422,10 +449,10 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
   - [x] Tests: cylinder/sphere/cone refinement, Steinmetz single-patch
         refinement, radial/pole/apex normals, and topology/volume preservation.
 
-- [ ] **R5 — Python API and viewer**
-  - [ ] Expose legalize-only and refine entry points in Python.
-  - [ ] Include refined mesh payload with corner normals.
-  - [ ] Add acceptance tests for target size and quality metrics.
+- [x] **R5 — Python API and viewer**
+  - [x] Expose legalize-only and refine entry points in Python.
+  - [x] Include refined mesh payload with corner normals.
+  - [x] Add acceptance tests for target size and quality metrics.
 
 - [ ] **R6 — FEM/BEM adapter prototype**
   - [ ] Define the error-estimate to size-field adapter contract.
