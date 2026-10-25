@@ -31,8 +31,7 @@ def _(glyph, js):
     depth = 1.0
     engraving = js.extrude(glyph, depth).translate(size / 2, size / 2, size - depth)
     die = js.difference(js.cuboid(size, size, size), engraving)
-    die_mesh = die.mesh()
-    die_mesh.refine(planar_only=False, legalize_curved=True)
+    die_mesh = die.mesh(delaunay=True)
     return (die_mesh,)
 
 
@@ -142,11 +141,6 @@ def _(MeshViewer, cone_mesh, mo):
             mo.ui.anywidget(MeshViewer(cone_mesh)),
         ]
     )
-    return
-
-
-@app.cell
-def _():
     return
 
 
