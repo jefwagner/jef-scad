@@ -180,6 +180,11 @@ function sceneFromPayload(m){
     }
   }
 
+  const cornerNormals = [];
+  const rawCornerNormals = m.corner_normals || [];
+  for(let i=0;i+2<rawCornerNormals.length;i+=3) cornerNormals.push([rawCornerNormals[i],rawCornerNormals[i+1],rawCornerNormals[i+2]]);
+  if(cornerNormals.length !== tris.length*3) cornerNormals.length = 0;
+
   const featureEdges = [];
   const rawFeatures = m.feature_edges || [];
   for(let i=0;i+1<rawFeatures.length;i+=2) featureEdges.push([rawFeatures[i],rawFeatures[i+1]]);
@@ -196,7 +201,7 @@ function sceneFromPayload(m){
   const featureSet = new Set();
   for(const [a,b] of featureEdges) featureSet.add(a < b ? `${a}:${b}` : `${b}:${a}`);
   return {
-    verts, tris, faceNormals, featureEdges, featureSet,
+    verts, tris, faceNormals, cornerNormals, featureEdges, featureSet,
     closed: m.closed === true,
     lo, hi, center, diag,
   };
@@ -228,10 +233,12 @@ function lineData(edges, verts){
 
 function triangleData(scene){
   const pos = [], nrm = [];
+  const useCornerNormals = scene.cornerNormals.length === scene.tris.length*3;
   for(let i=0;i<scene.tris.length;i++){
-    const t = scene.tris[i], n = scene.faceNormals[i] || [0,0,1];
-    for(const vi of t){
-      const v = scene.verts[vi];
+    const t = scene.tris[i], faceNormal = scene.faceNormals[i] || [0,0,1];
+    for(let k=0;k<3;k++){
+      const vi = t[k], v = scene.verts[vi];
+      const n = useCornerNormals ? scene.cornerNormals[i*3+k] : faceNormal;
       pos.push(v[0],v[1],v[2]);
       nrm.push(n[0],n[1],n[2]);
     }

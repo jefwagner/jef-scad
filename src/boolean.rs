@@ -4106,6 +4106,51 @@ mod tests {
     }
 
     #[test]
+    fn steinmetz_corner_normals_are_independent_per_face() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let indexed = mesh.to_indexed();
+        let corners = indexed
+            .corner_normals
+            .as_ref()
+            .expect("Steinmetz corner normals missing");
+        assert_eq!(corners.len(), indexed.triangles.len() * 3);
+
+        let mut by_vertex: BTreeMap<u32, Vec<Point3>> = BTreeMap::new();
+        for (i, tri) in indexed.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let normal = corners[i * 3 + k];
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                by_vertex.entry(tri[k]).or_default().push(normal);
+            }
+        }
+
+        // At least one shared vertex must keep different normals for different
+        // incident faces. Top/bottom normals are allowed to coincide; the
+        // requirement is independent storage, not distinctness everywhere.
+        let has_distinct = by_vertex.values().any(|normals| {
+            normals
+                .iter()
+                .any(|a| normals.iter().any(|b| a.dot(*b) < 1.0 - 1e-9))
+        });
+        assert!(has_distinct, "Steinmetz corner normals appear averaged");
+    }
+
+    #[test]
     fn steinmetz_truncated_intersection_is_one_solid() {
         use crate::compiler::build_cylinder_exact;
         let mut ctx = Context::new(Tolerance::default());

@@ -80,7 +80,8 @@ pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Re
             }
         }
     }
-    let mesh = builder.finish();
+    let mut mesh = builder.finish();
+    compute_corner_normals(ctx, &mut mesh)?;
     mesh.validate_closed()?;
     if !mesh.is_watertight() {
         return topology("mesh is not watertight");
@@ -89,6 +90,88 @@ pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Re
         return topology("mesh has inconsistent orientation");
     }
     Ok(mesh)
+}
+
+/// Populate per-face-vertex (corner) normals from the source b-rep surfaces.
+///
+/// Each half-edge belongs to exactly one face, so a geometric vertex shared by
+/// several faces can carry a distinct normal in each one. The normal is
+/// evaluated at the corner's `(u, v)` when available; generated interior
+/// vertices fall back to projecting their position onto the surface.
+fn compute_corner_normals(ctx: &Context, mesh: &mut Mesh) -> Result<()> {
+    let face_ids: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
+    for face_id in face_ids {
+        let face = mesh.face(face_id).clone();
+        let Some(source_face) = face.source else {
+            continue;
+        };
+        let brep_face = ctx.face(source_face);
+        let surface = ctx.surface(brep_face.surface);
+
+        let mut corners = [(Point3::ZERO, None); 3];
+        let mut half_edge = face.half_edge;
+        for corner in &mut corners {
+            let he = mesh.half_edge(half_edge);
+            *corner = (mesh.vertex(he.origin).position, he.uv);
+            half_edge = he.next;
+        }
+        let geometric = (corners[1].0 - corners[0].0)
+            .cross(corners[2].0 - corners[0].0)
+            .normalize()
+            .unwrap_or(Point3::ZERO);
+
+        let mut normals = [Point3::ZERO; 3];
+        for (i, (position, uv)) in corners.iter().enumerate() {
+            let uv = (*uv).or_else(|| surface.project_uv(*position));
+            let normal = uv
+                .and_then(|uv| surface.normal(uv.u, uv.v))
+                .or_else(|| match surface {
+                    // A sphere pole has no `du`; its normal is still radial.
+                    crate::geom::Surface::Sphere(s) => (*position - s.center).normalize(),
+                    _ => None,
+                })
+                .map(|n| match brep_face.sense {
+                    FaceSense::Aligned => n,
+                    FaceSense::AntiAligned => -n,
+                })
+                .unwrap_or(geometric);
+            normals[i] = normal;
+        }
+
+        // A cone apex has no surface normal because `du` vanishes there. Its
+        // limiting normal depends on the angular sector, so use the direction
+        // between the two base normals of this triangle rather than the facet
+        // normal. Keep the result per corner; the fan deliberately varies.
+        if let crate::geom::Surface::Cone(cone) = surface {
+            let scale = corners[0]
+                .0
+                .distance(corners[1].0)
+                .max(corners[1].0.distance(corners[2].0))
+                .max(corners[2].0.distance(corners[0].0));
+            let tol = ctx.tolerance.dist(scale);
+            let mut apex_corner = None;
+            let mut apex_count = 0;
+            for (i, (position, _)) in corners.iter().enumerate() {
+                if position.distance(cone.apex) <= tol {
+                    apex_corner = Some(i);
+                    apex_count += 1;
+                }
+            }
+            if apex_count == 1 {
+                let ai = apex_corner.unwrap();
+                let (b0, b1) = match ai {
+                    0 => (1, 2),
+                    1 => (0, 2),
+                    _ => (0, 1),
+                };
+                if let Some(normal) = (normals[b0] + normals[b1]).normalize() {
+                    normals[ai] = normal;
+                }
+            }
+        }
+        mesh.set_face_corner_normals(face_id, normals)?;
+    }
+    Ok(())
 }
 
 struct MeshBuilder<'a> {
@@ -990,5 +1073,156 @@ mod tests {
         }
         assert!(feature > 0, "expected feature rim edges");
         assert!(smooth_boundary > 0, "expected smooth seam edges");
+    }
+
+    fn distinct_normal_count(normals: &[Point3]) -> usize {
+        let mut out: Vec<Point3> = Vec::new();
+        for &n in normals {
+            if out.iter().all(|m| m.dot(n) < 1.0 - 1e-9) {
+                out.push(n);
+            }
+        }
+        out.len()
+    }
+
+    #[test]
+    fn cube_corner_normals_are_per_face() {
+        let mesh = cube_mesh();
+        let indexed = mesh.to_indexed();
+        let corners = mesh.corner_normals();
+        assert_eq!(corners.len(), indexed.triangles.len() * 3);
+        assert_eq!(
+            indexed.corner_normals,
+            Some(corners.iter().map(|normal| normal.unwrap()).collect()),
+            "indexed corner normals must match the DCEL corners"
+        );
+
+        let mut by_vertex: HashMap<u32, Vec<Point3>> = HashMap::new();
+        for (i, tri) in indexed.triangles.iter().enumerate() {
+            let a = indexed.vertices[tri[0] as usize];
+            let b = indexed.vertices[tri[1] as usize];
+            let c = indexed.vertices[tri[2] as usize];
+            let geometric = (b - a).cross(c - a).normalize().unwrap();
+            for k in 0..3 {
+                let normal = corners[i * 3 + k].expect("cube corner normal");
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                assert!(
+                    normal.dot(geometric) > 1.0 - 1e-9,
+                    "corner normal {normal:?} disagrees with face normal {geometric:?}"
+                );
+                by_vertex.entry(tri[k]).or_default().push(normal);
+            }
+        }
+
+        assert!(
+            by_vertex
+                .values()
+                .any(|normals| distinct_normal_count(normals) >= 3),
+            "cube corner vertices must keep one normal per incident face"
+        );
+    }
+
+    #[test]
+    fn cylinder_corner_normals_vary_around_the_lateral_surface() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            crate::compiler::build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+
+        let corners: Vec<Point3> = mesh
+            .corner_normals()
+            .into_iter()
+            .map(|n| n.expect("cylinder corner normal"))
+            .collect();
+        for normal in &corners {
+            assert!((normal.length() - 1.0).abs() < 1e-9);
+        }
+        assert!(
+            distinct_normal_count(&corners) > 4,
+            "lateral corner normals should vary smoothly"
+        );
+    }
+
+    #[test]
+    fn cone_corner_normals_use_base_normals_at_the_apex() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = crate::compiler::build_cone_exact(&mut ctx, 3.0, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let indexed = mesh.to_indexed();
+        let corners = indexed
+            .corner_normals
+            .as_ref()
+            .expect("cone corner normals missing");
+        let apex = Point3::new(0.0, 0.0, 5.0);
+        let mut apex_normals = Vec::new();
+
+        for (i, tri) in indexed.triangles.iter().enumerate() {
+            let positions = [
+                indexed.vertices[tri[0] as usize],
+                indexed.vertices[tri[1] as usize],
+                indexed.vertices[tri[2] as usize],
+            ];
+            let apex_corners: Vec<usize> = (0..3)
+                .filter(|&k| positions[k].distance(apex) < 1e-9)
+                .collect();
+            if apex_corners.len() != 1 {
+                continue;
+            }
+            let ai = apex_corners[0];
+            let (b0, b1) = match ai {
+                0 => (1, 2),
+                1 => (0, 2),
+                _ => (0, 1),
+            };
+            let expected = (corners[i * 3 + b0] + corners[i * 3 + b1])
+                .normalize()
+                .expect("cone base normals cancel");
+            let actual = corners[i * 3 + ai];
+            assert!((actual.length() - 1.0).abs() < 1e-9);
+            assert!(
+                actual.distance(expected) < 1e-9,
+                "apex normal {actual:?} is not between base normals (expected {expected:?})"
+            );
+            apex_normals.push(actual);
+        }
+
+        assert!(
+            apex_normals.len() > 8,
+            "expected a cone fan at the apex, found {}",
+            apex_normals.len()
+        );
+        assert!(
+            distinct_normal_count(&apex_normals) > 1,
+            "cone apex normals should vary around the fan"
+        );
+    }
+
+    #[test]
+    fn sphere_corner_normals_are_defined_at_poles() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = crate::compiler::build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let indexed = mesh.to_indexed();
+        let corners = mesh.corner_normals();
+
+        for (i, tri) in indexed.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let normal = corners[i * 3 + k].expect("sphere corner normal");
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                let radial = indexed.vertices[tri[k] as usize]
+                    .normalize()
+                    .expect("sphere vertex is not at the center");
+                assert!(
+                    normal.dot(radial) > 1.0 - 1e-9,
+                    "sphere corner normal is not radial"
+                );
+            }
+        }
     }
 }

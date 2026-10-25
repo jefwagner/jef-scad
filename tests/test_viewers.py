@@ -32,11 +32,16 @@ def test_mesh_viewer_payload():
     assert w._mesh_msgpack
     assert w._mesh_json == ""
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
-    assert payload["version"] == 1
+    assert payload["version"] == 2
     assert payload["closed"] is True
     assert len(payload["vertices"]) == 3 * len(mesh.vertices)
     assert len(payload["triangles"]) == 3 * len(mesh.triangles)
     assert len(payload["face_normals"]) == 3 * len(mesh.triangles)
+    corner_normals = payload["corner_normals"]
+    assert len(corner_normals) == 9 * len(mesh.triangles)
+    for i in range(0, len(corner_normals), 3):
+        nx, ny, nz = corner_normals[i : i + 3]
+        assert abs((nx * nx + ny * ny + nz * nz) - 1.0) < 1e-9
     assert len(payload["feature_edges"]) == 2 * 12
     assert payload["bbox"] == [0.0, 0.0, 0.0, 20.0, 20.0, 20.0]
     json.dumps(payload)
@@ -58,6 +63,7 @@ def test_mesh_viewer_json_fallback(monkeypatch):
     assert w._mesh_msgpack == b""
     payload = json.loads(w._mesh_json)
     assert len(payload["triangles"]) == 3 * len(mesh.triangles)
+    assert len(payload["corner_normals"]) == 9 * len(mesh.triangles)
     assert len(payload["feature_edges"]) == 2 * 12
 
 

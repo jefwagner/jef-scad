@@ -78,6 +78,9 @@ pub struct IndexedMesh {
     pub vertices: Vec<Point3>,
     pub triangles: Vec<[u32; 3]>,
     pub normals: Option<Vec<Point3>>,
+    /// Per-face-vertex normals, three per triangle in triangle/corner order.
+    /// `None` unless every corner has a populated normal.
+    pub corner_normals: Option<Vec<Point3>>,
     pub uvs: Option<Vec<[f64; 2]>>,
 }
 
@@ -367,6 +370,8 @@ impl Mesh {
     /// Produce the output-only indexed triangle representation.
     pub fn to_indexed(&self) -> IndexedMesh {
         let mut triangles = Vec::with_capacity(self.faces.len());
+        let mut corner_normals = Vec::with_capacity(self.faces.len() * 3);
+        let mut all_corner_normals = true;
         for (face_id, face) in self.faces.iter().enumerate() {
             let mut h = face.half_edge;
             let mut tri = [0u32; 3];
@@ -374,15 +379,26 @@ impl Mesh {
                 let he = &self.half_edges[h.0];
                 debug_assert_eq!(he.face, Some(MeshFaceId(face_id)));
                 tri[k] = he.origin.0 as u32;
+                if let Some(normal) = he.normal {
+                    corner_normals.push(normal);
+                } else {
+                    all_corner_normals = false;
+                }
                 h = he.next;
             }
             debug_assert_eq!(h, face.half_edge);
             triangles.push(tri);
         }
+        let corner_normals = if all_corner_normals && !corner_normals.is_empty() {
+            Some(corner_normals)
+        } else {
+            None
+        };
         IndexedMesh {
             vertices: self.vertices.iter().map(|v| v.position).collect(),
             triangles,
             normals: None,
+            corner_normals,
             uvs: None,
         }
     }
@@ -425,6 +441,43 @@ impl Mesh {
                 (b - a).cross(c - a).normalize().unwrap_or(Point3::ZERO)
             })
             .collect()
+    }
+
+    /// Set the normal stored on each half-edge (face corner) of `face`.
+    ///
+    /// Corner normals are per face-vertex, not per shared geometric vertex: a
+    /// vertex used by several faces can carry a different normal in each one.
+    pub fn set_face_corner_normals(
+        &mut self,
+        face: MeshFaceId,
+        normals: [Point3; 3],
+    ) -> Result<()> {
+        let half_edges = self.face_half_edges(face)?;
+        for (half_edge, normal) in half_edges.into_iter().zip(normals) {
+            self.half_edges[half_edge.0].normal = Some(normal);
+        }
+        Ok(())
+    }
+
+    /// Corner normals for one face, in half-edge/winding order.
+    pub fn face_corner_normals(&self, face: MeshFaceId) -> Result<[Option<Point3>; 3]> {
+        let half_edges = self.face_half_edges(face)?;
+        Ok(half_edges.map(|half_edge| self.half_edges[half_edge.0].normal))
+    }
+
+    /// Corner normals for every face, three per face in triangle order. `None`
+    /// means the corner normal has not been populated.
+    pub fn corner_normals(&self) -> Vec<Option<Point3>> {
+        let mut out = Vec::with_capacity(self.faces.len() * 3);
+        for face in &self.faces {
+            let mut half_edge = face.half_edge;
+            for _ in 0..3 {
+                let he = &self.half_edges[half_edge.0];
+                out.push(he.normal);
+                half_edge = he.next;
+            }
+        }
+        out
     }
 
     fn face_half_edges(&self, face: MeshFaceId) -> Result<[HalfEdgeId; 3]> {
@@ -1122,6 +1175,7 @@ mod tests {
         let indexed = mesh.to_indexed();
         assert_eq!(indexed.vertices, vertices);
         assert_eq!(indexed.triangles.len(), 12);
+        assert!(indexed.corner_normals.is_none());
         let again = Mesh::from_indexed(&indexed.vertices, &indexed.triangles).unwrap();
         assert_eq!(again.face_count(), mesh.face_count());
         assert!((again.volume() - mesh.volume()).abs() < 1e-12);

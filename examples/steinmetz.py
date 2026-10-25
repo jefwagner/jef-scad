@@ -39,6 +39,26 @@ def _(MeshViewer, mesh, mo):
 
 
 @app.cell
+def _(js):
+    simple_cone = js.cone(radius=1.0, height=2.0)
+    cone_mesh = simple_cone.mesh()
+    return (cone_mesh,)
+
+
+@app.cell
+def _(MeshViewer, cone_mesh, mo):
+    mo.vstack([
+        mo.md(
+            f'watertight={cone_mesh.is_watertight()} '
+            f'manifold={cone_mesh.is_manifold()} '
+            f'volume={cone_mesh.volume():.6f}'
+        ),
+        mo.ui.anywidget(MeshViewer(cone_mesh)),
+    ])
+    return
+
+
+@app.cell
 def _():
     return
 
