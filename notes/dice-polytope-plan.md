@@ -171,7 +171,7 @@ After the helpers are green, add a marimo notebook (or extend
 2. [x] `Node.faces()` and Python `FaceFrame` / `face_outline` tests.
 3. [x] `Path2D.appended/translated/scaled`.
 4. [x] `font_text` and tests (`"A"`, `"6."`, `"12"`, multi-line).
-5. [ ] `extrude_on_face` + `engrave_on_face`; one-face engraving test.
+5. [x] `extrude_on_face` + `engrave_on_face`; one-face engraving test.
 6. [ ] `engrave_labels`, preview helper, full-die tests.
 7. [ ] Notebook/example and a small acceptance script.
 

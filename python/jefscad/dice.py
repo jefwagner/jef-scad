@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
-from ._jefscad import Node, Path2D
+from ._jefscad import Node, Path2D, difference, extrude
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -247,9 +247,64 @@ def _polygon_centroid(points: Sequence[Vec3], normal: Vec3) -> Vec3:
     return _add(origin, _add(_mul(u, cx / (3.0 * area2)), _mul(v, cy / (3.0 * area2))))
 
 
+def _coerce_frame(
+    face: dict[str, Any] | FaceFrame,
+    up: Vec3,
+    rotate: float,
+) -> FaceFrame:
+    if isinstance(face, FaceFrame):
+        return face
+    return face_frame(face, up=up, rotate=rotate)
+
+
+def extrude_on_face(
+    path: Path2D,
+    face: dict[str, Any] | FaceFrame,
+    depth: float = 1.0,
+    overcut: float = 0.0,
+    *,
+    up: Vec3 = (0.0, 0.0, 1.0),
+    rotate: float = 0.0,
+) -> Node:
+    """Extrude ``path`` into the solid, flush with a face.
+
+    The local extrusion spans from ``-depth`` to ``+overcut`` along the face
+    normal, so the top is exactly on the face by default and the groove is
+    ``depth`` deep. The returned node is the subtractor, not the result of the
+    boolean.
+    """
+    if not depth > 0.0:
+        raise ValueError("depth must be positive")
+    if not overcut >= 0.0:
+        raise ValueError("overcut must be non-negative")
+    frame = _coerce_frame(face, up, rotate)
+    return frame.place(
+        extrude(path, depth + overcut),
+        local_origin=(0.0, 0.0, -depth),
+    )
+
+
+def engrave_on_face(
+    node: Node,
+    face: dict[str, Any] | FaceFrame,
+    path: Path2D,
+    depth: float = 1.0,
+    overcut: float = 0.0,
+    *,
+    up: Vec3 = (0.0, 0.0, 1.0),
+    rotate: float = 0.0,
+) -> Node:
+    """Engrave ``path`` into one face of ``node`` and return the result."""
+    return difference(
+        node,
+        extrude_on_face(path, face, depth, overcut, up=up, rotate=rotate),
+    )
+
 
 __all__ = [
     "FaceFrame",
+    "engrave_on_face",
+    "extrude_on_face",
     "face_frame",
     "face_outline",
     "faces",
