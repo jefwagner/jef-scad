@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — basics captured, detail TBD  
+Status: draft — two-stage legalize/refine API captured; implementation detail TBD
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -16,6 +16,11 @@ The intended algorithm family is Chew/Ruppert-style Delaunay refinement
 radius-edge/quality bound, and handle boundary encroachment. The Delaunay
 predicates and circumcenters are evaluated on the **3D surface**, using `uv`
 only as the surface parameterization, never as the quality space.
+
+The work is split into two explicit stages: a topology-only
+**legalization** stage (flips only) that reaches a surface-Delaunay
+triangulation, followed by a **grading/insertion** stage that adds vertices
+according to the size field.
 
 ## Non-goals for the first pass
 
@@ -59,33 +64,122 @@ size field.
 - Refinement must preserve watertightness, manifoldness, orientation, and the
   no-zero-area invariant.
 
-### 3. Surface Delaunay refinement (per face)
+### 3. Predicate seam
 
-Per face, starting from the existing boundary-constrained triangulation:
+All topological/geometric **decisions** must call the `src/predicates.rs`
+interface and consume a `Sign`. Callers must never read a determinant magnitude
+or substitute an ad-hoc comparison. Quality metrics (lengths, angles, radii,
+areas) may use ordinary floating point, but the yes/no decisions that drive
+flips, insertions, convexity, and orientation go through the predicate seam.
 
-1. Compute each triangle's circumcenter **in 3D** and its
+Start with the existing naive `orient2d`/`orient3d` and add at least
+`incircle2d(a, b, c, d) -> Sign` for the local chart. Local charts turn surface
+triangles into 2D coordinates; the refinement code then expresses every decision
+through this interface. A later switch to Shewchuk-style adaptive exact
+predicates must be a drop-in replacement with no algorithm changes. Keep
+naive-vs-exact comparison tests ready for that switch.
+
+### 4. Two-stage operation
+
+Keep the two mutating stages separate in both the implementation and the public
+API. `refine_*` runs legalization first by default.
+
+#### 4.1 Stage 1 — surface-Delaunay legalization (flips only)
+
+Goal: turn the existing boundary-constrained triangulation into a
+"surface-Delaunay" triangulation without changing the vertex set.
+
+- Work per source face; locked b-rep boundary/feature edges remain constraints.
+- Consider only interior edges whose incident quad is flippable.
+- No size field, no grading, no new vertices.
+- Idempotent: legalizing an already-legal face is a no-op.
+- Independently useful for the deferred planar cap-sliver cleanup.
+
+"Delaunay" is deliberately in quotes on curved patches. The conceptual
+definition is Chew/restricted-Delaunay-like: a triangle is acceptable when its
+3D circumsphere center, projected onto the surface, defines an empty surface
+ball. Two practical tests are available, equivalent in the plane:
+
+- **Triangle-level:** compute the triangle's 3D circumcenter in its supporting
+  plane, project that point to the surface (`project_uv` / closest point), build
+  a tangent basis there from the surface normal, and test the opposite vertex
+  against the circumcircle in that chart.
+- **Edge-level:** build one tangent chart at the edge midpoint projected to the
+  surface, map the two incident triangles into it, check quad convexity, and
+  compare the opposite-angle sum / Delaunay diagonal. This is symmetric for the
+  two incident triangles and is the preferred first implementation for flips.
+
+Use the triangle-level projected-circumcenter test for insertion decisions in
+stage 2. Planar and ruled/extrusion patches are exact under a local chart;
+curved patches are approximate and should improve as edges shorten.
+
+All sign decisions in both stages go through `crate::predicates`: for example,
+the edge-level test uses `orient2d` for convexity and `incircle2d` for the
+diagonal choice. No refinement code compares determinant values directly.
+
+Stage 1 should not need edge splits for our meshes: the constrained b-rep
+boundary/feature edges already exist, so interior flips are enough to reach the
+constrained Delaunay triangulation. Splits belong to stage 2, boundary
+encroachment, or a future from-scratch/global remesh where constrained edges must
+first be recovered.
+
+#### 4.2 Stage 2 — grading and insertion
+
+Starting from the legalized mesh, per face:
+
+1. Compute each triangle's 3D circumcenter and its
    circumradius-to-shortest-edge ratio.
 2. Mark a triangle "bad" if its ratio exceeds the quality bound or its
    circumradius/target edge length is too large for the local size field.
 3. Insert the circumcenter as a new mesh vertex:
    - For a planar or developable/ruled patch, work in the local 3D plane.
    - For a general curved patch, build a local tangent-plane chart at the
-     circumcenter, perform the planar insertion there, then project the new
-     point back onto the surface (`eval` / closest-point) and re-evaluate its
-     normal.
+     projected circumcenter, perform the planar insertion there, then project
+     the new point back onto the surface (`eval` / closest-point) and
+     re-evaluate its normal.
 4. Re-triangulate the cavity around the inserted point and restore the Delaunay
-   criterion with edge flips. Reject flips across locked/feature edges.
+   criterion locally with edge flips. Reject flips across locked/feature edges.
 5. Boundary encroachment: if the circumcenter would encroach a locked boundary
    segment, do not split that segment. Reject the insertion, or refine the
    boundary only when the caller explicitly allows it.
 6. Iterate until no bad triangles remain or a hard insertion/depth limit is hit.
    Return `Degenerate` if quality cannot be met under the constraints.
 
-Open detail: the exact Chew/Ruppert boundary rules in 3D, and whether the local
-tangent chart is enough on strongly curved faces or whether a closest-point
-projection loop is needed for robustness.
+The end state must satisfy both surface-Delaunay and the size/quality target, not
+just one of them.
 
-### 4. API shape (tentative)
+### 5. API shape (tentative)
+
+Stage entry points are explicit:
+
+```rust
+pub struct LegalizeOptions {
+    pub max_passes: usize,
+    pub max_flips: usize,
+}
+
+pub struct LegalizeStats {
+    pub flips: usize,
+    pub rejected: usize,
+    pub illegal_remaining: usize,
+}
+
+pub fn delaunayize_mesh(
+    mesh: &mut Mesh,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats>;
+
+pub fn delaunayize_face(
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats>;
+```
+
+`delaunayize_*` changes topology only: no size field, no grading, no new
+vertices. It is idempotent and safe to call on an already-legal mesh. A caller
+that only wants quality improvement without adding vertices calls this directly
+(e.g. the planar cap-sliver cleanup).
 
 ```rust
 pub struct RefineOptions {
@@ -95,9 +189,11 @@ pub struct RefineOptions {
     pub max_radius_edge: f64,    // e.g. 2.0
     pub max_insertions: usize,
     pub allow_boundary_split: bool,
+    pub legalize_first: bool,    // default true
 }
 
 pub struct RefineStats {
+    pub legalize: Option<LegalizeStats>,
     pub inserted: usize,
     pub flipped: usize,
     pub rejected: usize,
@@ -105,11 +201,7 @@ pub struct RefineStats {
 }
 
 pub fn refine_mesh(mesh: &mut Mesh, opts: &RefineOptions) -> Result<RefineStats>;
-```
 
-Face-local entry point later for solver adapters:
-
-```rust
 pub fn refine_face(
     mesh: &mut Mesh,
     face: MeshFaceId,
@@ -117,11 +209,17 @@ pub fn refine_face(
 ) -> Result<RefineStats>;
 ```
 
-Python surface: start with simple parameters (`target_size`, region/face
-selection, quality bound). A true per-point Python callback is optional and
-should be added only if the sampled size-field path is insufficient.
+`refine_*` runs `delaunayize_*` first unless `legalize_first == false`, then
+grades and inserts. `refine_face` is the workhorse (one source face, local
+charts, locked boundary); `refine_mesh` loops faces, applies the size field, and
+aggregates stats.
 
-### 5. Solver adapter contract
+Python surface: start with simple parameters (`target_size`, region/face
+selection, quality bound). Expose legalize-only and refine entry points
+separately. A true per-point Python callback is optional and should be added only
+if the sampled size-field path is insufficient.
+
+### 6. Solver adapter contract
 
 A FEM/BEM solver should be able to:
 
@@ -146,25 +244,72 @@ making one refinement engine serve display meshing and analysis meshing.
 - The engraved-die walls and the Steinmetz mesh remain valid and improve in
   triangle quality without changing feature edges.
 
-## Phases
+## Implementation phases
 
-- **R0** — quality metrics + baseline snapshot (die, Steinmetz, sphere).
-- **R1** — size-field plumbing and uniform-`h` insertion on planar faces.
-- **R2** — Chew-style Delaunay refinement on planar faces: flips, circumcenters,
-  boundary rejection, stats.
-- **R3** — ruled/extrusion faces: 3D local charts, project new points.
-- **R4** — curved faces (cylinder/cone/sphere): tangent chart + projection,
-  corner-normal evaluation after refinement.
-- **R5** — Python API, viewer payload integration, acceptance tests.
-- **R6** — FEM/BEM adapter prototype: error estimate → size field → refine.
+Checkbox the tasks; tick a phase when all its sub-items are done.
+
+- [ ] **R0 — quality metrics and baseline**
+  - [ ] Add mesh quality metrics: min angle, radius-edge ratio, aspect ratio,
+        min/max edge length, and area.
+  - [ ] Capture baseline metrics for the engraved die, Steinmetz, and sphere.
+  - [ ] Add a predicate conformance test harness (naive now, exact later).
+
+- [ ] **R1 — predicates and flips-only legalization (planar)**
+  - [ ] Extend `src/predicates.rs` with `incircle2d` and any quad/visibility
+        predicates, returning `Sign`.
+  - [ ] Build the edge-midpoint surface chart and 2D local coordinates.
+  - [ ] Implement `delaunayize_face`: convex-quad test via `orient2d`, Delaunay
+        test via `incircle2d`, locked-edge rejection, and max-pass limits.
+  - [ ] Implement `delaunayize_mesh` as the per-face loop plus stats.
+  - [ ] Tests: constrained edges unchanged, non-convex quads rejected,
+        idempotence, and planar meshes with holes.
+  - [ ] Confirm every decision calls a predicate; no raw determinant
+        comparisons in refinement code.
+
+- [ ] **R2 — size field and insertion refinement (planar)**
+  - [ ] Add `SizeField` plumbing and constant-`h` options.
+  - [ ] Mark bad triangles by quality bound and local target size.
+  - [ ] Insert projected circumcenters and retriangulate the cavity.
+  - [ ] Re-legalize locally after each insertion using the predicate seam.
+  - [ ] Reject and report locked-boundary encroachment.
+  - [ ] Wire `legalize_first` into `refine_face` / `refine_mesh` and aggregate
+        stats.
+  - [ ] Tests: uniform-`h` grading, no-op on an adequate mesh, watertightness
+        and volume preserved.
+
+- [ ] **R3 — ruled/extrusion faces**
+  - [ ] Use the 3D local chart on extrusion/ruled patches.
+  - [ ] Project inserted points back through `Surface::eval`; keep boundary
+        samples locked.
+  - [ ] Tests on a curved-profile extrusion and the engraved glyph wall.
+
+- [ ] **R4 — curved faces**
+  - [ ] Tangent chart and closest-point projection for cylinder, cone, and
+        sphere.
+  - [ ] Re-evaluate corner normals after refinement, including the cone-apex
+        rule.
+  - [ ] Tests: cylinder/sphere/Steinmetz quality improves and topology stays
+        intact.
+
+- [ ] **R5 — Python API and viewer**
+  - [ ] Expose legalize-only and refine entry points in Python.
+  - [ ] Include refined mesh payload with corner normals.
+  - [ ] Add acceptance tests for target size and quality metrics.
+
+- [ ] **R6 — FEM/BEM adapter prototype**
+  - [ ] Define the error-estimate to size-field adapter contract.
+  - [ ] Prototype one solver loop (or synthetic error field).
+  - [ ] Check stable element IDs / provenance needed for mapping.
 
 ## Open questions
 
 - Locked b-rep boundary vs. quality: when may a smooth seam be split?
 - How to handle trimmed/non-convex faces whose local Delaunay cavity crosses a
   hole or the boundary.
-- Exact 3D Delaunay predicate on curved patches: tangent-chart approximation vs.
-  intrinsic metric.
+- Exact 3D Delaunay predicate on curved patches: edge-midpoint quad test vs.
+  projected-circumcenter incircle test, and whether either can oscillate.
+- When stage 1 might need edge splits: not for our already-constrained meshes,
+  but possibly for from-scratch remeshing or a mode that unlocks smooth seams.
 - Whether `Mesh` needs a persistent refinement provenance (source edge/face per
   new vertex/edge) for solver-element ID mapping.
 - Anisotropic sizing and boundary-layer refinement later.
