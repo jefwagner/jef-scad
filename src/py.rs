@@ -122,6 +122,111 @@ fn bbox_distance(bb: &crate::linalg::Aabb, p: Point3) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
+/// Sample a face's boundary loops as world-space polylines. Straight edges
+/// contribute their endpoints; curved edges are sampled so the payload is also
+/// useful to the Python outline/viewer helpers.
+fn face_world_loops(ctx: &Context, face_id: crate::brep::FaceId) -> Vec<Vec<Point3>> {
+    let face = ctx.face(face_id);
+    let diag = ctx.face_bbox(face_id).diagonal().max(1e-12);
+    let eps = ctx.tolerance.dist(diag).max(1e-12);
+    let mut out = Vec::new();
+    for lid in std::iter::once(face.outer).chain(face.inners.iter().copied()) {
+        let mut points: Vec<Point3> = Vec::new();
+        for &cid in &ctx.loop_(lid).coedges {
+            let coedge = ctx.coedge(cid);
+            let edge = ctx.edge(coedge.edge);
+            let curve = ctx.curve3(edge.curve);
+            let (t0, t1) = match coedge.orientation {
+                crate::brep::Orientation::Forward => (edge.t0, edge.t1),
+                crate::brep::Orientation::Reverse => (edge.t1, edge.t0),
+            };
+            let samples = if matches!(curve, crate::geom::Curve3::Line(_)) {
+                1
+            } else {
+                16
+            };
+            for k in 0..samples {
+                let t = t0 + (t1 - t0) * k as f64 / samples as f64;
+                let p = curve.eval(t);
+                if points.last().is_none_or(|q| q.distance(p) > eps) {
+                    points.push(p);
+                }
+            }
+        }
+        if points.len() > 1 && points[0].distance(*points.last().unwrap()) <= eps {
+            points.pop();
+        }
+        if !points.is_empty() {
+            out.push(points);
+        }
+    }
+    out
+}
+
+/// Newell normal of a (possibly sampled) polygon loop.
+fn loop_normal(points: &[Point3]) -> Option<Point3> {
+    if points.len() < 3 {
+        return None;
+    }
+    let mut normal = Point3::ZERO;
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        normal.x += (a.y - b.y) * (a.z + b.z);
+        normal.y += (a.z - b.z) * (a.x + b.x);
+        normal.z += (a.x - b.x) * (a.y + b.y);
+    }
+    normal.normalize()
+}
+
+/// Area centroid of the outer loop, projected into the face plane.
+fn face_center(loops: &[Vec<Point3>], normal: Point3, diag: f64) -> Option<Point3> {
+    let outer = loops.first()?;
+    if outer.len() < 3 {
+        return None;
+    }
+    let candidate = if normal.x.abs() < 0.8 {
+        Point3::new(1.0, 0.0, 0.0)
+    } else {
+        Point3::new(0.0, 1.0, 0.0)
+    };
+    let u = candidate.cross(normal).normalize()?;
+    let v = normal.cross(u);
+    let origin = outer[0];
+    let mut area2 = 0.0;
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for i in 0..outer.len() {
+        let a = outer[i] - origin;
+        let b = outer[(i + 1) % outer.len()] - origin;
+        let (x0, y0) = (a.dot(u), a.dot(v));
+        let (x1, y1) = (b.dot(u), b.dot(v));
+        let cross = x0 * y1 - x1 * y0;
+        area2 += cross;
+        cx += (x0 + x1) * cross;
+        cy += (y0 + y1) * cross;
+    }
+    if area2.abs() <= (diag * diag * 1e-14).max(1e-30) {
+        return None;
+    }
+    Some(origin + u * (cx / (3.0 * area2)) + v * (cy / (3.0 * area2)))
+}
+
+fn face_outward_normal(
+    ctx: &Context,
+    face_id: crate::brep::FaceId,
+    center: Point3,
+) -> Option<Point3> {
+    let face = ctx.face(face_id);
+    let surface = ctx.surface(face.surface);
+    let uv = surface.project_uv(center)?;
+    let mut normal = surface.normal(uv.u, uv.v)?;
+    if matches!(face.sense, crate::brep::FaceSense::AntiAligned) {
+        normal = -normal;
+    }
+    Some(normal)
+}
+
 // ---------------------------------------------------------------------------
 // Compilation
 // ---------------------------------------------------------------------------
@@ -549,6 +654,69 @@ impl PyNode {
     fn num_solids(&self) -> PyResult<usize> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         Ok(compiled.model.solid_set(compiled.set).solids.len())
+    }
+
+    /// Read-only face descriptors for the compiled result.
+    fn faces(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let out = PyList::empty(py);
+        let mut face_index = 0usize;
+        for (solid_index, &solid_id) in compiled
+            .model
+            .solid_set(compiled.set)
+            .solids
+            .iter()
+            .enumerate()
+        {
+            let solid = compiled.model.solid(solid_id);
+            let shells: Vec<_> = std::iter::once(solid.outer)
+                .chain(solid.inners.iter().copied())
+                .collect();
+            for shell_id in shells {
+                for &face_id in &compiled.model.shell(shell_id).faces {
+                    let loops = face_world_loops(&compiled.model, face_id);
+                    if loops.is_empty() {
+                        return Err(PyRuntimeError::new_err(format!(
+                            "face {face_index} has no boundary loops"
+                        )));
+                    }
+                    let diag = compiled.model.face_bbox(face_id).diagonal().max(1e-12);
+                    let loop_normal = loop_normal(&loops[0]).ok_or_else(|| {
+                        PyRuntimeError::new_err(format!(
+                            "cannot compute a normal for face {face_index}"
+                        ))
+                    })?;
+                    let center = face_center(&loops, loop_normal, diag).ok_or_else(|| {
+                        PyRuntimeError::new_err(format!(
+                            "cannot compute center for face {face_index}"
+                        ))
+                    })?;
+                    let normal = face_outward_normal(&compiled.model, face_id, center)
+                        .unwrap_or(loop_normal);
+
+                    let face = compiled.model.face(face_id);
+                    let surface = compiled.model.surface(face.surface);
+                    let data = PyDict::new(py);
+                    data.set_item("index", face_index)?;
+                    data.set_item("solid", solid_index)?;
+                    data.set_item("surface", surface.type_name())?;
+                    data.set_item("normal", (normal.x, normal.y, normal.z))?;
+                    data.set_item("center", (center.x, center.y, center.z))?;
+                    let loop_list = PyList::empty(py);
+                    for points in loops {
+                        let point_list = PyList::empty(py);
+                        for p in points {
+                            point_list.append((p.x, p.y, p.z))?;
+                        }
+                        loop_list.append(point_list)?;
+                    }
+                    data.set_item("loops", loop_list)?;
+                    out.append(data)?;
+                    face_index += 1;
+                }
+            }
+        }
+        Ok(out.into())
     }
 
     #[pyo3(signature = (path, binary=true))]

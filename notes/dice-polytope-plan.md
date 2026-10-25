@@ -168,7 +168,7 @@ After the helpers are green, add a marimo notebook (or extend
 ## Implementation checklist
 
 1. [x] `src/hull.rs`, `convex_hull` binding, Rust + Python hull tests.
-2. [ ] `Node.faces()` and Python `FaceFrame` / `face_outline` tests.
+2. [x] `Node.faces()` and Python `FaceFrame` / `face_outline` tests.
 3. [ ] `Path2D.appended/translated/scaled`.
 4. [ ] `font_text` and tests (`"A"`, `"6."`, `"12"`, multi-line).
 5. [ ] `extrude_on_face` + `engrave_on_face`; one-face engraving test.
