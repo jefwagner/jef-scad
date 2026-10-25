@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use ttf_parser::{Face, OutlineBuilder};
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 use crate::error::{JefscadError, Result, invalid};
 use crate::path::PathData;
@@ -17,6 +17,69 @@ pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
         .glyph_index(character)
         .ok_or_else(|| JefscadError::InvalidInput(format!("glyph not found: {character:?}")))?;
     let scale = 1.0 / face.units_per_em().max(1) as f64;
+    let data = outline_glyph(&face, gid, scale)?;
+    if data.contours.is_empty() {
+        return invalid(format!("glyph {character:?} has an empty outline"));
+    }
+    Ok(data)
+}
+
+/// Lay out a short string with the font's horizontal advances.
+///
+/// Coordinates are in em units (y up). Newlines stack lines downwards using the
+/// font's line height, and each line is centered horizontally. With
+/// `target_size`, the finished block is normalized, scaled, and centered by
+/// `PathData::prepare_glyph`.
+pub fn text_path(
+    font_path: &Path,
+    text: &str,
+    target_size: Option<f64>,
+    margin: f64,
+) -> Result<PathData> {
+    let data =
+        std::fs::read(font_path).map_err(|e| JefscadError::Io(format!("cannot read font: {e}")))?;
+    let face = Face::parse(&data, 0)
+        .map_err(|e| JefscadError::InvalidInput(format!("cannot parse font: {e}")))?;
+    let scale = 1.0 / face.units_per_em().max(1) as f64;
+    let line_height = {
+        let h = face.height() as f64 * scale;
+        if h > 0.0 { h } else { 1.0 }
+    };
+
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut block = PathData::new();
+    for (line_index, line) in normalized.split('\n').enumerate() {
+        let mut line_path = PathData::new();
+        let mut pen = 0.0;
+        for character in line.chars() {
+            let gid = face.glyph_index(character).ok_or_else(|| {
+                JefscadError::InvalidInput(format!("glyph not found: {character:?}"))
+            })?;
+            let glyph = outline_glyph(&face, gid, scale)?;
+            if !glyph.contours.is_empty() {
+                line_path = line_path.appended(&glyph.translated(pen, 0.0))?;
+            }
+            pen += face.glyph_hor_advance(gid).unwrap_or(0) as f64 * scale;
+        }
+        if line_path.contours.is_empty() {
+            continue;
+        }
+        let (lo, hi) = line_path.bounds()?;
+        let line_path =
+            line_path.translated(-0.5 * (lo.u + hi.u), -(line_index as f64) * line_height);
+        block = block.appended(&line_path)?;
+    }
+
+    if block.contours.is_empty() {
+        return invalid("text has no outline");
+    }
+    if let Some(size) = target_size {
+        block = block.prepare_glyph(size, margin)?;
+    }
+    Ok(block)
+}
+
+fn outline_glyph(face: &Face<'_>, gid: GlyphId, scale: f64) -> Result<PathData> {
     let mut sink = PathSink {
         data: PathData::new(),
         scale,
@@ -26,11 +89,7 @@ pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
     if let Some(e) = sink.error {
         return Err(e);
     }
-    let data = sink.data.finish()?;
-    if data.contours.is_empty() {
-        return invalid(format!("glyph {character:?} has an empty outline"));
-    }
-    Ok(data)
+    sink.data.finish()
 }
 
 struct PathSink {
@@ -130,5 +189,28 @@ mod tests {
         let hole = nesting.iter().find(|n| !n.is_outer).unwrap();
         assert!(outer.signed_area > 0.0);
         assert!(hole.signed_area < 0.0);
+    }
+
+    #[test]
+    fn text_uses_advances_and_multiline_layout() {
+        let p = text_path(&font(), "12", Some(20.0), 0.15).unwrap();
+        assert_eq!(p.contours.len(), 2);
+        let (lo, hi) = p.bounds().unwrap();
+        assert!(((hi.u - lo.u).max(hi.v - lo.v) - 20.0 * 0.7).abs() < 1e-9);
+        assert!((0.5 * (lo.u + hi.u)).abs() < 1e-9);
+        assert!((0.5 * (lo.v + hi.v)).abs() < 1e-9);
+
+        let p = text_path(&font(), "6.\n9.", Some(20.0), 0.15).unwrap();
+        assert_eq!(p.contours.len(), 6);
+        let (lo, hi) = p.bounds().unwrap();
+        assert!(((hi.u - lo.u).max(hi.v - lo.v) - 20.0 * 0.7).abs() < 1e-9);
+        assert!((0.5 * (lo.u + hi.u)).abs() < 1e-9);
+        assert!((0.5 * (lo.v + hi.v)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn empty_text_and_whitespace_are_rejected() {
+        assert!(text_path(&font(), "", None, 0.0).is_err());
+        assert!(text_path(&font(), "   ", None, 0.0).is_err());
     }
 }

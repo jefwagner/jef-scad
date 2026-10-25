@@ -15,7 +15,7 @@ use crate::compiler::{
 };
 use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
-use crate::font::glyph_path;
+use crate::font::{glyph_path, text_path};
 use crate::hull::build_convex_hull;
 use crate::linalg::{Mat4, Point3};
 use crate::mesh::Mesh;
@@ -1148,6 +1148,18 @@ fn font_glyph(
 }
 
 #[pyfunction]
+#[pyo3(signature = (font_path, text, target_size=None, margin=0.0))]
+fn font_text(
+    font_path: String,
+    text: String,
+    target_size: Option<f64>,
+    margin: f64,
+) -> PyResult<PyPath2D> {
+    let data = text_path(FsPath::new(&font_path), &text, target_size, margin).map_err(to_pyerr)?;
+    Ok(PyPath2D::from_data(data))
+}
+
+#[pyfunction]
 fn read_stl_py(path: String) -> PyResult<PyMesh> {
     let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
     Ok(PyMesh {
@@ -1183,6 +1195,7 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
     m.add_function(wrap_pyfunction!(pyramid, m)?)?;
     m.add_function(wrap_pyfunction!(font_glyph, m)?)?;
+    m.add_function(wrap_pyfunction!(font_text, m)?)?;
     m.add_function(wrap_pyfunction!(difference, m)?)?;
     m.add_function(wrap_pyfunction!(union, m)?)?;
     m.add_function(wrap_pyfunction!(intersection, m)?)?;
