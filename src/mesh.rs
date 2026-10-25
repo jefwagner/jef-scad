@@ -403,7 +403,7 @@ impl Mesh {
         }
     }
 
-    fn triangle_positions(&self, face_id: MeshFaceId) -> [Point3; 3] {
+    pub(crate) fn triangle_positions(&self, face_id: MeshFaceId) -> [Point3; 3] {
         let face = &self.faces[face_id.0];
         let h0 = face.half_edge;
         let h1 = self.half_edges[h0.0].next;
@@ -463,6 +463,15 @@ impl Mesh {
     pub fn face_corner_normals(&self, face: MeshFaceId) -> Result<[Option<Point3>; 3]> {
         let half_edges = self.face_half_edges(face)?;
         Ok(half_edges.map(|half_edge| self.half_edges[half_edge.0].normal))
+    }
+    /// Set all three corner normals of `face` to its geometric facet normal.
+    ///
+    /// This is exact for planar triangles and a safe flat fallback after a
+    /// topology operation that invalidates per-corner normals.
+    pub fn set_face_flat_normals(&mut self, face: MeshFaceId) -> Result<()> {
+        let [a, b, c] = self.triangle_positions(face);
+        let normal = (b - a).cross(c - a).normalize().unwrap_or(Point3::ZERO);
+        self.set_face_corner_normals(face, [normal; 3])
     }
 
     /// Corner normals for every face, three per face in triangle order. `None`
@@ -1339,6 +1348,40 @@ mod tests {
             .find_edge_between(MeshVertexId(0), MeshVertexId(2))
             .unwrap();
         mesh.set_edge_locked(diagonal, true);
+        assert!(mesh.flip_edge(diagonal).is_err());
+    }
+
+    #[test]
+    fn flip_rejects_non_convex_quad() {
+        let vertices = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 0.5, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+        ];
+        let triangles = vec![[0, 1, 2], [0, 2, 3]];
+        let mut mesh = Mesh::from_indexed(&vertices, &triangles).unwrap();
+        mesh.set_face_uvs(
+            MeshFaceId(0),
+            [
+                Some(Point2::new(0.0, 0.0)),
+                Some(Point2::new(2.0, 0.0)),
+                Some(Point2::new(1.0, 0.5)),
+            ],
+        )
+        .unwrap();
+        mesh.set_face_uvs(
+            MeshFaceId(1),
+            [
+                Some(Point2::new(0.0, 0.0)),
+                Some(Point2::new(1.0, 0.5)),
+                Some(Point2::new(0.0, 2.0)),
+            ],
+        )
+        .unwrap();
+        let diagonal = mesh
+            .find_edge_between(MeshVertexId(0), MeshVertexId(2))
+            .unwrap();
         assert!(mesh.flip_edge(diagonal).is_err());
     }
 }

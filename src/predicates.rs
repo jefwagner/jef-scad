@@ -30,6 +30,18 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Sign {
     sign_of((b - a).cross(c - a).dot(d - a))
 }
 
+/// In-circle test for four 2D points.
+///
+/// Returns `Pos` when `a, b, c` are counter-clockwise and `d` is strictly
+/// inside their circumcircle, `Neg` when outside, and `Zero` when cocircular.
+pub fn incircle2d(a: Point2, b: Point2, c: Point2, d: Point2) -> Sign {
+    let ad = a - d;
+    let bd = b - d;
+    let cd = c - d;
+    let det = ad.dot(ad) * bd.cross(cd) - bd.dot(bd) * ad.cross(cd) + cd.dot(cd) * ad.cross(bd);
+    sign_of(det)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +118,45 @@ mod tests {
                 orient2d(p2(a), p2(b), p2(c)),
                 exact_orient2d(a, b, c),
                 "orient2d mismatch for {a:?}, {b:?}, {c:?}"
+            );
+        }
+    }
+
+    fn exact_incircle2d(a: I2, b: I2, c: I2, d: I2) -> Sign {
+        let (ax, ay) = (a.0 - d.0, a.1 - d.1);
+        let (bx, by) = (b.0 - d.0, b.1 - d.1);
+        let (cx, cy) = (c.0 - d.0, c.1 - d.1);
+        let det = (ax * ax + ay * ay) * (bx * cy - by * cx)
+            - (bx * bx + by * by) * (ax * cy - ay * cx)
+            + (cx * cx + cy * cy) * (ax * by - ay * bx);
+        sign_i128(det)
+    }
+
+    #[test]
+    fn incircle2d_signs() {
+        let a = Point2::new(0.0, 0.0);
+        let b = Point2::new(1.0, 0.0);
+        let c = Point2::new(0.0, 1.0);
+        assert_eq!(incircle2d(a, b, c, Point2::new(0.25, 0.25)), Sign::Pos);
+        assert_eq!(incircle2d(a, b, c, Point2::new(2.0, 2.0)), Sign::Neg);
+        assert_eq!(incircle2d(a, b, c, Point2::new(1.0, 1.0)), Sign::Zero);
+    }
+
+    #[test]
+    fn incircle2d_matches_exact_integer_reference() {
+        let cases: [(I2, I2, I2, I2); 6] = [
+            ((0, 0), (1, 0), (0, 1), (0, 0)),
+            ((0, 0), (1, 0), (0, 1), (1, 1)),
+            ((0, 0), (1, 0), (0, 1), (2, 2)),
+            ((0, 0), (4, 0), (2, 3), (2, 1)),
+            ((-3, 2), (5, -7), (11, 4), (1, 1)),
+            ((0, 0), (6, 0), (0, 8), (3, 4)),
+        ];
+        for (a, b, c, d) in cases {
+            assert_eq!(
+                incircle2d(p2(a), p2(b), p2(c), p2(d)),
+                exact_incircle2d(a, b, c, d),
+                "incircle2d mismatch for {a:?}, {b:?}, {c:?}, {d:?}"
             );
         }
     }

@@ -1,0 +1,475 @@
+//! Mesh refinement stages.
+//!
+//! R1 implements the topology-only legalization stage: flip interior edges
+//! until each planar source patch is surface-Delaunay. No vertices are added
+//! here; size-field grading and circumcenter insertion belong to the later
+//! refinement stage.
+
+use std::collections::HashSet;
+
+use crate::error::Result;
+use crate::linalg::{Point2, Point3};
+use crate::mesh::{Mesh, MeshEdgeId, MeshFaceId};
+use crate::predicates::{Sign, incircle2d};
+
+/// Maximum relative out-of-plane distance for a patch to count as planar.
+const PLANAR_TOLERANCE: f64 = 1e-9;
+
+#[derive(Clone, Copy, Debug)]
+pub struct LegalizeOptions {
+    pub max_passes: usize,
+    pub max_flips: usize,
+    /// R1 safety gate: only legalize patches whose triangles are coplanar.
+    /// Curved-face legalization is a later stage.
+    pub planar_only: bool,
+}
+
+impl Default for LegalizeOptions {
+    fn default() -> Self {
+        Self {
+            max_passes: 64,
+            max_flips: 1_000_000,
+            planar_only: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LegalizeStats {
+    pub flips: usize,
+    pub rejected: usize,
+    pub illegal_remaining: usize,
+    pub skipped_patches: usize,
+}
+
+impl LegalizeStats {
+    fn add(&mut self, other: Self) {
+        self.flips += other.flips;
+        self.rejected += other.rejected;
+        self.illegal_remaining += other.illegal_remaining;
+        self.skipped_patches += other.skipped_patches;
+    }
+}
+
+/// Legalize the connected patch containing `face`.
+///
+/// Patches are separated by locked/feature/source edges, so a b-rep source
+/// face stays independent from its neighbours. The patch is skipped when
+/// `planar_only` is set and its triangles are not coplanar.
+pub fn delaunayize_face(
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats> {
+    let patch = collect_patch(mesh, face);
+    legalize_patch(mesh, &patch, opts)
+}
+
+/// Legalize every connected patch in the mesh.
+pub fn delaunayize_mesh(mesh: &mut Mesh, opts: &LegalizeOptions) -> Result<LegalizeStats> {
+    let mut visited = HashSet::new();
+    let mut totals = LegalizeStats::default();
+    let seeds: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
+    for seed in seeds {
+        if visited.contains(&seed) {
+            continue;
+        }
+        let patch = collect_patch(mesh, seed);
+        for &face in &patch {
+            visited.insert(face);
+        }
+        let stats = legalize_patch(mesh, &patch, opts)?;
+        totals.add(stats);
+    }
+    Ok(totals)
+}
+
+fn is_flippable_edge(mesh: &Mesh, edge: MeshEdgeId) -> bool {
+    let edge = mesh.edge(edge);
+    !edge.locked && !edge.feature && edge.source.is_none()
+}
+
+fn collect_patch(mesh: &Mesh, seed: MeshFaceId) -> Vec<MeshFaceId> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![seed];
+    let mut faces = Vec::new();
+    while let Some(face_id) = stack.pop() {
+        if !seen.insert(face_id) {
+            continue;
+        }
+        faces.push(face_id);
+        let face = mesh.face(face_id);
+        let mut half_edge = face.half_edge;
+        for _ in 0..3 {
+            let he = mesh.half_edge(half_edge);
+            if is_flippable_edge(mesh, he.edge)
+                && let Some(twin) = he.twin
+                && let Some(neighbor) = mesh.half_edge(twin).face
+                && !seen.contains(&neighbor)
+            {
+                stack.push(neighbor);
+            }
+            half_edge = he.next;
+        }
+    }
+    faces
+}
+
+fn patch_is_planar(mesh: &Mesh, patch: &[MeshFaceId]) -> bool {
+    let mut reference: Option<(Point3, Point3, f64)> = None;
+    for &face in patch {
+        let [a, b, c] = mesh.triangle_positions(face);
+        let ab = b - a;
+        let ac = c - a;
+        let Some(normal) = ab.cross(ac).normalize() else {
+            return false;
+        };
+        let scale = ab
+            .length()
+            .max((c - b).length())
+            .max((a - c).length())
+            .max(1.0);
+        match reference {
+            None => reference = Some((a, normal, scale)),
+            Some((p0, n0, s0)) => {
+                if normal.dot(n0) < 1.0 - 1e-9 {
+                    return false;
+                }
+                let distance = (a - p0)
+                    .dot(n0)
+                    .abs()
+                    .max((b - p0).dot(n0).abs())
+                    .max((c - p0).dot(n0).abs());
+                if distance > PLANAR_TOLERANCE * scale.max(s0) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn candidate_edges(mesh: &Mesh, patch: &HashSet<MeshFaceId>) -> Vec<MeshEdgeId> {
+    let mut out = Vec::new();
+    for (edge_id, edge) in mesh.edges() {
+        if !is_flippable_edge(mesh, edge_id) {
+            continue;
+        }
+        let h0 = edge.half_edge;
+        let Some(twin) = mesh.half_edge(h0).twin else {
+            continue;
+        };
+        let (Some(f0), Some(f1)) = (mesh.half_edge(h0).face, mesh.half_edge(twin).face) else {
+            continue;
+        };
+        if patch.contains(&f0) && patch.contains(&f1) {
+            out.push(edge_id);
+        }
+    }
+    out
+}
+
+fn incident_faces(mesh: &Mesh, edge: MeshEdgeId) -> Option<(MeshFaceId, MeshFaceId)> {
+    let half_edge = mesh.edge(edge).half_edge;
+    let twin = mesh.half_edge(half_edge).twin?;
+    Some((mesh.half_edge(half_edge).face?, mesh.half_edge(twin).face?))
+}
+
+#[derive(Clone, Copy)]
+struct LocalChart {
+    origin: Point3,
+    e1: Point3,
+    e2: Point3,
+}
+
+impl LocalChart {
+    fn from_triangle(a: Point3, b: Point3, c: Point3) -> Option<Self> {
+        let ab = b - a;
+        let ac = c - a;
+        let e1 = ab.normalize()?;
+        let normal = ab.cross(ac).normalize()?;
+        let mut e2 = normal.cross(e1);
+        if ac.dot(e2) < 0.0 {
+            e2 = -e2;
+        }
+        if !(ac.dot(e2) > 0.0) {
+            return None;
+        }
+        Some(Self { origin: a, e1, e2 })
+    }
+
+    fn project(&self, p: Point3) -> Point2 {
+        let d = p - self.origin;
+        Point2::new(d.dot(self.e1), d.dot(self.e2))
+    }
+}
+
+/// True when the opposite vertex lies inside the current triangle's
+/// circumcircle in a local 3D chart.
+fn should_flip(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
+    let edge = mesh.edge(edge);
+    let h0 = edge.half_edge;
+    let Some(h1) = mesh.half_edge(h0).twin else {
+        return Ok(false);
+    };
+    let a = mesh.vertex(mesh.half_edge(h0).origin).position;
+    let b = mesh
+        .vertex(mesh.half_edge(mesh.half_edge(h0).next).origin)
+        .position;
+    let c = mesh
+        .vertex(mesh.half_edge(mesh.half_edge(h0).prev).origin)
+        .position;
+    let d = mesh
+        .vertex(mesh.half_edge(mesh.half_edge(h1).prev).origin)
+        .position;
+
+    let Some(chart) = LocalChart::from_triangle(a, b, c) else {
+        return Ok(false);
+    };
+    let qa = chart.project(a);
+    let qb = chart.project(b);
+    let qc = chart.project(c);
+    let qd = chart.project(d);
+    Ok(incircle2d(qa, qb, qc, qd) == Sign::Pos)
+}
+
+fn legalize_patch(
+    mesh: &mut Mesh,
+    patch: &[MeshFaceId],
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats> {
+    let mut stats = LegalizeStats::default();
+    if patch.is_empty() {
+        return Ok(stats);
+    }
+    if opts.planar_only && !patch_is_planar(mesh, patch) {
+        stats.skipped_patches = 1;
+        return Ok(stats);
+    }
+
+    let patch_set: HashSet<MeshFaceId> = patch.iter().copied().collect();
+    for _ in 0..opts.max_passes {
+        let mut flips_this_pass = 0;
+        for edge in candidate_edges(mesh, &patch_set) {
+            if stats.flips >= opts.max_flips {
+                break;
+            }
+            if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge)? {
+                continue;
+            }
+            let Some((face0, face1)) = incident_faces(mesh, edge) else {
+                continue;
+            };
+            match mesh.flip_edge(edge) {
+                Ok(()) => {
+                    stats.flips += 1;
+                    flips_this_pass += 1;
+                    // Planar corner normals are exactly the facet normals. Keep
+                    // the shading data valid until a surface-aware recompute.
+                    if opts.planar_only {
+                        mesh.set_face_flat_normals(face0)?;
+                        mesh.set_face_flat_normals(face1)?;
+                    }
+                }
+                Err(_) => stats.rejected += 1,
+            }
+        }
+        if flips_this_pass == 0 {
+            break;
+        }
+    }
+
+    for edge in candidate_edges(mesh, &patch_set) {
+        if is_flippable_edge(mesh, edge) && should_flip(mesh, edge)? {
+            stats.illegal_remaining += 1;
+        }
+    }
+    Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linalg::Point3;
+
+    fn p2(x: f64, y: f64) -> Point2 {
+        Point2::new(x, y)
+    }
+
+    fn quad_mesh(positions: [Point3; 4], triangles: [[u32; 3]; 2], uvs: [[Point2; 3]; 2]) -> Mesh {
+        let mut mesh = Mesh::from_indexed(&positions, &triangles).unwrap();
+        let boundary = [(0u32, 1u32), (1, 2), (2, 3), (3, 0)];
+        let edge_ids: Vec<_> = mesh.edges().map(|(edge_id, _)| edge_id).collect();
+        for edge_id in edge_ids {
+            if let Some((a, b)) = mesh.edge_endpoints(edge_id) {
+                let pair = if a.0 < b.0 {
+                    (a.0 as u32, b.0 as u32)
+                } else {
+                    (b.0 as u32, a.0 as u32)
+                };
+                if boundary.contains(&pair) {
+                    mesh.set_edge_locked(edge_id, true);
+                }
+            }
+        }
+        for (face, uv) in uvs.iter().enumerate() {
+            mesh.set_face_uvs(MeshFaceId(face), [Some(uv[0]), Some(uv[1]), Some(uv[2])])
+                .unwrap();
+        }
+        mesh
+    }
+
+    fn has_edge(mesh: &Mesh, a: u32, b: u32) -> bool {
+        mesh.edges().any(|(edge_id, _)| {
+            mesh.edge_endpoints(edge_id)
+                .map(|(x, y)| {
+                    (x.0 == a as usize && y.0 == b as usize)
+                        || (x.0 == b as usize && y.0 == a as usize)
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    fn find_edge(mesh: &Mesh, a: u32, b: u32) -> MeshEdgeId {
+        mesh.edges()
+            .find(|(edge_id, _)| {
+                mesh.edge_endpoints(*edge_id)
+                    .map(|(x, y)| {
+                        (x.0 == a as usize && y.0 == b as usize)
+                            || (x.0 == b as usize && y.0 == a as usize)
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|(edge_id, _)| edge_id)
+            .unwrap()
+    }
+
+    fn non_delaunay_quad() -> Mesh {
+        quad_mesh(
+            [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(4.0, 0.0, 0.0),
+                Point3::new(4.0, 2.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            [[0, 1, 2], [0, 2, 3]],
+            [
+                [p2(0.0, 0.0), p2(4.0, 0.0), p2(4.0, 2.0)],
+                [p2(0.0, 0.0), p2(4.0, 2.0), p2(0.0, 1.0)],
+            ],
+        )
+    }
+
+    #[test]
+    fn flips_a_non_delaunay_diagonal() {
+        let mut mesh = non_delaunay_quad();
+        assert!(has_edge(&mesh, 0, 2));
+        let stats =
+            delaunayize_face(&mut mesh, MeshFaceId(0), &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.flips, 1);
+        assert_eq!(stats.illegal_remaining, 0);
+        assert!(has_edge(&mesh, 1, 3));
+        assert!(!has_edge(&mesh, 0, 2));
+        mesh.validate().unwrap();
+        assert!(mesh.corner_normals().iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn legalize_is_idempotent() {
+        let mut mesh = non_delaunay_quad();
+        let opts = LegalizeOptions::default();
+        delaunayize_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        let stats = delaunayize_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        assert_eq!(stats.flips, 0);
+        assert_eq!(stats.illegal_remaining, 0);
+    }
+
+    #[test]
+    fn locked_diagonal_is_preserved() {
+        let mut mesh = non_delaunay_quad();
+        let diagonal = find_edge(&mesh, 0, 2);
+        mesh.set_edge_locked(diagonal, true);
+        let stats =
+            delaunayize_face(&mut mesh, MeshFaceId(0), &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.flips, 0);
+        assert!(has_edge(&mesh, 0, 2));
+        assert!(!has_edge(&mesh, 1, 3));
+    }
+
+    #[test]
+    fn non_planar_patch_is_skipped_by_default() {
+        let mut mesh = quad_mesh(
+            [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(4.0, 0.0, 0.0),
+                Point3::new(4.0, 2.0, 0.0),
+                Point3::new(0.0, 1.0, 1.0),
+            ],
+            [[0, 1, 2], [0, 2, 3]],
+            [
+                [p2(0.0, 0.0), p2(4.0, 0.0), p2(4.0, 2.0)],
+                [p2(0.0, 0.0), p2(4.0, 2.0), p2(0.0, 1.0)],
+            ],
+        );
+        let stats =
+            delaunayize_face(&mut mesh, MeshFaceId(0), &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.skipped_patches, 1);
+        assert_eq!(stats.flips, 0);
+        assert!(has_edge(&mesh, 0, 2));
+    }
+
+    #[test]
+    fn mesh_legalization_visits_all_patches() {
+        let mut mesh = non_delaunay_quad();
+        let stats = delaunayize_mesh(&mut mesh, &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.flips, 1);
+        assert!(has_edge(&mesh, 1, 3));
+    }
+
+    #[test]
+    fn legalize_preserves_a_closed_planar_solid() {
+        use crate::brep::Context;
+        use crate::compiler::build_extrusion;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+        use crate::path::PathData;
+        use crate::tolerance::Tolerance;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(-5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, 5.0)
+            .unwrap()
+            .line_to(-5.0, 5.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .start_contour(-2.0, -2.0)
+            .unwrap()
+            .line_to(-2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, -2.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mut mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let volume = mesh.volume();
+
+        let stats = delaunayize_mesh(&mut mesh, &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.skipped_patches, 0);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() < 1e-9);
+    }
+}

@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0 metrics/baseline captured; two-stage API drafted; R1+ pending
+Status: draft — R0 and R1 complete (metrics, predicates, planar legalization); R2+ pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -156,12 +156,14 @@ Stage entry points are explicit:
 pub struct LegalizeOptions {
     pub max_passes: usize,
     pub max_flips: usize,
+    pub planar_only: bool,       // R1 safety gate; false for curved-face work
 }
 
 pub struct LegalizeStats {
     pub flips: usize,
     pub rejected: usize,
     pub illegal_remaining: usize,
+    pub skipped_patches: usize,
 }
 
 pub fn delaunayize_mesh(
@@ -179,7 +181,9 @@ pub fn delaunayize_face(
 `delaunayize_*` changes topology only: no size field, no grading, no new
 vertices. It is idempotent and safe to call on an already-legal mesh. A caller
 that only wants quality improvement without adding vertices calls this directly
-(e.g. the planar cap-sliver cleanup).
+(e.g. the planar cap-sliver cleanup). Implementation lives in `src/refine.rs`;
+R1 legalizes connected planar patches, separated by locked/feature/source
+edges. Non-planar patches are skipped while `planar_only` is true.
 
 ```rust
 pub struct RefineOptions {
@@ -280,17 +284,19 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
   - [x] Add a predicate conformance test harness (naive now, exact later) in
         `src/predicates.rs`.
 
-- [ ] **R1 — predicates and flips-only legalization (planar)**
-  - [ ] Extend `src/predicates.rs` with `incircle2d` and any quad/visibility
-        predicates, returning `Sign`.
-  - [ ] Build the edge-midpoint surface chart and 2D local coordinates.
-  - [ ] Implement `delaunayize_face`: convex-quad test via `orient2d`, Delaunay
-        test via `incircle2d`, locked-edge rejection, and max-pass limits.
-  - [ ] Implement `delaunayize_mesh` as the per-face loop plus stats.
-  - [ ] Tests: constrained edges unchanged, non-convex quads rejected,
-        idempotence, and planar meshes with holes.
-  - [ ] Confirm every decision calls a predicate; no raw determinant
-        comparisons in refinement code.
+- [x] **R1 — predicates and flips-only legalization (planar)**
+  - [x] Extend `src/predicates.rs` with `incircle2d`, returning `Sign`, plus an
+        exact-integer conformance test.
+  - [x] Build a local 3D chart (triangle plane) and 2D coordinates for the
+        quad; no uv-space Delaunay decision.
+  - [x] Implement `delaunayize_face`: Delaunay test via `incircle2d`,
+        locked-edge rejection, planar-only gate, and max-pass/flip limits.
+  - [x] Implement `delaunayize_mesh` as the connected-patch loop plus stats.
+  - [x] Tests: non-Delaunay diagonal flips, constrained diagonal preserved,
+        non-convex quad rejected, idempotence, non-planar skip, and a closed
+        planar solid with a hole preserved.
+  - [x] Every legalization decision uses `incircle2d`; `flip_edge` uses
+        `orient2d` for convexity. No raw determinant comparisons.
 
 - [ ] **R2 — size field and insertion refinement (planar)**
   - [ ] Add `SizeField` plumbing and constant-`h` options.

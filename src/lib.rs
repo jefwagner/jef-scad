@@ -33,6 +33,7 @@ pub mod pis;
 pub mod predicates;
 pub mod quality;
 pub mod raycast;
+pub mod refine;
 pub mod tolerance;
 
 #[cfg(feature = "extension-module")]
