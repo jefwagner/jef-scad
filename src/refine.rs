@@ -84,6 +84,9 @@ pub struct RefineOptions {
     pub allow_boundary_split: bool,
     pub legalize_first: bool,
     pub planar_only: bool,
+    /// Whether to run the full flips-only legalization on non-planar patches.
+    /// Curved legalization is still approximate and can be expensive.
+    pub legalize_curved: bool,
 }
 
 impl Default for RefineOptions {
@@ -97,6 +100,7 @@ impl Default for RefineOptions {
             allow_boundary_split: false,
             legalize_first: true,
             planar_only: true,
+            legalize_curved: false,
         }
     }
 }
@@ -452,12 +456,6 @@ fn count_bad(mesh: &Mesh, patch: &[MeshFaceId], opts: &RefineOptions) -> usize {
         .count()
 }
 
-fn patch_chart(mesh: &Mesh, patch: &[MeshFaceId]) -> Option<LocalChart> {
-    let face = *patch.first()?;
-    let [a, b, c] = mesh.triangle_positions(face);
-    LocalChart::from_triangle(a, b, c)
-}
-
 fn circumcenter(a: Point3, b: Point3, c: Point3) -> Option<Point3> {
     let u = b - a;
     let v = c - a;
@@ -485,19 +483,36 @@ fn barycentric(a: Point2, b: Point2, c: Point2, p: Point2) -> Option<[f64; 3]> {
 fn containing_triangle(
     mesh: &Mesh,
     patch: &[MeshFaceId],
-    chart: &LocalChart,
-    p: Point2,
+    point: Point3,
 ) -> Option<(MeshFaceId, [f64; 3])> {
     const MARGIN: f64 = 1e-9;
     for &face in patch {
         let [a, b, c] = mesh.triangle_positions(face);
-        let Some(weights) = barycentric(chart.project(a), chart.project(b), chart.project(c), p)
-        else {
+        let Some(chart) = LocalChart::from_triangle(a, b, c) else {
             continue;
         };
-        if weights.iter().all(|w| *w > MARGIN && *w < 1.0 - MARGIN) {
-            return Some((face, weights));
+        let qa = chart.project(a);
+        let qb = chart.project(b);
+        let qc = chart.project(c);
+        let qp = chart.project(point);
+        let Some(weights) = barycentric(qa, qb, qc, qp) else {
+            continue;
+        };
+        if !weights.iter().all(|w| *w > MARGIN && *w < 1.0 - MARGIN) {
+            continue;
         }
+        // Reject a triangle whose plane is far from the point; on a curved
+        // patch the tangent plane is only a local chart.
+        let normal = (b - a).cross(c - a).normalize()?;
+        let scale = (b - a)
+            .length()
+            .max((c - b).length())
+            .max((a - c).length())
+            .max(1e-12);
+        if (point - a).dot(normal).abs() > 0.5 * scale {
+            continue;
+        }
+        return Some((face, weights));
     }
     None
 }
@@ -605,9 +620,6 @@ fn find_action(
     rejected_faces: &mut HashSet<MeshFaceId>,
     stats: &mut RefineStats,
 ) -> Result<Option<RefineAction>> {
-    let Some(chart) = patch_chart(mesh, patch) else {
-        return Ok(None);
-    };
     for &face in patch {
         if rejected_faces.contains(&face) {
             continue;
@@ -663,9 +675,7 @@ fn find_action(
             // interior insertion when the circumcenter lies inside the patch.
         }
 
-        let Some((container, weights)) =
-            containing_triangle(mesh, patch, &chart, chart.project(point))
-        else {
+        let Some((container, weights)) = containing_triangle(mesh, patch, point) else {
             rejected_faces.insert(face);
             stats.rejected += 1;
             continue;
@@ -683,6 +693,24 @@ fn find_action(
     Ok(None)
 }
 
+fn refresh_patch_normals(
+    ctx: Option<&Context>,
+    mesh: &mut Mesh,
+    patch: &[MeshFaceId],
+    planar_only: bool,
+) -> Result<()> {
+    if let Some(ctx) = ctx {
+        for &face in patch {
+            crate::mesher::compute_face_corner_normals(ctx, mesh, face)?;
+        }
+    } else if planar_only {
+        for &face in patch {
+            mesh.set_face_flat_normals(face)?;
+        }
+    }
+    Ok(())
+}
+
 fn refine_patch(
     mesh: &mut Mesh,
     patch: &[MeshFaceId],
@@ -698,11 +726,13 @@ fn refine_patch(
         stats.skipped_patches = 1;
         return Ok(stats);
     }
+    let do_legalize = planar || opts.legalize_curved;
 
     let seed = patch[0];
     let legalize_opts = legalize_options(opts);
-    if opts.legalize_first {
+    if opts.legalize_first && do_legalize {
         stats.legalize = Some(legalize_patch(mesh, patch, &legalize_opts)?);
+        refresh_patch_normals(ctx, mesh, patch, opts.planar_only)?;
     }
 
     let mut rejected_faces = HashSet::new();
@@ -727,14 +757,12 @@ fn refine_patch(
         }
 
         let refreshed = collect_patch(mesh, seed);
-        if opts.planar_only {
-            for &face in &refreshed {
-                mesh.set_face_flat_normals(face)?;
-            }
+        if do_legalize {
+            let post = legalize_patch(mesh, &refreshed, &legalize_opts)?;
+            stats.flipped += post.flips;
+            stats.rejected += post.rejected;
         }
-        let post = legalize_patch(mesh, &refreshed, &legalize_opts)?;
-        stats.flipped += post.flips;
-        stats.rejected += post.rejected;
+        refresh_patch_normals(ctx, mesh, &refreshed, opts.planar_only)?;
     }
 
     let final_patch = collect_patch(mesh, seed);
@@ -1120,6 +1148,241 @@ mod tests {
             (mesh.volume() - volume).abs() / volume < 1e-3,
             "volume changed by more than 0.1%"
         );
+    }
+
+    fn refined_cylinder() -> (Context, Mesh) {
+        use crate::compiler::build_cylinder_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        (ctx, mesh)
+    }
+
+    #[test]
+    fn refines_a_cylinder_and_keeps_radial_normals() {
+        let (ctx, mut mesh) = refined_cylinder();
+        let volume = mesh.volume();
+        let opts = RefineOptions {
+            target_edge_length: Some(1.0),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 20,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        eprintln!("cylinder refine stats: {stats:?}");
+        assert_eq!(stats.skipped_patches, 0);
+        assert!(stats.inserted > 0);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() / volume < 1e-3);
+
+        let corners = mesh.corner_normals();
+        assert!(corners.len() == mesh.face_count() * 3);
+        assert!(corners.iter().all(Option::is_some));
+        for (face_id, face) in mesh.faces() {
+            let source = face.source.unwrap();
+            if !matches!(
+                ctx.surface(ctx.face(source).surface),
+                crate::geom::Surface::Cylinder(_)
+            ) {
+                continue;
+            }
+            let normals = mesh.face_corner_normals(face_id).unwrap();
+            let mut h = face.half_edge;
+            for normal in normals {
+                let normal = normal.unwrap();
+                let p = mesh.vertex(mesh.half_edge(h).origin).position;
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                assert!(normal.z.abs() < 1e-9, "cylinder wall normal is not radial");
+                let radial = Point3::new(p.x, p.y, 0.0).normalize().unwrap();
+                assert!(normal.dot(radial) > 1.0 - 1e-9);
+                h = mesh.half_edge(h).next;
+            }
+        }
+    }
+
+    #[test]
+    fn refines_a_sphere_and_keeps_radial_normals_at_poles() {
+        use crate::compiler::build_sphere_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mut mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let volume = mesh.volume();
+        let target = mesh.quality().max_edge_length * 0.8;
+
+        let opts = RefineOptions {
+            target_edge_length: Some(target),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 20,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        eprintln!("sphere refine stats: {stats:?}");
+        assert_eq!(stats.skipped_patches, 0);
+        assert!(stats.inserted > 0);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() / volume < 1e-3);
+
+        let corners = mesh.corner_normals();
+        assert!(corners.iter().all(Option::is_some));
+        for (face_id, _) in mesh.faces() {
+            let normals = mesh.face_corner_normals(face_id).unwrap();
+            let mut h = mesh.face(face_id).half_edge;
+            for normal in normals {
+                let normal = normal.unwrap();
+                let p = mesh.vertex(mesh.half_edge(h).origin).position;
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                let radial = p.normalize().unwrap();
+                assert!(normal.dot(radial) > 1.0 - 1e-9);
+                h = mesh.half_edge(h).next;
+            }
+        }
+    }
+
+    #[test]
+    fn refines_a_cone_and_preserves_apex_normals() {
+        use crate::compiler::build_cone_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_cone_exact(&mut ctx, 3.0, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mut mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let volume = mesh.volume();
+        let target = mesh.quality().max_edge_length * 0.8;
+        let opts = RefineOptions {
+            target_edge_length: Some(target),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 20,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        eprintln!("cone refine stats: {stats:?}");
+        assert!(stats.inserted > 0);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() / volume < 1e-3);
+
+        let apex = Point3::new(0.0, 0.0, 5.0);
+        let mut apex_normals = Vec::new();
+        for (_, face) in mesh.faces() {
+            let mut h = face.half_edge;
+            let mut positions = [Point3::ZERO; 3];
+            let mut normals = [Point3::ZERO; 3];
+            for k in 0..3 {
+                let he = mesh.half_edge(h);
+                positions[k] = mesh.vertex(he.origin).position;
+                normals[k] = mesh
+                    .half_edge(h)
+                    .normal
+                    .expect("cone corner normal missing");
+                h = he.next;
+            }
+            let apex_corners: Vec<usize> = (0..3)
+                .filter(|&k| positions[k].distance(apex) < 1e-9)
+                .collect();
+            if apex_corners.len() != 1 {
+                continue;
+            }
+            let ai = apex_corners[0];
+            let (b0, b1) = match ai {
+                0 => (1, 2),
+                1 => (0, 2),
+                _ => (0, 1),
+            };
+            let expected = (normals[b0] + normals[b1]).normalize().unwrap();
+            assert!((normals[ai].length() - 1.0).abs() < 1e-9);
+            assert!(normals[ai].distance(expected) < 1e-9);
+            apex_normals.push(normals[ai]);
+        }
+        assert!(apex_normals.len() > 4);
+    }
+
+    #[test]
+    fn refines_one_steinmetz_patch_and_keeps_normals() {
+        use crate::boolean::{BoolOp, boolean};
+        use crate::compiler::build_cylinder_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mut mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let volume = mesh.volume();
+
+        let seed = mesh
+            .faces()
+            .find(|(_, face)| {
+                face.source
+                    .map(|source| {
+                        matches!(
+                            ctx.surface(ctx.face(source).surface),
+                            crate::geom::Surface::Cylinder(_)
+                        )
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|(face_id, _)| face_id)
+            .expect("expected a curved Steinmetz face");
+
+        let opts = RefineOptions {
+            target_edge_length: Some(0.5),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 2,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face_with_context(&ctx, &mut mesh, seed, &opts).unwrap();
+        eprintln!("steinmetz patch stats: {stats:?}");
+        assert!(stats.inserted > 0);
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() / volume < 1e-3);
+        let corners = mesh.corner_normals();
+        assert!(corners.iter().all(Option::is_some));
+        assert!(corners.iter().all(|normal| {
+            normal
+                .map(|n| (n.length() - 1.0).abs() < 1e-9)
+                .unwrap_or(false)
+        }));
     }
 
     #[test]

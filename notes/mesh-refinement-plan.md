@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0, R1, R2, and R3 complete; R4+ pending
+Status: draft — R0–R4 complete; R5+ pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -338,6 +338,31 @@ Validation:
 - Corner normals are not re-evaluated after non-planar refinement yet; that is
   R4 work. Newly split faces therefore temporarily lack populated corner normals.
 
+## R4 progress (complete)
+
+Curved faces now use the surface-aware path:
+
+- Insertion containment uses a per-triangle tangent chart; the projected
+  circumcenter is projected to the surface with `Surface::project_uv` and
+  re-evaluated with `Surface::eval`.
+- `compute_face_corner_normals` was factored out of the mesher so refined faces
+  can re-evaluate per-corner normals from their source surface. This preserves
+  sphere-pole radial normals and the cone-apex "between the base normals" rule.
+- `legalize_curved` is opt-in and defaults to false. Full flips-only legalization
+  of curved patches remains approximate and expensive; R4 uses projection,
+  insertion, and normal refresh without forcing curved legalization.
+
+Validation:
+
+- Cylinder r=3 h=10: 40 insertions; watertight/manifold; lateral corner normals
+  stay radial and unit.
+- Sphere r=5: 80 insertions; watertight/manifold; all corner normals unit and
+  radial, including pole vertices.
+- Cone r=3 h=5: refinement inserts at least one point; apex corner normals are
+  unit and equal to the mean of the two base normals.
+- Steinmetz bicylinder, one curved patch: 2 insertions; watertight/manifold;
+  all corner normals populated and unit.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
@@ -388,13 +413,14 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
         `Surface::eval`; keep boundary samples locked.
   - [x] Tests on a curved-profile extrusion and the engraved glyph wall.
 
-- [ ] **R4 — curved faces**
-  - [ ] Tangent chart and closest-point projection for cylinder, cone, and
-        sphere.
-  - [ ] Re-evaluate corner normals after refinement, including the cone-apex
+- [x] **R4 — curved faces**
+  - [x] Per-triangle tangent chart and surface projection for cylinder, cone,
+        and sphere; `legalize_curved` is an opt-in gate for curved flips.
+  - [x] Re-evaluate corner normals after refinement via
+        `compute_face_corner_normals`, including sphere poles and the cone-apex
         rule.
-  - [ ] Tests: cylinder/sphere/Steinmetz quality improves and topology stays
-        intact.
+  - [x] Tests: cylinder/sphere/cone refinement, Steinmetz single-patch
+        refinement, radial/pole/apex normals, and topology/volume preservation.
 
 - [ ] **R5 — Python API and viewer**
   - [ ] Expose legalize-only and refine entry points in Python.

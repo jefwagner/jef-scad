@@ -98,78 +98,86 @@ pub fn mesh_solid_set(ctx: &Context, set: SolidSetId, params: &MeshParams) -> Re
 /// several faces can carry a distinct normal in each one. The normal is
 /// evaluated at the corner's `(u, v)` when available; generated interior
 /// vertices fall back to projecting their position onto the surface.
+pub(crate) fn compute_face_corner_normals(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    face_id: MeshFaceId,
+) -> Result<()> {
+    let face = mesh.face(face_id).clone();
+    let Some(source_face) = face.source else {
+        return Ok(());
+    };
+    let brep_face = ctx.face(source_face);
+    let surface = ctx.surface(brep_face.surface);
+
+    let mut corners = [(Point3::ZERO, None); 3];
+    let mut half_edge = face.half_edge;
+    for corner in &mut corners {
+        let he = mesh.half_edge(half_edge);
+        *corner = (mesh.vertex(he.origin).position, he.uv);
+        half_edge = he.next;
+    }
+    let geometric = (corners[1].0 - corners[0].0)
+        .cross(corners[2].0 - corners[0].0)
+        .normalize()
+        .unwrap_or(Point3::ZERO);
+
+    let mut normals = [Point3::ZERO; 3];
+    for (i, (position, uv)) in corners.iter().enumerate() {
+        let uv = (*uv).or_else(|| surface.project_uv(*position));
+        let normal = uv
+            .and_then(|uv| surface.normal(uv.u, uv.v))
+            .or_else(|| match surface {
+                // A sphere pole has no `du`; its normal is still radial.
+                crate::geom::Surface::Sphere(s) => (*position - s.center).normalize(),
+                _ => None,
+            })
+            .map(|n| match brep_face.sense {
+                FaceSense::Aligned => n,
+                FaceSense::AntiAligned => -n,
+            })
+            .unwrap_or(geometric);
+        normals[i] = normal;
+    }
+
+    // A cone apex has no surface normal because `du` vanishes there. Its
+    // limiting normal depends on the angular sector, so use the direction
+    // between the two base normals of this triangle rather than the facet
+    // normal. Keep the result per corner; the fan deliberately varies.
+    if let crate::geom::Surface::Cone(cone) = surface {
+        let scale = corners[0]
+            .0
+            .distance(corners[1].0)
+            .max(corners[1].0.distance(corners[2].0))
+            .max(corners[2].0.distance(corners[0].0));
+        let tol = ctx.tolerance.dist(scale);
+        let mut apex_corner = None;
+        let mut apex_count = 0;
+        for (i, (position, _)) in corners.iter().enumerate() {
+            if position.distance(cone.apex) <= tol {
+                apex_corner = Some(i);
+                apex_count += 1;
+            }
+        }
+        if apex_count == 1 {
+            let ai = apex_corner.unwrap();
+            let (b0, b1) = match ai {
+                0 => (1, 2),
+                1 => (0, 2),
+                _ => (0, 1),
+            };
+            if let Some(normal) = (normals[b0] + normals[b1]).normalize() {
+                normals[ai] = normal;
+            }
+        }
+    }
+    mesh.set_face_corner_normals(face_id, normals)
+}
+
 fn compute_corner_normals(ctx: &Context, mesh: &mut Mesh) -> Result<()> {
     let face_ids: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
     for face_id in face_ids {
-        let face = mesh.face(face_id).clone();
-        let Some(source_face) = face.source else {
-            continue;
-        };
-        let brep_face = ctx.face(source_face);
-        let surface = ctx.surface(brep_face.surface);
-
-        let mut corners = [(Point3::ZERO, None); 3];
-        let mut half_edge = face.half_edge;
-        for corner in &mut corners {
-            let he = mesh.half_edge(half_edge);
-            *corner = (mesh.vertex(he.origin).position, he.uv);
-            half_edge = he.next;
-        }
-        let geometric = (corners[1].0 - corners[0].0)
-            .cross(corners[2].0 - corners[0].0)
-            .normalize()
-            .unwrap_or(Point3::ZERO);
-
-        let mut normals = [Point3::ZERO; 3];
-        for (i, (position, uv)) in corners.iter().enumerate() {
-            let uv = (*uv).or_else(|| surface.project_uv(*position));
-            let normal = uv
-                .and_then(|uv| surface.normal(uv.u, uv.v))
-                .or_else(|| match surface {
-                    // A sphere pole has no `du`; its normal is still radial.
-                    crate::geom::Surface::Sphere(s) => (*position - s.center).normalize(),
-                    _ => None,
-                })
-                .map(|n| match brep_face.sense {
-                    FaceSense::Aligned => n,
-                    FaceSense::AntiAligned => -n,
-                })
-                .unwrap_or(geometric);
-            normals[i] = normal;
-        }
-
-        // A cone apex has no surface normal because `du` vanishes there. Its
-        // limiting normal depends on the angular sector, so use the direction
-        // between the two base normals of this triangle rather than the facet
-        // normal. Keep the result per corner; the fan deliberately varies.
-        if let crate::geom::Surface::Cone(cone) = surface {
-            let scale = corners[0]
-                .0
-                .distance(corners[1].0)
-                .max(corners[1].0.distance(corners[2].0))
-                .max(corners[2].0.distance(corners[0].0));
-            let tol = ctx.tolerance.dist(scale);
-            let mut apex_corner = None;
-            let mut apex_count = 0;
-            for (i, (position, _)) in corners.iter().enumerate() {
-                if position.distance(cone.apex) <= tol {
-                    apex_corner = Some(i);
-                    apex_count += 1;
-                }
-            }
-            if apex_count == 1 {
-                let ai = apex_corner.unwrap();
-                let (b0, b1) = match ai {
-                    0 => (1, 2),
-                    1 => (0, 2),
-                    _ => (0, 1),
-                };
-                if let Some(normal) = (normals[b0] + normals[b1]).normalize() {
-                    normals[ai] = normal;
-                }
-            }
-        }
-        mesh.set_face_corner_normals(face_id, normals)?;
+        compute_face_corner_normals(ctx, mesh, face_id)?;
     }
     Ok(())
 }
