@@ -732,6 +732,13 @@ fn polygon_area_loop(pts: &[(Point2, u32)]) -> f64 {
     a
 }
 
+#[derive(Clone, Copy)]
+enum BridgeMode {
+    OuterThenAny,
+    Any,
+    OuterOnly,
+}
+
 fn triangulate_with_holes(
     loops: &[Vec<(Point2, u32)>],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
@@ -739,21 +746,73 @@ fn triangulate_with_holes(
     if loops.is_empty() {
         return Ok(Vec::new());
     }
-    let mut poly = loops[0].clone();
-    let mut holes: Vec<Vec<(Point2, u32)>> = loops[1..].to_vec();
-    // Process holes right-to-left.
-    holes.sort_by(|a, b| {
-        let ra = a.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
-        let rb = b.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
-        rb.partial_cmp(&ra).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    for hole in &holes {
-        poly = bridge_hole(&poly, hole)?;
+    let outer_ids: std::collections::HashSet<u32> = loops[0].iter().map(|p| p.1).collect();
+    let holes = loops[1..].to_vec();
+
+    let mut orders: Vec<Vec<Vec<(Point2, u32)>>> = Vec::new();
+    let mut right_to_left = holes.clone();
+    right_to_left.sort_by(|a, b| hole_max_u(b).total_cmp(&hole_max_u(a)));
+    orders.push(right_to_left);
+    let mut left_to_right = holes.clone();
+    left_to_right.sort_by(|a, b| hole_max_u(a).total_cmp(&hole_max_u(b)));
+    orders.push(left_to_right);
+    let mut area_desc = holes.clone();
+    area_desc.sort_by(|a, b| hole_bbox_area(b).total_cmp(&hole_bbox_area(a)));
+    orders.push(area_desc);
+    let mut area_asc = holes;
+    area_asc.sort_by(|a, b| hole_bbox_area(a).total_cmp(&hole_bbox_area(b)));
+    orders.push(area_asc);
+
+    for ordered in orders {
+        for mode in [
+            BridgeMode::OuterThenAny,
+            BridgeMode::Any,
+            BridgeMode::OuterOnly,
+        ] {
+            let mut poly = loops[0].clone();
+            let mut ok = true;
+            for hole in &ordered {
+                match bridge_hole(&poly, hole, &outer_ids, mode) {
+                    Ok(next) => poly = next,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut attempt_used = used_diagonals.clone();
+            if let Ok(tris) = ear_clip(&poly, &mut attempt_used) {
+                *used_diagonals = attempt_used;
+                return Ok(tris);
+            }
+        }
     }
-    ear_clip(&poly, used_diagonals)
+    degenerate("failed to triangulate face with holes")
 }
 
-fn bridge_hole(poly: &[(Point2, u32)], hole: &[(Point2, u32)]) -> Result<Vec<(Point2, u32)>> {
+fn hole_max_u(hole: &[(Point2, u32)]) -> f64 {
+    hole.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn hole_bbox_area(hole: &[(Point2, u32)]) -> f64 {
+    let mut lo = Point2::new(f64::INFINITY, f64::INFINITY);
+    let mut hi = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in hole {
+        lo = Point2::new(lo.u.min(p.0.u), lo.v.min(p.0.v));
+        hi = Point2::new(hi.u.max(p.0.u), hi.v.max(p.0.v));
+    }
+    (hi.u - lo.u) * (hi.v - lo.v)
+}
+
+fn bridge_hole(
+    poly: &[(Point2, u32)],
+    hole: &[(Point2, u32)],
+    outer_ids: &std::collections::HashSet<u32>,
+    mode: BridgeMode,
+) -> Result<Vec<(Point2, u32)>> {
     if hole.len() < 3 {
         return degenerate("hole has fewer than three vertices");
     }
@@ -774,22 +833,33 @@ fn bridge_hole(poly: &[(Point2, u32)], hole: &[(Point2, u32)]) -> Result<Vec<(Po
         .map(|(i, _)| i)
         .unwrap();
     let hp = hole[h].0;
-    let mut best: Option<(usize, f64)> = None;
-    for (k, &(c, _)) in poly.iter().enumerate() {
-        if c.u + 1e-12 < hp.u {
-            continue;
+    let find = |restrict_outer: bool| -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (k, &(c, _)) in poly.iter().enumerate() {
+            if restrict_outer && !outer_ids.contains(&poly[k].1) {
+                continue;
+            }
+            if c.u + 1e-12 < hp.u {
+                continue;
+            }
+            if c.distance(hp) <= 0.0 {
+                continue;
+            }
+            if !bridge_visible(hp, c, poly, hole, k) {
+                continue;
+            }
+            let d = c.distance(hp);
+            if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((k, d));
+            }
         }
-        if c.distance(hp) <= 0.0 {
-            continue;
-        }
-        if !bridge_visible(hp, c, poly, hole, k) {
-            continue;
-        }
-        let d = c.distance(hp);
-        if best.map(|(_, bd)| d < bd).unwrap_or(true) {
-            best = Some((k, d));
-        }
-    }
+        best
+    };
+    let best = match mode {
+        BridgeMode::OuterThenAny => find(true).or_else(|| find(false)),
+        BridgeMode::Any => find(false),
+        BridgeMode::OuterOnly => find(true),
+    };
     let k = match best {
         Some((k, _)) => k,
         None => return degenerate("no visible bridge from hole to outer loop"),
@@ -881,7 +951,10 @@ fn ear_clip(
                     {
                         continue;
                     }
-                    if point_in_triangle(poly[other].0, a, b, c) {
+                    let p = poly[other].0;
+                    // Vertices on the two polygon edges are harmless; one on
+                    // the closing diagonal would create a T-junction.
+                    if point_in_triangle(p, a, b, c) || point_on_segment(p, a, c) {
                         contains = true;
                         break;
                     }
@@ -924,12 +997,17 @@ fn ear_clip(
 }
 
 fn point_in_triangle(p: Point2, a: Point2, b: Point2, c: Point2) -> bool {
-    let o1 = orient2d(a, b, p);
-    let o2 = orient2d(b, c, p);
-    let o3 = orient2d(c, a, p);
-    let neg = o1 == Sign::Neg || o2 == Sign::Neg || o3 == Sign::Neg;
-    let pos = o1 == Sign::Pos || o2 == Sign::Pos || o3 == Sign::Pos;
-    !(neg && pos)
+    orient2d(a, b, p) == Sign::Pos
+        && orient2d(b, c, p) == Sign::Pos
+        && orient2d(c, a, p) == Sign::Pos
+}
+
+fn point_on_segment(p: Point2, a: Point2, b: Point2) -> bool {
+    orient2d(a, b, p) == Sign::Zero
+        && p.u >= a.u.min(b.u)
+        && p.u <= a.u.max(b.u)
+        && p.v >= a.v.min(b.v)
+        && p.v <= a.v.max(b.v)
 }
 
 #[cfg(test)]

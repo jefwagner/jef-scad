@@ -57,3 +57,17 @@ def test_appended_rejects_open_paths():
         square().appended(open_path)
     with pytest.raises(RuntimeError, match="open contours"):
         open_path.appended(square())
+
+
+def test_components_split_islands_and_keep_holes():
+    a = square(0.0, 10.0)
+    b = a.translated(20.0, 0.0)
+    parts = a.appended(b).components()
+    assert len(parts) == 2
+    assert parts[0].area() == pytest.approx(100.0)
+    assert parts[1].area() == pytest.approx(100.0)
+
+    glyph = js.font_text("tests/data/DejaVuSans.ttf", "6.")
+    glyph_parts = glyph.components()
+    assert len(glyph_parts) == 2
+    assert sorted(len(part.contours()) for part in glyph_parts) == [1, 2]

@@ -271,6 +271,64 @@ impl PathData {
         Ok(next)
     }
 
+    /// Split a closed contour set into single-outer components, carrying each
+    /// outer contour's holes with it. Disjoint islands become separate paths.
+    pub fn components(&self) -> Result<Vec<Self>> {
+        if self.has_open_contour() {
+            return invalid("path has open contours");
+        }
+        if self.contours.is_empty() {
+            return Ok(Vec::new());
+        }
+        let nesting = self.nesting()?;
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut outer_areas: Vec<f64> = Vec::new();
+        for (i, n) in nesting.iter().enumerate() {
+            if n.is_outer {
+                groups.push(vec![i]);
+                outer_areas.push(n.signed_area.abs());
+            }
+        }
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        for (i, n) in nesting.iter().enumerate() {
+            if n.is_outer {
+                continue;
+            }
+            let contour = &self.contours[i];
+            let representative = contour
+                .segments
+                .first()
+                .map(|s| s.eval(s.domain().0))
+                .ok_or_else(|| JefscadError::InvalidInput("contour has no segments".into()))?;
+            let owner = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, group)| {
+                    point_in_contour_approx(representative, &self.contours[group[0]])
+                })
+                .min_by(|(ia, _), (ib, _)| outer_areas[*ia].total_cmp(&outer_areas[*ib]))
+                .map(|(gi, _)| gi);
+            let Some(owner) = owner else {
+                return invalid(format!("cannot assign contour {i} to an outer contour"));
+            };
+            groups[owner].push(i);
+        }
+
+        let mut out = Vec::with_capacity(groups.len());
+        for group in groups {
+            let mut component = PathData::new();
+            component.contours = group
+                .into_iter()
+                .map(|i| self.contours[i].clone())
+                .collect();
+            out.push(component.finish()?);
+        }
+        Ok(out)
+    }
+
     /// Approximate even-odd point-in-path test over sampled contours.
     /// Used only for nesting classification and winding validation.
     pub fn contains_point_approx(&self, p: Point2) -> bool {
@@ -676,5 +734,16 @@ mod tests {
 
         let open = PathData::new().start_contour(0.0, 0.0).unwrap();
         assert!(a.appended(&open).is_err());
+    }
+
+    #[test]
+    fn components_split_islands() {
+        let a = square().finish().unwrap();
+        let b = a.translated(20.0, 0.0);
+        let c = a.appended(&b).unwrap();
+        let parts = c.components().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0].area().unwrap() - 100.0).abs() < 1e-12);
+        assert!((parts[1].area().unwrap() - 100.0).abs() < 1e-12);
     }
 }

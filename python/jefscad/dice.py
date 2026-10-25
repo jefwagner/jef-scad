@@ -8,10 +8,11 @@ points and nodes between face-local coordinates and world coordinates.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
-from ._jefscad import Node, Path2D, difference, extrude
+from ._jefscad import Node, Path2D, difference, extrude, font_text, union
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -257,6 +258,35 @@ def _coerce_frame(
     return face_frame(face, up=up, rotate=rotate)
 
 
+_MIN_TOOL_OVERCUT = 1e-3
+
+
+def _extrude_parts_on_face(
+    path: Path2D,
+    frame: FaceFrame,
+    depth: float,
+    overcut: float,
+) -> list[Node]:
+    if not depth > 0.0:
+        raise ValueError("depth must be positive")
+    if not overcut >= 0.0:
+        raise ValueError("overcut must be non-negative")
+    parts = path.components()
+    if not parts:
+        raise ValueError("path has no closed contours")
+    height = depth + overcut
+    return [
+        frame.place(extrude(part, height), local_origin=(0.0, 0.0, -depth))
+        for part in parts
+    ]
+
+
+def _combine_tools(tools: list[Node]) -> Node:
+    if len(tools) == 1:
+        return tools[0]
+    return union(*tools)
+
+
 def extrude_on_face(
     path: Path2D,
     face: dict[str, Any] | FaceFrame,
@@ -271,17 +301,10 @@ def extrude_on_face(
     The local extrusion spans from ``-depth`` to ``+overcut`` along the face
     normal, so the top is exactly on the face by default and the groove is
     ``depth`` deep. The returned node is the subtractor, not the result of the
-    boolean.
+    boolean. Multi-island paths are returned as a union of their components.
     """
-    if not depth > 0.0:
-        raise ValueError("depth must be positive")
-    if not overcut >= 0.0:
-        raise ValueError("overcut must be non-negative")
     frame = _coerce_frame(face, up, rotate)
-    return frame.place(
-        extrude(path, depth + overcut),
-        local_origin=(0.0, 0.0, -depth),
-    )
+    return _combine_tools(_extrude_parts_on_face(path, frame, depth, overcut))
 
 
 def engrave_on_face(
@@ -295,17 +318,163 @@ def engrave_on_face(
     rotate: float = 0.0,
 ) -> Node:
     """Engrave ``path`` into one face of ``node`` and return the result."""
-    return difference(
-        node,
-        extrude_on_face(path, face, depth, overcut, up=up, rotate=rotate),
+    frame = _coerce_frame(face, up, rotate)
+    # A tiny positive overcut keeps the tool caps off the die face. This is
+    # still visually flush, but avoids the coplanar multi-solid case for text
+    # with several disconnected glyphs.
+    tools = _extrude_parts_on_face(
+        path,
+        frame,
+        depth,
+        max(overcut, _MIN_TOOL_OVERCUT),
     )
+    return difference(node, _combine_tools(tools))
+
+
+def _per_face(value: float | Mapping[int, float], index: int, default: float) -> float:
+    if isinstance(value, Mapping):
+        return float(value.get(index, default))
+    return float(value)
+
+
+def _per_face_size(
+    value: float | Mapping[int, float] | None,
+    index: int,
+) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, Mapping):
+        item = value.get(index)
+        return None if item is None else float(item)
+    return float(value)
+
+
+def _label_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Sequence):
+        return "\n".join(str(item) for item in value)
+    raise TypeError("label must be a string or a sequence of strings")
+
+
+def _normalize_labels(labels: Any) -> list[tuple[int, Any]]:
+    if isinstance(labels, Mapping):
+        items = list(labels.items())
+    else:
+        items = []
+        for item in labels:
+            if not isinstance(item, Sequence) or len(item) != 2:
+                raise ValueError("labels must be a mapping or a sequence of (face_index, text) pairs")
+            items.append((item[0], item[1]))
+
+    seen: set[int] = set()
+    out: list[tuple[int, Any]] = []
+    for index, text in items:
+        if not isinstance(index, int):
+            raise ValueError(f"face index must be an int, got {index!r}")
+        if index in seen:
+            raise ValueError(f"duplicate face index {index}")
+        seen.add(index)
+        out.append((index, text))
+    return out
+
+
+def _fitted_face_text(
+    face: dict[str, Any],
+    font: str,
+    text: Any,
+    size: float | None,
+    margin: float,
+    rotate: float,
+    up: Vec3,
+) -> tuple[FaceFrame, Path2D]:
+    frame = face_frame(face, up=up, rotate=rotate)
+    target = size
+    if target is None:
+        (lo, hi) = face_outline(face, frame).bounds()
+        target = min(hi[0] - lo[0], hi[1] - lo[1])
+        if not target > 0.0:
+            raise ValueError("face has zero local extent")
+    path = font_text(font, _label_text(text), target_size=target, margin=margin)
+    return frame, path
+
+
+def engrave_labels(
+    node: Node,
+    labels: Mapping[int, Any] | Sequence[tuple[int, Any]],
+    font: str,
+    *,
+    size: float | Mapping[int, float] | None = None,
+    depth: float = 1.0,
+    overcut: float = 0.0,
+    margin: float | Mapping[int, float] = 0.15,
+    up: Vec3 = (0.0, 0.0, 1.0),
+    rotate: float | Mapping[int, float] = 0.0,
+) -> Node:
+    """Engrave one or more strings into explicitly selected faces.
+
+    ``labels`` maps zero-based face indices to a string, or to a sequence of
+    strings which are stacked as lines. All text is fitted to the face and
+    placed upright from the same local frame used by ``face_preview``.
+    """
+    faces = node.faces()
+    tools = []
+    for index, text in _normalize_labels(labels):
+        if not 0 <= index < len(faces):
+            raise ValueError(f"face index {index} is out of range for {len(faces)} faces")
+        face = faces[index]
+        face_margin = _per_face(margin, index, 0.15)
+        face_rotate = _per_face(rotate, index, 0.0)
+        face_size = _per_face_size(size, index)
+        frame, path = _fitted_face_text(
+            face,
+            font,
+            text,
+            face_size,
+            face_margin,
+            face_rotate,
+            up,
+        )
+        tools.extend(
+            _extrude_parts_on_face(
+                path,
+                frame,
+                depth,
+                max(overcut, _MIN_TOOL_OVERCUT),
+            )
+        )
+    if not tools:
+        return node
+    return difference(node, _combine_tools(tools))
+
+
+def face_preview(
+    node: Node,
+    face_index: int,
+    text: Any,
+    font: str,
+    *,
+    size: float | None = None,
+    margin: float = 0.15,
+    up: Vec3 = (0.0, 0.0, 1.0),
+    rotate: float = 0.0,
+) -> Path2D:
+    """Return the face outline plus the fitted text in face-local coordinates."""
+    faces = node.faces()
+    if not 0 <= face_index < len(faces):
+        raise ValueError(f"face index {face_index} is out of range for {len(faces)} faces")
+    face = faces[face_index]
+    frame, glyph = _fitted_face_text(face, font, text, size, margin, rotate, up)
+    return face_outline(face, frame).appended(glyph)
 
 
 __all__ = [
     "FaceFrame",
+    "engrave_labels",
     "engrave_on_face",
     "extrude_on_face",
     "face_frame",
     "face_outline",
+    "face_preview",
     "faces",
 ]

@@ -135,13 +135,18 @@ two glyphs, bounds obey `target_size`, and whitespace/missing glyphs raise.
   the face normal, so the top is flush with the face (`overcut=0`) or protrudes
   `overcut` outside it.
 - Return `difference(node, placed)`.
+- Multi-island paths are split with `Path2D.components()`; their placed
+  extrusions are unioned into one subtractor.
 
 `dice.engrave_labels(node, labels, font, ...) -> Node`:
 
 - `labels` accepts either `{face_index: text_or_list_of_texts}` or a sequence
   of `(face_index, text)` pairs. Indices are zero-based. A list of texts is
   stacked as separate lines.
-- Compute all face frames first, then one `difference(node, *engravers)`.
+- Compute all face frames first, split every label into single-outer
+  components, union all component tools into one multi-solid tool, and do one
+  `difference`. A tiny internal overcut keeps the tool caps off the die face;
+  the visible groove remains `depth` deep.
 - Text size defaults to `min(local face width, local face height)`; a `size=`
   override and per-label `margin` are available.
 - Text up defaults to local `+y` (which came from world `+z`, or `+y` for
@@ -172,7 +177,7 @@ After the helpers are green, add a marimo notebook (or extend
 3. [x] `Path2D.appended/translated/scaled`.
 4. [x] `font_text` and tests (`"A"`, `"6."`, `"12"`, multi-line).
 5. [x] `extrude_on_face` + `engrave_on_face`; one-face engraving test.
-6. [ ] `engrave_labels`, preview helper, full-die tests.
+6. [x] `engrave_labels`, preview helper, full-die tests.
 7. [ ] Notebook/example and a small acceptance script.
 
 Each step is separately testable; only step 5 touches the boolean risk area,

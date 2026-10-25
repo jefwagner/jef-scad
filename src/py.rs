@@ -479,6 +479,16 @@ impl PyPath2D {
         Ok(Self::from_data(data))
     }
 
+    /// Split into single-outer components, each carrying its own holes.
+    fn components(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let parts = with_path(self.id, |p| p.components()).map_err(to_pyerr_path)?;
+        let out = PyList::empty(py);
+        for part in parts {
+            out.append(Self::from_data(part))?;
+        }
+        Ok(out.into())
+    }
+
     /// Full geometric payload for the Path2D viewer.
     fn to_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
         let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
