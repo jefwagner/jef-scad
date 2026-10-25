@@ -22,8 +22,8 @@ use crate::mesher::{MeshParams, mesh_solid_set};
 use crate::path::PathData;
 use crate::pis;
 use crate::refine::{
-    LegalizeOptions, LegalizeStats, RefineOptions, RefineStats, delaunayize_mesh, refine_mesh,
-    refine_mesh_with_context,
+    LegalizeOptions, LegalizeStats, RefineOptions, RefineStats, delaunayize_mesh,
+    delaunayize_mesh_with_context, refine_mesh, refine_mesh_with_context,
 };
 use crate::tolerance::Tolerance;
 
@@ -501,11 +501,12 @@ impl PyNode {
         }))
     }
 
-    #[pyo3(signature = (linear_deflection=None, angular_deflection=None))]
+    #[pyo3(signature = (linear_deflection=None, angular_deflection=None, delaunay=false))]
     fn mesh(
         &self,
         linear_deflection: Option<f64>,
         angular_deflection: Option<f64>,
+        delaunay: bool,
     ) -> PyResult<PyMesh> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let bbox = compiled.model.solid_set_bbox(compiled.set);
@@ -516,7 +517,15 @@ impl PyNode {
         if let Some(a) = angular_deflection {
             params.angular_deflection = a;
         }
-        let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
+        let mut mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
+        if delaunay {
+            let legalize = LegalizeOptions {
+                planar_only: false,
+                ..LegalizeOptions::default()
+            };
+            delaunayize_mesh_with_context(&compiled.model, &mut mesh, &legalize)
+                .map_err(to_pyerr)?;
+        }
         Ok(PyMesh {
             mesh,
             context: Some(compiled.model),

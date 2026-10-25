@@ -73,3 +73,14 @@ def test_imported_mesh_cannot_do_surface_refinement(tmp_path):
     m = js.read_stl(str(path))
     with pytest.raises(ValueError, match="surface-aware"):
         m.refine(target_size=1.0, planar_only=False)
+
+
+def test_node_mesh_delaunay_flag():
+    import math
+
+    m = js.cylinder(radius=3.0, height=10.0).mesh(delaunay=True)
+    assert m.is_watertight()
+    assert m.is_manifold()
+    assert m.volume() == pytest.approx(math.pi * 9.0 * 10.0, rel=0.01)
+    assert m.corner_normals is not None
+    assert len(m.corner_normals) == 3 * len(m.triangles)

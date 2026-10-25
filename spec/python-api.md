@@ -74,7 +74,7 @@ node.rotate_y(angle_rad) -> Node
 node.rotate_z(angle_rad) -> Node
 node.rotate(axis, angle_rad) -> Node     # axis is a 3-vector
 node.scale(sx, sy, sz) -> Node           # also accepts scale(s)
-node.mesh(linear_deflection=None, angular_deflection=None) -> Mesh
+node.mesh(linear_deflection=None, angular_deflection=None, delaunay=False) -> Mesh
 # angular_deflection is in radians.
 node.export_stl(path, binary=True) -> None
 node.export_obj(path) -> None
@@ -88,7 +88,11 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   `ValueError("unsupported non-uniform scale before Tier 3")`; see
   `geometry.md` §5.
 - `mesh` compiles the CSG DAG and meshes the result. It raises `RuntimeError` if
-  a boolean cannot be completed.
+  a boolean cannot be completed. With `delaunay=True`, the returned mesh is
+  legalized into a constrained surface-Delaunay triangulation (flips only,
+  locked b-rep boundaries, refreshed corner normals). It changes edge
+  connectivity but not the vertex set; the default is `False` so `mesh()` stays
+  a direct b-rep triangulation.
 - `num_solids()` compiles and returns the number of solids in the result (0, 1,
   or more). It is cheap enough for tests; it does not mesh.
 - `contains(point)` runs PIS and returns true for `Inside` or `OnBoundary`. It

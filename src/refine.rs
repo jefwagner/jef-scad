@@ -148,6 +148,40 @@ pub fn delaunayize_face(
     legalize_patch(mesh, &patch, opts)
 }
 
+/// Surface-aware legalization for b-rep meshes.
+///
+/// Runs the flips-only constrained surface-Delaunay stage and then refreshes
+/// per-corner normals from the source surfaces.
+pub fn delaunayize_mesh_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats> {
+    let stats = delaunayize_mesh(mesh, opts)?;
+    refresh_all_corner_normals(ctx, mesh)?;
+    Ok(stats)
+}
+
+/// Surface-aware legalization for the patch containing `face`.
+pub fn delaunayize_face_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats> {
+    let stats = delaunayize_face(mesh, face, opts)?;
+    refresh_all_corner_normals(ctx, mesh)?;
+    Ok(stats)
+}
+
+fn refresh_all_corner_normals(ctx: &Context, mesh: &mut Mesh) -> Result<()> {
+    let faces: Vec<MeshFaceId> = mesh.faces().map(|(face, _)| face).collect();
+    for face in faces {
+        crate::mesher::compute_face_corner_normals(ctx, mesh, face)?;
+    }
+    Ok(())
+}
+
 /// Legalize every connected patch in the mesh.
 pub fn delaunayize_mesh(mesh: &mut Mesh, opts: &LegalizeOptions) -> Result<LegalizeStats> {
     let mut visited = HashSet::new();
@@ -1383,6 +1417,29 @@ mod tests {
                 .map(|n| (n.length() - 1.0).abs() < 1e-9)
                 .unwrap_or(false)
         }));
+    }
+
+    #[test]
+    fn context_legalization_refreshes_corner_normals() {
+        use crate::compiler::build_cylinder_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mut mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let opts = LegalizeOptions {
+            planar_only: false,
+            ..LegalizeOptions::default()
+        };
+        let _stats = delaunayize_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!(mesh.corner_normals().iter().all(Option::is_some));
     }
 
     #[test]

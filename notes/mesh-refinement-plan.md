@@ -418,6 +418,12 @@ R6 validation:
   rebuild its element table after each refinement pass. Persistent
   parent/child provenance is still future work.
 
+Follow-on integration:
+
+- `Node.mesh(delaunay=False)` now exposes flips-only constrained
+  surface-Delaunay legalization for the generated mesh. It uses
+  `planar_only = false`, keeps b-rep boundary/feature edges locked, changes only
+  edge connectivity, and refreshes corner normals through the source context.
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
