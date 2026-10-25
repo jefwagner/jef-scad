@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::linalg::{Point2, Point3};
 use crate::mesh::{Mesh, MeshEdgeId, MeshFaceId};
 use crate::predicates::{Sign, incircle2d};
+use crate::quality::{TriangleQuality, triangle_quality};
 
 /// Maximum relative out-of-plane distance for a patch to count as planar.
 const PLANAR_TOLERANCE: f64 = 1e-9;
@@ -48,6 +49,81 @@ impl LegalizeStats {
         self.rejected += other.rejected;
         self.illegal_remaining += other.illegal_remaining;
         self.skipped_patches += other.skipped_patches;
+    }
+}
+
+/// Isotropic target edge length for refinement.
+pub trait SizeField {
+    fn target_edge_length(&self, p: Point3) -> f64;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConstantSizeField {
+    pub edge_length: f64,
+}
+
+impl ConstantSizeField {
+    pub fn new(edge_length: f64) -> Self {
+        Self { edge_length }
+    }
+}
+
+impl SizeField for ConstantSizeField {
+    fn target_edge_length(&self, _p: Point3) -> f64 {
+        self.edge_length
+    }
+}
+
+pub struct RefineOptions {
+    pub target_edge_length: Option<f64>,
+    pub size_field: Option<Box<dyn SizeField>>,
+    pub min_angle_deg: f64,
+    pub max_radius_edge: f64,
+    pub max_insertions: usize,
+    pub allow_boundary_split: bool,
+    pub legalize_first: bool,
+    pub planar_only: bool,
+}
+
+impl Default for RefineOptions {
+    fn default() -> Self {
+        Self {
+            target_edge_length: None,
+            size_field: None,
+            min_angle_deg: 25.0,
+            max_radius_edge: 2.0,
+            max_insertions: 100_000,
+            allow_boundary_split: false,
+            legalize_first: true,
+            planar_only: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RefineStats {
+    /// Initial legalization pass, when `legalize_first` is set.
+    pub legalize: Option<LegalizeStats>,
+    pub inserted: usize,
+    /// Flips performed by the post-insertion re-legalization passes.
+    pub flipped: usize,
+    pub rejected: usize,
+    pub remaining_bad: usize,
+    pub skipped_patches: usize,
+}
+
+impl RefineStats {
+    fn add(&mut self, other: Self) {
+        self.inserted += other.inserted;
+        self.flipped += other.flipped;
+        self.rejected += other.rejected;
+        self.remaining_bad += other.remaining_bad;
+        self.skipped_patches += other.skipped_patches;
+        match (self.legalize.as_mut(), other.legalize) {
+            (Some(a), Some(b)) => a.add(b),
+            (None, Some(b)) => self.legalize = Some(b),
+            _ => {}
+        }
     }
 }
 
@@ -287,6 +363,217 @@ fn legalize_patch(
     Ok(stats)
 }
 
+pub fn refine_face(mesh: &mut Mesh, face: MeshFaceId, opts: &RefineOptions) -> Result<RefineStats> {
+    let patch = collect_patch(mesh, face);
+    refine_patch(mesh, &patch, opts)
+}
+
+pub fn refine_mesh(mesh: &mut Mesh, opts: &RefineOptions) -> Result<RefineStats> {
+    let mut visited = HashSet::new();
+    let mut totals = RefineStats::default();
+    let seeds: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
+    for seed in seeds {
+        if visited.contains(&seed) {
+            continue;
+        }
+        let patch = collect_patch(mesh, seed);
+        for &face in &patch {
+            visited.insert(face);
+        }
+        let stats = refine_patch(mesh, &patch, opts)?;
+        totals.add(stats);
+    }
+    Ok(totals)
+}
+
+fn legalize_options(opts: &RefineOptions) -> LegalizeOptions {
+    LegalizeOptions {
+        planar_only: opts.planar_only,
+        ..LegalizeOptions::default()
+    }
+}
+
+fn target_size(opts: &RefineOptions, p: Point3) -> Option<f64> {
+    opts.size_field
+        .as_ref()
+        .map(|field| field.target_edge_length(p))
+        .or(opts.target_edge_length)
+        .filter(|h| *h > 0.0)
+}
+
+fn is_bad(q: &TriangleQuality, center: Point3, opts: &RefineOptions) -> bool {
+    let skinny = q.min_angle_rad < opts.min_angle_deg.to_radians()
+        || q.circumradius_to_shortest_edge > opts.max_radius_edge;
+    let too_large = target_size(opts, center)
+        .map(|h| q.max_edge_length > h)
+        .unwrap_or(false);
+    skinny || too_large
+}
+
+fn count_bad(mesh: &Mesh, patch: &[MeshFaceId], opts: &RefineOptions) -> usize {
+    patch
+        .iter()
+        .filter(|&&face| {
+            let [a, b, c] = mesh.triangle_positions(face);
+            let q = triangle_quality(a, b, c);
+            is_bad(&q, (a + b + c) * (1.0 / 3.0), opts)
+        })
+        .count()
+}
+
+fn patch_chart(mesh: &Mesh, patch: &[MeshFaceId]) -> Option<LocalChart> {
+    let face = *patch.first()?;
+    let [a, b, c] = mesh.triangle_positions(face);
+    LocalChart::from_triangle(a, b, c)
+}
+
+fn circumcenter(a: Point3, b: Point3, c: Point3) -> Option<Point3> {
+    let u = b - a;
+    let v = c - a;
+    let n = u.cross(v);
+    let n2 = n.dot(n);
+    if !(n2 > 0.0) {
+        return None;
+    }
+    let offset = (v * u.dot(u) - u * v.dot(v)).cross(n) * (0.5 / n2);
+    Some(a + offset)
+}
+
+fn barycentric(a: Point2, b: Point2, c: Point2, p: Point2) -> Option<[f64; 3]> {
+    let area = (b - a).cross(c - a);
+    if area.abs() <= 1e-30 {
+        return None;
+    }
+    Some([
+        (b - p).cross(c - p) / area,
+        (c - p).cross(a - p) / area,
+        (a - p).cross(b - p) / area,
+    ])
+}
+
+fn containing_triangle(
+    mesh: &Mesh,
+    patch: &[MeshFaceId],
+    chart: &LocalChart,
+    p: Point2,
+) -> Option<(MeshFaceId, [f64; 3])> {
+    const MARGIN: f64 = 1e-9;
+    for &face in patch {
+        let [a, b, c] = mesh.triangle_positions(face);
+        let Some(weights) = barycentric(chart.project(a), chart.project(b), chart.project(c), p)
+        else {
+            continue;
+        };
+        if weights.iter().all(|w| *w > MARGIN && *w < 1.0 - MARGIN) {
+            return Some((face, weights));
+        }
+    }
+    None
+}
+
+fn interpolate_uv(mesh: &Mesh, face: MeshFaceId, weights: [f64; 3]) -> Result<Option<Point2>> {
+    let [Some(a), Some(b), Some(c)] = mesh.face_uvs(face)? else {
+        return Ok(None);
+    };
+    Ok(Some(a * weights[0] + b * weights[1] + c * weights[2]))
+}
+
+struct Insertion {
+    face: MeshFaceId,
+    position: Point3,
+    uv: Option<Point2>,
+}
+
+fn find_insertion(
+    mesh: &Mesh,
+    patch: &[MeshFaceId],
+    opts: &RefineOptions,
+    rejected_faces: &mut HashSet<MeshFaceId>,
+    stats: &mut RefineStats,
+) -> Result<Option<Insertion>> {
+    let Some(chart) = patch_chart(mesh, patch) else {
+        return Ok(None);
+    };
+    for &face in patch {
+        if rejected_faces.contains(&face) {
+            continue;
+        }
+        let [a, b, c] = mesh.triangle_positions(face);
+        let q = triangle_quality(a, b, c);
+        let center = (a + b + c) * (1.0 / 3.0);
+        if !is_bad(&q, center, opts) {
+            continue;
+        }
+        let Some(point) = circumcenter(a, b, c) else {
+            rejected_faces.insert(face);
+            stats.rejected += 1;
+            continue;
+        };
+        let Some((container, weights)) =
+            containing_triangle(mesh, patch, &chart, chart.project(point))
+        else {
+            rejected_faces.insert(face);
+            stats.rejected += 1;
+            continue;
+        };
+        let uv = interpolate_uv(mesh, container, weights)?;
+        return Ok(Some(Insertion {
+            face: container,
+            position: point,
+            uv,
+        }));
+    }
+    Ok(None)
+}
+
+fn refine_patch(
+    mesh: &mut Mesh,
+    patch: &[MeshFaceId],
+    opts: &RefineOptions,
+) -> Result<RefineStats> {
+    let mut stats = RefineStats::default();
+    if patch.is_empty() {
+        return Ok(stats);
+    }
+    if opts.planar_only && !patch_is_planar(mesh, patch) {
+        stats.skipped_patches = 1;
+        return Ok(stats);
+    }
+
+    let seed = patch[0];
+    let legalize_opts = legalize_options(opts);
+    if opts.legalize_first {
+        stats.legalize = Some(legalize_patch(mesh, patch, &legalize_opts)?);
+    }
+
+    let mut rejected_faces = HashSet::new();
+    while stats.inserted < opts.max_insertions {
+        let current = collect_patch(mesh, seed);
+        if current.is_empty() {
+            break;
+        }
+        let Some(insertion) =
+            find_insertion(mesh, &current, opts, &mut rejected_faces, &mut stats)?
+        else {
+            break;
+        };
+        let split = mesh.split_face(insertion.face, insertion.position, insertion.uv)?;
+        for &face in &split.faces {
+            mesh.set_face_flat_normals(face)?;
+        }
+        stats.inserted += 1;
+
+        let refreshed = collect_patch(mesh, seed);
+        let post = legalize_patch(mesh, &refreshed, &legalize_opts)?;
+        stats.flipped += post.flips;
+        stats.rejected += post.rejected;
+    }
+
+    let final_patch = collect_patch(mesh, seed);
+    stats.remaining_bad = count_bad(mesh, &final_patch, opts);
+    Ok(stats)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,6 +711,125 @@ mod tests {
         let stats = delaunayize_mesh(&mut mesh, &LegalizeOptions::default()).unwrap();
         assert_eq!(stats.flips, 1);
         assert!(has_edge(&mesh, 1, 3));
+    }
+
+    fn square_quad() -> Mesh {
+        quad_mesh(
+            [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            [[0, 1, 2], [0, 2, 3]],
+            [
+                [p2(0.0, 0.0), p2(1.0, 0.0), p2(1.0, 1.0)],
+                [p2(0.0, 0.0), p2(1.0, 1.0), p2(0.0, 1.0)],
+            ],
+        )
+    }
+
+    fn equilateral_mesh() -> Mesh {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.5, 3.0_f64.sqrt() / 2.0, 0.0),
+        ];
+        let triangles = vec![[0, 1, 2]];
+        let mut mesh = Mesh::from_indexed(&positions, &triangles).unwrap();
+        mesh.set_face_uvs(
+            MeshFaceId(0),
+            [
+                Some(Point2::new(0.0, 0.0)),
+                Some(Point2::new(1.0, 0.0)),
+                Some(Point2::new(0.5, 3.0_f64.sqrt() / 2.0)),
+            ],
+        )
+        .unwrap();
+        mesh
+    }
+
+    #[test]
+    fn adequate_mesh_gets_no_insertions() {
+        let mut mesh = square_quad();
+        let opts = RefineOptions {
+            target_edge_length: Some(100.0),
+            min_angle_deg: 0.0,
+            max_radius_edge: 100.0,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        assert_eq!(stats.inserted, 0);
+        assert_eq!(stats.remaining_bad, 0);
+    }
+
+    #[test]
+    fn inserts_an_inside_circumcenter_for_a_size_bad_triangle() {
+        let mut mesh = equilateral_mesh();
+        let opts = RefineOptions {
+            size_field: Some(Box::new(ConstantSizeField::new(0.8))),
+            min_angle_deg: 0.0,
+            max_radius_edge: 100.0,
+            max_insertions: 10,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        assert!(stats.inserted >= 1, "expected at least one insertion");
+        assert!(mesh.face_count() > 1);
+        mesh.validate().unwrap();
+        assert!(stats.remaining_bad >= 1);
+    }
+
+    #[test]
+    fn refine_preserves_a_closed_planar_solid() {
+        use crate::brep::Context;
+        use crate::compiler::build_extrusion;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+        use crate::path::PathData;
+        use crate::tolerance::Tolerance;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(-5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, -5.0)
+            .unwrap()
+            .line_to(5.0, 5.0)
+            .unwrap()
+            .line_to(-5.0, 5.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .start_contour(-2.0, -2.0)
+            .unwrap()
+            .line_to(-2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, 2.0)
+            .unwrap()
+            .line_to(2.0, -2.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mut mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let volume = mesh.volume();
+
+        let opts = RefineOptions {
+            target_edge_length: Some(3.0),
+            max_insertions: 25,
+            ..RefineOptions::default()
+        };
+        let stats = refine_mesh(&mut mesh, &opts).unwrap();
+        eprintln!("refine annulus stats: {stats:?}");
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() < 1e-9);
     }
 
     #[test]

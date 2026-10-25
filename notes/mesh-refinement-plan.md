@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0 and R1 complete (metrics, predicates, planar legalization); R2+ pending
+Status: draft — R0/R1 complete; R2 core implemented with boundary/cavity work pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -272,6 +272,30 @@ Notes:
   determinant references for the current naive `orient2d`/`orient3d`; the same
   cases will exercise the exact predicates later.
 
+## R2 progress
+
+The first planar insertion path is implemented in `src/refine.rs`:
+
+- `SizeField` + `ConstantSizeField`, `RefineOptions`, `RefineStats`.
+- Bad-triangle marking by `min_angle_deg`, `max_radius_edge`, and target edge
+  length.
+- Projected circumcenter insertion by splitting the containing triangle, then
+  re-legalizing the patch. The full Bowyer-Watson cavity is not yet used.
+- `legalize_first` on `refine_face` / `refine_mesh`, with aggregated stats.
+- Non-insertable circumcenters (outside the planar patch) are rejected and
+  counted.
+
+Known limits:
+
+- A circumcenter must fall strictly inside a triangle of the same planar patch.
+  If it lands on an edge or outside the patch, the bad triangle is rejected.
+- No boundary-edge splitting or explicit diametral-circle encroachment handling
+  yet, so a target smaller than a locked boundary edge cannot be satisfied.
+- The annulus smoke test currently reports 32 rejected / 0 inserted, with
+  topology, watertightness, and volume preserved. This is expected until
+  boundary encroachment/splitting is implemented.
+- The retained `allow_boundary_split` option is not wired yet.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
@@ -298,16 +322,21 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
   - [x] Every legalization decision uses `incircle2d`; `flip_edge` uses
         `orient2d` for convexity. No raw determinant comparisons.
 
-- [ ] **R2 — size field and insertion refinement (planar)**
-  - [ ] Add `SizeField` plumbing and constant-`h` options.
-  - [ ] Mark bad triangles by quality bound and local target size.
-  - [ ] Insert projected circumcenters and retriangulate the cavity.
-  - [ ] Re-legalize locally after each insertion using the predicate seam.
-  - [ ] Reject and report locked-boundary encroachment.
-  - [ ] Wire `legalize_first` into `refine_face` / `refine_mesh` and aggregate
+- [ ] **R2 — size field and insertion refinement (planar)** *(core done; cavity,
+      boundary encroachment, and full grading pending)*
+  - [x] Add `SizeField` plumbing and constant-`h` options.
+  - [x] Mark bad triangles by quality bound and local target size.
+  - [x] Insert projected circumcenters by splitting the containing triangle and
+        re-legalizing. Full Bowyer-Watson cavity retriangulation is still open.
+  - [x] Re-legalize locally after each insertion using the predicate seam.
+  - [ ] Handle locked-boundary encroachment explicitly and wire
+        `allow_boundary_split`; currently outside-patch circumcenters are simply
+        rejected.
+  - [x] Wire `legalize_first` into `refine_face` / `refine_mesh` and aggregate
         stats.
-  - [ ] Tests: uniform-`h` grading, no-op on an adequate mesh, watertightness
-        and volume preserved.
+  - [ ] Tests: constant-`h` insertion and no-op pass; annulus preserves
+        watertightness/volume but inserts nothing. Full uniform-`h` grading is
+        blocked by locked boundary edges.
 
 - [ ] **R3 — ruled/extrusion faces**
   - [ ] Use the 3D local chart on extrusion/ruled patches.
