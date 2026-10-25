@@ -105,6 +105,7 @@ pub struct RefineStats {
     /// Initial legalization pass, when `legalize_first` is set.
     pub legalize: Option<LegalizeStats>,
     pub inserted: usize,
+    pub boundary_splits: usize,
     /// Flips performed by the post-insertion re-legalization passes.
     pub flipped: usize,
     pub rejected: usize,
@@ -115,6 +116,7 @@ pub struct RefineStats {
 impl RefineStats {
     fn add(&mut self, other: Self) {
         self.inserted += other.inserted;
+        self.boundary_splits += other.boundary_splits;
         self.flipped += other.flipped;
         self.rejected += other.rejected;
         self.remaining_bad += other.remaining_bad;
@@ -484,13 +486,82 @@ struct Insertion {
     uv: Option<Point2>,
 }
 
-fn find_insertion(
+enum RefineAction {
+    Insert(Insertion),
+    SplitBoundary {
+        edge: MeshEdgeId,
+        position: Point3,
+        uv: [Option<Point2>; 2],
+    },
+}
+
+fn can_split_boundary(mesh: &Mesh, edge: MeshEdgeId) -> bool {
+    let edge_data = mesh.edge(edge);
+    mesh.half_edge(edge_data.half_edge).twin.is_none()
+        && !edge_data.locked
+        && !edge_data.feature
+        && edge_data.source.is_none()
+}
+
+fn boundary_edges(mesh: &Mesh, patch: &[MeshFaceId]) -> Vec<MeshEdgeId> {
+    let patch_set: HashSet<MeshFaceId> = patch.iter().copied().collect();
+    let mut out = Vec::new();
+    for (edge_id, edge) in mesh.edges() {
+        let h0 = edge.half_edge;
+        let f0 = mesh.half_edge(h0).face;
+        let f1 = mesh
+            .half_edge(h0)
+            .twin
+            .and_then(|twin| mesh.half_edge(twin).face);
+        let incident = f0.map(|f| patch_set.contains(&f)).unwrap_or(false)
+            || f1.map(|f| patch_set.contains(&f)).unwrap_or(false);
+        if !incident {
+            continue;
+        }
+        let is_boundary = mesh.half_edge(h0).twin.is_none() || !is_flippable_edge(mesh, edge_id);
+        if is_boundary {
+            out.push(edge_id);
+        }
+    }
+    out
+}
+
+type BoundaryEdgeGeometry = ((Point3, Point3), (Option<Point2>, Option<Point2>));
+
+fn boundary_edge_geometry(mesh: &Mesh, edge: MeshEdgeId) -> Option<BoundaryEdgeGeometry> {
+    let h0 = mesh.edge(edge).half_edge;
+    let he = mesh.half_edge(h0);
+    let next = mesh.half_edge(he.next);
+    Some((
+        (
+            mesh.vertex(he.origin).position,
+            mesh.vertex(next.origin).position,
+        ),
+        (he.uv, next.uv),
+    ))
+}
+
+fn encroached_boundary(mesh: &Mesh, patch: &[MeshFaceId], point: Point3) -> Option<MeshEdgeId> {
+    for edge in boundary_edges(mesh, patch) {
+        let Some(((a, b), _)) = boundary_edge_geometry(mesh, edge) else {
+            continue;
+        };
+        let midpoint = (a + b) * 0.5;
+        let half_length = (b - a).length() * 0.5;
+        if half_length > 0.0 && point.distance(midpoint) < half_length {
+            return Some(edge);
+        }
+    }
+    None
+}
+
+fn find_action(
     mesh: &Mesh,
     patch: &[MeshFaceId],
     opts: &RefineOptions,
     rejected_faces: &mut HashSet<MeshFaceId>,
     stats: &mut RefineStats,
-) -> Result<Option<Insertion>> {
+) -> Result<Option<RefineAction>> {
     let Some(chart) = patch_chart(mesh, patch) else {
         return Ok(None);
     };
@@ -509,6 +580,36 @@ fn find_insertion(
             stats.rejected += 1;
             continue;
         };
+
+        if let Some(edge) = encroached_boundary(mesh, patch, point) {
+            if !can_split_boundary(mesh, edge) {
+                // A locked b-rep boundary cannot be split here. Reject the
+                // insertion rather than silently violating the constraint.
+                rejected_faces.insert(face);
+                stats.rejected += 1;
+                continue;
+            }
+            if opts.allow_boundary_split {
+                let Some(((ea, eb), (ua, ub))) = boundary_edge_geometry(mesh, edge) else {
+                    rejected_faces.insert(face);
+                    stats.rejected += 1;
+                    continue;
+                };
+                let midpoint = (ea + eb) * 0.5;
+                let uv = match (ua, ub) {
+                    (Some(ua), Some(ub)) => Some((ua + ub) * 0.5),
+                    _ => None,
+                };
+                return Ok(Some(RefineAction::SplitBoundary {
+                    edge,
+                    position: midpoint,
+                    uv: [uv, None],
+                }));
+            }
+            // Unlocked boundary and splitting not allowed: fall through to an
+            // interior insertion when the circumcenter lies inside the patch.
+        }
+
         let Some((container, weights)) =
             containing_triangle(mesh, patch, &chart, chart.project(point))
         else {
@@ -517,11 +618,11 @@ fn find_insertion(
             continue;
         };
         let uv = interpolate_uv(mesh, container, weights)?;
-        return Ok(Some(Insertion {
+        return Ok(Some(RefineAction::Insert(Insertion {
             face: container,
             position: point,
             uv,
-        }));
+        })));
     }
     Ok(None)
 }
@@ -547,23 +648,32 @@ fn refine_patch(
     }
 
     let mut rejected_faces = HashSet::new();
-    while stats.inserted < opts.max_insertions {
+    while stats.inserted + stats.boundary_splits < opts.max_insertions {
         let current = collect_patch(mesh, seed);
         if current.is_empty() {
             break;
         }
-        let Some(insertion) =
-            find_insertion(mesh, &current, opts, &mut rejected_faces, &mut stats)?
+        let Some(action) = find_action(mesh, &current, opts, &mut rejected_faces, &mut stats)?
         else {
             break;
         };
-        let split = mesh.split_face(insertion.face, insertion.position, insertion.uv)?;
-        for &face in &split.faces {
-            mesh.set_face_flat_normals(face)?;
+        match action {
+            RefineAction::Insert(insertion) => {
+                mesh.split_face(insertion.face, insertion.position, insertion.uv)?;
+                stats.inserted += 1;
+            }
+            RefineAction::SplitBoundary { edge, position, uv } => {
+                mesh.split_edge(edge, position, uv)?;
+                stats.boundary_splits += 1;
+            }
         }
-        stats.inserted += 1;
 
         let refreshed = collect_patch(mesh, seed);
+        if opts.planar_only {
+            for &face in &refreshed {
+                mesh.set_face_flat_normals(face)?;
+            }
+        }
         let post = legalize_patch(mesh, &refreshed, &legalize_opts)?;
         stats.flipped += post.flips;
         stats.rejected += post.rejected;
@@ -778,6 +888,59 @@ mod tests {
         assert!(mesh.face_count() > 1);
         mesh.validate().unwrap();
         assert!(stats.remaining_bad >= 1);
+    }
+
+    #[test]
+    fn boundary_splitting_grades_an_open_planar_patch() {
+        let mut mesh = equilateral_mesh();
+        let opts = RefineOptions {
+            size_field: Some(Box::new(ConstantSizeField::new(0.35))),
+            min_angle_deg: 0.0,
+            max_radius_edge: 100.0,
+            max_insertions: 500,
+            allow_boundary_split: true,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        let q = mesh.quality();
+        eprintln!(
+            "boundary split stats: {stats:?}; max_edge={}",
+            q.max_edge_length
+        );
+        assert!(stats.boundary_splits > 0, "expected boundary splits");
+        assert!(stats.inserted > 0, "expected interior insertions");
+        assert!(
+            q.max_edge_length <= 0.35 + 1e-9,
+            "max edge {} exceeds target",
+            q.max_edge_length
+        );
+        mesh.validate().unwrap();
+    }
+
+    #[test]
+    fn locked_boundary_encroachment_is_rejected_not_split() {
+        let mut mesh = equilateral_mesh();
+        let edges: Vec<_> = mesh.edges().map(|(edge_id, _)| edge_id).collect();
+        for edge in edges {
+            let half_edge = mesh.edge(edge).half_edge;
+            if mesh.half_edge(half_edge).twin.is_none() {
+                mesh.set_edge_locked(edge, true);
+            }
+        }
+        let opts = RefineOptions {
+            size_field: Some(Box::new(ConstantSizeField::new(0.35))),
+            min_angle_deg: 0.0,
+            max_radius_edge: 100.0,
+            max_insertions: 50,
+            allow_boundary_split: true,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        assert_eq!(stats.boundary_splits, 0);
+        assert_eq!(stats.inserted, 0);
+        assert!(stats.rejected > 0);
+        assert_eq!(mesh.face_count(), 1);
+        mesh.validate().unwrap();
     }
 
     #[test]

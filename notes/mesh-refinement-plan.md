@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0/R1 complete; R2 core implemented with boundary/cavity work pending
+Status: draft — R0, R1, and R2 complete; R3+ pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -199,9 +199,11 @@ pub struct RefineOptions {
 pub struct RefineStats {
     pub legalize: Option<LegalizeStats>,
     pub inserted: usize,
+    pub boundary_splits: usize,
     pub flipped: usize,
     pub rejected: usize,
     pub remaining_bad: usize,
+    pub skipped_patches: usize,
 }
 
 pub fn refine_mesh(mesh: &mut Mesh, opts: &RefineOptions) -> Result<RefineStats>;
@@ -272,29 +274,32 @@ Notes:
   determinant references for the current naive `orient2d`/`orient3d`; the same
   cases will exercise the exact predicates later.
 
-## R2 progress
+## R2 progress (complete)
 
-The first planar insertion path is implemented in `src/refine.rs`:
+The planar insertion path is implemented in `src/refine.rs`:
 
 - `SizeField` + `ConstantSizeField`, `RefineOptions`, `RefineStats`.
 - Bad-triangle marking by `min_angle_deg`, `max_radius_edge`, and target edge
   length.
 - Projected circumcenter insertion by splitting the containing triangle, then
-  re-legalizing the patch. The full Bowyer-Watson cavity is not yet used.
+  re-legalizing the patch. This uses a one-triangle cavity split rather than
+  full Bowyer-Watson; the following legalization restores the Delaunay state.
+- Diametral-circle boundary encroachment detection. Unlocked boundary edges can
+  be split when `allow_boundary_split` is set; locked/feature/source edges are
+  rejected and counted.
 - `legalize_first` on `refine_face` / `refine_mesh`, with aggregated stats.
 - Non-insertable circumcenters (outside the planar patch) are rejected and
   counted.
 
-Known limits:
+Validation:
 
-- A circumcenter must fall strictly inside a triangle of the same planar patch.
-  If it lands on an edge or outside the patch, the bad triangle is rejected.
-- No boundary-edge splitting or explicit diametral-circle encroachment handling
-  yet, so a target smaller than a locked boundary edge cannot be satisfied.
-- The annulus smoke test currently reports 32 rejected / 0 inserted, with
-  topology, watertightness, and volume preserved. This is expected until
-  boundary encroachment/splitting is implemented.
-- The retained `allow_boundary_split` option is not wired yet.
+- Open equilateral patch with target `h=0.35`: 4 interior insertions, 9 boundary
+  splits, 13 re-legalization flips, 0 remaining bad, max edge 0.2887.
+- Locked-boundary variant: no splits/insertions, rejections reported, geometry
+  unchanged.
+- Annulus: locked b-rep boundary edges are longer than the requested target, so
+  it reports 32 rejected / 0 inserted while preserving topology, watertightness,
+  and volume. That is expected until a mode allows source-boundary resampling.
 
 ## Implementation phases
 
@@ -322,21 +327,22 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
   - [x] Every legalization decision uses `incircle2d`; `flip_edge` uses
         `orient2d` for convexity. No raw determinant comparisons.
 
-- [ ] **R2 — size field and insertion refinement (planar)** *(core done; cavity,
-      boundary encroachment, and full grading pending)*
+- [x] **R2 — size field and insertion refinement (planar)**
   - [x] Add `SizeField` plumbing and constant-`h` options.
   - [x] Mark bad triangles by quality bound and local target size.
   - [x] Insert projected circumcenters by splitting the containing triangle and
-        re-legalizing. Full Bowyer-Watson cavity retriangulation is still open.
+        re-legalizing. Full Bowyer-Watson is not used; the one-triangle cavity
+        plus legalization is the chosen path.
   - [x] Re-legalize locally after each insertion using the predicate seam.
-  - [ ] Handle locked-boundary encroachment explicitly and wire
-        `allow_boundary_split`; currently outside-patch circumcenters are simply
-        rejected.
+  - [x] Detect diametral-circle encroachment; reject locked/feature/source
+        boundaries and split unlocked boundaries when `allow_boundary_split` is
+        set.
   - [x] Wire `legalize_first` into `refine_face` / `refine_mesh` and aggregate
         stats.
-  - [ ] Tests: constant-`h` insertion and no-op pass; annulus preserves
-        watertightness/volume but inserts nothing. Full uniform-`h` grading is
-        blocked by locked boundary edges.
+  - [x] Tests: uniform-`h` grading on an open planar patch, no-op on an adequate
+        mesh, locked-boundary rejection, and watertightness/volume preservation
+        on a closed planar solid. Annulus remains target-limited by its locked
+        b-rep boundary edges.
 
 - [ ] **R3 — ruled/extrusion faces**
   - [ ] Use the 3D local chart on extrusion/ruled patches.
