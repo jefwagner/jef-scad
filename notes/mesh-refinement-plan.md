@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0–R5 complete; R6 pending
+Status: draft — R0–R6 complete
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -257,14 +257,17 @@ size-field path is insufficient.
 
 A FEM/BEM solver should be able to:
 
-1. receive the current triangles/elements with stable IDs;
-2. return a per-element error estimate plus a tolerance;
-3. let the adapter convert that to a size field (e.g.
-   `h_new = h_old * (tol / error)^(1/p)`, clamped);
-4. call the same `refine_mesh`/`refine_face` path.
+1. receive the current triangles/elements as `MeshFaceId`s;
+2. return `ElementError { element, error }` values plus a tolerance;
+3. let `ErrorAdapter` convert them to a `SampledSizeField`
+   (`h_new = h_old * (tol / error)^(1/p)`, clamped, with optional Dörfler
+   marking);
+4. call `refine_from_errors`, which feeds the same `refine_mesh` /
+   `refine_face` path.
 
 This keeps error estimation, marking, and solver state out of the kernel while
 making one refinement engine serve display meshing and analysis meshing.
+
 
 ## Invariants and acceptance
 
@@ -390,6 +393,31 @@ Validation:
   with target size, corner-normal payload length, invalid target size, and the
   imported-mesh context error.
 
+## R6 progress (complete)
+
+`src/refine.rs` remains the geometry engine; the adapter lives in
+`src/solver.rs`:
+
+- `solver::ElementError` / `ErrorAdapter` / `SampledSizeField`.
+- `ErrorAdapter::size_field(mesh, errors)` computes `h` targets from error
+  estimates, applies a Dörfler-style marking fraction, and clamps to
+  `[min_size, max_size]`.
+- `refine_from_errors(ctx, mesh, errors, adapter, opts)` builds the field and
+  runs the existing surface-aware refinement path.
+- The nearest-sample field is deliberately a prototype; interpolation can
+  replace it without changing the contract.
+
+R6 validation:
+
+- Synthetic planar patch: high-error elements get smaller target sizes; a
+  low-error element keeps its current edge length.
+- Synthetic refinement loop: marked elements are refined (`inserted > 0`) and
+  the mesh remains structurally valid.
+- Element-ID check: old `MeshFaceId`s remain valid handles after refinement, but
+  an old ID may now represent one child of a split element. The solver must
+  rebuild its element table after each refinement pass. Persistent
+  parent/child provenance is still future work.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
@@ -454,10 +482,14 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
   - [x] Include refined mesh payload with corner normals.
   - [x] Add acceptance tests for target size and quality metrics.
 
-- [ ] **R6 — FEM/BEM adapter prototype**
-  - [ ] Define the error-estimate to size-field adapter contract.
-  - [ ] Prototype one solver loop (or synthetic error field).
-  - [ ] Check stable element IDs / provenance needed for mapping.
+- [x] **R6 — FEM/BEM adapter prototype**
+  - [x] Define `ElementError` / `ErrorAdapter` / `SampledSizeField` and the
+        `refine_from_errors` contract.
+  - [x] Prototype a synthetic error loop on a planar patch; marked elements
+        refine and the mesh remains valid.
+  - [x] Check element IDs: old IDs stay valid but may become child elements;
+        solver tables must be rebuilt after refinement. Parent/child provenance
+        remains future work.
 
 ## Open questions
 
