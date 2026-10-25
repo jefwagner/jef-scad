@@ -11,3 +11,7 @@ Completed plans:
 
 - `mesh-dcel-plan.md` — internal half-edge mesh plus b-rep `EdgeClass`
   (Phases 0–5 complete; Phase 6 moved to `viewer-plan.md`).
+
+Deferred issues:
+
+- `mesh-triangulation-slivers.md` — long cap triangles from hole bridging/ear clipping in glyph pockets.
