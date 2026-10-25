@@ -16,6 +16,7 @@ use crate::compiler::{
 use crate::error::{JefscadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::font::glyph_path;
+use crate::hull::build_convex_hull;
 use crate::linalg::{Mat4, Point3};
 use crate::mesh::Mesh;
 use crate::mesher::{MeshParams, mesh_solid_set};
@@ -39,6 +40,7 @@ enum Primitive {
     Cylinder { radius: f64, height: f64 },
     Cone { radius: f64, height: f64 },
     Sphere { radius: f64 },
+    Hull { points: Vec<Point3> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +171,7 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                     build_cone_exact(&mut ctx, radius, height, xform)?
                 }
                 Primitive::Sphere { radius } => build_sphere_exact(&mut ctx, radius, xform)?,
+                Primitive::Hull { points } => build_convex_hull(&mut ctx, &points, xform)?,
             };
             ctx.rebuild_indices();
             ctx.validate_set(set)?;
@@ -863,6 +866,15 @@ fn sphere(radius: f64) -> PyNode {
 }
 
 #[pyfunction]
+fn convex_hull(points: Vec<(f64, f64, f64)>) -> PyNode {
+    let points = points
+        .into_iter()
+        .map(|(x, y, z)| Point3::new(x, y, z))
+        .collect();
+    PyNode::wrap(push_node(NodeData::Primitive(Primitive::Hull { points })))
+}
+
+#[pyfunction]
 fn cuboid(dx: f64, dy: f64, dz: f64) -> PyNode {
     PyNode::wrap(push_node(NodeData::Primitive(Primitive::Cuboid {
         dx,
@@ -980,6 +992,7 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cylinder, m)?)?;
     m.add_function(wrap_pyfunction!(cone, m)?)?;
     m.add_function(wrap_pyfunction!(sphere, m)?)?;
+    m.add_function(wrap_pyfunction!(convex_hull, m)?)?;
     m.add_function(wrap_pyfunction!(select_largest, m)?)?;
     m.add_function(wrap_pyfunction!(select_closest_to, m)?)?;
     m.add_function(wrap_pyfunction!(select_contains, m)?)?;
