@@ -193,7 +193,13 @@ function sceneFromPayload(m){
   }
   const center = [(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2])/2];
   const diag = Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]) || 1;
-  return {verts, tris, faceNormals, featureEdges, lo, hi, center, diag};
+  const featureSet = new Set();
+  for(const [a,b] of featureEdges) featureSet.add(a < b ? `${a}:${b}` : `${b}:${a}`);
+  return {
+    verts, tris, faceNormals, featureEdges, featureSet,
+    closed: m.closed === true,
+    lo, hi, center, diag,
+  };
 }
 
 function uniqueTriangleEdges(tris){
@@ -450,11 +456,18 @@ function renderCanvas(model, el, W, H, initialScene){
   bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
   wrap.appendChild(canvas); wrap.appendChild(bar); el.appendChild(wrap);
   const ctx = canvas.getContext("2d");
-  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, drag = null;
+  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, debugWire = false, drag = null;
   let scene = initialScene;
+  let pending = false;
+
+  const scheduleRedraw = () => {
+    if(pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; redraw(); });
+  };
 
   const redraw = () => {
-    const {verts, tris, faceNormals, center, diag} = scene;
+    const {verts, tris, faceNormals, center, diag, closed, featureSet} = scene;
     ctx.clearRect(0,0,W,H);
     ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
     if(!verts.length){ bar.textContent = "empty mesh"; return; }
@@ -467,12 +480,19 @@ function renderCanvas(model, el, W, H, initialScene){
       return [W/2 + x1*scale, H/2 - y2*scale, z2];
     };
     const pv = verts.map(proj);
-    const faces = tris.map((t,i) => {
-      const n = faceNormals[i] || [0,0,1];
-      const depth = (pv[t[0]][2]+pv[t[1]][2]+pv[t[2]][2])/3;
-      return {t, n, depth, i};
-    });
-    faces.sort((a,b)=>a.depth-b.depth);
+    const faces = [];
+    for(let i=0;i<tris.length;i++){
+      const t = tris[i], n = faceNormals[i] || [0,0,1];
+      const nz = sp*(sy*n[0] + cy*n[1]) + cp*n[2];
+      if(closed && nz <= 0) continue;
+      const z0 = pv[t[0]][2], z1 = pv[t[1]][2], z2 = pv[t[2]][2];
+      faces.push({
+        t, n, i,
+        minDepth: Math.min(z0,z1,z2),
+        depth: (z0+z1+z2)/3,
+      });
+    }
+    faces.sort((a,b) => a.minDepth-b.minDepth || a.depth-b.depth || a.i-b.i);
     const light = norm([0.35,0.45,0.82]);
     for(const f of faces){
       const [i,j,k] = f.t;
@@ -484,12 +504,27 @@ function renderCanvas(model, el, W, H, initialScene){
       ctx.lineTo(pv[k][0], pv[k][1]);
       ctx.closePath();
       ctx.fillStyle = fill; ctx.fill();
-      if(wire){ ctx.strokeStyle = "rgba(20,40,80,.35)"; ctx.lineWidth = 0.6; ctx.stroke(); }
+      if(wire || debugWire){
+        ctx.strokeStyle = "rgba(20,40,80,.35)";
+        ctx.lineWidth = 0.6;
+        for(let e=0;e<3;e++){
+          const a = f.t[e], b = f.t[(e+1)%3];
+          if(!debugWire){
+            const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+            if(!featureSet.has(key)) continue;
+          }
+          ctx.beginPath();
+          ctx.moveTo(pv[a][0], pv[a][1]);
+          ctx.lineTo(pv[b][0], pv[b][1]);
+          ctx.stroke();
+        }
+      }
     }
-    bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${scene.featureEdges.length} feature edges`;
+    const mode = debugWire ? "full wire" : (wire ? "feature wire" : "wire off");
+    bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${mode} (canvas fallback)`;
   };
 
-  const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); redraw(); };
+  const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); scheduleRedraw(); };
   canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
   window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
   canvas.addEventListener("mousemove", e => {
@@ -497,15 +532,18 @@ function renderCanvas(model, el, W, H, initialScene){
     yaw += (e.clientX-drag.x)*0.01;
     pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
     drag = {x:e.clientX, y:e.clientY};
-    redraw();
+    scheduleRedraw();
   });
-  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); redraw(); }, {passive:false});
-  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
-  canvas.addEventListener("keydown", e => { if(e.key==="w"||e.key==="W"){ wire=!wire; redraw(); } });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); scheduleRedraw(); }, {passive:false});
+  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; scheduleRedraw(); });
+  canvas.addEventListener("keydown", e => {
+    if(e.key === "w"){ wire = !wire; scheduleRedraw(); }
+    else if(e.key === "W"){ debugWire = !debugWire; scheduleRedraw(); }
+  });
   canvas.tabIndex = 0;
   model.on("change:_mesh_msgpack", reload);
   model.on("change:_mesh_json", reload);
-  redraw();
+  scheduleRedraw();
 }
 
 export { decodeMsgpack };
@@ -514,7 +552,9 @@ export default {
   render({model, el}){
     const W = model.get("width"), H = model.get("height");
     const scene = sceneFromPayload(readMeshPayload(model));
-    const webgl = createWebGLRenderer(model, W, H, scene);
+    const webgl = model.get("force_canvas") === true
+      ? null
+      : createWebGLRenderer(model, W, H, scene);
     if(webgl){
       el.appendChild(webgl.wrap);
       webgl.redraw();
@@ -569,12 +609,20 @@ class MeshViewer(anywidget.AnyWidget):
     _mesh_json = traitlets.Unicode("").tag(sync=True)
     width = traitlets.Int(700).tag(sync=True)
     height = traitlets.Int(500).tag(sync=True)
+    force_canvas = traitlets.Bool(False).tag(sync=True)
 
-    def __init__(self, mesh, width: int = 700, height: int = 500):
+    def __init__(
+        self,
+        mesh,
+        width: int = 700,
+        height: int = 500,
+        force_canvas: bool = False,
+    ):
         packed, fallback = _encode_mesh_payload(_mesh_payload(mesh))
         super().__init__(
             _mesh_msgpack=packed,
             _mesh_json=fallback,
             width=width,
             height=height,
+            force_canvas=force_canvas,
         )

@@ -33,12 +33,20 @@ def test_mesh_viewer_payload():
     assert w._mesh_json == ""
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
     assert payload["version"] == 1
+    assert payload["closed"] is True
     assert len(payload["vertices"]) == 3 * len(mesh.vertices)
     assert len(payload["triangles"]) == 3 * len(mesh.triangles)
     assert len(payload["face_normals"]) == 3 * len(mesh.triangles)
     assert len(payload["feature_edges"]) == 2 * 12
     assert payload["bbox"] == [0.0, 0.0, 0.0, 20.0, 20.0, 20.0]
     json.dumps(payload)
+
+
+def test_mesh_viewer_can_force_canvas_fallback():
+    from jefscad.viewers import MeshViewer
+
+    w = MeshViewer(js.cuboid(2, 2, 2), force_canvas=True)
+    assert w.force_canvas is True
 
 
 def test_mesh_viewer_json_fallback(monkeypatch):

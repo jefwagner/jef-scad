@@ -888,6 +888,16 @@ impl Mesh {
         Ok(())
     }
 
+    /// True when every edge has two incident half-edges. This is a cheap DCEL
+    /// check used for viewer backface-culling decisions.
+    pub fn is_closed(&self) -> bool {
+        !self.edges.is_empty()
+            && self
+                .edges
+                .iter()
+                .all(|edge| self.half_edges[edge.half_edge.0].twin.is_some())
+    }
+
     /// Independent watertightness oracle: rebuild edge incidence from the
     /// output triangle list rather than trusting the DCEL.
     pub fn is_watertight(&self) -> bool {

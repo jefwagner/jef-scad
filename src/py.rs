@@ -618,6 +618,7 @@ impl PyMesh {
         let bbox = self.mesh.bbox();
         let payload = PyDict::new(py);
         payload.set_item("version", 1)?;
+        payload.set_item("closed", self.mesh.is_closed())?;
         payload.set_item("vertices", vertices)?;
         payload.set_item("triangles", triangles)?;
         payload.set_item("face_normals", face_normals)?;

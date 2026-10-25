@@ -216,12 +216,18 @@ wireframe. Manual browser/marimo validation is still pending.
 
 ### V3 — canvas fallback improvements
 
-- [ ] Cache static geometry and bbox.
-- [ ] Use `requestAnimationFrame` input coalescing.
-- [ ] Backface-cull closed meshes.
-- [ ] Improve depth sorting.
-- [ ] Draw feature edges only by default.
-- [ ] Keep full wireframe as debug mode.
+- [x] Cache static geometry and bbox.
+- [x] Use `requestAnimationFrame` input coalescing.
+- [x] Backface-cull closed meshes.
+- [x] Improve depth sorting.
+- [x] Draw feature edges only by default.
+- [x] Keep full wireframe as debug mode.
+
+The payload now includes a cheap `closed` flag from the DCEL so the canvas
+fallback only culls backfaces for closed meshes. The canvas uses `w` for feature
+wires and `W` for the full debug wireframe, matching the WebGL path. Large-mesh
+performance is still expected to be much worse than WebGL. `MeshViewer(...,
+force_canvas=True)` forces the fallback for manual comparison.
 
 ### V4 — acceptance
 
@@ -282,3 +288,7 @@ wireframe. Manual browser/marimo validation is still pending.
 - V2 follow-up: `MeshViewer` now accepts a `Node` by meshing it on demand. The
   stale `notes/viewer-smoke.py` glyph placement was fixed so it builds the same
   centered top-face engraving as the dice example.
+- V3 implemented: canvas fallback now uses cached scene data, rAF coalescing,
+  closed-mesh backface culling, far-depth sorting with deterministic ties,
+  feature-only default wires, and a full-wire debug mode. Automated tests pass;
+  manual fallback validation is pending.
