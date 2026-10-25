@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use crate::brep::Context;
 use crate::error::Result;
 use crate::linalg::{Point2, Point3};
 use crate::mesh::{Mesh, MeshEdgeId, MeshFaceId};
@@ -367,10 +368,38 @@ fn legalize_patch(
 
 pub fn refine_face(mesh: &mut Mesh, face: MeshFaceId, opts: &RefineOptions) -> Result<RefineStats> {
     let patch = collect_patch(mesh, face);
-    refine_patch(mesh, &patch, opts)
+    refine_patch(mesh, &patch, opts, None)
+}
+
+/// Surface-aware refinement for b-rep meshes. New points are projected back
+/// onto the source surface and carry its exact surface uv.
+pub fn refine_face_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &RefineOptions,
+) -> Result<RefineStats> {
+    let patch = collect_patch(mesh, face);
+    refine_patch(mesh, &patch, opts, Some(ctx))
 }
 
 pub fn refine_mesh(mesh: &mut Mesh, opts: &RefineOptions) -> Result<RefineStats> {
+    refine_mesh_inner(None, mesh, opts)
+}
+
+pub fn refine_mesh_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    opts: &RefineOptions,
+) -> Result<RefineStats> {
+    refine_mesh_inner(Some(ctx), mesh, opts)
+}
+
+fn refine_mesh_inner(
+    ctx: Option<&Context>,
+    mesh: &mut Mesh,
+    opts: &RefineOptions,
+) -> Result<RefineStats> {
     let mut visited = HashSet::new();
     let mut totals = RefineStats::default();
     let seeds: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
@@ -382,7 +411,7 @@ pub fn refine_mesh(mesh: &mut Mesh, opts: &RefineOptions) -> Result<RefineStats>
         for &face in &patch {
             visited.insert(face);
         }
-        let stats = refine_patch(mesh, &patch, opts)?;
+        let stats = refine_patch(mesh, &patch, opts, ctx)?;
         totals.add(stats);
     }
     Ok(totals)
@@ -555,10 +584,24 @@ fn encroached_boundary(mesh: &Mesh, patch: &[MeshFaceId], point: Point3) -> Opti
     None
 }
 
+fn project_surface_point(
+    ctx: &Context,
+    mesh: &Mesh,
+    face: MeshFaceId,
+    point: Point3,
+) -> Option<(Point3, Point2)> {
+    let source = mesh.face(face).source?;
+    let brep_face = ctx.face(source);
+    let surface = ctx.surface(brep_face.surface);
+    let uv = surface.project_uv(point)?;
+    Some((surface.eval(uv.u, uv.v), uv))
+}
+
 fn find_action(
     mesh: &Mesh,
     patch: &[MeshFaceId],
     opts: &RefineOptions,
+    ctx: Option<&Context>,
     rejected_faces: &mut HashSet<MeshFaceId>,
     stats: &mut RefineStats,
 ) -> Result<Option<RefineAction>> {
@@ -575,11 +618,21 @@ fn find_action(
         if !is_bad(&q, center, opts) {
             continue;
         }
-        let Some(point) = circumcenter(a, b, c) else {
+        let Some(mut point) = circumcenter(a, b, c) else {
             rejected_faces.insert(face);
             stats.rejected += 1;
             continue;
         };
+        let mut surface_uv = None;
+        if let Some(ctx) = ctx {
+            let Some((projected, uv)) = project_surface_point(ctx, mesh, face, point) else {
+                rejected_faces.insert(face);
+                stats.rejected += 1;
+                continue;
+            };
+            point = projected;
+            surface_uv = Some(uv);
+        }
 
         if let Some(edge) = encroached_boundary(mesh, patch, point) {
             if !can_split_boundary(mesh, edge) {
@@ -617,7 +670,10 @@ fn find_action(
             stats.rejected += 1;
             continue;
         };
-        let uv = interpolate_uv(mesh, container, weights)?;
+        let uv = match surface_uv {
+            Some(uv) => Some(uv),
+            None => interpolate_uv(mesh, container, weights)?,
+        };
         return Ok(Some(RefineAction::Insert(Insertion {
             face: container,
             position: point,
@@ -631,12 +687,14 @@ fn refine_patch(
     mesh: &mut Mesh,
     patch: &[MeshFaceId],
     opts: &RefineOptions,
+    ctx: Option<&Context>,
 ) -> Result<RefineStats> {
     let mut stats = RefineStats::default();
     if patch.is_empty() {
         return Ok(stats);
     }
-    if opts.planar_only && !patch_is_planar(mesh, patch) {
+    let planar = patch_is_planar(mesh, patch);
+    if (opts.planar_only && !planar) || (!planar && ctx.is_none()) {
         stats.skipped_patches = 1;
         return Ok(stats);
     }
@@ -653,7 +711,7 @@ fn refine_patch(
         if current.is_empty() {
             break;
         }
-        let Some(action) = find_action(mesh, &current, opts, &mut rejected_faces, &mut stats)?
+        let Some(action) = find_action(mesh, &current, opts, ctx, &mut rejected_faces, &mut stats)?
         else {
             break;
         };
@@ -941,6 +999,127 @@ mod tests {
         assert!(stats.rejected > 0);
         assert_eq!(mesh.face_count(), 1);
         mesh.validate().unwrap();
+    }
+
+    #[test]
+    fn refines_a_curved_profile_extrusion() {
+        use crate::brep::Context;
+        use crate::compiler::build_extrusion;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+        use crate::path::PathData;
+        use crate::tolerance::Tolerance;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .quad_to(12.0, 5.0, 10.0, 10.0)
+            .unwrap()
+            .line_to(0.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_extrusion(&mut ctx, &path, 4.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mut mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let volume = mesh.volume();
+        let before = mesh.quality();
+
+        let opts = RefineOptions {
+            target_edge_length: Some(1.0),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 2000,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        let after = mesh.quality();
+        eprintln!(
+            "curved extrusion stats: {stats:?}; max_edge {:.6} -> {:.6}; volume {:.9} -> {:.9}",
+            before.max_edge_length,
+            after.max_edge_length,
+            volume,
+            mesh.volume()
+        );
+        assert_eq!(stats.skipped_patches, 0);
+        assert!(stats.inserted > 0, "expected curved-wall insertions");
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!(
+            (mesh.volume() - volume).abs() / volume < 1e-3,
+            "volume changed by more than 0.1%"
+        );
+        assert!(after.max_edge_length <= before.max_edge_length + 1e-12);
+    }
+
+    #[test]
+    fn refines_an_engraved_glyph_wall() {
+        use crate::brep::Context;
+        use crate::compiler::build_cuboid;
+        use crate::compiler::build_extrusion;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'Q')
+            .unwrap()
+            .prepare_glyph(20.0, 0.15)
+            .unwrap();
+        let engraving =
+            build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
+        let block = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let (mut ctx, set) =
+            crate::boolean::boolean(ctx, block, engraving, crate::boolean::BoolOp::Difference)
+                .unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mut mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let volume = mesh.volume();
+
+        let seed = mesh
+            .faces()
+            .find(|(_, face)| {
+                face.source
+                    .map(|source| {
+                        matches!(
+                            ctx.surface(ctx.face(source).surface),
+                            crate::geom::Surface::Extrusion(_)
+                        )
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|(face_id, _)| face_id)
+            .expect("expected an extrusion wall face");
+
+        let opts = RefineOptions {
+            target_edge_length: Some(1.0),
+            min_angle_deg: 0.0,
+            max_radius_edge: 1000.0,
+            max_insertions: 300,
+            planar_only: false,
+            ..RefineOptions::default()
+        };
+        let stats = refine_face_with_context(&ctx, &mut mesh, seed, &opts).unwrap();
+        eprintln!("engraved wall stats: {stats:?}");
+        assert_eq!(stats.skipped_patches, 0);
+        assert!(stats.inserted > 0, "expected wall insertions");
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!(
+            (mesh.volume() - volume).abs() / volume < 1e-3,
+            "volume changed by more than 0.1%"
+        );
     }
 
     #[test]

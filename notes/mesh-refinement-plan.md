@@ -1,6 +1,6 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0, R1, and R2 complete; R3+ pending
+Status: draft — R0, R1, R2, and R3 complete; R4+ pending
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -213,12 +213,28 @@ pub fn refine_face(
     face: MeshFaceId,
     opts: &RefineOptions,
 ) -> Result<RefineStats>;
+
+// Surface-aware variants for non-planar b-rep patches. New points are
+// projected back onto the source surface and carry its exact surface uv.
+pub fn refine_face_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &RefineOptions,
+) -> Result<RefineStats>;
+
+pub fn refine_mesh_with_context(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    opts: &RefineOptions,
+) -> Result<RefineStats>;
 ```
 
 `refine_*` runs `delaunayize_*` first unless `legalize_first == false`, then
 grades and inserts. `refine_face` is the workhorse (one source face, local
 charts, locked boundary); `refine_mesh` loops faces, applies the size field, and
-aggregates stats.
+aggregates stats. The no-context variants are planar-only; non-planar patches
+require a context for surface projection.
 
 Python surface: start with simple parameters (`target_size`, region/face
 selection, quality bound). Expose legalize-only and refine entry points
@@ -301,6 +317,27 @@ Validation:
   it reports 32 rejected / 0 inserted while preserving topology, watertightness,
   and volume. That is expected until a mode allows source-boundary resampling.
 
+## R3 progress (complete)
+
+Ruled/extrusion patches now use the surface-aware path:
+
+- `refine_face_with_context` / `refine_mesh_with_context` accept `&Context`.
+- `planar_only` may be disabled for b-rep meshes with a context.
+- The circumcenter is projected through `Surface::project_uv` and re-evaluated
+  with `Surface::eval`; the new vertex carries the exact surface uv.
+- Boundary samples remain locked: b-rep source edges are never split here.
+- The existing 3D triangle-plane chart drives legalization and insertion on ruled
+  patches.
+
+Validation:
+
+- Curved-profile extrusion: 63 insertions and a 14.142 -> 12.083 max-edge
+  reduction; watertight/manifold, volume shift <0.1%.
+- Engraved `Q` glyph wall patch, target 1.0: legalization flips the wall and
+  inserts 4 interior points; watertight/manifold, volume shift <0.1%.
+- Corner normals are not re-evaluated after non-planar refinement yet; that is
+  R4 work. Newly split faces therefore temporarily lack populated corner normals.
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.
@@ -344,11 +381,12 @@ Checkbox the tasks; tick a phase when all its sub-items are done.
         on a closed planar solid. Annulus remains target-limited by its locked
         b-rep boundary edges.
 
-- [ ] **R3 — ruled/extrusion faces**
-  - [ ] Use the 3D local chart on extrusion/ruled patches.
-  - [ ] Project inserted points back through `Surface::eval`; keep boundary
-        samples locked.
-  - [ ] Tests on a curved-profile extrusion and the engraved glyph wall.
+- [x] **R3 — ruled/extrusion faces**
+  - [x] Use the 3D local chart on extrusion/ruled patches, with a context-aware
+        non-planar path (`planar_only = false`).
+  - [x] Project inserted points back through `Surface::project_uv` /
+        `Surface::eval`; keep boundary samples locked.
+  - [x] Tests on a curved-profile extrusion and the engraved glyph wall.
 
 - [ ] **R4 — curved faces**
   - [ ] Tangent chart and closest-point projection for cylinder, cone, and
