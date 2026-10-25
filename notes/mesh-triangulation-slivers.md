@@ -125,8 +125,8 @@ radial normal.
   - Payload tests and `node --check` for the viewer module.
 - [x] **N5 — visual acceptance.** Engraved-`Q` walls show no flat-shading bands;
   Steinmetz curved faces look smooth while feature edges stay sharp; wireframe
-  modes unchanged. Validated with `notes/viewer-smoke.py` and
-  `examples/steinmetz.py` (including the added cone case).
+  modes unchanged. Validated with the combined
+  `examples/jefscad-examples.py` notebook (including the cone case).
 - [x] **N6 — cone-apex corner normals.** Implemented in
   `compute_corner_normals`: when exactly one corner of a cone triangle lies at
   the apex, its normal is the normalized sum of the two base corner normals;

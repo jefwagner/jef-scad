@@ -285,7 +285,7 @@ force_canvas=True)` forces the fallback for manual comparison.
   testing, flat shading, feature-line overlay, full-wire debug mode, and canvas
   fallback. Automated JS/Python tests pass; manual WebGL acceptance completed.
 - V2 follow-up: `MeshViewer` now accepts a `Node` by meshing it on demand. The
-  stale `notes/viewer-smoke.py` glyph placement was fixed so it builds the same
+  stale demo-notebook glyph placement was fixed so it builds the same
   centered top-face engraving as the dice example.
 - V3 implemented: canvas fallback now uses cached scene data, rAF coalescing,
   closed-mesh backface culling, far-depth sorting with deterministic ties,
