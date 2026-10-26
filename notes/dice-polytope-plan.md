@@ -162,8 +162,8 @@ contours.
 
 ### 7. Example / notebook
 
-After the helpers are green, add a marimo notebook (or extend
-`examples/jefscad-examples.py`) with cells for:
+Added as `examples/dice-polytope.py` (marimo), with an end-to-end acceptance
+test in `tests/test_dice_polytope_workflow.py`. Notebook cells:
 
 1. point-cloud editor -> `convex_hull` -> `MeshViewer`
 2. font path, label mapping, and depth/margin controls
@@ -178,7 +178,7 @@ After the helpers are green, add a marimo notebook (or extend
 4. [x] `font_text` and tests (`"A"`, `"6."`, `"12"`, multi-line).
 5. [x] `extrude_on_face` + `engrave_on_face`; one-face engraving test.
 6. [x] `engrave_labels`, preview helper, full-die tests.
-7. [ ] Notebook/example and a small acceptance script.
+7. [x] Notebook/example and a small acceptance script.
 
 Each step is separately testable; only step 5 touches the boolean risk area,
 and it reuses the already-working flush difference path.
