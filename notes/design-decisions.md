@@ -495,3 +495,53 @@
   tests and Python acceptance tests. Final counts: `cargo test` 108 passed,
   `pytest` 70 passed, fmt/clippy clean. Tier 2 is retained; Tier 3 is not
   claimed.
+
+## Dice-polytope helper run
+
+- **Coplanar facet merging must happen before topology construction.** The hull
+  builder enumerates supporting planes from point triples, groups coplanar
+  triples by outward plane, then takes the 2D convex hull of the points on each
+  plane. This turns triangle fans into real quads/polygons and keeps one
+  shared edge between adjacent facets. Supporting-plane enumeration is
+  comfortable up to roughly 100 input vertices; quickhull is only worth adding
+  if point clouds grow much larger.
+- **`Node.faces()` is enough for face-local authoring.** Returning the outward
+  normal, area centroid, and sampled world loops lets Python build frames and
+  outlines without exposing b-rep IDs. Sample straight edges at their endpoints
+  (not 16 subdivisions), and keep a Newell loop normal as a fallback when the
+  surface normal cannot be evaluated.
+- **Frame orientation is easier to get right with a projection rule than with
+  ad-hoc Euler angles.** Local `+y` = world `+z` projected onto the face, with
+  world `+y` for horizontal faces, and `u = v x n`; then local `+y` is text-up
+  by construction. An explicit in-plane rotation is still useful.
+- **Axis-angle conversion from a frame is a sign trap.** The rotation whose
+  columns are `u, v, n` has axis
+  `((v.z - n.y), (n.x - u.z), (u.y - v.x)) / (2 sin θ)`. Test 90°, 120°, and
+  180° cases plus `place()`/`localize()` round-trips on every cube face, not
+  just one.
+- **A multi-glyph string is not a Tier-1 extrusion path.** Each disconnected
+  glyph (and a period) is a separate outer contour. `Path2D.components()` now
+  splits a closed contour set into single-outer components with their holes,
+  assigning each hole to the smallest containing outer. The dice layer extrudes
+  and unions those components instead of trying to extrude multiple outers.
+- **Multi-island engraving is a boolean/mesher stress case.** Sequential cuts
+  on one face were order-sensitive (some orders produced open b-rep results or
+  ear-clipping failures). The reliable shape was: use a tiny internal overcut
+  so tool caps are not coplanar with the die face, union all component tools
+  into one multi-solid subtractor, and perform one difference. The visible
+  groove is still exactly `depth` deep.
+- **Multi-hole planar cap triangulation needed a fallback.** Hole bridging now
+  tries several hole orders and bridge modes (outer-only, outer-then-any, any),
+  and ear clipping ignores blockers on the two polygon edges while still
+  rejecting blockers on the closing diagonal. This fixed same-line strings such
+  as `"12"`, `"123"`, and `"1234"`; a fully robust constrained triangulation is
+  still a future improvement.
+- **Test both regular and oblique faces.** The cube caught frame and text
+  layout errors; the irregular parallelepiped exposed boolean sensitivity that
+  the axis-aligned cube did not. A small explicit text size can still produce
+  sliver faces on oblique faces where auto-fitting is fine, so the notebook and
+  acceptance test use the auto-fit size.
+- **The marimo notebook is also an acceptance surface.** `marimo check` caught
+  a branch-expression display issue, and `marimo export html` executes every
+  cell headlessly. Use `mo.stop` for invalid point/label input so the notebook
+  reports the error instead of cascading.

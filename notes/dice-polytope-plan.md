@@ -199,3 +199,25 @@ and it reuses the already-working flush difference path.
    if larger point clouds become interesting.
 5. **Flush vs overcut default** — default `overcut=0` (flush engraving) because
    the existing dice path handles it; `overcut` remains a diagnostic fallback.
+
+## Lessons learned
+
+- The zero-based, explicit face-index mapping was the right contract: the
+  notebook face table makes the mapping visible without inventing a D&D
+  numbering scheme.
+- Local `+y` from projected world `+z` is simple and predictable across regular
+  and irregular hulls; axis-angle conversion from that frame needs dedicated
+  90°/120°/180° and round-trip tests.
+- Multi-character labels are fundamentally multi-island paths. Splitting with
+  `Path2D.components()`, extruding each island, and subtracting one unioned
+  multi-solid tool with a tiny internal overcut was much more reliable than
+  sequential per-glyph differences.
+- Flush multi-hole caps are the risk concentration. The mesher now retries
+  hole-bridging orders and bridge modes, but a proper constrained triangulation
+  remains the long-term fix.
+- Test on both a cube and an oblique irregular hull. The cube validates
+  orientation; the irregular hull exposes boolean and meshing sensitivity.
+- Keep the notebook on auto-fit text sizes. Very small explicit sizes can
+  expose sliver faces that the normal workflow avoids.
+- `marimo check` plus a headless `marimo export html` is a cheap way to keep the
+  example executable, not just syntactically valid.
