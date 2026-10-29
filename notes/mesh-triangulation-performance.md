@@ -1,0 +1,278 @@
+# Mesh triangulation and legalization performance
+
+Status: in progress — B0/B1 complete; Track A and B2+ outstanding  
+Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
+`notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
+
+## Goal
+
+Two related meshing problems:
+
+1. **Steinmetz/trimmed curved faces are massively over-triangulated**, and their
+   mesh area is far above the analytic surface area. Find out whether the coarse
+   triangulation, the refinement policy, or both are responsible, then fix the
+   trimmed curved-face path.
+2. **The first flips-only Delaunay legalization pass is impractically slow on
+   large curved meshes.** Identify the hot paths and replace the current
+   pass-scanning/global-rebuild approach with something that scales.
+
+The two tracks share the same acceptance surface: watertight/manifold output,
+correct volume, sane triangle counts, and finite run times on the die, sphere,
+cylinder, and Steinmetz meshes.
+
+## Current measurements
+
+Environment: `cargo test` debug build, Python extension via `uv run` /
+`maturin`, default `MeshParams` from the model bbox.
+
+### Baseline mesh sizes
+
+| Mesh | Triangles | Min angle° | Max R/edge | Max aspect | Area | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| die-Q | 288 | 0.087 | 328.05 | 827.72 | 2480.31 | planar/ruled, known cap slivers |
+| Steinmetz bicylinder (r=1) | 60,264 | 0.025 | 1135.66 | 4106.98 | 119.51 | analytic area ≈ 16 |
+| sphere r=5 | 3,968 | 5.565 | 5.16 | 10.87 | 313.53 | analytic area ≈ 314.16 |
+| cylinder r=3 h=10 | 252 | — | — | — | 244.88 | analytic lateral+cap area ≈ 244.90 |
+
+### Steinmetz decomposition
+
+The bicylinder result has **8 kept cylinder face pieces** (4 from each
+cylinder). The mesh order groups 7,533 triangles per source piece:
+
+```text
+60,264 / 8 = 7,533
+7,533 = 31 × 3^5 = 31 × 243
+```
+
+That matches the code path exactly:
+
+- each trimmed curved face has a 3-coedge loop (one seam plus two numeric SSI
+  arcs);
+- `try_mesh_curved_patch` rejects it because it is not a rectangular standard
+  patch;
+- `mesh_face` falls back to UV ear clipping, producing **31 coarse triangles**
+  per piece;
+- `refine_curved_faces` then applies **five unconditional centroid splits** to
+  every triangle, adding no deflection test and no size criterion.
+
+Per face piece:
+
+- correct UV-domain area ≈ **1.998** (expected quarter-patch area **2.0**);
+- actual 3D area ≈ **14.94**;
+- triangle area is concentrated in a small number of long slivers: most final
+  triangles have UV/3D area ratios near 0.92, but a few hundred per face span
+  curvature with near-collinear UV vertices and contribute most of the excess
+  area.
+
+The UV partition is valid; the 3D triangulation is not. Ear clipping produces
+long, nearly collinear UV slivers around the densely sampled arc/seam boundary.
+Centroid subdivision preserves their aspect ratio, so they keep chording across
+the curved surface. That both inflates area and multiplies triangle count
+without improving the surface approximation.
+
+### Legalization timing (pre-B1 baseline)
+
+Measured with `Mesh.legalize(planar_only=...)` before the B1 fix:
+
+| Case | Result |
+|---|---|
+| die-Q, `planar_only=True` | 0.087 s, 279 flips, 2 illegal remaining |
+| sphere r=5, `planar_only=True` | 0.013 s, skipped 4 non-planar patches |
+| sphere r=5, `planar_only=False` | 0.449 s, 0 flips, 808 rejected, 808 illegal remaining |
+| Steinmetz, `planar_only=True` | 0.211 s, 8 skipped patches |
+| Steinmetz, `planar_only=False`, `max_flips=0` | 0.898 s, 24,016 illegal remaining |
+| Steinmetz, `planar_only=False`, `max_flips=1` | did not finish within 150 s |
+
+Before B1, the first real flip was the cliff. `Mesh::flip_edge` called
+`refresh_outgoing`, which rebuilt every vertex’s outgoing pointer by scanning
+all half-edges for each vertex:
+
+```text
+O(V × H) ≈ 30,134 × 180,792 ≈ 5.4 billion index checks per flip
+```
+
+`flip_edge` also called `find_edge_between`, which scanned every edge to test
+whether the replacement diagonal already exists. Legalization additionally
+rescans all candidate edges on every pass and rebuilds connected patches per
+seed; the per-pass scan remains as B2 work.
+
+## Track A — trimmed curved-face triangulation
+
+### A0. Diagnostics first
+
+Add a focused diagnostic test/helper (or an ignored debug test) that reports,
+per source b-rep face:
+
+- coarse triangle count before `refine_curved_faces`;
+- final triangle count;
+- UV polygon area and sum of triangle UV areas;
+- sum of lifted 3D triangle areas;
+- expected/analytic patch area where known;
+- min angle, max aspect ratio, min/max edge length;
+- boundary sample count and loop coedge count.
+
+Run it on the bicylinder and the truncated Steinmetz case. Also run a sweep over
+`linear_deflection` and `angular_deflection` to confirm that the current output
+does **not** respond to deflection in the trimmed curved-face path.
+
+### A1. Replace unconditional centroid splitting
+
+Implement spec §4.3-style refinement for trimmed curved faces:
+
+- longest-edge bisection in UV, not centroid fan splitting;
+- split an edge only when the 3D midpoint deviates from the chord by more than
+  `linear_deflection`, or the adjacent facet-normal angle exceeds
+  `angular_deflection`;
+- share splits between both incident triangles via an edge-keyed map;
+- never split a shared b-rep boundary edge;
+- terminate at a depth/iteration cap and report degeneracy if deflection cannot
+  be met.
+
+Expected outcome: default-deflection face pieces should need tens of triangles,
+not thousands. This is the smallest change, so measure it before doing A2.
+
+### A2. Fix the coarse triangulation if needed
+
+If A1 leaves bad coarse slivers, replace the arbitrary ear-clip result for
+curved faces with a quality initial triangulation:
+
+- preferred: constrained Delaunay/quality triangulation in the face’s UV domain,
+  using the existing DCEL and flip machinery;
+- alternative for the simple 3-coedge trimmed patch: seed an interior UV grid or
+  trim a rectangular grid to the loop, then conform to the boundary samples;
+- keep the exact boundary-sample vertex IDs so watertightness is preserved.
+
+Do not solve this by subdividing more. The coarse sliver geometry must be
+removed, not hidden under more triangles.
+
+### A3. Tests and acceptance
+
+- Bicylinder: watertight, manifold, volume ≈ `16/3`, bbox correct.
+- Total area within ~1% of analytic **16**; per face piece near **2.0**.
+- Truncated Steinmetz: watertight/manifold, volume ≈ `3.0976014168`, area oracle
+  added alongside volume.
+- Deflection monotonicity: halving deflection may increase triangles, but the
+  count stays within a reasonable factor and area converges toward analytic.
+- Regression ceiling on bicylinder triangle count at default deflection, chosen
+  after A1/A2 measurements.
+- No degenerate or inverted triangles; corner normals still unit and per-face.
+
+## Track B — legalization performance
+
+### B0. Benchmark harness — done
+
+Add an ignored Rust timing test (or a small `std::time::Instant` benchmark
+helper) covering:
+
+- die-Q (planar patches);
+- sphere r=5 (one curved patch);
+- Steinmetz bicylinder (eight curved patches);
+- a synthetic planar patch with several thousand triangles.
+
+Report `V`, `H`, `E`, candidate count, flips, rejected, illegal remaining,
+passes, and elapsed time. This is the baseline for every optimization.
+
+### B1. Make `flip_edge` local-time — done
+
+- Change `refresh_outgoing` to a single `O(H)` pass, or remove the global
+  rebuild and update only the vertices whose outgoing half-edge can change.
+- Replace `find_edge_between` with a local fan/adjacency lookup, or maintain a
+  vertex-to-outgoing/adjacency index that makes the duplicate-diagonal test
+  cheap.
+- Defer `set_face_flat_normals` until the end of legalization; normals are not
+  needed between flips. Done: planar patch normals are refreshed once after the
+  flip loop.
+
+Target: a single flip should be `O(degree)`, not `O(V × H + E)`.
+
+#### B0/B1 result (complete)
+
+Implemented in `src/mesh.rs` and `src/refine.rs`:
+
+- `find_edge_between` walks the vertex fan in both directions instead of
+  scanning the edge table;
+- `refresh_outgoing` is one `O(V + H)` pass;
+- `flip_edge` repairs only the two outgoing pointers whose half-edge origin
+  changed;
+- planar corner normals are refreshed once at the end of `legalize_patch`.
+
+Post-fix benchmark (`legalize_timing_benchmark`, debug build, whole-mesh
+`delaunayize_mesh`):
+
+| Mesh | V | H | E | F | candidates | flips | rejected | illegal remaining | time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| die-Q | 146 | 864 | 432 | 288 | 261 | 279 | 0 | 2 | 21.6 ms |
+| sphere-r5 | 1,986 | 11,904 | 5,952 | 3,968 | 5,824 | 0 | 808 | 808 | 44.8 ms |
+| Steinmetz bicylinder | 30,134 | 180,792 | 90,396 | 60,264 | 90,264 | 140,760 | 58 | 0 | 6.58 s |
+| planar-grid-40 | 1,681 | 9,600 | 4,880 | 3,200 | 4,720 | 24,087 | 0 | 376 | 434 ms |
+
+The Steinmetz case previously did not finish one flip within 150 s; it now
+converges (`illegal_remaining=0`) in the debug build. This supports keeping
+curved legalization enabled for `delaunay=True`; B2 should reduce the remaining
+per-pass scan cost.
+
+### B2. Worklist legalization
+
+Replace the per-pass full `candidate_edges` scan with an incremental queue:
+
+1. Seed the queue with all flippable interior edges of the patch.
+2. Pop an edge, test `should_flip`, and flip it if legal.
+3. Push the edges of the two affected triangles and their immediate neighbours
+   (deduplicated).
+4. Stop when the queue is empty, `max_flips` is reached, or the pass/flip budget
+   is exhausted.
+
+Preserve deterministic behavior with a stable queue discipline. Keep the final
+`illegal_remaining` count as a separate scan only when requested.
+
+Also avoid rescanning all edges once per connected patch: derive candidate edges
+from the patch face set, or build a face-to-edges map once.
+
+### B3. Curved legalization policy
+
+After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
+
+- Curved legalization stays enabled for `delaunay=True`. The observed problem
+  is the UV-to-R3 aspect change, which planar legalization does not address.
+- After B2, confirm that the curved criterion converges and report any remaining
+  rejected/illegal edges honestly. Do not hide non-convergence behind a larger
+  pass cap or silently fall back to planar-only.
+
+### B4. Tests and acceptance
+
+- One Steinmetz flip no longer stalls; full Steinmetz curved legalization has a
+  measured, finite runtime.
+- Die legalization result is unchanged in flips/remaining-illegal (or the
+  difference is explained by worklist ordering).
+- Idempotence still holds: legalizing a legal mesh is a no-op.
+- Closed planar solid, sphere, cylinder, and Steinmetz remain watertight and
+  manifold after legalization.
+- `illegal_remaining` is computed correctly at the end.
+- Timing regression threshold recorded in the note after the first optimized run.
+
+## Implementation order
+
+1. [x] **B0** benchmark + **B1** `flip_edge` local-time fix. This is the cheap,
+   high-confidence win and makes all later timings meaningful.
+2. **A0** per-face diagnostics on Steinmetz, including a deflection sweep.
+3. **A1** deflection-driven longest-edge bisection; measure area and count.
+4. **A2** only if coarse slivers remain.
+5. **B2** worklist legalization.
+6. **B3** re-measure curved legalization after B2.
+7. Lock acceptance tests and thresholds in the same commits as the behavior
+   changes.
+
+## Open questions
+
+- Is the desired default bicylinder triangle budget on the order of tens per
+  curved piece, or do we want a minimum interior seed count independent of
+  deflection?
+- Should trimmed curved faces get a general UV constrained-Delaunay path now, or
+  only the simple 3-coedge Steinmetz patches?
+- Should `Node.mesh(delaunay=True)` continue to run curved legalization by
+  default once the cost is fixed, or become planar-only unless explicitly
+  requested? *Decided: keep curved legalization enabled.*
+- Do we need to preserve the exact current flip order for determinism tests, or
+  is “same final quality/topology for same input” sufficient? *Decided: same
+  final quality and topology are sufficient; exact flip order is not a
+  contract.*

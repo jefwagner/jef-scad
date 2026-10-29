@@ -286,12 +286,6 @@ fn candidate_edges(mesh: &Mesh, patch: &HashSet<MeshFaceId>) -> Vec<MeshEdgeId> 
     out
 }
 
-fn incident_faces(mesh: &Mesh, edge: MeshEdgeId) -> Option<(MeshFaceId, MeshFaceId)> {
-    let half_edge = mesh.edge(edge).half_edge;
-    let twin = mesh.half_edge(half_edge).twin?;
-    Some((mesh.half_edge(half_edge).face?, mesh.half_edge(twin).face?))
-}
-
 #[derive(Clone, Copy)]
 struct LocalChart {
     origin: Point3,
@@ -374,19 +368,10 @@ fn legalize_patch(
             if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge)? {
                 continue;
             }
-            let Some((face0, face1)) = incident_faces(mesh, edge) else {
-                continue;
-            };
             match mesh.flip_edge(edge) {
                 Ok(()) => {
                     stats.flips += 1;
                     flips_this_pass += 1;
-                    // Planar corner normals are exactly the facet normals. Keep
-                    // the shading data valid until a surface-aware recompute.
-                    if opts.planar_only {
-                        mesh.set_face_flat_normals(face0)?;
-                        mesh.set_face_flat_normals(face1)?;
-                    }
                 }
                 Err(_) => stats.rejected += 1,
             }
@@ -399,6 +384,13 @@ fn legalize_patch(
     for edge in candidate_edges(mesh, &patch_set) {
         if is_flippable_edge(mesh, edge) && should_flip(mesh, edge)? {
             stats.illegal_remaining += 1;
+        }
+    }
+    if opts.planar_only {
+        // Planar corner normals are exactly the facet normals. Refresh them once
+        // at the end rather than after every individual flip.
+        for &face in patch {
+            mesh.set_face_flat_normals(face)?;
         }
     }
     Ok(stats)
@@ -1539,5 +1531,147 @@ mod tests {
         assert!(mesh.is_watertight());
         assert!(mesh.is_manifold());
         assert!((mesh.volume() - volume).abs() < 1e-9);
+    }
+
+    fn benchmark_mesh_from_context(ctx: &mut Context, set: crate::brep::SolidSetId) -> Mesh {
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        mesh_solid_set(ctx, set, &params).unwrap()
+    }
+
+    fn benchmark_die_mesh() -> Mesh {
+        use crate::boolean::{BoolOp, boolean};
+        use crate::compiler::{build_cuboid, build_extrusion};
+        use crate::linalg::Mat4;
+        use crate::tolerance::Tolerance;
+
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'Q')
+            .unwrap()
+            .prepare_glyph(20.0, 0.15)
+            .unwrap();
+        let mut ctx = Context::new(Tolerance::default());
+        let engraving =
+            build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
+        let block = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let (mut ctx, set) = boolean(ctx, block, engraving, BoolOp::Difference).unwrap();
+        benchmark_mesh_from_context(&mut ctx, set)
+    }
+
+    fn benchmark_sphere_mesh() -> Mesh {
+        use crate::compiler::build_sphere_exact;
+        use crate::linalg::Mat4;
+        use crate::tolerance::Tolerance;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        benchmark_mesh_from_context(&mut ctx, set)
+    }
+
+    fn benchmark_steinmetz_mesh() -> Mesh {
+        use crate::boolean::{BoolOp, boolean};
+        use crate::compiler::build_cylinder_exact;
+        use crate::linalg::Mat4;
+        use crate::tolerance::Tolerance;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        benchmark_mesh_from_context(&mut ctx, set)
+    }
+
+    fn benchmark_planar_grid(cells: usize) -> Mesh {
+        let mut positions = Vec::with_capacity((cells + 1) * (cells + 1));
+        for j in 0..=cells {
+            for i in 0..=cells {
+                let x = i as f64 / cells as f64;
+                let y = j as f64 / cells as f64;
+                positions.push(Point3::new(x, y, 0.0));
+            }
+        }
+        let mut triangles = Vec::with_capacity(cells * cells * 2);
+        let row = (cells + 1) as u32;
+        for j in 0..cells as u32 {
+            for i in 0..cells as u32 {
+                let a = j * row + i;
+                let b = a + 1;
+                let d = a + row;
+                let c = d + 1;
+                triangles.push([a, b, c]);
+                triangles.push([a, c, d]);
+            }
+        }
+        let mut mesh = Mesh::from_indexed(&positions, &triangles).unwrap();
+        for (face, tri) in triangles.iter().enumerate() {
+            let uvs = tri.map(|v| {
+                let p = positions[v as usize];
+                Some(Point2::new(p.x, p.y))
+            });
+            mesh.set_face_uvs(MeshFaceId(face), uvs).unwrap();
+        }
+        mesh
+    }
+
+    #[test]
+    #[ignore = "timing benchmark; run with --ignored --nocapture"]
+    fn legalize_timing_benchmark() {
+        use std::time::Instant;
+
+        let cases = [
+            ("die-Q", benchmark_die_mesh(), LegalizeOptions::default()),
+            (
+                "sphere-r5",
+                benchmark_sphere_mesh(),
+                LegalizeOptions {
+                    planar_only: false,
+                    ..LegalizeOptions::default()
+                },
+            ),
+            (
+                "steinmetz-bicylinder",
+                benchmark_steinmetz_mesh(),
+                LegalizeOptions {
+                    planar_only: false,
+                    ..LegalizeOptions::default()
+                },
+            ),
+            (
+                "planar-grid-40",
+                benchmark_planar_grid(40),
+                LegalizeOptions::default(),
+            ),
+        ];
+
+        for (name, mut mesh, opts) in cases {
+            let patch_set: HashSet<MeshFaceId> = mesh.faces().map(|(face, _)| face).collect();
+            let candidates = candidate_edges(&mesh, &patch_set).len();
+            let vertices = mesh.vertex_count();
+            let half_edges = mesh.half_edge_count();
+            let edges = mesh.edge_count();
+            let faces = mesh.face_count();
+            let started = Instant::now();
+            let stats = delaunayize_mesh(&mut mesh, &opts).unwrap();
+            let elapsed = started.elapsed();
+            eprintln!(
+                "{name}: V={vertices} H={half_edges} E={edges} F={faces} candidates={candidates} flips={} rejected={} illegal_remaining={} skipped={} time_ms={:.3}",
+                stats.flips,
+                stats.rejected,
+                stats.illegal_remaining,
+                stats.skipped_patches,
+                elapsed.as_secs_f64() * 1000.0,
+            );
+        }
     }
 }

@@ -524,28 +524,70 @@ impl Mesh {
         Ok(hs.map(|h| self.half_edges[h.0].uv))
     }
 
+    /// Find the edge between two vertices by walking the fan around `a`.
+    ///
+    /// Legalization calls this before every flip to reject a replacement
+    /// diagonal that already exists, so it must not scan the whole edge table.
+    /// The fan is walked in both directions because an open mesh may start the
+    /// walk on a boundary half-edge.
     fn find_edge_between(&self, a: MeshVertexId, b: MeshVertexId) -> Option<MeshEdgeId> {
-        self.edges().find_map(|(edge, _)| {
-            let (u, v) = self.edge_endpoints(edge)?;
-            if (u == a && v == b) || (u == b && v == a) {
-                Some(edge)
-            } else {
-                None
+        let start = self.vertices.get(a.0)?.outgoing?;
+        let max_steps = self.half_edges.len() + 1;
+
+        let mut h = start;
+        for _ in 0..max_steps {
+            let he = &self.half_edges[h.0];
+            if he.origin != a {
+                break;
             }
-        })
+            if self.half_edges[he.next.0].origin == b {
+                return Some(he.edge);
+            }
+            // `he.prev` points into `a`; its twin is the next outgoing
+            // half-edge on this side of the fan.
+            let Some(twin) = self.half_edges[he.prev.0].twin else {
+                break;
+            };
+            h = twin;
+            if h == start {
+                return None;
+            }
+        }
+
+        // The first direction hit a boundary; walk the other way from start.
+        let mut h = start;
+        for _ in 0..max_steps {
+            let he = &self.half_edges[h.0];
+            if he.origin != a {
+                break;
+            }
+            if self.half_edges[he.next.0].origin == b {
+                return Some(he.edge);
+            }
+            let Some(twin) = he.twin else {
+                break;
+            };
+            let next = self.half_edges[twin.0].next;
+            if self.half_edges[next.0].origin != a {
+                break;
+            }
+            h = next;
+            if h == start {
+                break;
+            }
+        }
+        None
     }
 
     fn refresh_outgoing(&mut self) {
-        let outgoing: Vec<Option<HalfEdgeId>> = (0..self.vertices.len())
-            .map(|i| {
-                self.half_edges
-                    .iter()
-                    .position(|h| h.origin.0 == i)
-                    .map(HalfEdgeId)
-            })
-            .collect();
-        for (vertex, outgoing) in self.vertices.iter_mut().zip(outgoing) {
-            vertex.outgoing = outgoing;
+        for vertex in &mut self.vertices {
+            vertex.outgoing = None;
+        }
+        for (i, half_edge) in self.half_edges.iter().enumerate() {
+            let vertex = &mut self.vertices[half_edge.origin.0];
+            if vertex.outgoing.is_none() {
+                vertex.outgoing = Some(HalfEdgeId(i));
+            }
         }
     }
 
@@ -945,8 +987,15 @@ impl Mesh {
         self.edges[edge.0].feature = false;
         self.edges[edge.0].locked = false;
         self.edges[edge.0].source = None;
-        let _ = (a, b);
-        self.refresh_outgoing();
+
+        // Only h0 and h1 changed origin. Repair an outgoing pointer if it named
+        // one of them; every other vertex pointer is still valid.
+        if self.vertices[a.0].outgoing == Some(h0) {
+            self.vertices[a.0].outgoing = Some(h1_next);
+        }
+        if self.vertices[b.0].outgoing == Some(h1) {
+            self.vertices[b.0].outgoing = Some(h0_next);
+        }
         Ok(())
     }
 
