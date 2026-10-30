@@ -182,6 +182,24 @@ fn compute_corner_normals(ctx: &Context, mesh: &mut Mesh) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug)]
+struct FaceMeshDiagnostics {
+    source: FaceId,
+    surface: &'static str,
+    loop_coedges: usize,
+    boundary_samples: usize,
+    outer_uv_area: f64,
+    coarse_triangles: usize,
+    coarse_uv_area: f64,
+    coarse_3d_area: f64,
+    coarse_min_angle_deg: f64,
+    coarse_max_aspect: f64,
+    coarse_min_edge: f64,
+    coarse_max_edge: f64,
+    final_triangles: usize,
+}
+
 struct MeshBuilder<'a> {
     params: &'a MeshParams,
     dcel: DcelMeshBuilder,
@@ -190,6 +208,8 @@ struct MeshBuilder<'a> {
     /// Interior diagonals already used by a previous face. Reusing one would
     /// make the same mesh edge belong to two different faces' interiors.
     used_diagonals: std::collections::HashSet<(u32, u32)>,
+    #[cfg(test)]
+    diagnostics: Vec<FaceMeshDiagnostics>,
 }
 
 impl<'a> MeshBuilder<'a> {
@@ -200,6 +220,8 @@ impl<'a> MeshBuilder<'a> {
             vertex_ids: HashMap::new(),
             edge_samples: HashMap::new(),
             used_diagonals: std::collections::HashSet::new(),
+            #[cfg(test)]
+            diagnostics: Vec::new(),
         }
     }
 
@@ -259,7 +281,7 @@ impl<'a> MeshBuilder<'a> {
         let mut loop_ids: Vec<LoopId> = Vec::with_capacity(1 + face.inners.len());
         loop_ids.push(face.outer);
         loop_ids.extend(face.inners.iter().copied());
-        for lid in loop_ids {
+        for &lid in &loop_ids {
             let pts = self.loop_points(ctx, lid);
             if pts.len() < 3 {
                 return topology("face loop has fewer than three samples");
@@ -299,6 +321,17 @@ impl<'a> MeshBuilder<'a> {
                 uv_by_vertex.insert(id, p);
             }
         }
+        #[cfg(test)]
+        let mut face_diag = face_mesh_diagnostics(
+            ctx,
+            face_id,
+            surface,
+            &loop_ids,
+            &all_loops,
+            &tris,
+            &uv_by_vertex,
+            |id| self.dcel.vertex_position(id),
+        );
         let mut added_faces = Vec::with_capacity(tris.len());
         for tri in tris {
             let uvs = [
@@ -324,6 +357,11 @@ impl<'a> MeshBuilder<'a> {
             )
         {
             self.refine_curved_faces(&mut added_faces, surface, 5)?;
+        }
+        #[cfg(test)]
+        {
+            face_diag.final_triangles = added_faces.len();
+            self.diagnostics.push(face_diag);
         }
         Ok(())
     }
@@ -673,6 +711,75 @@ impl<'a> MeshBuilder<'a> {
 
     fn finish(self) -> Mesh {
         self.dcel.finish()
+    }
+
+    #[cfg(test)]
+    fn finish_with_diagnostics(self) -> (Mesh, Vec<FaceMeshDiagnostics>) {
+        (self.dcel.finish(), self.diagnostics)
+    }
+}
+
+#[cfg(test)]
+fn face_mesh_diagnostics(
+    ctx: &Context,
+    face_id: FaceId,
+    surface: &crate::geom::Surface,
+    loop_ids: &[LoopId],
+    all_loops: &[Vec<(Point2, u32)>],
+    tris: &[[u32; 3]],
+    uv_by_vertex: &HashMap<u32, Point2>,
+    position: impl Fn(u32) -> Point3,
+) -> FaceMeshDiagnostics {
+    use crate::quality::triangle_quality;
+
+    let loop_coedges = loop_ids
+        .iter()
+        .map(|&lid| ctx.loop_(lid).coedges.len())
+        .sum();
+    let boundary_samples = all_loops.iter().map(Vec::len).sum();
+    let outer_uv_area = all_loops
+        .first()
+        .map(|loop_| polygon_area_loop(loop_).abs())
+        .unwrap_or(0.0);
+
+    let mut coarse_uv_area = 0.0;
+    let mut coarse_3d_area = 0.0;
+    let mut coarse_min_angle = f64::INFINITY;
+    let mut coarse_max_aspect: f64 = 0.0;
+    let mut coarse_min_edge = f64::INFINITY;
+    let mut coarse_max_edge: f64 = 0.0;
+    for tri in tris {
+        let [a, b, c] = [position(tri[0]), position(tri[1]), position(tri[2])];
+        let quality = triangle_quality(a, b, c);
+        coarse_3d_area += quality.area;
+        coarse_min_angle = coarse_min_angle.min(quality.min_angle_rad);
+        coarse_max_aspect = coarse_max_aspect.max(quality.aspect_ratio);
+        coarse_min_edge = coarse_min_edge.min(quality.min_edge_length);
+        coarse_max_edge = coarse_max_edge.max(quality.max_edge_length);
+
+        if let (Some(ua), Some(ub), Some(uc)) = (
+            uv_by_vertex.get(&tri[0]).copied(),
+            uv_by_vertex.get(&tri[1]).copied(),
+            uv_by_vertex.get(&tri[2]).copied(),
+        ) {
+            coarse_uv_area += 0.5 * (ub - ua).cross(uc - ua).abs();
+        }
+    }
+
+    FaceMeshDiagnostics {
+        source: face_id,
+        surface: surface.type_name(),
+        loop_coedges,
+        boundary_samples,
+        outer_uv_area,
+        coarse_triangles: tris.len(),
+        coarse_uv_area,
+        coarse_3d_area,
+        coarse_min_angle_deg: coarse_min_angle.to_degrees(),
+        coarse_max_aspect,
+        coarse_min_edge,
+        coarse_max_edge,
+        final_triangles: 0,
     }
 }
 
@@ -1308,6 +1415,174 @@ mod tests {
                     normal.dot(radial) > 1.0 - 1e-9,
                     "sphere corner normal is not radial"
                 );
+            }
+        }
+    }
+
+    fn mesh_with_diagnostics(
+        ctx: &Context,
+        set: SolidSetId,
+        params: &MeshParams,
+    ) -> Result<(Mesh, Vec<FaceMeshDiagnostics>)> {
+        let mut builder = MeshBuilder::new(params);
+        let wanted_edges = edges_of_set_faces(ctx, set);
+        builder.sample_edges(ctx, &wanted_edges);
+        let solid_ids: Vec<_> = ctx.solid_set(set).solids.clone();
+        for sid in solid_ids {
+            let solid = ctx.solid(sid);
+            let shells: Vec<_> = std::iter::once(solid.outer)
+                .chain(solid.inners.iter().copied())
+                .collect();
+            for shell in shells {
+                for fid in ctx.shell(shell).faces.clone() {
+                    builder.mesh_face(ctx, fid)?;
+                }
+            }
+        }
+        Ok(builder.finish_with_diagnostics())
+    }
+
+    fn steinmetz_case(truncated: bool) -> (Context, SolidSetId) {
+        use crate::boolean::{BoolOp, boolean};
+        use crate::compiler::build_cylinder_exact;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let (a_height, a_z) = if truncated { (1.0, -0.5) } else { (4.0, -2.0) };
+        let a = build_cylinder_exact(&mut ctx, 1.0, a_height, Mat4::translation(0.0, 0.0, a_z))
+            .unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        (ctx, set)
+    }
+
+    fn pcurve_max_uv_error(ctx: &Context, face_id: FaceId) -> f64 {
+        let face = ctx.face(face_id);
+        let surface = ctx.surface(face.surface);
+        let mut max_error: f64 = 0.0;
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let coedge = ctx.coedge(cid);
+                let edge = ctx.edge(coedge.edge);
+                if edge.v0 == edge.v1 {
+                    continue;
+                }
+                let pcurve = ctx.curve2(coedge.pcurve);
+                let curve = ctx.curve3(edge.curve);
+                for k in 0..=8 {
+                    let t = edge.t0 + (edge.t1 - edge.t0) * k as f64 / 8.0;
+                    let Some(projected) = surface.project_uv(curve.eval(t)) else {
+                        continue;
+                    };
+                    let uv = pcurve.eval(t);
+                    let du = (uv.u - projected.u + std::f64::consts::PI)
+                        .rem_euclid(std::f64::consts::TAU)
+                        - std::f64::consts::PI;
+                    let dv = uv.v - projected.v;
+                    max_error = max_error.max((du * du + dv * dv).sqrt());
+                }
+            }
+        }
+        max_error
+    }
+
+    fn final_face_stats(mesh: &Mesh, source: FaceId) -> (usize, f64) {
+        let mut count = 0;
+        let mut area = 0.0;
+        for (face_id, face) in mesh.faces() {
+            if face.source == Some(source) {
+                count += 1;
+                let [a, b, c] = mesh.triangle_positions(face_id);
+                area += crate::quality::triangle_quality(a, b, c).area;
+            }
+        }
+        (count, area)
+    }
+
+    #[test]
+    #[ignore = "A0 diagnostics; run with --ignored --nocapture"]
+    fn a0_trimmed_curved_face_diagnostics() {
+        for (case_name, truncated) in [("bicylinder", false), ("truncated", true)] {
+            let (ctx, set) = steinmetz_case(truncated);
+            let base = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+            let variants = if truncated {
+                vec![("default", base)]
+            } else {
+                vec![
+                    ("default", base),
+                    (
+                        "half-linear",
+                        MeshParams {
+                            linear_deflection: base.linear_deflection * 0.5,
+                            ..base
+                        },
+                    ),
+                    (
+                        "half-angular",
+                        MeshParams {
+                            angular_deflection: base.angular_deflection * 0.5,
+                            ..base
+                        },
+                    ),
+                    (
+                        "half-both",
+                        MeshParams {
+                            linear_deflection: base.linear_deflection * 0.5,
+                            angular_deflection: base.angular_deflection * 0.5,
+                        },
+                    ),
+                ]
+            };
+
+            for (label, params) in variants {
+                let (mesh, diagnostics) = mesh_with_diagnostics(&ctx, set, &params).unwrap();
+                assert!(mesh.is_watertight());
+                assert!(mesh.is_manifold());
+                let quality = mesh.quality();
+                eprintln!(
+                    "[{case_name} {label}] linear={:.6} angular={:.6} final_tris={} final_area={:.6} min_angle_deg={:.4} max_aspect={:.3}",
+                    params.linear_deflection,
+                    params.angular_deflection,
+                    quality.triangle_count,
+                    quality.total_area,
+                    quality.min_angle_rad.to_degrees(),
+                    quality.max_aspect_ratio,
+                );
+                for diagnostic in &diagnostics {
+                    let (final_count, final_area) = final_face_stats(&mesh, diagnostic.source);
+                    assert_eq!(diagnostic.final_triangles, final_count);
+                    let expected = if !truncated && diagnostic.surface == "cylinder" {
+                        Some(2.0)
+                    } else {
+                        None
+                    };
+                    eprintln!(
+                        "  face={:?} surface={} coedges={} samples={} outer_uv={:.6} coarse_tris={} coarse_uv={:.6} coarse_3d={:.6} min_angle_deg={:.4} max_aspect={:.3} edges=[{:.6},{:.6}] final_tris={} final_3d={:.6} expected={:?} pcurve_uv_err={:.3e}",
+                        diagnostic.source,
+                        diagnostic.surface,
+                        diagnostic.loop_coedges,
+                        diagnostic.boundary_samples,
+                        diagnostic.outer_uv_area,
+                        diagnostic.coarse_triangles,
+                        diagnostic.coarse_uv_area,
+                        diagnostic.coarse_3d_area,
+                        diagnostic.coarse_min_angle_deg,
+                        diagnostic.coarse_max_aspect,
+                        diagnostic.coarse_min_edge,
+                        diagnostic.coarse_max_edge,
+                        final_count,
+                        final_area,
+                        expected,
+                        pcurve_max_uv_error(&ctx, diagnostic.source),
+                    );
+                }
             }
         }
     }

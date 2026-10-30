@@ -231,6 +231,11 @@ impl MeshBuilder {
         self.mesh.face_uvs(face)
     }
 
+    #[cfg(test)]
+    pub(crate) fn vertex_position(&self, id: u32) -> Point3 {
+        self.mesh.vertices[id as usize].position
+    }
+
     pub fn split_face(
         &mut self,
         face: MeshFaceId,

@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1 complete; Track A and B2+ outstanding  
+Status: in progress — B0/B1 and A0 complete; A1+ and B2+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -98,6 +98,25 @@ seed; the per-pass scan remains as B2 work.
 
 ## Track A — trimmed curved-face triangulation
 
+### Direction (decided during pair review)
+
+Treat a trimmed face as a planar straight-line graph (PSLG) in a single
+unwrapped UV chart. The numeric SSI pcurve contributes shared boundary samples;
+it is not a special triangulation case. Use UV for topology/conformity and 3D
+geometry for quality and deflection.
+
+Order of work:
+
+1. build and validate the UV domain (periodic unwrap, loop orientation, holes,
+   self-intersection checks, pole/collapsed-row handling);
+2. clean the ear-clipped coarse triangulation with a **boundary-only constrained
+   Delaunay flip pass**;
+3. refine in 3D by deflection/quality;
+4. add interior seeding only if the boundary-only CDT still leaves pathological
+   3D slivers.
+
+Do not use a fixed subdivision count as the density control.
+
 ### A0. Diagnostics first
 
 Add a focused diagnostic test/helper (or an ignored debug test) that reports,
@@ -109,17 +128,92 @@ per source b-rep face:
 - sum of lifted 3D triangle areas;
 - expected/analytic patch area where known;
 - min angle, max aspect ratio, min/max edge length;
-- boundary sample count and loop coedge count.
+- boundary sample count and loop coedge count;
+- whether the UV pcurve eval agrees with `project_uv(edge_curve.eval(t))`.
 
 Run it on the bicylinder and the truncated Steinmetz case. Also run a sweep over
 `linear_deflection` and `angular_deflection` to confirm that the current output
 does **not** respond to deflection in the trimmed curved-face path.
 
-### A1. Replace unconditional centroid splitting
+The first comparison after A0 is the same coarse mesh before and after a
+boundary-only UV Delaunay pass. If the 3D area drops from ~14.94 toward ~2 and
+the long slivers disappear, the root cause is confirmed and A2 can control
+density. If not, interior seeding (A3) is required.
 
-Implement spec §4.3-style refinement for trimmed curved faces:
+#### A0 result (complete)
 
-- longest-edge bisection in UV, not centroid fan splitting;
+Implemented as ignored test `a0_trimmed_curved_face_diagnostics` in
+`src/mesher.rs`. Default bicylinder, per cylinder face piece:
+
+| Quantity | Value |
+|---|---:|
+| loop coedges | 3 |
+| boundary samples | 33 |
+| outer UV area | 1.998135 |
+| coarse triangles | 31 |
+| coarse UV triangle area | 1.998135 |
+| **coarse 3D area** | **2.134122** |
+| coarse min angle | 2.2246° |
+| coarse max aspect | 27.593 |
+| coarse edge range | 0.119242 .. 2.000000 |
+| final triangles per face | 7,533 |
+| **final 3D area per face** | **14.939** |
+| pcurve-vs-projection UV error | ≤ 1.11e-16 |
+
+The bicylinder has 8 such pieces: coarse total area ≈ 17.07, final total area
+**119.51** vs analytic 16.
+
+Important correction to the earlier diagnosis: the **coarse** ear-clipped mesh
+is already close to the expected area (2.134 vs 2.0 per piece). The 7.5x area
+inflation happens during the five centroid splits. The coarse mesh still has
+bad slivers (min angle 2.2°, aspect 27.6), and splitting those slivers at UV
+centroids makes the 3D chord area grow instead of converge.
+
+The deflection sweep confirms the fixed subdivision is not a convergence
+mechanism:
+
+| Bicylinder variant | samples | coarse tris | final tris | final area |
+|---|---:|---:|---:|---:|
+| default | 33 | 31 | 7,533 | 119.51 |
+| half linear deflection | 43 | 41 | 9,963 | 138.06 |
+| half angular deflection | 41 | 39 | 9,477 | 136.56 |
+| half both | 43 | 41 | 9,963 | 138.06 |
+
+Truncated Steinmetz at default: 29,224 final triangles, area 39.95; its
+cylindrical pieces have 23 or 7 coarse triangles each, and the planar caps 32.
+The large 23-triangle pieces go from coarse 1.46 area to final ~10.93. Numeric
+pcurve UV errors are at round-off (≤ 4.44e-16), so pcurve/projection mismatch is
+not the cause.
+
+Next: A1 boundary-only UV constrained Delaunay on these same coarse meshes.
+
+### A1. Boundary-only UV constrained Delaunay
+
+This is the first implementation step after diagnostics:
+
+- build the unwrapped PSLG from the shared boundary samples, with outer loop and
+  holes in a single face UV chart;
+- keep the existing ear clipping as the initial valid triangulation;
+- flip interior, non-boundary edges using `incircle2d` in UV;
+- lock b-rep boundary/feature edges and never move shared vertices;
+- do not add vertices in this phase.
+
+A valid ear-clipped triangulation already contains every boundary edge, so
+Lawson flips on the unconstrained interior edges are enough to reach a
+constrained Delaunay triangulation. If hole bridges become a problem, either
+mark the bridge edges as constraints or replace bridging with a proper PSLG CDT;
+do not let a flip open the hole boundary.
+
+Acceptance for this phase is a per-face comparison against the old ear-clipped
+coarse mesh: lower 3D area inflation, better minimum angle/aspect, same
+boundary sample identities, and no new crossings.
+
+### A2. Deflection-driven 3D refinement
+
+Starting from the cleaned UV triangulation, implement spec §4.3-style
+refinement for trimmed curved faces:
+
+- longest-edge bisection, not centroid fan splitting;
 - split an edge only when the 3D midpoint deviates from the chord by more than
   `linear_deflection`, or the adjacent facet-normal angle exceeds
   `angular_deflection`;
@@ -129,32 +223,33 @@ Implement spec §4.3-style refinement for trimmed curved faces:
   be met.
 
 Expected outcome: default-deflection face pieces should need tens of triangles,
-not thousands. This is the smallest change, so measure it before doing A2.
+not thousands.
 
-### A2. Fix the coarse triangulation if needed
+### A3. Interior seeding if needed
 
-If A1 leaves bad coarse slivers, replace the arbitrary ear-clip result for
-curved faces with a quality initial triangulation:
+If A1/A2 still leave pathological 3D slivers, add interior seed points:
 
-- preferred: constrained Delaunay/quality triangulation in the face’s UV domain,
-  using the existing DCEL and flip machinery;
-- alternative for the simple 3-coedge trimmed patch: seed an interior UV grid or
-  trim a rectangular grid to the loop, then conform to the boundary samples;
+- preferred: Chew/Ruppert-style insertion in UV, or surface-aware circumcenter
+  insertion in 3D using the existing refinement path;
+- alternative for standard surfaces: seed a UV grid clipped/stitched to the
+  boundary samples;
 - keep the exact boundary-sample vertex IDs so watertightness is preserved.
 
 Do not solve this by subdividing more. The coarse sliver geometry must be
 removed, not hidden under more triangles.
 
-### A3. Tests and acceptance
+### A4. Tests and acceptance
 
 - Bicylinder: watertight, manifold, volume ≈ `16/3`, bbox correct.
 - Total area within ~1% of analytic **16**; per face piece near **2.0**.
 - Truncated Steinmetz: watertight/manifold, volume ≈ `3.0976014168`, area oracle
   added alongside volume.
+- Boundary-only UV CDT improves coarse 3D area/aspect without changing boundary
+  vertices or topology.
 - Deflection monotonicity: halving deflection may increase triangles, but the
   count stays within a reasonable factor and area converges toward analytic.
 - Regression ceiling on bicylinder triangle count at default deflection, chosen
-  after A1/A2 measurements.
+  after A1/A2/A3 measurements.
 - No degenerate or inverted triangles; corner normals still unit and per-face.
 
 ## Track B — legalization performance
@@ -254,25 +349,35 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
 
 1. [x] **B0** benchmark + **B1** `flip_edge` local-time fix. This is the cheap,
    high-confidence win and makes all later timings meaningful.
-2. **A0** per-face diagnostics on Steinmetz, including a deflection sweep.
-3. **A1** deflection-driven longest-edge bisection; measure area and count.
-4. **A2** only if coarse slivers remain.
-5. **B2** worklist legalization.
-6. **B3** re-measure curved legalization after B2.
-7. Lock acceptance tests and thresholds in the same commits as the behavior
+2. [x] **A0** per-face diagnostics on Steinmetz, including a deflection sweep.
+   Coarse area was already near analytic; the five centroid splits inflate it.
+3. **A1** trimmed-domain builder + boundary-only UV constrained Delaunay, then
+   the coarse earcut-vs-UV-CDT comparison.
+4. **A2** deflection-driven 3D refinement; measure area and count.
+5. **A3** interior seeding only if A1/A2 still leave pathological slivers.
+6. **B2** worklist legalization.
+7. **B3** re-measure curved legalization after B2.
+8. Lock acceptance tests and thresholds in the same commits as the behavior
    changes.
 
-## Open questions
+## Open questions (answered)
 
-- Is the desired default bicylinder triangle budget on the order of tens per
-  curved piece, or do we want a minimum interior seed count independent of
-  deflection?
-- Should trimmed curved faces get a general UV constrained-Delaunay path now, or
-  only the simple 3-coedge Steinmetz patches?
-- Should `Node.mesh(delaunay=True)` continue to run curved legalization by
+- **What triangle budget should the bicylinder target?** Do not use a fixed
+  triangle count as the density control. Density is deflection/quality driven;
+  use the A0/A1/A2 measurements to set a regression ceiling afterward.
+- **Should trimmed curved faces get a general UV constrained-Delaunay path now,
+  or only the simple 3-coedge Steinmetz patches?** Go general: treat every
+  trimmed face as a PSLG in its UV chart. Start with a boundary-only UV CDT for
+  all trimmed curved faces; add interior seeding only where the mesh still
+  fails quality/deflection.
+- **Should `Node.mesh(delaunay=True)` continue to run curved legalization by
   default once the cost is fixed, or become planar-only unless explicitly
-  requested? *Decided: keep curved legalization enabled.*
-- Do we need to preserve the exact current flip order for determinism tests, or
-  is “same final quality/topology for same input” sufficient? *Decided: same
-  final quality and topology are sufficient; exact flip order is not a
-  contract.*
+  requested?** Keep curved legalization enabled. The observed defect is the
+  UV-to-R3 aspect change, which planar legalization does not address.
+- **Do we need to preserve the exact current flip order for determinism tests,
+  or is “same final quality/topology for same input” sufficient?** Same final
+  quality and topology are sufficient; exact flip order is not a contract.
+- **How should numeric SSI pcurves be handled in the initial mesh?** They
+  provide the shared boundary samples and the UV placement. Use UV for topology
+  and 3D geometry for quality/deflection; do not special-case them as a separate
+  triangulation path.
