@@ -4167,6 +4167,42 @@ mod tests {
     }
 
     #[test]
+    fn steinmetz_deflection_refinement_converges_area() {
+        use crate::compiler::build_cylinder_exact;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let coarse = mesh_solid_set(&ctx, set, &params).unwrap();
+        let fine_params = MeshParams {
+            linear_deflection: params.linear_deflection * 0.5,
+            ..params
+        };
+        let fine = mesh_solid_set(&ctx, set, &fine_params).unwrap();
+        let coarse_error = (coarse.quality().total_area - 16.0).abs();
+        let fine_error = (fine.quality().total_area - 16.0).abs();
+        assert!(
+            fine.quality().triangle_count > coarse.quality().triangle_count,
+            "finer deflection did not add triangles"
+        );
+        assert!(
+            fine_error <= coarse_error + 1e-9,
+            "finer area error {fine_error} worse than coarse {coarse_error}"
+        );
+    }
+
+    #[test]
     fn steinmetz_truncated_intersection_is_one_solid() {
         use crate::compiler::build_cylinder_exact;
         let mut ctx = Context::new(Tolerance::default());
@@ -4201,6 +4237,13 @@ mod tests {
             "volume {} expected {expected} err {}%",
             mesh.volume(),
             (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let expected_area = 8.0 * std::f64::consts::PI / 3.0 + 16.0 - 7.0 * 3.0_f64.sqrt();
+        let area = mesh.quality().total_area;
+        assert!(
+            (area - expected_area).abs() / expected_area < 0.01,
+            "area {area} expected {expected_area} err {}%",
+            (area - expected_area).abs() / expected_area * 100.0
         );
         let bbox = mesh.bbox();
         assert!((bbox.min.x + 1.0).abs() < 1e-6, "bbox {bbox:?}");

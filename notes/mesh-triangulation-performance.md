@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, A1/A1b core, A2/A2b, and B2/B3 complete; A3+ outstanding
+Status: complete — B0/B1, A0, A1/A1b core, A2/A2b, B2/B3, and final acceptance done
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -297,7 +297,9 @@ simply removes the old 60k-triangle inflation. Half-linear, half-angular, and
 half-both variants produce 328/312/328 triangles respectively, all with area
 within 0.15% of 16.
 
-Truncated Steinmetz at default: 392 triangles, area 12.2343 (was 29,224 / 39.95).
+Truncated Steinmetz at default: 312 triangles, area 12.23445 (was 29,224 /
+39.95). The final area oracle is `8π/3 + 16 - 7√3 ≈ 12.25322`; the mesh is
+within 0.16% of it.
 
 Acceptance now asserts bicylinder area within 1% of 16 and a triangle-count
 ceiling below 1,000; truncated Steinmetz is bounded below 2,000.
@@ -324,7 +326,7 @@ The sphere–sphere numeric intersection now converges in 7 passes. Its mesh is
 6,332 triangles, remains watertight/manifold, and is within the 1% volume
 acceptance tolerance. A regression ceiling below 10,000 triangles is asserted.
 
-### A3. Interior seeding if needed
+### A3. Interior seeding if needed — not needed for current corpus
 
 If A1/A2 still leave pathological 3D slivers, add interior seed points:
 
@@ -337,7 +339,7 @@ If A1/A2 still leave pathological 3D slivers, add interior seed points:
 Do not solve this by subdividing more. The coarse sliver geometry must be
 removed, not hidden under more triangles.
 
-### A4. Tests and acceptance
+### A4. Tests and acceptance — done
 
 - Bicylinder: watertight, manifold, volume ≈ `16/3`, bbox correct.
 - Total area within ~1% of analytic **16**; per face piece near **2.0**.
@@ -486,7 +488,7 @@ watertight/manifold with populated corner normals.
 The policy remains: `delaunay=True` runs curved legalization; do not silently
 fall back to planar-only.
 
-### B4. Tests and acceptance
+### B4. Tests and acceptance — done
 
 - One Steinmetz flip no longer stalls; full Steinmetz curved legalization has a
   measured, finite runtime.
@@ -513,14 +515,52 @@ fall back to planar-only.
    area 15.978 vs analytic 16.
 6. [x] **A2b** singular-patch handling: singular edges use a 3D length target;
    sphere–sphere converges in 7 passes with volume acceptance green.
-7. **A3** interior seeding only if A1/A2 still leave pathological slivers.
+7. [x] **A3** not needed: A1/A2 leave no pathological slivers on the current
+   corpus; keep interior seeding as future work for harder trims.
 8. [x] **B2** worklist legalization. Die legalization is 2.36 ms with unchanged
    final quality; planar grid drops from 434 ms to 40 ms.
 9. [x] **B3** re-measure curved legalization after B2. Standard patch UVs were
    added; sphere now performs 808 flips with 0 rejections and 88 pole-region
    illegal edges remaining.
-10. Lock acceptance tests and thresholds in the same commits as the behavior
-    changes.
+10. [x] Lock acceptance tests and thresholds; final acceptance is below.
+
+## Final acceptance
+
+Acceptance commands run on branch `mesh-triangulation-perf`:
+
+- `cargo test`: **177 passed, 0 failed, 2 ignored** (the ignored tests are the
+  A0 diagnostic and timing benchmark).
+- `cargo fmt --check` and `cargo clippy --all-targets`: clean.
+- `maturin develop --features extension-module` + `pytest`: **126 passed**.
+- `examples/dice.py` for glyphs `A` and `B`: watertight/manifold, STL written;
+  `A` volume matches the analytic value, `B` within 0.01%.
+- Ignored legalization benchmark: die 2.3 ms, sphere curved 47.9 ms, Steinmetz
+  3.2 ms, planar-grid-40 45.2 ms.
+
+Final mesh baselines:
+
+| Mesh | Triangles | Min angle° | Max R/edge | Max aspect | Area |
+|---|---:|---:|---:|---:|---:|
+| die-Q | 288 | 0.087 | 328.05 | 827.72 | 2480.31 |
+| Steinmetz bicylinder | **248** | **3.418** | **8.386** | **17.406** | **15.9776** (16) |
+| truncated Steinmetz | 312 | 2.869 | — | 32.317 | 12.23445 (12.25322) |
+| sphere r=5 | 3,968 | 5.565 | 5.16 | 10.87 | 313.529 (314.159) |
+
+Acceptance thresholds added by the work:
+
+- bicylinder area within 1% of 16 and triangle count below 1,000;
+- truncated Steinmetz area within 1% of `8π/3 + 16 - 7√3` and count below 2,000;
+- deflection monotonicity: finer deflection increases triangles and does not
+  worsen bicylinder area error;
+- sphere curved legalization flips with zero rejections, fewer than 200 illegal
+  edges remaining, and watertight/manifold output;
+- sphere–sphere numeric intersection volume within 1% and triangle count below
+  10,000;
+- domain validation tests for seam unwrap, self-intersection, holes, and pcurve
+  projection consistency.
+
+Known follow-ups (not blockers for this corpus): multi-loop periodic seam
+unwrapping in A1b, and future interior seeding (A3) for harder trims.
 
 ## Open questions (answered)
 
