@@ -52,7 +52,9 @@ build and record which tier was reached.
   completed.
 - `notes/` — working scratch: run status, brainstorming, discoveries. Volatile;
   freely edited during work. Ingested into `~/wiki/` only via the ingestion
-  procedure when the content has settled — see `~/wiki/AGENTS.md`.
+  procedure when the content has settled — see `~/wiki/AGENTS.md`. Keep
+  `notes/remaining-work.md` updated as items are completed, deferred, or newly
+  discovered.
 - `Cargo.toml` + `src/` — the single Rust crate created by the run; see
   `spec/index.md` for the module map. `python/jefscad/`, `tests/`, and `examples/`
   are the thin Python wrapper, black-box acceptance tests, and dice example.

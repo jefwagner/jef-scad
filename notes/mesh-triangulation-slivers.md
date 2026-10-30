@@ -1,7 +1,7 @@
 # Wall shading and planar triangulation slivers
 
-Status: complete — Idea 1 (per-face-vertex normals) implemented and visually
-validated; planar cap slivers remain a separate deferred issue
+Status: complete — per-face-vertex normals and planar cap-sliver cleanup are
+implemented and validated
 Reported: during WebGL viewer acceptance (V2)  
 Related: `notes/viewer-plan.md`, `notes/mesh-refinement-plan.md`,
 `spec/meshing-export.md` §4.1 and §5, `notes/mesh-dcel-plan.md` Phase 5
@@ -135,10 +135,11 @@ radial normal.
   normals, and variation around the fan. Cone meshing itself was already
   present.
 
-## Separate deferred issue: long planar cap triangles
+## Original separate issue: long planar cap triangles (now resolved)
 
 The rest of this note preserves the original planar-cap observation so it is not
-lost. It is collateral to the shading defect, not its cause.
+lost. It is collateral to the shading defect, not its cause. The planar
+cap-sliver cleanup has since been completed; this section is historical.
 
 ### Original symptom
 
@@ -222,11 +223,11 @@ Add a planar triangulation quality pass after the initial ear-clipped mesh:
 boundary edges and requires uv-space convexity, so the quality pass should
 operate on interior cap diagonals only.
 
-This overlaps with the new refinement track (`notes/mesh-refinement-plan.md`) and
-may be subsumed by Chew-style planar re-triangulation later. Until then, it is a
-separate deferred item.
+This overlapped with the refinement track (`notes/mesh-refinement-plan.md`) and
+was subsequently resolved by the landed planar triangulation cleanup.
 
-## When to revisit
+## Resolution
 
-Idea 1 (N1–N6) is complete. The planar cap-sliver cleanup is deferred and can
-be folded into the refinement track (`notes/mesh-refinement-plan.md`).
+Idea 1 (N1–N6) is complete, and the planar cap-sliver cleanup has also landed.
+This note is complete and is retained for its design history; future mesh
+quality work is tracked in `notes/remaining-work.md`.
