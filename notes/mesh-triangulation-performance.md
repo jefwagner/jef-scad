@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, A1/A1b core, A2, and A2b complete; A3+ outstanding
+Status: in progress — B0/B1, A0, A1/A1b core, A2/A2b, and B2 complete; A3/B3+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -405,7 +405,7 @@ converges (`illegal_remaining=0`) in the debug build. This supports keeping
 curved legalization enabled for `delaunay=True`; B2 should reduce the remaining
 per-pass scan cost.
 
-### B2. Worklist legalization
+### B2. Worklist legalization — done
 
 Replace the per-pass full `candidate_edges` scan with an incremental queue:
 
@@ -421,6 +421,32 @@ Preserve deterministic behavior with a stable queue discipline. Keep the final
 
 Also avoid rescanning all edges once per connected patch: derive candidate edges
 from the patch face set, or build a face-to-edges map once.
+
+#### B2 result (complete)
+
+Legalization now seeds a FIFO worklist from the patch's candidate edges, pops
+and tests one edge at a time, and after a flip enqueues the outer edges of the
+two affected triangles. The flipped diagonal itself is not re-enqueued, which
+prevents cocircular/noisy cases from flipping back and forth. `max_passes` is
+now a work budget multiplier (`max_passes * initial candidate count`).
+
+Candidate edges are derived from the patch face set instead of scanning the
+whole edge table for every patch. The final `illegal_remaining` count is still a
+separate scan.
+
+Debug-build benchmark on the current meshes:
+
+| Mesh | Before B2 | After B2 | Final quality |
+|---|---:|---:|---|
+| die-Q | 21.6 ms, 279 flips | **2.36 ms, 161 flips** | min angle 2.235°, aspect 27.818 (unchanged) |
+| sphere-r5 | 44.8 ms, 0 flips | 44.4 ms, 0 flips | 808 rejected/illegal unchanged |
+| Steinmetz (A2 mesh) | — | 2.4 ms, 0 flips | 248 triangles, already legal |
+| planar-grid-40 | 434 ms, 24,087 flips | **40 ms, 399 flips** | 376 illegal remaining |
+
+The die's final quality and remaining-illegal count are unchanged; only the
+flip worklist order and count differ, which is within the agreed determinism
+contract. The planar grid was the main worklist win: one order of magnitude
+less time and far fewer redundant flips.
 
 ### B3. Curved legalization policy
 
@@ -460,7 +486,8 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
 6. [x] **A2b** singular-patch handling: singular edges use a 3D length target;
    sphere–sphere converges in 7 passes with volume acceptance green.
 7. **A3** interior seeding only if A1/A2 still leave pathological slivers.
-8. **B2** worklist legalization.
+8. [x] **B2** worklist legalization. Die legalization is 2.36 ms with unchanged
+   final quality; planar grid drops from 434 ms to 40 ms.
 9. **B3** re-measure curved legalization after B2.
 10. Lock acceptance tests and thresholds in the same commits as the behavior
     changes.

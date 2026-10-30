@@ -5,7 +5,7 @@
 //! here; size-field grading and circumcenter insertion belong to the later
 //! refinement stage.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use crate::brep::Context;
 use crate::error::Result;
@@ -19,6 +19,8 @@ const PLANAR_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LegalizeOptions {
+    /// Worklist budget multiplier: the queue may be processed up to
+    /// `max_passes * initial_candidate_count` times before stopping.
     pub max_passes: usize,
     pub max_flips: usize,
     /// R1 safety gate: only legalize patches whose triangles are coplanar.
@@ -280,24 +282,57 @@ fn patch_is_planar(mesh: &Mesh, patch: &[MeshFaceId]) -> bool {
     true
 }
 
-fn candidate_edges(mesh: &Mesh, patch: &HashSet<MeshFaceId>) -> Vec<MeshEdgeId> {
+fn candidate_edges(
+    mesh: &Mesh,
+    patch: &[MeshFaceId],
+    patch_set: &HashSet<MeshFaceId>,
+) -> Vec<MeshEdgeId> {
+    let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (edge_id, edge) in mesh.edges() {
-        if !is_flippable_edge(mesh, edge_id) {
-            continue;
-        }
-        let h0 = edge.half_edge;
-        let Some(twin) = mesh.half_edge(h0).twin else {
-            continue;
-        };
-        let (Some(f0), Some(f1)) = (mesh.half_edge(h0).face, mesh.half_edge(twin).face) else {
-            continue;
-        };
-        if patch.contains(&f0) && patch.contains(&f1) {
-            out.push(edge_id);
+    for &face in patch {
+        let start = mesh.face(face).half_edge;
+        let mut half_edge = start;
+        for _ in 0..3 {
+            let edge_id = mesh.half_edge(half_edge).edge;
+            if seen.insert(edge_id) && is_flippable_edge(mesh, edge_id) {
+                let h0 = mesh.edge(edge_id).half_edge;
+                if let Some(twin) = mesh.half_edge(h0).twin
+                    && let (Some(f0), Some(f1)) =
+                        (mesh.half_edge(h0).face, mesh.half_edge(twin).face)
+                    && patch_set.contains(&f0)
+                    && patch_set.contains(&f1)
+                {
+                    out.push(edge_id);
+                }
+            }
+            half_edge = mesh.half_edge(half_edge).next;
         }
     }
     out
+}
+
+fn edge_incident_faces(mesh: &Mesh, edge: MeshEdgeId) -> Option<(MeshFaceId, MeshFaceId)> {
+    let h0 = mesh.edge(edge).half_edge;
+    let twin = mesh.half_edge(h0).twin?;
+    Some((mesh.half_edge(h0).face?, mesh.half_edge(twin).face?))
+}
+
+fn enqueue_face_edges(
+    mesh: &Mesh,
+    face: MeshFaceId,
+    skip: MeshEdgeId,
+    queue: &mut VecDeque<MeshEdgeId>,
+    in_queue: &mut HashSet<MeshEdgeId>,
+) {
+    let start = mesh.face(face).half_edge;
+    let mut half_edge = start;
+    for _ in 0..3 {
+        let edge = mesh.half_edge(half_edge).edge;
+        if edge != skip && is_flippable_edge(mesh, edge) && in_queue.insert(edge) {
+            queue.push_back(edge);
+        }
+        half_edge = mesh.half_edge(half_edge).next;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -428,29 +463,36 @@ fn legalize_patch_with_chart(
     }
 
     let patch_set: HashSet<MeshFaceId> = patch.iter().copied().collect();
-    for _ in 0..opts.max_passes {
-        let mut flips_this_pass = 0;
-        for edge in candidate_edges(mesh, &patch_set) {
-            if stats.flips >= opts.max_flips {
-                break;
-            }
-            if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart)? {
-                continue;
-            }
-            match mesh.flip_edge(edge) {
-                Ok(()) => {
-                    stats.flips += 1;
-                    flips_this_pass += 1;
-                }
-                Err(_) => stats.rejected += 1,
-            }
-        }
-        if flips_this_pass == 0 {
+    let seeds = candidate_edges(mesh, patch, &patch_set);
+    let mut queue: VecDeque<MeshEdgeId> = seeds.iter().copied().collect();
+    let mut in_queue: HashSet<MeshEdgeId> = seeds.iter().copied().collect();
+    let max_pops = opts
+        .max_passes
+        .saturating_mul(seeds.len().max(1))
+        .max(seeds.len());
+    let mut pops = 0usize;
+    while let Some(edge) = queue.pop_front() {
+        in_queue.remove(&edge);
+        pops += 1;
+        if pops > max_pops || stats.flips >= opts.max_flips {
             break;
+        }
+        if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart)? {
+            continue;
+        }
+        match mesh.flip_edge(edge) {
+            Ok(()) => {
+                stats.flips += 1;
+                if let Some((f0, f1)) = edge_incident_faces(mesh, edge) {
+                    enqueue_face_edges(mesh, f0, edge, &mut queue, &mut in_queue);
+                    enqueue_face_edges(mesh, f1, edge, &mut queue, &mut in_queue);
+                }
+            }
+            Err(_) => stats.rejected += 1,
         }
     }
 
-    for edge in candidate_edges(mesh, &patch_set) {
+    for edge in candidate_edges(mesh, patch, &patch_set) {
         if is_flippable_edge(mesh, edge) && should_flip(mesh, edge, chart)? {
             stats.illegal_remaining += 1;
         }
@@ -1747,8 +1789,9 @@ mod tests {
         ];
 
         for (name, mut mesh, opts) in cases {
-            let patch_set: HashSet<MeshFaceId> = mesh.faces().map(|(face, _)| face).collect();
-            let candidates = candidate_edges(&mesh, &patch_set).len();
+            let patch: Vec<MeshFaceId> = mesh.faces().map(|(face, _)| face).collect();
+            let patch_set: HashSet<MeshFaceId> = patch.iter().copied().collect();
+            let candidates = candidate_edges(&mesh, &patch, &patch_set).len();
             let vertices = mesh.vertex_count();
             let half_edges = mesh.half_edge_count();
             let edges = mesh.edge_count();
