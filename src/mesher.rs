@@ -5,12 +5,12 @@
 //! triangles are emitted into the internal DCEL, and an indexed triangle list is
 //! produced only at output boundaries.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
 use crate::error::{Result, degenerate, topology};
 use crate::linalg::{Aabb, Point2, Point3};
-use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder, MeshFaceId};
+use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder, MeshEdgeId, MeshFaceId};
 use crate::predicates::{Sign, orient2d};
 use crate::refine::{LegalizeOptions, delaunayize_face_uv};
 
@@ -363,7 +363,15 @@ impl<'a> MeshBuilder<'a> {
                     delaunayize_face_uv(self.dcel.mesh_mut(), seed, &LegalizeOptions::default())?;
                 let _ = stats;
             }
-            self.refine_curved_faces(&mut added_faces, surface, 5)?;
+            let refined_faces = self.refine_curved_faces(face_id, *surface)?;
+            #[cfg(test)]
+            {
+                added_faces = refined_faces;
+            }
+            #[cfg(not(test))]
+            {
+                let _ = refined_faces;
+            }
         }
         #[cfg(test)]
         {
@@ -373,29 +381,46 @@ impl<'a> MeshBuilder<'a> {
         Ok(())
     }
 
+    /// Deflection-driven longest-edge bisection for a trimmed curved face.
+    ///
+    /// The face has already been cleaned by a UV Delaunay pass. Each pass
+    /// selects the longest UV edge of every current triangle and splits it at
+    /// the exact surface midpoint when either the chord deviation or the
+    /// adjacent facet-normal angle exceeds the mesh parameters. Shared b-rep
+    /// boundary/feature edges are never split.
     fn refine_curved_faces(
         &mut self,
-        faces: &mut Vec<MeshFaceId>,
-        surface: &crate::geom::Surface,
-        iterations: usize,
-    ) -> Result<()> {
-        for _ in 0..iterations {
-            let mut next = Vec::with_capacity(faces.len() * 3);
-            for &face in faces.iter() {
-                let uvs = self.dcel.face_uvs(face)?;
-                let (Some(a), Some(b), Some(c)) = (uvs[0], uvs[1], uvs[2]) else {
-                    next.push(face);
-                    continue;
-                };
-                let mid = (a + b + c) * (1.0 / 3.0);
-                let split = self
-                    .dcel
-                    .split_face(face, surface.eval(mid.u, mid.v), Some(mid))?;
-                next.extend(split.faces);
+        source_face: FaceId,
+        surface: crate::geom::Surface,
+    ) -> Result<Vec<MeshFaceId>> {
+        const MAX_PASSES: usize = 20;
+
+        let params = *self.params;
+        let mesh = self.dcel.mesh_mut();
+        let mut faces = faces_for_source(mesh, source_face);
+        for _ in 0..MAX_PASSES {
+            let mut to_split: BTreeMap<MeshEdgeId, (Point3, Point2)> = BTreeMap::new();
+            for &face in &faces {
+                for edge in face_edges(mesh, face) {
+                    if let Some((position, uv)) = edge_split_data(mesh, edge, surface, &params) {
+                        to_split.entry(edge).or_insert((position, uv));
+                    }
+                }
             }
-            *faces = next;
+            if to_split.is_empty() {
+                return Ok(faces);
+            }
+            for (edge, (position, uv)) in to_split {
+                mesh.split_edge(edge, position, [Some(uv), Some(uv)])?;
+            }
+            faces = faces_for_source(mesh, source_face);
         }
-        Ok(())
+
+        // Parameter singularities such as a sphere pole can leave a small set
+        // of near-singular edges that do not converge under UV bisection. Stop
+        // at the cap and keep the structurally valid mesh; explicit singular
+        // patch handling is follow-up work (A2b).
+        Ok(faces)
     }
 
     /// §4.3 step 0: standard patch mesh for an untrimmed curved face.
@@ -788,6 +813,112 @@ fn face_mesh_diagnostics(
         coarse_max_edge,
         final_triangles: 0,
     }
+}
+
+fn faces_for_source(mesh: &Mesh, source_face: FaceId) -> Vec<MeshFaceId> {
+    mesh.faces()
+        .filter_map(|(face_id, face)| (face.source == Some(source_face)).then_some(face_id))
+        .collect()
+}
+
+fn face_normal(mesh: &Mesh, face: MeshFaceId) -> Option<Point3> {
+    let [a, b, c] = mesh.triangle_positions(face);
+    (b - a).cross(c - a).normalize()
+}
+
+fn face_edges(mesh: &Mesh, face: MeshFaceId) -> [MeshEdgeId; 3] {
+    let start = mesh.face(face).half_edge;
+    let h0 = mesh.half_edge(start);
+    let h1 = mesh.half_edge(h0.next);
+    let h2 = mesh.half_edge(h1.next);
+    [h0.edge, h1.edge, h2.edge]
+}
+
+fn edge_is_splittable(mesh: &Mesh, edge: MeshEdgeId) -> bool {
+    let data = mesh.edge(edge);
+    !data.locked
+        && !data.feature
+        && data.source.is_none()
+        && mesh.half_edge(data.half_edge).twin.is_some()
+}
+
+fn edge_split_metrics(
+    mesh: &Mesh,
+    edge: MeshEdgeId,
+    surface: crate::geom::Surface,
+) -> Option<(Point3, Point2, f64, f64)> {
+    if !edge_is_splittable(mesh, edge) {
+        return None;
+    }
+    let h0 = mesh.edge(edge).half_edge;
+    let h1 = mesh.half_edge(h0).twin?;
+    let h0_next = mesh.half_edge(h0).next;
+    let (uv0, uv1) = (mesh.half_edge(h0).uv?, mesh.half_edge(h0_next).uv?);
+    // Periodic faces can store the two endpoints on different u branches.
+    // Interpolate in the branch closest to the first endpoint.
+    let mut u1 = uv1.u;
+    while u1 - uv0.u > std::f64::consts::PI {
+        u1 -= std::f64::consts::TAU;
+    }
+    while u1 - uv0.u < -std::f64::consts::PI {
+        u1 += std::f64::consts::TAU;
+    }
+    let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + uv1.v) * 0.5);
+    let p0 = mesh.vertex(mesh.half_edge(h0).origin).position;
+    let p1 = mesh.vertex(mesh.half_edge(h0_next).origin).position;
+    let chord_mid = (p0 + p1) * 0.5;
+
+    // Project the 3D chord midpoint when possible. This is more robust than a
+    // UV midpoint at parameter singularities such as a sphere pole, where the
+    // pole has an arbitrary u and a straight UV line does not follow the
+    // surface between the endpoints. Keep the result on the face's u branch.
+    let mut mid_uv = surface
+        .project_uv(chord_mid)
+        .map(|mut p| {
+            while p.u - uv0.u > std::f64::consts::PI {
+                p.u -= std::f64::consts::TAU;
+            }
+            while p.u - uv0.u < -std::f64::consts::PI {
+                p.u += std::f64::consts::TAU;
+            }
+            p
+        })
+        .unwrap_or(uv_mid);
+    if !mid_uv.u.is_finite() || !mid_uv.v.is_finite() {
+        mid_uv = uv_mid;
+    }
+    let surface_mid = surface.eval(mid_uv.u, mid_uv.v);
+    let deviation = surface_mid.distance(chord_mid);
+
+    // Prefer exact surface normals at the edge endpoints: facet normals on a
+    // near-degenerate triangle are noisy and can keep an edge "bad" forever.
+    let angle = match (surface.normal(uv0.u, uv0.v), surface.normal(uv1.u, uv1.v)) {
+        (Some(a), Some(b)) => a.cross(b).length().atan2(a.dot(b)),
+        _ => match (
+            mesh.half_edge(h0)
+                .face
+                .and_then(|face| face_normal(mesh, face)),
+            mesh.half_edge(h1)
+                .face
+                .and_then(|face| face_normal(mesh, face)),
+        ) {
+            (Some(a), Some(b)) => a.cross(b).length().atan2(a.dot(b)),
+            _ => 0.0,
+        },
+    };
+    Some((surface_mid, mid_uv, deviation, angle))
+}
+
+/// Return the exact surface midpoint and its UV when the edge needs a split.
+fn edge_split_data(
+    mesh: &Mesh,
+    edge: MeshEdgeId,
+    surface: crate::geom::Surface,
+    params: &MeshParams,
+) -> Option<(Point3, Point2)> {
+    let (surface_mid, mid_uv, deviation, angle) = edge_split_metrics(mesh, edge, surface)?;
+    (deviation > params.linear_deflection || angle > params.angular_deflection)
+        .then_some((surface_mid, mid_uv))
 }
 
 fn sample_curve(

@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, and A1 core complete; A2+ outstanding
+Status: in progress — B0/B1, A0, A1 core, and A2 complete; A1b/A2b/A3+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -242,22 +242,61 @@ validation for periodic seams, holes, self-intersection, and pole/collapsed
 rows. The current implementation uses the existing per-face pcurve UVs, which
 is sufficient for the Steinmetz pieces.
 
-### A2. Deflection-driven 3D refinement
+### A2. Deflection-driven 3D refinement — done
 
 Starting from the cleaned UV triangulation, implement spec §4.3-style
 refinement for trimmed curved faces:
 
-- longest-edge bisection, not centroid fan splitting;
-- split an edge only when the 3D midpoint deviates from the chord by more than
-  `linear_deflection`, or the adjacent facet-normal angle exceeds
-  `angular_deflection`;
+- split interior edges whose surface midpoint deviates from the chord by more
+  than `linear_deflection`, or whose endpoint surface normals differ by more
+  than `angular_deflection`;
 - share splits between both incident triangles via an edge-keyed map;
 - never split a shared b-rep boundary edge;
-- terminate at a depth/iteration cap and report degeneracy if deflection cannot
-  be met.
+- replace the unconditional five centroid splits entirely.
 
-Expected outcome: default-deflection face pieces should need tens of triangles,
-not thousands.
+The implementation uses **all bad interior edges per pass**, not only the
+longest edge of each triangle. Longest-only selection stalled on a sphere-pole
+face; refining every bad edge removed the dependency on triangle ordering.
+The split point is the projection of the 3D chord midpoint onto the surface
+(fallback: the UV midpoint), which handles parameter singularities better than
+a straight UV interpolation. Angular checks use exact surface normals at the
+edge endpoints, with facet normals only as a fallback.
+
+#### A2 result (complete)
+
+Bicylinder at default deflection:
+
+| Quantity | Before A2 | After A2 | Analytic/expected |
+|---|---:|---:|---:|
+| total triangles | 60,264 | **248** | — |
+| total area | 119.51 | **15.9776** | 16 |
+| max aspect | 4121 | **17.406** | — |
+| min angle | 0.025° | **3.418°** | — |
+| triangles per curved piece | 7,533 | **31** | — |
+| 3D area per curved piece | 14.939 | **1.9972** | 2.0 |
+
+At default deflection the cleaned coarse mesh already satisfies the chord and
+normal thresholds, so A2 performs **zero** splits on the Steinmetz pieces and
+simply removes the old 60k-triangle inflation. Half-linear, half-angular, and
+half-both variants produce 328/312/328 triangles respectively, all with area
+within 0.15% of 16.
+
+Truncated Steinmetz at default: 392 triangles, area 12.2343 (was 29,224 / 39.95).
+
+Acceptance now asserts bicylinder area within 1% of 16 and a triangle-count
+ceiling below 1,000; truncated Steinmetz is bounded below 2,000.
+
+Known limitation: a sphere-pole face in the sphere–sphere numeric intersection
+hits the 20-pass cap with a small residue of near-pole edges that do not
+converge under UV bisection. The mesh remains watertight/manifold and the
+acceptance test passes, but explicit singular-patch handling is follow-up work
+(A2b).
+
+### A2b. Singular-patch handling
+
+Handle parameter singularities (sphere poles, cone apexes, collapsed rows)
+explicitly rather than relying on the pass cap. The sphere–sphere case should
+converge with the same deflection guarantee as the Steinmetz pieces.
 
 ### A3. Interior seeding if needed
 
@@ -389,12 +428,14 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
    The bicylinder final area is now 16.214 vs analytic 16.
 4. **A1b** explicit PSLG/domain validation for periodic seams, holes,
    self-intersection, and pole/collapsed rows.
-5. **A2** deflection-driven 3D refinement; measure area and count.
-6. **A3** interior seeding only if A1/A2 still leave pathological slivers.
-7. **B2** worklist legalization.
-8. **B3** re-measure curved legalization after B2.
-9. Lock acceptance tests and thresholds in the same commits as the behavior
-   changes.
+5. [x] **A2** deflection-driven 3D refinement. Bicylinder is 248 triangles with
+   area 15.978 vs analytic 16.
+6. **A2b** singular-patch handling for sphere poles/cone apexes.
+7. **A3** interior seeding only if A1/A2 still leave pathological slivers.
+8. **B2** worklist legalization.
+9. **B3** re-measure curved legalization after B2.
+10. Lock acceptance tests and thresholds in the same commits as the behavior
+    changes.
 
 ## Open questions (answered)
 

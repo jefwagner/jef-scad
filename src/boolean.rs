@@ -4089,6 +4089,17 @@ mod tests {
         let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
         assert!(mesh.is_watertight(), "Steinmetz mesh not watertight");
         assert!(mesh.is_manifold(), "Steinmetz mesh not manifold");
+        let quality = mesh.quality();
+        assert!(
+            (quality.total_area - 16.0).abs() / 16.0 < 0.01,
+            "Steinmetz area {} expected 16",
+            quality.total_area
+        );
+        assert!(
+            quality.triangle_count < 1000,
+            "Steinmetz triangle count {} should be bounded by deflection",
+            quality.triangle_count
+        );
         let expected = 16.0 / 3.0;
         assert!(
             (mesh.volume() - expected).abs() / expected < 0.01,
@@ -4174,6 +4185,11 @@ mod tests {
             "truncated Steinmetz mesh not watertight"
         );
         assert!(mesh.is_manifold(), "truncated Steinmetz mesh not manifold");
+        assert!(
+            mesh.quality().triangle_count < 2000,
+            "truncated Steinmetz triangle count {} should be bounded by deflection",
+            mesh.quality().triangle_count
+        );
         let expected = 3.097_601_416_8;
         assert!(
             (mesh.volume() - expected).abs() / expected < 0.01,
