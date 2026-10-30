@@ -12,6 +12,7 @@ use crate::error::{Result, degenerate, topology};
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::mesh::{Mesh, MeshBuilder as DcelMeshBuilder, MeshFaceId};
 use crate::predicates::{Sign, orient2d};
+use crate::refine::{LegalizeOptions, delaunayize_face_uv};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshParams {
@@ -346,8 +347,9 @@ impl<'a> MeshBuilder<'a> {
             added_faces.push(fid);
         }
         // A trimmed curved face cannot use the standard patch grid. Ear
-        // clipping gives a coarse triangulation; split those faces at their uv
-        // centroids, leaving shared boundary edges untouched.
+        // clipping gives a coarse triangulation; first clean its diagonals in
+        // the face UV chart, then split those faces at their uv centroids,
+        // leaving shared boundary edges untouched.
         if !used_standard_patch
             && matches!(
                 surface,
@@ -356,6 +358,11 @@ impl<'a> MeshBuilder<'a> {
                     | crate::geom::Surface::Sphere(_)
             )
         {
+            if let Some(&seed) = added_faces.first() {
+                let stats =
+                    delaunayize_face_uv(self.dcel.mesh_mut(), seed, &LegalizeOptions::default())?;
+                let _ = stats;
+            }
             self.refine_curved_faces(&mut added_faces, surface, 5)?;
         }
         #[cfg(test)]

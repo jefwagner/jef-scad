@@ -236,6 +236,10 @@ impl MeshBuilder {
         self.mesh.vertices[id as usize].position
     }
 
+    pub(crate) fn mesh_mut(&mut self) -> &mut Mesh {
+        &mut self.mesh
+    }
+
     pub fn split_face(
         &mut self,
         face: MeshFaceId,

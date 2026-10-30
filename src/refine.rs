@@ -148,6 +148,20 @@ pub fn delaunayize_face(
     legalize_patch(mesh, &patch, opts)
 }
 
+/// Legalize the connected patch containing `face` in its UV chart.
+///
+/// This is the initial-mesh cleaning pass for trimmed faces: the face already
+/// carries per-half-edge UVs from its pcurves, and all boundary/feature edges
+/// stay locked. It adds no vertices and does not depend on the 3D metric.
+pub(crate) fn delaunayize_face_uv(
+    mesh: &mut Mesh,
+    face: MeshFaceId,
+    opts: &LegalizeOptions,
+) -> Result<LegalizeStats> {
+    let patch = collect_patch(mesh, face);
+    legalize_patch_with_chart(mesh, &patch, opts, DelaunayChart::Uv)
+}
+
 /// Surface-aware legalization for b-rep meshes.
 ///
 /// Runs the flips-only constrained surface-Delaunay stage and then refreshes
@@ -315,9 +329,17 @@ impl LocalChart {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DelaunayChart {
+    /// Local tangent chart built from the incident 3D triangle.
+    Surface3D,
+    /// The face parameter chart carried by the half-edge UVs.
+    Uv,
+}
+
 /// True when the opposite vertex lies inside the current triangle's
 /// circumcircle in a local 3D chart.
-fn should_flip(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
+fn should_flip_surface(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
     let edge = mesh.edge(edge);
     let h0 = edge.half_edge;
     let Some(h1) = mesh.half_edge(h0).twin else {
@@ -344,16 +366,63 @@ fn should_flip(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
     Ok(incircle2d(qa, qb, qc, qd) == Sign::Pos)
 }
 
+/// True when the opposite vertex lies inside the current triangle's
+/// circumcircle in the face's UV chart.
+fn should_flip_uv(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
+    let edge = mesh.edge(edge);
+    let h0 = edge.half_edge;
+    let Some(h1) = mesh.half_edge(h0).twin else {
+        return Ok(false);
+    };
+    let h0_next = mesh.half_edge(h0).next;
+    let h0_prev = mesh.half_edge(h0).prev;
+    let h1_prev = mesh.half_edge(h1).prev;
+    let (Some(a), Some(b), Some(c), Some(d)) = (
+        mesh.half_edge(h0).uv,
+        mesh.half_edge(h0_next).uv,
+        mesh.half_edge(h0_prev).uv,
+        mesh.half_edge(h1_prev).uv,
+    ) else {
+        return Ok(false);
+    };
+
+    // `incircle2d` is defined for a CCW triangle. Faces with anti-aligned
+    // sense can carry clockwise UV triangles, so orient the test explicitly.
+    let orientation = crate::predicates::orient2d(a, b, c);
+    let inside = match orientation {
+        Sign::Pos => incircle2d(a, b, c, d),
+        Sign::Neg => incircle2d(a, c, b, d),
+        Sign::Zero => return Ok(false),
+    };
+    Ok(inside == Sign::Pos)
+}
+
+fn should_flip(mesh: &Mesh, edge: MeshEdgeId, chart: DelaunayChart) -> Result<bool> {
+    match chart {
+        DelaunayChart::Surface3D => should_flip_surface(mesh, edge),
+        DelaunayChart::Uv => should_flip_uv(mesh, edge),
+    }
+}
+
 fn legalize_patch(
     mesh: &mut Mesh,
     patch: &[MeshFaceId],
     opts: &LegalizeOptions,
 ) -> Result<LegalizeStats> {
+    legalize_patch_with_chart(mesh, patch, opts, DelaunayChart::Surface3D)
+}
+
+fn legalize_patch_with_chart(
+    mesh: &mut Mesh,
+    patch: &[MeshFaceId],
+    opts: &LegalizeOptions,
+    chart: DelaunayChart,
+) -> Result<LegalizeStats> {
     let mut stats = LegalizeStats::default();
     if patch.is_empty() {
         return Ok(stats);
     }
-    if opts.planar_only && !patch_is_planar(mesh, patch) {
+    if chart == DelaunayChart::Surface3D && opts.planar_only && !patch_is_planar(mesh, patch) {
         stats.skipped_patches = 1;
         return Ok(stats);
     }
@@ -365,7 +434,7 @@ fn legalize_patch(
             if stats.flips >= opts.max_flips {
                 break;
             }
-            if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge)? {
+            if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart)? {
                 continue;
             }
             match mesh.flip_edge(edge) {
@@ -382,11 +451,11 @@ fn legalize_patch(
     }
 
     for edge in candidate_edges(mesh, &patch_set) {
-        if is_flippable_edge(mesh, edge) && should_flip(mesh, edge)? {
+        if is_flippable_edge(mesh, edge) && should_flip(mesh, edge, chart)? {
             stats.illegal_remaining += 1;
         }
     }
-    if opts.planar_only {
+    if chart == DelaunayChart::Surface3D && opts.planar_only {
         // Planar corner normals are exactly the facet normals. Refresh them once
         // at the end rather than after every individual flip.
         for &face in patch {
@@ -881,6 +950,29 @@ mod tests {
         assert!(!has_edge(&mesh, 0, 2));
         mesh.validate().unwrap();
         assert!(mesh.corner_normals().iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn uv_legalization_flips_a_non_delaunay_diagonal() {
+        let mut mesh = non_delaunay_quad();
+        assert!(has_edge(&mesh, 0, 2));
+        let stats =
+            delaunayize_face_uv(&mut mesh, MeshFaceId(0), &LegalizeOptions::default()).unwrap();
+        assert_eq!(stats.flips, 1);
+        assert_eq!(stats.illegal_remaining, 0);
+        assert!(has_edge(&mesh, 1, 3));
+        assert!(!has_edge(&mesh, 0, 2));
+        mesh.validate().unwrap();
+    }
+
+    #[test]
+    fn uv_legalization_is_idempotent() {
+        let mut mesh = non_delaunay_quad();
+        let opts = LegalizeOptions::default();
+        delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        let stats = delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        assert_eq!(stats.flips, 0);
+        assert_eq!(stats.illegal_remaining, 0);
     }
 
     #[test]
@@ -1388,7 +1480,7 @@ mod tests {
             .expect("expected a curved Steinmetz face");
 
         let opts = RefineOptions {
-            target_edge_length: Some(0.5),
+            target_edge_length: Some(0.05),
             min_angle_deg: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 2,

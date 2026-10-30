@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1 and A0 complete; A1+ and B2+ outstanding
+Status: in progress — B0/B1, A0, and A1 core complete; A2+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -187,7 +187,7 @@ not the cause.
 
 Next: A1 boundary-only UV constrained Delaunay on these same coarse meshes.
 
-### A1. Boundary-only UV constrained Delaunay
+### A1. Boundary-only UV constrained Delaunay — core implemented
 
 This is the first implementation step after diagnostics:
 
@@ -207,6 +207,40 @@ do not let a flip open the hole boundary.
 Acceptance for this phase is a per-face comparison against the old ear-clipped
 coarse mesh: lower 3D area inflation, better minimum angle/aspect, same
 boundary sample identities, and no new crossings.
+
+#### A1 result (core complete)
+
+Implemented in `src/refine.rs` as `delaunayize_face_uv`, with the chart mode
+split out of the existing legalization pass. `mesh_face` now runs it on every
+trimmed curved face before the old `refine_curved_faces` centroid split. The
+flip decision uses `incircle2d` on the face half-edge UVs, explicitly handling
+clockwise (anti-aligned) triangles; boundary/feature/source edges remain locked
+and no vertices are added.
+
+New tests cover a non-Delaunay UV quad and UV-legalization idempotence. The
+existing Steinmetz refinement test needed a smaller target edge length because
+the cleaned mesh is already denser in 3D.
+
+Effect on the bicylinder, with the old five centroid splits still in place:
+
+| Quantity | Before A1 | After A1 | Analytic/expected |
+|---|---:|---:|---:|
+| total final area | 119.51 | **16.214** | 16 |
+| area per curved face | 14.939 | **2.0268** | 2.0 |
+| total final triangles | 60,264 | 60,264 | — |
+| min angle | 0.025° | 0.0277° | — |
+| max aspect | 4121 | 4121.9 | — |
+
+The area fix is the important result: the UV CDT removes the long sliver
+diagonals that were causing the centroid splits to chord across the cylinder.
+Triangle count and quality are still bad because A2 has not replaced the fixed
+five-level centroid split yet. The truncated Steinmetz final area dropped from
+39.95 to 12.68 with the same 29,224 triangles.
+
+Still pending from the original A1 scope: an explicit PSLG/domain builder and
+validation for periodic seams, holes, self-intersection, and pole/collapsed
+rows. The current implementation uses the existing per-face pcurve UVs, which
+is sufficient for the Steinmetz pieces.
 
 ### A2. Deflection-driven 3D refinement
 
@@ -351,13 +385,15 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
    high-confidence win and makes all later timings meaningful.
 2. [x] **A0** per-face diagnostics on Steinmetz, including a deflection sweep.
    Coarse area was already near analytic; the five centroid splits inflate it.
-3. **A1** trimmed-domain builder + boundary-only UV constrained Delaunay, then
-   the coarse earcut-vs-UV-CDT comparison.
-4. **A2** deflection-driven 3D refinement; measure area and count.
-5. **A3** interior seeding only if A1/A2 still leave pathological slivers.
-6. **B2** worklist legalization.
-7. **B3** re-measure curved legalization after B2.
-8. Lock acceptance tests and thresholds in the same commits as the behavior
+3. [x] **A1** boundary-only UV constrained Delaunay for the current face charts.
+   The bicylinder final area is now 16.214 vs analytic 16.
+4. **A1b** explicit PSLG/domain validation for periodic seams, holes,
+   self-intersection, and pole/collapsed rows.
+5. **A2** deflection-driven 3D refinement; measure area and count.
+6. **A3** interior seeding only if A1/A2 still leave pathological slivers.
+7. **B2** worklist legalization.
+8. **B3** re-measure curved legalization after B2.
+9. Lock acceptance tests and thresholds in the same commits as the behavior
    changes.
 
 ## Open questions (answered)
