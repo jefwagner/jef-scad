@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, A1/A1b core, and A2 complete; A2b/A3+ outstanding
+Status: in progress — B0/B1, A0, A1/A1b core, A2, and A2b complete; A3+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -302,17 +302,27 @@ Truncated Steinmetz at default: 392 triangles, area 12.2343 (was 29,224 / 39.95)
 Acceptance now asserts bicylinder area within 1% of 16 and a triangle-count
 ceiling below 1,000; truncated Steinmetz is bounded below 2,000.
 
-Known limitation: a sphere-pole face in the sphere–sphere numeric intersection
-hits the 20-pass cap with a small residue of near-pole edges that do not
-converge under UV bisection. The mesh remains watertight/manifold and the
-acceptance test passes, but explicit singular-patch handling is follow-up work
-(A2b).
+The sphere-pole face in the sphere–sphere numeric intersection initially hit the
+20-pass cap with a residue of near-pole edges. A2b replaces that with explicit
+singular-edge handling.
 
-### A2b. Singular-patch handling
+### A2b. Singular-patch handling — done
 
-Handle parameter singularities (sphere poles, cone apexes, collapsed rows)
-explicitly rather than relying on the pass cap. The sphere–sphere case should
-converge with the same deflection guarantee as the Steinmetz pieces.
+Parameter-singular edges are detected from the surface derivatives:
+
+- sphere: `|cos v| <= 0.15` near a pole;
+- cone: `|du| <= 0.15 |dv|` near the apex;
+- other surfaces: not treated as singular.
+
+Instead of applying the recursive UV-deflection criterion, these edges use a
+3D edge-length target derived from the surface curvature radius
+(`h = sqrt(8 R linear_deflection)` for the sphere, local cone radius for a
+cone). Splits still use the projected 3D chord midpoint. This bounds the
+edge size without looping on a singular UV chart.
+
+The sphere–sphere numeric intersection now converges in 7 passes. Its mesh is
+6,332 triangles, remains watertight/manifold, and is within the 1% volume
+acceptance tolerance. A regression ceiling below 10,000 triangles is asserted.
 
 ### A3. Interior seeding if needed
 
@@ -447,7 +457,8 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
    handling remains follow-up work.
 5. [x] **A2** deflection-driven 3D refinement. Bicylinder is 248 triangles with
    area 15.978 vs analytic 16.
-6. **A2b** singular-patch handling for sphere poles/cone apexes.
+6. [x] **A2b** singular-patch handling: singular edges use a 3D length target;
+   sphere–sphere converges in 7 passes with volume acceptance green.
 7. **A3** interior seeding only if A1/A2 still leave pathological slivers.
 8. **B2** worklist legalization.
 9. **B3** re-measure curved legalization after B2.

@@ -743,6 +743,18 @@ impl<'a> MeshBuilder<'a> {
     }
 }
 
+fn uv_is_parameter_singularity(surface: &crate::geom::Surface, uv: Point2) -> bool {
+    match surface {
+        crate::geom::Surface::Sphere(_) => uv.v.cos().abs() <= 0.15,
+        crate::geom::Surface::Cone(_) => {
+            let du = surface.du(uv.u, uv.v).length();
+            let dv = surface.dv(uv.u, uv.v).length();
+            du <= 0.15 * dv.max(1e-12)
+        }
+        _ => false,
+    }
+}
+
 fn periodic_u_period(surface: &crate::geom::Surface) -> Option<f64> {
     let ((u0, u1), _) = surface.domain();
     let span = u1 - u0;
@@ -1153,6 +1165,26 @@ fn edge_split_data(
     params: &MeshParams,
 ) -> Option<(Point3, Point2)> {
     let (surface_mid, mid_uv, deviation, angle) = edge_split_metrics(mesh, edge, surface)?;
+    let h0 = mesh.edge(edge).half_edge;
+    let h0_next = mesh.half_edge(h0).next;
+    let uv0 = mesh.half_edge(h0).uv?;
+    let uv1 = mesh.half_edge(h0_next).uv?;
+    if uv_is_parameter_singularity(&surface, uv0) || uv_is_parameter_singularity(&surface, uv1) {
+        // Near a pole the UV chart is singular, so use a 3D edge-length target
+        // derived from the deflection instead of the recursive UV variance.
+        let target = match surface {
+            crate::geom::Surface::Sphere(s) => (8.0 * s.radius * params.linear_deflection).sqrt(),
+            crate::geom::Surface::Cone(c) => {
+                let v = uv0.v.max(uv1.v).max(1e-12);
+                let local_radius = (v * c.half_angle.tan()).abs().max(1e-12);
+                (8.0 * local_radius * params.linear_deflection).sqrt()
+            }
+            _ => return None,
+        };
+        let p0 = mesh.vertex(mesh.half_edge(h0).origin).position;
+        let p1 = mesh.vertex(mesh.half_edge(h0_next).origin).position;
+        return (p0.distance(p1) > target).then_some((surface_mid, mid_uv));
+    }
     (deviation > params.linear_deflection || angle > params.angular_deflection)
         .then_some((surface_mid, mid_uv))
 }
@@ -2023,5 +2055,22 @@ mod tests {
         ];
         let err = validate_domain_loops(&[outer, hole], FaceId(0), true).unwrap_err();
         assert!(format!("{err:?}").contains("not inside"));
+    }
+
+    #[test]
+    fn sphere_pole_uv_is_singular() {
+        use crate::geom::{Sphere, Surface};
+
+        let sphere = Surface::Sphere(Sphere {
+            center: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 4.0,
+        });
+        assert!(uv_is_parameter_singularity(
+            &sphere,
+            Point2::new(0.0, std::f64::consts::FRAC_PI_2)
+        ));
+        assert!(!uv_is_parameter_singularity(&sphere, Point2::new(0.0, 0.0)));
     }
 }

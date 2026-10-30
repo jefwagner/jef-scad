@@ -3997,6 +3997,11 @@ mod tests {
         let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
         let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
         assert!(mesh.is_watertight() && mesh.is_manifold());
+        assert!(
+            mesh.quality().triangle_count < 10_000,
+            "sphere-sphere triangle count {} should stay bounded",
+            mesh.quality().triangle_count
+        );
         let d = 16.25_f64.sqrt();
         let expected =
             std::f64::consts::PI * (12.0 - d).powi(2) * (d * d + 24.0 * d - 48.0) / (12.0 * d);
