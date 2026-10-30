@@ -299,15 +299,7 @@ impl<'a> MeshBuilder<'a> {
         let mut tris = match curved.or(ruled) {
             Some(t) => t,
             None => {
-                // Triangulation works in a CCW outer frame; an AntiAligned
-                // face may store its loops reversed so the boundary is
-                // consistently oriented with its outward normal.
-                let area = polygon_area_loop(&all_loops[0]);
-                if area < 0.0 {
-                    for l in &mut all_loops {
-                        l.reverse();
-                    }
-                }
+                normalize_face_domain(ctx, face_id, surface, &mut all_loops)?;
                 triangulate_with_holes(&all_loops, &mut self.used_diagonals)?
             }
         };
@@ -749,6 +741,250 @@ impl<'a> MeshBuilder<'a> {
     fn finish_with_diagnostics(self) -> (Mesh, Vec<FaceMeshDiagnostics>) {
         (self.dcel.finish(), self.diagnostics)
     }
+}
+
+fn periodic_u_period(surface: &crate::geom::Surface) -> Option<f64> {
+    let ((u0, u1), _) = surface.domain();
+    let span = u1 - u0;
+    if !span.is_finite() {
+        return None;
+    }
+    let scale = span.abs().max(1.0).max(u0.abs()).max(u1.abs());
+    ((span - std::f64::consts::TAU).abs() <= 1e-9 * scale).then_some(std::f64::consts::TAU)
+}
+
+fn wrap_periodic(delta: f64, period: f64) -> f64 {
+    (delta + period * 0.5).rem_euclid(period) - period * 0.5
+}
+
+fn unwrap_loop_u(points: &mut [(Point2, u32)], period: f64) {
+    for i in 1..points.len() {
+        let previous = points[i - 1].0.u;
+        let mut u = points[i].0.u;
+        u += period * ((previous - u) / period).round();
+        points[i].0.u = u;
+    }
+}
+
+fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps: f64) {
+    points.dedup_by(|a, b| a.1 == b.1 && a.0.distance(b.0) <= eps);
+    if points.len() > 1 && points.first().map(|p| p.1) == points.last().map(|p| p.1) {
+        points.pop();
+    }
+}
+
+fn segments_conflict(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
+    let o1 = orient2d(a, b, c);
+    let o2 = orient2d(a, b, d);
+    let o3 = orient2d(c, d, a);
+    let o4 = orient2d(c, d, b);
+    if o1 == Sign::Zero && point_on_segment(c, a, b) {
+        return true;
+    }
+    if o2 == Sign::Zero && point_on_segment(d, a, b) {
+        return true;
+    }
+    if o3 == Sign::Zero && point_on_segment(a, c, d) {
+        return true;
+    }
+    if o4 == Sign::Zero && point_on_segment(b, c, d) {
+        return true;
+    }
+    o1 != o2 && o3 != o4
+}
+
+fn validate_domain_loops(
+    loops: &[Vec<(Point2, u32)>],
+    face_id: FaceId,
+    check_intersections: bool,
+) -> Result<()> {
+    if loops.is_empty() || loops[0].len() < 3 {
+        return topology(format!("face {face_id:?} has an empty or tiny outer loop"));
+    }
+    for (loop_index, loop_) in loops.iter().enumerate() {
+        if loop_.len() < 3 {
+            return topology(format!(
+                "face {face_id:?} loop {loop_index} has fewer than three samples"
+            ));
+        }
+        let n = loop_.len();
+        for i in 0..n {
+            let a = loop_[i];
+            let b = loop_[(i + 1) % n];
+            if a.1 == b.1 && a.0.distance(b.0) <= 1e-12 {
+                return topology(format!(
+                    "face {face_id:?} loop {loop_index} has a zero-length edge"
+                ));
+            }
+            if check_intersections {
+                for j in (i + 1)..n {
+                    if j == i || (j + 1) % n == i || (i + 1) % n == j {
+                        continue;
+                    }
+                    let c = loop_[j];
+                    let d = loop_[(j + 1) % n];
+                    if a.1 == c.1 || a.1 == d.1 || b.1 == c.1 || b.1 == d.1 {
+                        continue;
+                    }
+                    if segments_conflict(a.0, b.0, c.0, d.0) {
+                        return topology(format!(
+                            "face {face_id:?} loop {loop_index} is self-intersecting"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    let outer: Vec<Point2> = loops[0].iter().map(|p| p.0).collect();
+    let tol = crate::tolerance::Tolerance::default();
+    if check_intersections {
+        for (loop_index, loop_) in loops.iter().enumerate().skip(1) {
+            let hole: Vec<Point2> = loop_.iter().map(|p| p.0).collect();
+            match crate::pip2d::classify_sampled(hole[0], std::slice::from_ref(&outer), &tol) {
+                Ok(crate::pip2d::Containment::Inside) => {}
+                Ok(_) => {
+                    return topology(format!(
+                        "face {face_id:?} hole {loop_index} is not inside the outer loop"
+                    ));
+                }
+                Err(_) => {
+                    return topology(format!(
+                        "face {face_id:?} hole {loop_index} containment could not be classified"
+                    ));
+                }
+            }
+        }
+    }
+
+    // Cross-loop crossings. Hole containment above catches most cases, but a
+    // hole can still cross the outer loop twice; check all non-shared edges.
+    if check_intersections {
+        for i in 0..loops.len() {
+            for j in (i + 1)..loops.len() {
+                for ai in 0..loops[i].len() {
+                    let a = loops[i][ai];
+                    let b = loops[i][(ai + 1) % loops[i].len()];
+                    for bi in 0..loops[j].len() {
+                        let c = loops[j][bi];
+                        let d = loops[j][(bi + 1) % loops[j].len()];
+                        if a.1 == c.1 || a.1 == d.1 || b.1 == c.1 || b.1 == d.1 {
+                            continue;
+                        }
+                        if segments_conflict(a.0, b.0, c.0, d.0) {
+                            return topology(format!(
+                                "face {face_id:?} loops {i} and {j} intersect"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_face_pcurves(
+    ctx: &Context,
+    face_id: FaceId,
+    surface: &crate::geom::Surface,
+    period: Option<f64>,
+    scale: f64,
+) -> Result<()> {
+    let face = ctx.face(face_id);
+    let tol = 1e-7 * scale.max(1.0);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let coedge = ctx.coedge(cid);
+            let edge = ctx.edge(coedge.edge);
+            if edge.v0 == edge.v1 {
+                continue;
+            }
+            let curve = ctx.curve3(edge.curve);
+            let pcurve = ctx.curve2(coedge.pcurve);
+            for k in 0..=8 {
+                let t = edge.t0 + (edge.t1 - edge.t0) * k as f64 / 8.0;
+                let projected = surface.project_uv(curve.eval(t)).ok_or_else(|| {
+                    crate::error::JefscadError::Topology(format!(
+                        "face {face_id:?} pcurve has no surface projection"
+                    ))
+                })?;
+                let uv = pcurve.eval(t);
+                let mut du = uv.u - projected.u;
+                if let Some(period) = period {
+                    du = wrap_periodic(du, period);
+                }
+                let dv = uv.v - projected.v;
+                let uv_error = du.hypot(dv);
+                // At a pole every u maps to the same surface point, so also
+                // accept a pcurve/projection pair that evaluates to the same
+                // 3D location.
+                let same_point = surface
+                    .eval(uv.u, uv.v)
+                    .distance(surface.eval(projected.u, projected.v))
+                    <= tol;
+                if uv_error > tol && !same_point {
+                    return topology(format!(
+                        "face {face_id:?} pcurve disagrees with its 3D edge: {uv:?} vs {projected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn normalize_face_domain(
+    ctx: &Context,
+    face_id: FaceId,
+    surface: &crate::geom::Surface,
+    loops: &mut Vec<Vec<(Point2, u32)>>,
+) -> Result<()> {
+    let scale = loops
+        .iter()
+        .flat_map(|l| l.iter())
+        .fold(1.0_f64, |scale, p| scale.max(p.0.u.abs()).max(p.0.v.abs()));
+    let eps = 1e-11 * scale;
+    for loop_ in loops.iter_mut() {
+        dedupe_loop(loop_, eps);
+    }
+
+    let period = periodic_u_period(surface);
+    if let Some(period) = period {
+        // Unwrapping a multi-loop periodic chart can change the hole winding
+        // relative to the outer loop. Keep the legacy pcurve branch for those
+        // faces until the full periodic PSLG builder lands; single-loop
+        // trimmed pieces benefit immediately.
+        if loops.len() == 1 {
+            unwrap_loop_u(&mut loops[0], period);
+        }
+    }
+
+    let outer_area = polygon_area_loop(&loops[0]);
+    if outer_area.abs() <= eps * eps {
+        return topology(format!("face {face_id:?} outer loop has zero area"));
+    }
+    if outer_area < 0.0 {
+        for loop_ in loops.iter_mut() {
+            loop_.reverse();
+        }
+    }
+    for (hole_index, loop_) in loops.iter_mut().enumerate().skip(1) {
+        let area = polygon_area_loop(loop_);
+        if area.abs() <= eps * eps {
+            return topology(format!("face {face_id:?} hole {hole_index} has zero area"));
+        }
+        if area > 0.0 {
+            loop_.reverse();
+        }
+    }
+
+    // Self-intersection in a periodic UV chart can be a legitimate seam
+    // representation. Full seam unwrapping is still follow-up work; keep the
+    // strict check for non-periodic domains and validate pcurves for both.
+    validate_domain_loops(loops, face_id, period.is_none())?;
+    validate_face_pcurves(ctx, face_id, surface, period, scale)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1723,5 +1959,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn periodic_uv_unwrap_keeps_seam_continuous() {
+        let mut points = vec![
+            (Point2::new(6.2, 0.0), 0u32),
+            (Point2::new(0.1, 0.0), 1),
+            (Point2::new(6.3, 0.0), 2),
+        ];
+        let original: Vec<f64> = points.iter().map(|p| p.0.u).collect();
+        unwrap_loop_u(&mut points, std::f64::consts::TAU);
+        for pair in points.windows(2) {
+            assert!((pair[1].0.u - pair[0].0.u).abs() <= std::f64::consts::PI + 1e-12);
+        }
+        for (point, u) in points.iter().zip(original) {
+            assert!(wrap_periodic(point.0.u - u, std::f64::consts::TAU).abs() <= 1e-12);
+        }
+    }
+
+    #[test]
+    fn domain_validation_rejects_self_intersection() {
+        let bow_tie = vec![
+            (Point2::new(0.0, 0.0), 0u32),
+            (Point2::new(1.0, 1.0), 1),
+            (Point2::new(0.0, 1.0), 2),
+            (Point2::new(1.0, 0.0), 3),
+        ];
+        let err = validate_domain_loops(&[bow_tie], FaceId(0), true).unwrap_err();
+        assert!(format!("{err:?}").contains("self-intersecting"));
+    }
+
+    #[test]
+    fn domain_validation_accepts_square_with_hole() {
+        let outer = vec![
+            (Point2::new(0.0, 0.0), 0u32),
+            (Point2::new(4.0, 0.0), 1),
+            (Point2::new(4.0, 4.0), 2),
+            (Point2::new(0.0, 4.0), 3),
+        ];
+        let hole = vec![
+            (Point2::new(1.0, 1.0), 4u32),
+            (Point2::new(1.0, 3.0), 5),
+            (Point2::new(3.0, 3.0), 6),
+            (Point2::new(3.0, 1.0), 7),
+        ];
+        validate_domain_loops(&[outer, hole], FaceId(0), true).unwrap();
+    }
+
+    #[test]
+    fn domain_validation_rejects_hole_outside_outer() {
+        let outer = vec![
+            (Point2::new(0.0, 0.0), 0u32),
+            (Point2::new(4.0, 0.0), 1),
+            (Point2::new(4.0, 4.0), 2),
+            (Point2::new(0.0, 4.0), 3),
+        ];
+        let hole = vec![
+            (Point2::new(10.0, 10.0), 4u32),
+            (Point2::new(10.0, 12.0), 5),
+            (Point2::new(12.0, 12.0), 6),
+            (Point2::new(12.0, 10.0), 7),
+        ];
+        let err = validate_domain_loops(&[outer, hole], FaceId(0), true).unwrap_err();
+        assert!(format!("{err:?}").contains("not inside"));
     }
 }

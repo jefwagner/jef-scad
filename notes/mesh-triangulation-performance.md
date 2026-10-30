@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, A1 core, and A2 complete; A1b/A2b/A3+ outstanding
+Status: in progress — B0/B1, A0, A1/A1b core, and A2 complete; A2b/A3+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -237,10 +237,26 @@ Triangle count and quality are still bad because A2 has not replaced the fixed
 five-level centroid split yet. The truncated Steinmetz final area dropped from
 39.95 to 12.68 with the same 29,224 triangles.
 
-Still pending from the original A1 scope: an explicit PSLG/domain builder and
-validation for periodic seams, holes, self-intersection, and pole/collapsed
-rows. The current implementation uses the existing per-face pcurve UVs, which
-is sufficient for the Steinmetz pieces.
+### A1b. Explicit domain validation — core implemented
+
+`normalize_face_domain` now runs for every fallback face triangulation and:
+
+- removes duplicate consecutive samples and zero-length loop edges;
+- unwraps the periodic `u` branch for single-loop cylinder/cone/sphere faces;
+- normalizes outer/hole winding;
+- rejects zero-area loops, holes outside the outer loop, and self-intersections
+  for non-periodic domains;
+- checks every coedge pcurve against `project_uv(edge_curve.eval(t))`, modulo
+  the periodic `u` branch and accepting pole-equivalent 3D points.
+
+Tests cover seam unwrapping, self-intersection rejection, a valid square-with-
+hole, and a hole outside the outer loop.
+
+Remaining limitation: multi-loop periodic faces (including the sphere–sphere
+pole face) keep their legacy pcurve branch and skip strict UV intersection /
+hole-containment checks. Unwrapping those loops changed a valid hole winding and
+broke ear clipping, so that is deliberately deferred to the full periodic PSLG
+builder. Single-loop trimmed pieces such as the Steinmetz patches are covered.
 
 ### A2. Deflection-driven 3D refinement — done
 
@@ -426,8 +442,9 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
    Coarse area was already near analytic; the five centroid splits inflate it.
 3. [x] **A1** boundary-only UV constrained Delaunay for the current face charts.
    The bicylinder final area is now 16.214 vs analytic 16.
-4. **A1b** explicit PSLG/domain validation for periodic seams, holes,
-   self-intersection, and pole/collapsed rows.
+4. [x] **A1b** domain validation core: duplicate/orientation checks, single-loop
+   periodic unwrap, and pcurve/projection validation. Multi-loop periodic seam
+   handling remains follow-up work.
 5. [x] **A2** deflection-driven 3D refinement. Bicylinder is 248 triangles with
    area 15.978 vs analytic 16.
 6. **A2b** singular-patch handling for sphere poles/cone apexes.
