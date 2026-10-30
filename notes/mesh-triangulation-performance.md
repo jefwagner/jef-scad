@@ -1,6 +1,6 @@
 # Mesh triangulation and legalization performance
 
-Status: in progress — B0/B1, A0, A1/A1b core, A2/A2b, and B2 complete; A3/B3+ outstanding
+Status: in progress — B0/B1, A0, A1/A1b core, A2/A2b, and B2/B3 complete; A3+ outstanding
 Related: `spec/meshing-export.md` §3–§4, `notes/mesh-refinement-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/handoff-steinmetz.md`
 
@@ -448,7 +448,7 @@ flip worklist order and count differ, which is within the agreed determinism
 contract. The planar grid was the main worklist win: one order of magnitude
 less time and far fewer redundant flips.
 
-### B3. Curved legalization policy
+### B3. Curved legalization policy — done
 
 After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
 
@@ -457,6 +457,34 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
 - After B2, confirm that the curved criterion converges and report any remaining
   rejected/illegal edges honestly. Do not hide non-convergence behind a larger
   pass cap or silently fall back to planar-only.
+
+#### B3 result (complete)
+
+The B2 measurement exposed a separate defect: standard curved-patch grid
+vertices had no UVs, so every illegal curved edge was rejected by the flip
+convexity check. Sphere legalization reported **0 flips, 808 rejected, 808
+illegal**.
+
+The standard patch grid now records its `(u, v)` values for interior vertices,
+so those faces have UVs and can be legalized. Re-measured curved legalization:
+
+| Mesh | Before B3 | After B3 |
+|---|---:|---:|
+| sphere r=5, curved | 0 flips, 808 rejected, 808 illegal | **808 flips, 0 rejected, 88 illegal** |
+| sphere r=5, time | 44.8 ms | 49.8 ms |
+| Steinmetz (248 tris) | 0 flips | 0 flips, already legal |
+
+Sphere quality metrics are unchanged (min angle 5.565°, max aspect 10.866);
+the flips make the topology surface-Delaunay but do not improve these symmetric
+grid metrics. The remaining 88 illegal edges are near pole/collapsed rows and
+are reported rather than hidden.
+
+Added `curved_legalization_flips_sphere_triangles`: it asserts flips occur,
+rejections are zero, illegal remaining stays below 200, and the result remains
+watertight/manifold with populated corner normals.
+
+The policy remains: `delaunay=True` runs curved legalization; do not silently
+fall back to planar-only.
 
 ### B4. Tests and acceptance
 
@@ -488,7 +516,9 @@ After B1/B2, re-measure `planar_only=False` on sphere and Steinmetz.
 7. **A3** interior seeding only if A1/A2 still leave pathological slivers.
 8. [x] **B2** worklist legalization. Die legalization is 2.36 ms with unchanged
    final quality; planar grid drops from 434 ms to 40 ms.
-9. **B3** re-measure curved legalization after B2.
+9. [x] **B3** re-measure curved legalization after B2. Standard patch UVs were
+   added; sphere now performs 808 flips with 0 rejections and 88 pole-region
+   illegal edges remaining.
 10. Lock acceptance tests and thresholds in the same commits as the behavior
     changes.
 

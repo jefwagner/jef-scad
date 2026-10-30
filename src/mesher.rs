@@ -209,6 +209,8 @@ struct MeshBuilder<'a> {
     /// Interior diagonals already used by a previous face. Reusing one would
     /// make the same mesh edge belong to two different faces' interiors.
     used_diagonals: std::collections::HashSet<(u32, u32)>,
+    /// UVs for vertices created by the standard curved-patch grid.
+    curved_patch_uvs: HashMap<u32, Point2>,
     #[cfg(test)]
     diagnostics: Vec<FaceMeshDiagnostics>,
 }
@@ -221,6 +223,7 @@ impl<'a> MeshBuilder<'a> {
             vertex_ids: HashMap::new(),
             edge_samples: HashMap::new(),
             used_diagonals: std::collections::HashSet::new(),
+            curved_patch_uvs: HashMap::new(),
             #[cfg(test)]
             diagnostics: Vec::new(),
         }
@@ -289,6 +292,7 @@ impl<'a> MeshBuilder<'a> {
             }
             all_loops.push(pts);
         }
+        self.curved_patch_uvs.clear();
         let curved = self.try_mesh_curved_patch(ctx, face_id)?;
         let used_standard_patch = curved.is_some();
         let ruled = if curved.is_none() && face.sense == FaceSense::Aligned {
@@ -313,6 +317,9 @@ impl<'a> MeshBuilder<'a> {
             for &(p, id) in loop_ {
                 uv_by_vertex.insert(id, p);
             }
+        }
+        for (id, uv) in self.curved_patch_uvs.drain() {
+            uv_by_vertex.insert(id, uv);
         }
         #[cfg(test)]
         let mut face_diag = face_mesh_diagnostics(
@@ -643,6 +650,14 @@ impl<'a> MeshBuilder<'a> {
                 } else {
                     push_triangle(&mut tris, a, b, c);
                     push_triangle(&mut tris, a, c, d);
+                }
+            }
+        }
+        for (j, &v) in v_coords.iter().enumerate() {
+            for (i, &u) in u_coords.iter().enumerate() {
+                let id = grid[j][i];
+                if id != sentinel {
+                    self.curved_patch_uvs.entry(id).or_insert(Point2::new(u, v));
                 }
             }
         }

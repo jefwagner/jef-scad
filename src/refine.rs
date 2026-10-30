@@ -1569,6 +1569,35 @@ mod tests {
     }
 
     #[test]
+    fn curved_legalization_flips_sphere_triangles() {
+        use crate::compiler::build_sphere_exact;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mut mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let opts = LegalizeOptions {
+            planar_only: false,
+            ..LegalizeOptions::default()
+        };
+        let stats = delaunayize_mesh_with_context(&ctx, &mut mesh, &opts).unwrap();
+        assert!(stats.flips > 0, "expected curved flips: {stats:?}");
+        assert_eq!(stats.rejected, 0, "unexpected flip rejection: {stats:?}");
+        assert!(
+            stats.illegal_remaining < 200,
+            "too many unresolved curved edges: {stats:?}"
+        );
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!(mesh.corner_normals().iter().all(Option::is_some));
+    }
+
+    #[test]
     fn refine_preserves_a_closed_planar_solid() {
         use crate::brep::Context;
         use crate::compiler::build_extrusion;
