@@ -80,7 +80,10 @@ def _(
 
 @app.cell
 def _(get_saved_camera, mo):
-    mo.md(f"Saved camera: `{get_saved_camera()}`")
+    mo.md(f"""
+    Saved camera: `{get_saved_camera()}`
+    """)
+    return
 
 
 @app.cell
