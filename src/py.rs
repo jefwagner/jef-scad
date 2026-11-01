@@ -9,6 +9,7 @@ use pyo3::types::{PyAny, PyDict, PyList};
 
 use crate::boolean::{BoolOp, boolean};
 use crate::brep::Context;
+use crate::color::Color;
 use crate::compiler::{
     build_cone_exact, build_cuboid, build_cylinder_exact, build_extrusion, build_pyramid,
     build_sphere_exact,
@@ -83,9 +84,15 @@ enum NodeData {
     Boolean { op: BoolOp, children: Vec<usize> },
 }
 
+#[derive(Clone, Debug)]
+struct NodeEntry {
+    data: NodeData,
+    color: Option<Color>,
+}
+
 #[derive(Default)]
 struct AuthoringArena {
-    nodes: Vec<NodeData>,
+    nodes: Vec<NodeEntry>,
     paths: Vec<PathData>,
 }
 
@@ -94,10 +101,17 @@ fn arena() -> &'static Mutex<AuthoringArena> {
     ARENA.get_or_init(|| Mutex::new(AuthoringArena::default()))
 }
 
-fn push_node(node: NodeData) -> usize {
+fn push_entry(entry: NodeEntry) -> usize {
     let mut a = arena().lock().expect("authoring arena poisoned");
-    a.nodes.push(node);
+    a.nodes.push(entry);
     a.nodes.len() - 1
+}
+
+fn push_node(node: NodeData) -> usize {
+    push_entry(NodeEntry {
+        data: node,
+        color: None,
+    })
 }
 
 fn with_path<T>(id: usize, f: impl FnOnce(&PathData) -> Result<T>) -> Result<T> {
@@ -179,6 +193,20 @@ fn fmt_transform_call(op: TransformOp, leading_dot: bool) -> String {
             fmt_f64(sy),
             fmt_f64(sz)
         ),
+    }
+}
+
+fn fmt_color_summary(color: &Color) -> String {
+    if color.space() == "srgb" {
+        color.hex()
+    } else {
+        let components = color
+            .components()
+            .iter()
+            .map(|value| fmt_f64(*value))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{}({components})", color.space())
     }
 }
 
@@ -337,10 +365,7 @@ fn fmt_primitive_header(arena: &AuthoringArena, primitive: &Primitive) -> String
     }
 }
 
-fn fmt_node_expr(arena: &AuthoringArena, id: usize) -> String {
-    let Some(node) = arena.nodes.get(id) else {
-        return format!("Node(<invalid {id}>)");
-    };
+fn fmt_node_data_expr(arena: &AuthoringArena, node: &NodeData) -> String {
     match node {
         NodeData::Primitive(primitive) => fmt_primitive_expr(arena, primitive),
         NodeData::Select { child, kind } => match kind {
@@ -377,11 +402,22 @@ fn fmt_node_expr(arena: &AuthoringArena, id: usize) -> String {
     }
 }
 
-fn fmt_node_header(arena: &AuthoringArena, id: usize) -> String {
-    let Some(node) = arena.nodes.get(id) else {
+fn fmt_node_expr(arena: &AuthoringArena, id: usize) -> String {
+    let Some(entry) = arena.nodes.get(id) else {
         return format!("Node(<invalid {id}>)");
     };
-    match node {
+    let base = fmt_node_data_expr(arena, &entry.data);
+    match &entry.color {
+        Some(color) => format!("{base}.color({})", color.to_expression()),
+        None => base,
+    }
+}
+
+fn fmt_node_header(arena: &AuthoringArena, id: usize) -> String {
+    let Some(entry) = arena.nodes.get(id) else {
+        return format!("Node(<invalid {id}>)");
+    };
+    match &entry.data {
         NodeData::Primitive(primitive) => fmt_primitive_header(arena, primitive),
         NodeData::Select { kind, .. } => match kind {
             SelectKind::Largest => "select_largest".to_string(),
@@ -399,11 +435,18 @@ fn fmt_node_header(arena: &AuthoringArena, id: usize) -> String {
     }
 }
 
-fn split_transforms(arena: &AuthoringArena, id: usize) -> (usize, Vec<TransformOp>) {
+fn split_node_chain(arena: &AuthoringArena, id: usize) -> (usize, Vec<TransformOp>, Option<Color>) {
     let mut ops = Vec::new();
+    let mut color = None;
     let mut current = id;
     let mut steps = 0;
-    while let Some(NodeData::Transform { child, op }) = arena.nodes.get(current) {
+    while let Some(entry) = arena.nodes.get(current) {
+        if color.is_none() {
+            color = entry.color.clone();
+        }
+        let NodeData::Transform { child, op } = &entry.data else {
+            break;
+        };
         ops.push(*op);
         current = *child;
         steps += 1;
@@ -412,11 +455,11 @@ fn split_transforms(arena: &AuthoringArena, id: usize) -> (usize, Vec<TransformO
         }
     }
     ops.reverse();
-    (current, ops)
+    (current, ops, color)
 }
 
 fn node_children(arena: &AuthoringArena, id: usize) -> Vec<usize> {
-    match arena.nodes.get(id) {
+    match arena.nodes.get(id).map(|entry| &entry.data) {
         Some(NodeData::Boolean { children, .. }) => children.clone(),
         Some(NodeData::Select { child, .. }) => vec![*child],
         _ => Vec::new(),
@@ -437,11 +480,18 @@ fn render_node_tree(
     child_prefix: &str,
     out: &mut String,
 ) {
-    let (base_id, transforms) = split_transforms(arena, id);
+    let (base_id, transforms, color) = split_node_chain(arena, id);
     push_tree_line(
         out,
         &format!("{line_prefix}{}", fmt_node_header(arena, base_id)),
     );
+
+    if let Some(color) = color {
+        push_tree_line(
+            out,
+            &format!("{child_prefix}color: {}", fmt_color_summary(&color)),
+        );
+    }
 
     let shown_transforms = transforms.len().min(4);
     for (index, op) in transforms.iter().take(shown_transforms).enumerate() {
@@ -642,14 +692,15 @@ struct CompiledNode {
 }
 
 fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
-    let node = {
+    let entry = {
         let a = arena().lock().expect("authoring arena poisoned");
         a.nodes
             .get(id)
             .cloned()
             .ok_or_else(|| JefscadError::InvalidInput("unknown Node handle".into()))?
     };
-    match node {
+    let NodeEntry { data: node, color } = entry;
+    let mut compiled = match node {
         NodeData::Primitive(p) => {
             let mut ctx = Context::new(Tolerance::default());
             let set = match p {
@@ -785,11 +836,88 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
             ctx.validate_set(set)?;
             Ok(CompiledNode { model: ctx, set })
         }
+    }?;
+    if let Some(color) = color {
+        for face in compiled.model.faces_of_set(compiled.set) {
+            compiled.model.face_mut(face).color = Some(color.clone());
+        }
     }
+    Ok(compiled)
 }
 
 fn compile(id: usize) -> Result<CompiledNode> {
     compile_node(id, Mat4::identity())
+}
+
+// ---------------------------------------------------------------------------
+// Color
+// ---------------------------------------------------------------------------
+
+#[pyclass(name = "Color", module = "jefscad._jefscad")]
+#[derive(Clone)]
+pub struct PyColor {
+    color: Color,
+}
+
+#[pymethods]
+impl PyColor {
+    #[new]
+    fn new(r: u8, g: u8, b: u8) -> Self {
+        Self {
+            color: Color::from_srgb8(r, g, b),
+        }
+    }
+
+    #[staticmethod]
+    fn from_hex(hex: &str) -> PyResult<Self> {
+        Ok(Self {
+            color: Color::from_hex(hex).map_err(to_pyerr)?,
+        })
+    }
+
+    #[staticmethod]
+    fn from_oklab(l: f64, a: f64, b: f64) -> PyResult<Self> {
+        Ok(Self {
+            color: Color::from_oklab(l, a, b).map_err(to_pyerr)?,
+        })
+    }
+
+    #[staticmethod]
+    fn from_oklch(l: f64, c: f64, h_rad: f64) -> PyResult<Self> {
+        Ok(Self {
+            color: Color::from_oklch(l, c, h_rad).map_err(to_pyerr)?,
+        })
+    }
+
+    fn space(&self) -> &'static str {
+        self.color.space()
+    }
+
+    fn components(&self) -> Vec<f64> {
+        self.color.components().to_vec()
+    }
+
+    fn rgb(&self) -> (u8, u8, u8) {
+        let [r, g, b] = self.color.rgb();
+        (r, g, b)
+    }
+
+    fn rgb01(&self) -> (f64, f64, f64) {
+        let [r, g, b] = self.color.rgb01();
+        (r, g, b)
+    }
+
+    fn hex(&self) -> String {
+        self.color.hex()
+    }
+
+    fn __repr__(&self) -> String {
+        self.color.to_expression()
+    }
+
+    fn __str__(&self) -> String {
+        fmt_color_summary(&self.color)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,6 +1206,18 @@ impl PyNode {
         }))
     }
 
+    fn color(&self, color: &PyColor) -> Self {
+        let mut entry = {
+            let a = arena().lock().expect("authoring arena poisoned");
+            a.nodes
+                .get(self.id)
+                .cloned()
+                .expect("node handle must be valid")
+        };
+        entry.color = Some(color.color.clone());
+        Self::wrap(push_entry(entry))
+    }
+
     #[pyo3(signature = (linear_deflection=None, angular_deflection=None, delaunay=false))]
     fn mesh(
         &self,
@@ -1272,6 +1412,16 @@ impl PyMesh {
             .collect()
     }
 
+    /// Per-triangle face colors in triangle order.
+    #[getter]
+    fn face_colors(&self) -> Vec<Option<PyColor>> {
+        self.mesh
+            .face_colors()
+            .into_iter()
+            .map(|color| color.map(|color| PyColor { color }))
+            .collect()
+    }
+
     #[getter]
     fn normals(&self) -> Option<Vec<(f64, f64, f64)>> {
         self.mesh
@@ -1396,18 +1546,33 @@ impl PyMesh {
                 corner_normals.extend_from_slice(&[n.x, n.y, n.z]);
             }
         }
+        let face_colors = self.mesh.face_colors();
+        let mut colors = Vec::new();
+        if face_colors.iter().any(|color| color.is_some()) {
+            colors.reserve(face_colors.len() * 4);
+            for color in &face_colors {
+                match color {
+                    Some(color) => {
+                        let [r, g, b] = color.rgb01();
+                        colors.extend_from_slice(&[r, g, b, 1.0]);
+                    }
+                    None => colors.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]),
+                }
+            }
+        }
         let mut feature_edges = Vec::new();
         for [a, b] in self.mesh.feature_edge_pairs() {
             feature_edges.extend_from_slice(&[a, b]);
         }
         let bbox = self.mesh.bbox();
         let payload = PyDict::new(py);
-        payload.set_item("version", 2)?;
+        payload.set_item("version", 3)?;
         payload.set_item("closed", self.mesh.is_closed())?;
         payload.set_item("vertices", vertices)?;
         payload.set_item("triangles", triangles)?;
         payload.set_item("face_normals", face_normals)?;
         payload.set_item("corner_normals", corner_normals)?;
+        payload.set_item("colors", colors)?;
         payload.set_item("feature_edges", feature_edges)?;
         payload.set_item(
             "bbox",
@@ -1638,6 +1803,7 @@ fn read_obj_py(path: String) -> PyResult<PyMesh> {
 #[pymodule]
 fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", crate::VERSION)?;
+    m.add_class::<PyColor>()?;
     m.add_class::<PyPath2D>()?;
     m.add_class::<PyNode>()?;
     m.add_class::<PyMesh>()?;
@@ -1665,8 +1831,8 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
 mod tests {
     use super::*;
 
-    fn push_node(a: &mut AuthoringArena, node: NodeData) -> usize {
-        a.nodes.push(node);
+    fn push_node(a: &mut AuthoringArena, data: NodeData) -> usize {
+        a.nodes.push(NodeEntry { data, color: None });
         a.nodes.len() - 1
     }
 

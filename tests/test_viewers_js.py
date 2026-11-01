@@ -27,6 +27,12 @@ def test_viewer_js_has_no_network_fetch():
         assert "import(" not in src
 
 
+def test_mesh_viewer_js_has_color_attribute():
+    assert "a_color" in viewers._MESH_JS
+    assert "v_color" in viewers._MESH_JS
+    assert "colors" in viewers._MESH_JS
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_msgpack_decoder_matches_python(tmp_path):
     payload = {

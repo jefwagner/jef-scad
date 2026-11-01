@@ -57,7 +57,7 @@ def test_surface_aware_refine_and_payload():
 
     w = MeshViewer(m)
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
-    assert payload["version"] == 2
+    assert payload["version"] == 3
     assert len(payload["corner_normals"]) == 9 * len(m.triangles)
 
 

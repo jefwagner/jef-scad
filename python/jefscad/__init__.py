@@ -1,6 +1,7 @@
 """jefscad — analytic b-rep CSG kernel with an immutable-value Python API."""
 
 from ._jefscad import (
+    Color,
     Mesh,
     Node,
     Path2D,
@@ -25,6 +26,7 @@ from ._jefscad import (
 )
 __all__ = [
     "__version__",
+    "Color",
     "Mesh",
     "Node",
     "Path2D",

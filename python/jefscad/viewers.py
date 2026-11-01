@@ -189,6 +189,11 @@ function sceneFromPayload(m){
   const rawFeatures = m.feature_edges || [];
   for(let i=0;i+1<rawFeatures.length;i+=2) featureEdges.push([rawFeatures[i],rawFeatures[i+1]]);
 
+  const colors = [];
+  const rawColors = m.colors || [];
+  for(let i=0;i+3<rawColors.length;i+=4) colors.push([rawColors[i],rawColors[i+1],rawColors[i+2],rawColors[i+3]]);
+  if(colors.length !== tris.length) colors.length = 0;
+
   let lo = [1e30,1e30,1e30], hi = [-1e30,-1e30,-1e30];
   if((m.bbox || []).length >= 6){
     lo = [m.bbox[0],m.bbox[1],m.bbox[2]];
@@ -201,7 +206,7 @@ function sceneFromPayload(m){
   const featureSet = new Set();
   for(const [a,b] of featureEdges) featureSet.add(a < b ? `${a}:${b}` : `${b}:${a}`);
   return {
-    verts, tris, faceNormals, cornerNormals, featureEdges, featureSet,
+    verts, tris, faceNormals, cornerNormals, colors, featureEdges, featureSet,
     closed: m.closed === true,
     lo, hi, center, diag,
   };
@@ -232,18 +237,21 @@ function lineData(edges, verts){
 }
 
 function triangleData(scene){
-  const pos = [], nrm = [];
+  const pos = [], nrm = [], col = [];
   const useCornerNormals = scene.cornerNormals.length === scene.tris.length*3;
+  const useColors = scene.colors.length === scene.tris.length;
   for(let i=0;i<scene.tris.length;i++){
     const t = scene.tris[i], faceNormal = scene.faceNormals[i] || [0,0,1];
+    const color = useColors ? scene.colors[i] : [0,0,0,0];
     for(let k=0;k<3;k++){
       const vi = t[k], v = scene.verts[vi];
       const n = useCornerNormals ? scene.cornerNormals[i*3+k] : faceNormal;
       pos.push(v[0],v[1],v[2]);
       nrm.push(n[0],n[1],n[2]);
+      col.push(color[0],color[1],color[2],color[3]);
     }
   }
-  return {positions:new Float32Array(pos), normals:new Float32Array(nrm)};
+  return {positions:new Float32Array(pos), normals:new Float32Array(nrm), colors:new Float32Array(col)};
 }
 
 function compileShader(gl, type, source){
@@ -278,6 +286,7 @@ function makeProgram(gl, vsSource, fsSource){
 const MESH_VERTEX_SHADER = `
 attribute vec3 a_position;
 attribute vec3 a_normal;
+attribute vec4 a_color;
 uniform vec3 u_center;
 uniform vec2 u_canvas;
 uniform float u_cos_yaw;
@@ -288,6 +297,7 @@ uniform float u_scale;
 uniform float u_diag;
 uniform float u_depth_bias;
 varying vec3 v_normal;
+varying vec4 v_color;
 void main(){
   vec3 p = a_position - u_center;
   float x1 = u_cos_yaw*p.x - u_sin_yaw*p.y;
@@ -301,19 +311,25 @@ void main(){
   float ndc_z = -z2 / u_diag + u_depth_bias;
   gl_Position = vec4(ndc_x, ndc_y, ndc_z, 1.0);
   v_normal = a_normal;
+  v_color = a_color;
 }
 `;
 
 const MESH_FRAGMENT_SHADER = `
 precision mediump float;
 varying vec3 v_normal;
+varying vec4 v_color;
 uniform vec3 u_light;
 void main(){
   vec3 n = normalize(v_normal);
   float shade = min(1.0, 0.35 + 0.65*abs(dot(n, u_light)));
-  vec3 base = vec3(120.0/255.0, 150.0/255.0, 210.0/255.0);
-  vec3 add = vec3(90.0/255.0, 80.0/255.0, 0.0);
-  gl_FragColor = vec4(base + add*shade, 1.0);
+  if(v_color.a > 0.5){
+    gl_FragColor = vec4(v_color.rgb * shade, 1.0);
+  } else {
+    vec3 base = vec3(120.0/255.0, 150.0/255.0, 210.0/255.0);
+    vec3 add = vec3(90.0/255.0, 80.0/255.0, 0.0);
+    gl_FragColor = vec4(base + add*shade, 1.0);
+  }
 }
 `;
 
@@ -344,12 +360,14 @@ function createWebGLRenderer(model, W, H, initialScene){
   const triLoc = {
     position: gl.getAttribLocation(triProgram, "a_position"),
     normal: gl.getAttribLocation(triProgram, "a_normal"),
+    color: gl.getAttribLocation(triProgram, "a_color"),
   };
   const lineLoc = {
     position: gl.getAttribLocation(lineProgram, "a_position"),
   };
   const triPosBuf = gl.createBuffer();
   const triNrmBuf = gl.createBuffer();
+  const triColorBuf = gl.createBuffer();
   const featureBuf = gl.createBuffer();
   const fullBuf = gl.createBuffer();
   let triangleCount = 0, featureCount = 0, fullCount = 0;
@@ -374,6 +392,8 @@ function createWebGLRenderer(model, W, H, initialScene){
     gl.bufferData(gl.ARRAY_BUFFER, tri.positions, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, triNrmBuf);
     gl.bufferData(gl.ARRAY_BUFFER, tri.normals, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triColorBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, tri.colors, gl.STATIC_DRAW);
     triangleCount = tri.positions.length / 3;
 
     const feature = lineData(currentScene.featureEdges, currentScene.verts);
@@ -405,9 +425,13 @@ function createWebGLRenderer(model, W, H, initialScene){
     gl.bindBuffer(gl.ARRAY_BUFFER, triNrmBuf);
     gl.enableVertexAttribArray(triLoc.normal);
     gl.vertexAttribPointer(triLoc.normal, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triColorBuf);
+    gl.enableVertexAttribArray(triLoc.color);
+    gl.vertexAttribPointer(triLoc.color, 4, gl.FLOAT, false, 0, 0);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 1.0);
     gl.drawArrays(gl.TRIANGLES, 0, triangleCount);
+    gl.disableVertexAttribArray(triLoc.color);
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     const drawLines = debugWire || wire;
@@ -474,7 +498,7 @@ function renderCanvas(model, el, W, H, initialScene){
   };
 
   const redraw = () => {
-    const {verts, tris, faceNormals, center, diag, closed, featureSet} = scene;
+    const {verts, tris, faceNormals, colors, center, diag, closed, featureSet} = scene;
     ctx.clearRect(0,0,W,H);
     ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
     if(!verts.length){ bar.textContent = "empty mesh"; return; }
@@ -504,7 +528,11 @@ function renderCanvas(model, el, W, H, initialScene){
     for(const f of faces){
       const [i,j,k] = f.t;
       const shade = Math.min(1, 0.35 + 0.65*Math.abs(dot(f.n, light)));
-      const fill = `rgb(${Math.round(120+90*shade)},${Math.round(150+80*shade)},${Math.round(210)})`;
+      const color = colors.length === tris.length ? colors[f.i] : null;
+      const to255 = x => Math.round(255*Math.max(0, Math.min(1, x)));
+      const fill = color && color[3] > 0.5
+        ? `rgb(${to255(color[0]*shade)},${to255(color[1]*shade)},${to255(color[2]*shade)})`
+        : `rgb(${Math.round(120+90*shade)},${Math.round(150+80*shade)},${Math.round(210)})`;
       ctx.beginPath();
       ctx.moveTo(pv[i][0], pv[i][1]);
       ctx.lineTo(pv[j][0], pv[j][1]);
