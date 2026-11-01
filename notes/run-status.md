@@ -527,3 +527,27 @@ The oracle (two solids, 450π) is unchanged.
 - fmt clean; clippy clean on the default target set. Extension-feature clippy
   retains only pre-existing PyO3 warnings.
 - Spend at last check: **$0.1362** of the $5.00 cap. Tier 2 retained.
+
+## Run 17 (2026-11-01) — per-face color through b-rep, mesh, and viewers
+
+- Approved goal: `goal.md` (cap $8.00, summary $6.50, freeze $7.00, stop
+  $7.50). New branch `agent/run-2026-11-01-colors`, starting commit `ceb304b`.
+- Baseline: `cargo test` 177 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 184 passed / 2 ignored; `pytest` 143 passed;
+  fmt/clippy clean; spend $0.2403.
+- Scope: opaque accessor-only `Color`, node-entry color metadata, per-face
+  propagation through booleans, `Node.color`, `Mesh.face_colors`, viewer payload
+  colors, Unicode color line in `str`, strict left-operand coincidence rule.
+
+### Run 17 outcome (per-face color landed)
+
+- Opaque `Color` API (sRGB/OKLab/OKLCh; accessor-only), node-entry color
+  metadata, `Face.color`, `MeshFace.color`, `Mesh.face_colors`, and viewer
+  payload v3 colors are implemented.
+- Strict left-operand coincidence rule; boolean/select node colors override
+  result faces; default blue preserved.
+- Counts: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 157 passed.
+- fmt clean; clippy clean on the default target set. Extension-feature clippy
+  retains only the pre-existing `wrong_self_convention` warning.
+- Spend at last check: **$0.3886** of the $8.00 cap. Tier 2 retained.

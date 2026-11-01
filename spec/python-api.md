@@ -40,6 +40,7 @@ js.select_closest_to(node, point) -> Node
 js.select_contains(node, point) -> Node
 
 # Types and I/O
+js.Color
 js.Node
 js.Path2D
 js.Mesh
@@ -74,6 +75,7 @@ node.rotate_y(angle_rad) -> Node
 node.rotate_z(angle_rad) -> Node
 node.rotate(axis, angle_rad) -> Node     # axis is a 3-vector
 node.scale(sx, sy, sz) -> Node           # also accepts scale(s)
+node.color(color) -> Node
 node.mesh(linear_deflection=None, angular_deflection=None, delaunay=False) -> Mesh
 # angular_deflection is in radians.
 node.export_stl(path, binary=True) -> None
@@ -98,6 +100,10 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
 - `contains(point)` runs PIS and returns true for `Inside` or `OnBoundary`. It
   is the thin user-facing PIS wrapper (the selection operator uses the same
   primitive).
+- `color(color)` returns a new handle to the same operation with color metadata
+  set. The original handle is unchanged. Applying color again replaces the
+  metadata. Child face colors survive booleans; a color on the boolean/select
+  result overrides every face in that result.
 
 ### 2.1 Diagnostics
 
@@ -107,7 +113,8 @@ formatting.
 
 - `repr(node)` is a complete one-line Python expression using the lowercase
   authoring API. It is valid as `eval(repr(node), vars(jefscad))`, preserves
-  transform call order, and is never truncated. For example:
+  transform call order, and is never truncated. Color metadata appears as a
+  `.color(Color...)` call at the node that carries it. For example:
   `union(sphere(radius=0.5).translate(0.0, 0.0, 0.5), cylinder(radius=0.5, height=0.0))`.
 - `str(node)` is a UTF-8 Unicode box-drawing tree. Transforms are shown as a
   `trans:` chain attached to their node, not as tree levels. Long transform
@@ -117,6 +124,35 @@ formatting.
   works even for nodes whose geometry would be unsupported (for example a
   transform of a boolean).
 - Floats use shortest round-trip `ryu` formatting; `-0.0` is printed as `0.0`.
+- A colored node’s tree block includes a `color:` line. The color is node
+  metadata, not a separate tree level.
+
+### 2.2 `Color`
+
+`Color` is an opaque immutable value type. Do not depend on its internal
+representation; use its accessors:
+
+```python
+js.Color(r, g, b)                       # 8-bit sRGB
+js.Color.from_hex("#RRGGBB")
+js.Color.from_oklab(l, a, b)
+js.Color.from_oklch(l, c, h_rad)        # hue in radians
+
+color.space() -> str                    # "srgb" | "oklab" | "oklch"
+color.components() -> list[float]       # original space components
+color.rgb() -> tuple[int, int, int]     # display sRGB, clamped
+color.rgb01() -> tuple[float, float, float]
+color.hex() -> str                      # canonical display "#rrggbb"
+```
+
+`repr(color)` is a canonical constructor expression that round-trips through
+`eval`. The internal representation is a tagged component vector, not a fixed
+RGB triple, so additional spaces can be added later without changing `Face`,
+`Mesh`, or the viewer APIs. OKHSV, OKHLS, CMYK, and CMYKW are not authorable in
+this tier.
+
+When two coincident faces merge, the left/first operand’s color wins, including
+the uncolored/`None` case. Uncolored faces use the viewer’s default blue.
 
 ## 3. `Path2D` — persistent contour-set builder
 
@@ -231,6 +267,7 @@ mesh.vertices  -> list[tuple[float, float, float]]
 mesh.triangles -> list[tuple[int, int, int]]     # 0-based, CCW from outside
 mesh.normals   -> list[tuple[float, float, float]] | None
 mesh.corner_normals -> list[tuple[float, float, float]] | None
+mesh.face_colors -> list[Color | None]   # one per triangle
 mesh.quality() -> dict
 mesh.legalize(max_passes=64, max_flips=1_000_000, planar_only=True) -> dict
 mesh.refine(target_size=None, min_angle_deg=25.0, max_radius_edge=2.0,
@@ -249,6 +286,7 @@ mesh.export_obj(path) -> None
   affect the kernel model.
 - `corner_normals` are per-face-vertex normals, three per triangle in triangle
   order; `None` if a mesh has no populated corner normals.
+- `face_colors` is one `Color` or `None` per triangle, in triangle order.
 - `quality()` reports triangle and mesh-wide quality metrics. `legalize()` and
   `refine()` mutate the mesh in place and return stats dictionaries. Refinement
   requires the b-rep context retained by meshes created from a `Node` when it is
@@ -323,7 +361,9 @@ MeshViewer(mesh, width=700, height=500)
   without b-rep provenance, a radian-valued `feature_angle` fallback may be
   used.
 - Trait payload: `_mesh_msgpack` bytes containing vertices, triangles,
-  face normals, feature edges, and bounds, encoded with MessagePack. A compact
+  face normals, feature edges, bounds, and an optional flat RGBA `colors` array
+  (one RGBA per triangle, alpha `0` = default blue, alpha `1` = explicit color),
+  encoded with MessagePack. The payload version is 3. A compact
   JSON string trait is the fallback when MessagePack is unavailable. The
   payload is produced in one conversion pass; JS must not rebuild geometry on
   camera movement.

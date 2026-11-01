@@ -126,6 +126,7 @@ pub struct Face {
     pub inners: Vec<LoopId>,      // holes
     pub sense: FaceSense,         // Aligned | AntiAligned
     pub prov: Provenance,
+    pub color: Option<Color>,     // appearance metadata; None = default blue
 }
 
 pub struct Shell {
@@ -148,6 +149,9 @@ pub struct SolidSet {
 `AntiAligned` means it is the negated surface normal. `Orientation` is purely
 topological. A face’s uv loop winding is **always** outer CCW / inner CW in the
 surface’s natural uv frame; sense does not change that convention.
+`Face.color` is appearance metadata copied through context import, face
+splitting, and boolean reassembly. When coincident faces merge, the left/first
+operand’s color wins, including `None`.
 
 `EdgeClass` is defining model data. It records whether the edge is a real
 feature (tangent discontinuity) or a smooth seam/tangent continuation. Primitive
@@ -192,6 +196,11 @@ pub enum Curve3 {
 
 pub enum Curve2 { Line(Line2), Arc(Arc2), QuadBezier(QuadBezier2), CubicBezier(CubicBezier2) }
 ```
+
+`Color` is an opaque appearance value stored on faces and mesh triangles. Its
+internal tagged component vector is private; consumers use `space`,
+`components`, `rgb`, `rgb01`, and `hex`. This keeps additional color spaces out
+of the b-rep, mesh, and viewer interfaces.
 
 Each surface and curve exposes `eval`, `dt`/`du`/`dv`, `normal` (surfaces;
 `Option` at degeneracies), and a natural parameter domain. Pcurves use the same
@@ -306,6 +315,12 @@ construction; transforms and booleans allocate new nodes and return new handles.
 `Mat4` only at the AST-to-b-rep boundary and accumulates it as `xform *
 op.to_matrix()` before applying it to primitive geometry. This keeps diagnostics
 able to reproduce the exact call chain.
+
+Authored entries store `color: Option<Color>` alongside `NodeData`. Color is
+metadata, not a `NodeData` variant. `Node.color(...)` clones the entry’s
+operation data, replaces/sets the color, and appends a new entry. The compiler
+applies the entry color to every face in that node’s result after compiling the
+operation, so a color on a boolean or select overrides its result faces.
 
 `SelectPolicy` is `Largest`, `ClosestTo(Point3)`, or `Contains(Point3)`. A select
 node evaluates its child to a `SolidSet`, runs PIS or a size metric, and returns a

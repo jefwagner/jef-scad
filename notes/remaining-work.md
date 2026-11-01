@@ -20,7 +20,7 @@ Suggested definitions:
 
 1. ~~`Node` debug/tree output~~ (done 2026-11-01).
 2. MeshViewer QOL: camera, limits, lighting.
-3. Color metadata through b-rep → mesh → viewer.
+3. ~~Color metadata through b-rep → mesh → viewer~~ (done 2026-11-01).
 4. SSI completeness and tolerance robustness, including small-part booleans.
 5. Surface breadth: torus, revolution, arc profiles, elliptic extrusions,
    NURBS fallback — each end-to-end before its SSI cases.
@@ -61,42 +61,32 @@ Dependencies: none. Completed before the color/MeshViewer tracks.
 
 ---
 
-## 2. Node colors carried into meshes and the viewer
+## 2. Node colors carried into meshes and the viewer — DONE 2026-11-01
 
-Current state: no color or appearance metadata exists on `Node`, `Face`,
-`Mesh`, the viewer payload, or the renderers.
+Current state: implemented on `agent/run-2026-11-01-colors`.
 
-Proposed model:
+- [x] Opaque `Color` type with `space`, `components`, `rgb`, `rgb01`, and `hex`
+      accessors. sRGB hex/RGB, OKLab, and OKLCh authoring/display; the internal
+      tagged component vector is extensible to OKHSV/OKHLS/CMYK/CMYKW.
+- [x] `Face.color` and `MeshFace.color`, propagated through `import_context`,
+      face splitting, boolean reassembly, coincident-face merging, refinement,
+      and legalization.
+- [x] `Node.color(Color)` as node-entry metadata, not a separate AST node.
+      Boolean/select result colors override child colors.
+- [x] `Mesh.face_colors` per-triangle accessor.
+- [x] Viewer payload v3 with a per-triangle RGBA color array; WebGL and canvas
+      fallbacks both render explicit colors and preserve the default blue for
+      uncolored faces.
+- [x] Tests for inheritance through union/intersection/difference, transforms,
+      selection, overrides, coincidence, refinement, and viewer payloads.
 
-- Add opaque per-face appearance metadata, e.g. `Face.color: Option<Color>`.
-- `Node.color("#ff8800")` returns a new colored node. Compile-time color applies
-  to every face produced by that node; applying it after a boolean overrides the
-  whole result.
-- Booleans inherit color from each parent face. A colored cone minus a colored
-  box keeps distinct colors on surviving faces.
-- The mesher copies face color to its triangles. The viewer payload carries a
-  per-triangle/per-face color array. WebGL gets a color attribute; the canvas
-  fallback uses the color as the fill.
-- STEP export can later map face colors to `COLOUR_RGB` / styled items.
+Resolved decisions:
 
-- [ ] Define a small `Color` type and accepted Python forms.
-- [ ] Add appearance to `Face` and propagate through `import_context`, face
-      splitting, coincident-face merging, and shell reassembly.
-- [ ] Add `Node.color(...)` (and decide whether path colors are also needed).
-- [ ] Propagate color through `Mesh` triangulation and refinement.
-- [ ] Extend `to_viewer_payload` with colors; update both renderers.
-- [ ] Add tests for color inheritance through union/intersection/difference and
-      through a transform.
-
-Open decisions:
-
-- Per-face vs per-solid color. Per-face is recommended; a per-solid helper can
-  be layered on top.
-- Deterministic rule when coincident faces with different colors merge. A
-  left/first-operand rule is simple and predictable.
-- Accepted forms: start with `#RRGGBB` plus a 0–1 float tuple; add alpha only
-  when the renderer supports it.
-- Keep the current default blue when no color is specified.
+- Per-face color with authoring helpers layered on top.
+- Strict left/first-operand color for coincident faces, including `None`.
+- `Color` objects use accessors; raw hex/numeric values are not accepted by
+  `Node.color`.
+- Default blue is preserved for uncolored faces; alpha is out of scope.
 
 Dependencies: viewer payload changes overlap track 3. Colors are independent of
 SSI/surface work.
@@ -131,8 +121,8 @@ automatic persistence across arbitrary notebook re-runs required? Automatic
 persistence needs an external state store because Python widget objects are
 recreated.
 
-Dependencies: color rendering in track 2 touches the same shader/payload path.
-This track is otherwise independent.
+Dependencies: per-face color and payload v3 landed in track 2; this track
+builds on that shader/payload path. This track is otherwise independent.
 
 ---
 
@@ -299,6 +289,9 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 
 ## Completed / historical
 
+- Per-face color through b-rep, mesh, and viewers (2026-11-01) — opaque
+  `Color` API, node-entry color metadata, boolean/coincident propagation,
+  `Mesh.face_colors`, viewer v3 colors; `tests/test_color.py`.
 - `Node`/`Path2D` diagnostics (2026-11-01) — `repr` expressions, Unicode tree
   `str`, transform-command AST storage, `ryu` floats; `tests/test_node_debug.py`.
 - `mesh-dcel-plan.md` — internal half-edge mesh plus b-rep `EdgeClass`.

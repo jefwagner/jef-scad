@@ -1,216 +1,222 @@
 # Approval status
 
-**Approved**
-2026-11-01
-jef (approved in chat)
+**Aprooved**
+2026-11-01 15:33 local time
+jef
 
-Amended 2026-11-01: use `ryu` for float formatting; use UTF-8 Unicode
-box-drawing characters for tree connectors.
-
-Branch: create `agent/run-2026-11-01-node-debug` from `main` at `d062141`.
+Branch: create `agent/run-2026-11-01-colors` from `main` at `ceb304b`.
 Do not merge to `main`; push the branch.
 
-Proposed spend cap: **$5.00** this session. Summary trigger **$4.00**,
-freeze **$4.25**, stop **$4.75**.
+Proposed spend cap: **$8.00** this session. Summary trigger **$6.50**,
+freeze **$7.00**, stop **$7.50**.
 
 # Goal
 
-Implement diagnostics for authored CSG with a strict split:
+Carry authored per-face color through the b-rep, mesh, and both viewers.
 
-- `repr(node)` / `Node.__repr__` — a complete, valid, copy-pasteable Python
-  expression using the current lowercase API. It must be usable as
-  `eval(repr(node), vars(jefscad))`.
-- `str(node)` / `Node.__str__` — a human-readable Unicode box-drawing tree
-  summarizing the CSG structure. Transforms are shown as chains attached to
-  their node, not as tree levels. Long chains and payloads are truncated.
-- `repr(path)` / `Path2D.__repr__` — a complete, valid, copy-pasteable
-  `Path2D` builder expression.
-- `str(path)` / `Path2D.__str__` — a contour/segment summary.
-
-This is diagnostics only. Do not add `node.tree()`, `debug_repr()`, or other
-public Python methods. The Python dunders correspond directly to Rust
-`Debug`/`Display`-style formatting: `__repr__` is the debug expression,
-`__str__` is the display tree. Formatting must live in Rust, not Python.
+- Add an opaque concrete `Color` value type. Consumers interact only through
+  accessors; no b-rep, mesh, or viewer code depends on its internal
+  representation.
+- Add `Node.color(Color)` as metadata on an authored node. It returns a new
+  handle to the same operation with the color set; applying it after a boolean
+  overrides the whole result.
+- Preserve per-face colors through booleans, coincident-face merges, transforms,
+  selection, meshing, refinement, and viewer payloads.
+- Keep the current default blue for uncolored faces.
 
 # Starting state
 
-- `/workspace`, `main`, clean tree at `d062141`.
-- Baseline: `cargo test` 177 passed / 2 ignored; `pytest` 126 passed;
-  fmt/clippy clean. Record the actual baseline and spend before starting.
-- Current `Node.__repr__` is `Node(id=N)`; `Path2D.__repr__` is
-  `Path2D(id=N)`.
-- `NodeData::Transform` currently stores `Mat4`; the authoring arena already
-  contains the full immutable DAG.
-- The Python API has no `tree()` or other diagnostic methods.
+- `/workspace`, `main`, clean tree at `ceb304b`.
+- Baseline: `cargo test` 177 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 184 passed / 2 ignored; `pytest` 143 passed;
+  fmt/clippy clean. Record actual baseline and spend before starting.
+- `Face` has no color. `MeshFace` has no color. The viewer shader has a fixed
+  default blue and no per-face color attribute.
+- `NodeData::Transform` stores commands; `Node.__repr__` is copy-paste Python
+  and `Node.__str__` is the Unicode tree.
 
 # Required reading
 
-`notes/remaining-work.md` item 1, `spec/python-api.md` §1–3,
-`spec/architecture.md` §8/§11, `src/py.rs`, `src/path.rs`, `src/linalg.rs`.
+`notes/remaining-work.md` item 2, `spec/python-api.md` §1–3/§6/§8,
+`spec/architecture.md` §3/§8, `src/brep.rs`, `src/boolean.rs`, `src/mesh.rs`,
+`src/mesher.rs`, `src/refine.rs`, `src/py.rs`, `python/jefscad/viewers.py`.
 
-# Step 0 — transform AST refactor
+# Step 1 — opaque `Color`
 
-This is a prerequisite and must be committed before formatting work.
+## Representation
 
-- Replace `NodeData::Transform { child, xform: Mat4 }` with
-  `NodeData::Transform { child, op: TransformOp }`.
-- `TransformOp` variants:
-  - `Translate { dx, dy, dz }`
-  - `RotateX { angle }`, `RotateY { angle }`, `RotateZ { angle }`
-  - `Rotate { axis: Point3, angle }`
-  - `Scale { sx, sy, sz }`
-- Construct `Mat4` only at the compile boundary:
-  `compile_node(child, xform * op.to_matrix())`.
-- No `Mat4` in the AST. No behavior change.
-- Add regression tests proving representative primitive/transform/boolean
-  bounds and volumes are unchanged from the pre-refactor baseline.
-- Keep this commit mechanical and green.
+- Add `src/color.rs` with a concrete `Color` value type.
+- The internals must be private and extensible: store a color-space tag plus a
+  component vector, not a fixed RGB triple. This must allow adding OKHSV, OKHLS,
+  CMYK, CMYKW, or other spaces later without changing `Face`, `Mesh`, the viewer
+  payload, or the Python `Node.color` API.
+- `Color` is `Clone` and `PartialEq`; it need not be `Copy`.
+- Consumers use only:
+  - `space() -> &'static str`
+  - `components() -> &[f64]`
+  - `rgb() -> [u8; 3]` (display sRGB, clamped)
+  - `rgb01() -> [f64; 3]` (display sRGB, clamped)
+  - `hex() -> String`
+  - `to_expression() -> String` for canonical `repr`
+- Do not expose internal variants/fields. Do not match on color-space internals
+  outside `color.rs`.
 
-# Step 1 — formatter
+## Color spaces in this run
 
-## Expression (`repr`)
+Implement authoring and display conversion for:
 
-- Lowercase Python API names and actual keyword names:
-  `cuboid(dx=..., dy=..., dz=...)`, `sphere(radius=...)`,
-  `cylinder(radius=..., height=...)`, `cone(radius=..., height=...)`,
-  `convex_hull(points=[...])`, `extrude(path=..., height=...)`,
-  `pyramid(path=..., height=...)`.
-- Transforms as fluent calls in authored order:
-  `.translate(...)`, `.rotate_x(...)`, `.rotate_y(...)`, `.rotate_z(...)`,
-  `.rotate((x, y, z), angle)`, `.scale(s)` or `.scale(sx, sy, sz)`.
-- Booleans: `union(a, b, ...)`, `intersection(a, b, ...)`,
-  `difference(base, a, ...)`.
-- Selects: `select_largest(child)`,
-  `select_closest_to(child, (x, y, z))`,
-  `select_contains(child, (x, y, z))`.
-- `Path2D` expression: reconstruct the builder chain from stored path data,
-  including `.close()` for closed contours. Do not call `.finish()` unless
-  needed; it is validation, not construction.
-- Complete output, no truncation.
-- Stable float formatting with `ryu` (add `ryu` to `Cargo.toml`): shortest
-  round-trip decimal with concise output in the style `0.5`, `1.0`, `1e-7`;
-  canonicalize `-0.0` to `0.0`; non-finite values as `float("inf")`,
-  `float("-inf")`, `float("nan")`. Do not use the standard library's float
-  formatting for finite values.
-- No arena ids in the output.
-- Formatting must not compile or mesh; it must work even for nodes that would
-  fail compilation (e.g. transform of a boolean).
-- If a `Path2D` contains a non-authorable segment type, do not emit invalid
-  Python; fall back to a safe summary for that path.
+- sRGB: `Color(r, g, b)` with 0–255 components and
+  `Color.from_hex("#RRGGBB")`.
+- OKLab: `Color.from_oklab(l, a, b)`.
+- OKLCh: `Color.from_oklch(l, c, h_rad)`.
 
-## Tree (`str`)
+Hues are radians, consistent with the rest of the API. sRGB display conversion
+clamps out-of-gamut results to `[0, 1]` but does not discard the original
+components. OKHSV, OKHLS, CMYK, and CMYKW are representable by the design but
+their constructors/conversions are deferred; adding them must not require
+changing the storage or consumer APIs.
 
-Use UTF-8 Unicode box-drawing characters and this grammar:
+## Python surface
 
-```
-union
-    trans: translate(2, 3, -0.5)
-           rotate((1, 1, 1), 0.7413)
-    ├── sphere(radius=0.5)
-    │   trans: translate(0, 0, 0.5)
-    └── cylinder(radius=0.5, height=0.0)
-```
+- Add `jefscad.Color` with:
+  - `Color(r, g, b)` — 8-bit sRGB components
+  - `Color.from_hex("#RRGGBB")`
+  - `Color.from_oklab(l, a, b)`
+  - `Color.from_oklch(l, c, h_rad)`
+  - `.space()`, `.components()`, `.rgb()`, `.rgb01()`, `.hex()`
+- `repr(color)` must be a valid canonical constructor expression, for example
+  `Color.from_hex("#ff8800")`, `Color.from_oklab(0.5, 0.1, -0.1)`, or
+  `Color.from_oklch(0.5, 0.1, 1.2)`. `eval(repr(color), vars(jefscad))` must
+  recreate an equal color.
+- Export `Color` from `python/jefscad/__init__.py`.
 
-- Transforms are lines under their node, not tree levels. The node header and
-  its transform lines form one visual block.
-- Transform lines use the same call spelling as `repr`, but without the
-  leading dot, after `trans:`.
-- Children use `├──` / `└──`; continuation uses `│   ` / `    `. Output is
-  UTF-8; do not add an ASCII fallback.
-- No trailing newline.
-- Default truncation:
-  - transform chains: first 4, then `... (+N more)`
-  - `convex_hull` points: first 4, then `... (+N more)`
-  - boolean children: first 8, then `... (+N more)`
-- `repr` is the complete form; `str` is the summarized form.
-- In `str(node)`, `extrude`/`pyramid` show a `<Path2D: N contours, M segments>`
-  summary; in `repr(node)`, they show the full path expression.
+# Step 2 — b-rep face color and boolean propagation
 
-## `Path2D`
+- Add `Face.color: Option<Color>`.
+- Keep `Context::add_face(...)` as the default-`None` helper; add
+  `add_face_with_color(...)` for internal propagation.
+- Copy color in `Context::import_context`.
+- Add `color` to the boolean `Candidate`; copy it from the parent face.
+- Emit boolean faces and split pieces with the candidate color.
+- Coincident straight-face merge: use the left/first operand face's color
+  (`fa`), including `None`. This is the strict deterministic left-operand rule.
+  If the left face is uncolored and the right is colored, the merged face stays
+  uncolored/default blue.
+- Keep the legacy keep/drop coincident path color-correct as well.
+- Add Rust/Python tests for color through union, intersection, difference,
+  face splitting, and coincident merge.
 
-- `repr(path)` — full builder expression, copy-pasteable.
-- `str(path)` — summary with contour count, segment count, closed/open state,
-  and bounds. Empty path: `Path2D(contours=0, segments=0, closed=True,
-  bounds=None)`.
-- Do not add font provenance in this run; reconstruct the final geometry.
+# Step 3 — `Node.color` metadata
 
-# Step 2 — tests and docs
+- Color is metadata on an authored node, not a color-only AST node. Do not add a
+  `NodeData::Color` variant.
+- Store each authored entry as `NodeEntry { data: NodeData, color: Option<Color> }`
+  (or an equivalent entry struct). `push_node` stores `color: None`.
+- `Node.color(color)` clones the entry's `data`, replaces/sets `color`, appends a
+  new `NodeEntry`, and returns a new handle. The original handle is unchanged.
+- Compile the entry's `data` normally, then apply `entry.color` to every face in
+  the result set. Child colors already propagated through booleans; a color on a
+  boolean, transform, or select node overrides the faces in its own result.
+- Add `Node.color(color: Color) -> Node`.
+- `repr` must reproduce the command exactly, e.g.
+  `union(...).color(Color.from_hex("#ff8800"))`; round-trip with
+  `eval(repr(node), vars(jefscad))`. The `.color(...)` call appears at the node
+  that carries the metadata, preserving authored order.
+- `str` shows a `color: ...` line inside the node block, before transform lines.
+  It is appearance metadata, not a tree level. Use `#rrggbb` for sRGB colors and
+  a compact space expression for non-sRGB colors.
+- Add transform/selection/boolean-override tests, including applying color twice
+  to confirm replacement rather than nesting.
 
-Rust unit tests:
+# Step 4 — mesh and viewer
 
-- `ryu` float formatting, including `-0.0`, non-finite values, and concise
-  exponents;
-- transform command preservation and matrix equivalence;
-- expression formatting for every current `NodeData` variant;
-- tree connectors, nesting, transform chains, and truncation;
-- formatting a transform-of-boolean node does not panic or compile.
+- Add `MeshFace.color: Option<Color>`; copy it in `split_face`, `split_edge`,
+  refinement, and legalization. `Mesh::from_indexed` and imports use `None`.
+  If `Color` is not `Copy`, adjust `MeshFace` to `Clone` and fix any copy
+  assumptions.
+- Add `Mesh.face_colors` as a read-only per-triangle list of `Color | None`.
+- Extend `to_viewer_payload` to version 3 with a flat RGBA `colors` array:
+  - one RGBA per triangle;
+  - alpha `0.0` means “uncolored/default blue”;
+  - alpha `1.0` means an explicit color;
+  - emit an empty array when the mesh has no colors.
+- WebGL: add an `a_color` attribute and `v_color` varying. Uncolored fragments
+  keep the exact existing base/additive blue formula; explicit colors use the
+  color multiplied by the existing shade factor.
+- Canvas fallback: use per-triangle color when present, otherwise the current
+  default blue formula.
+- Keep feature-edge/wire rendering unchanged.
+- Add payload tests for colored, uncolored, boolean, override, and refined meshes.
+  Keep `node --check` and the no-network JS checks green. Actual pixel rendering
+  remains a manual check.
 
-Python tests in `tests/test_node_debug.py`:
+# Step 5 — docs and state
 
-- exact `repr` for primitives, transforms, booleans, selects, and hull;
-- transform order preserved through a chain;
-- `eval(repr(node), vars(jefscad))` round-trip for representative nodes,
-  including an explicit-path `extrude`;
-- `str` snapshot for a nested tree with transforms;
-- truncation behavior;
-- `Path2D` `repr`/`str` and `eval(repr(path), vars(jefscad))` round-trip;
-- formatting does not mutate the arena or compile;
-- existing suite remains green.
-
-Docs/state:
-
-- Update `spec/python-api.md` §2/§3 with the `repr`/`str` contract and
-  examples.
-- Tick item 1 in `notes/remaining-work.md` and record decisions.
-- Update `notes/run-status.md`; write `notes/unsupervised-2026-11-01.md`.
+- Update `spec/python-api.md`: `Color`, `Node.color`, `Mesh.face_colors`, and
+  the viewer payload color array.
+- Update `spec/architecture.md`: `Face.color`, color-space opacity, and the
+  strict left-operand merge rule.
+- Tick item 2 in `notes/remaining-work.md`.
+- Update `notes/run-status.md`; write `notes/unsupervised-2026-11-01-colors.md`.
 - Commit, push the branch, email the summary.
 
 # Definition of done
 
-- All current `NodeData` variants are formatted.
-- AST stores transform commands; `Mat4` appears only at the compile boundary.
-- `repr` is complete and copy-pasteable; `str` is readable and truncated.
-- `Path2D` diagnostics are implemented as scoped.
-- `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`,
-  `maturin develop --features extension-module`, and `pytest -v` are green.
-- No geometry, boolean, meshing, viewer, or export behavior changes.
+- `Color` is opaque and accessor-only; internal representation is not a fixed
+  RGB tuple.
+- Color is stored as metadata on authored node entries; there is no color-only
+  AST node.
+- sRGB, OKLab, and OKLCh authoring/display conversions work and round-trip
+  through `repr`.
+- Per-face colors survive union, intersection, difference, coincident merge,
+  transforms, selection, meshing, refinement, and legalization.
+- A color applied to a boolean/select node overrides all faces in that result.
+- `Mesh.face_colors` reports the original per-triangle colors.
+- Viewer payload carries per-triangle colors; WebGL and canvas both use them.
+- Uncolored meshes keep the existing default-blue look.
+- `cargo test`, `cargo test --features extension-module --lib`, `pytest`,
+  fmt, clippy, and `maturin develop --features extension-module` are green.
 - No merge to `main`.
 
 # Non-goals
 
-- New geometry, surfaces, booleans, viewers, STEP, or font provenance.
-- Changing the Python authoring API beyond `__repr__`/`__str__`.
-- Adding `tree()`, `debug_repr()`, or other diagnostic methods.
-- Changing tolerances or transform semantics.
+- Alpha/opacity, gradients, per-vertex colors, textures, or materials.
+- OKHSV, OKHLS, CMYK, and CMYKW constructors/conversions in this run. The type
+  must be able to add them later without changing consumers; do not add fake or
+  lossy placeholders.
+- `Path2D` colors or `Path2DViewer` color work.
+- STEP `COLOUR_RGB` / styled items.
+- Changing geometry, boolean topology, or default mesh appearance.
 
 # Process guards
 
+- Keep geometry and boolean behavior unchanged except for color metadata.
+- Commit in coherent steps: Color API, b-rep propagation, Node API, mesh/viewer,
+  docs.
+- Preserve the strict left-operand coincidence rule.
+- Do not depend on `Color` internals outside `src/color.rs`; use accessors.
 - Keep the committed tree green after every step.
-- Commit the transform AST refactor separately from formatting.
-- Do not change geometry, booleans, or meshing while adding diagnostics.
-- Do not edit `goal.md` or `AGENTS.md` except for an outright error, noted.
-- Do not merge the branch to `main`.
+- Do not merge to `main`; do not edit `goal.md` or `AGENTS.md` except for an
+  outright error, noted.
 
 # Budget and stop rules
 
-- Cap **$5.00**; check with `uv run ~/tools/spend.py --cap 5.00` after each
-  step.
-- At **$4.00** start the summary alongside the current step; start no new step.
-- At **$4.25** freeze; at **$4.75** stop feature work; at **$5.00** or a
+- Cap **$8.00**; check with `uv run ~/tools/spend.py --cap 8.00` after each step.
+- At **$6.50** start the summary alongside the current step; start no new step.
+- At **$7.00** freeze; at **$7.50** stop feature work; at **$8.00** or a
   non-zero `spend.py`, stop immediately.
 
 # Stop and report
 
-1. Full suite counts, branch tip, and what landed.
-2. Update `notes/run-status.md`; write `notes/unsupervised-2026-11-01.md`
-   with steps, decisions, works/does-not-work, counts, spend, and next steps.
-3. Commit on `agent/run-2026-11-01-node-debug`, push. Do not merge to `main`.
+1. Full suite counts, branch tip, color propagation status, and known gaps.
+2. Update `notes/run-status.md`; write
+   `notes/unsupervised-2026-11-01-colors.md`.
+3. Commit on `agent/run-2026-11-01-colors`, push. Do not merge to `main`.
 4. Email jefwagner@gmail.com with subject
-   `[jefscad2] unsupervised run 2026-11-01 — node diagnostics`, same content
-   plus final spend.
+   `[jefscad2] unsupervised run 2026-11-01 — colors`, same content plus final
+   spend.
 
 # First action
 
-Confirm the baseline: `cargo test` 177 passed / 2 ignored, `pytest` 126 passed,
-fmt/clippy clean. Record start commit and spend in `notes/run-status.md`, then
-create the branch and do the transform AST refactor before any formatting work.
+Confirm the baseline and record start commit/spend, then create the branch and
+implement the `Color` type before touching `Face`, booleans, meshes, or viewers.
