@@ -99,6 +99,25 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   is the thin user-facing PIS wrapper (the selection operator uses the same
   primitive).
 
+### 2.1 Diagnostics
+
+`repr(node)` and `str(node)` are the only diagnostics; there is no `tree()` or
+`debug_repr()` method. They map directly to Rust `Debug` and `Display`
+formatting.
+
+- `repr(node)` is a complete one-line Python expression using the lowercase
+  authoring API. It is valid as `eval(repr(node), vars(jefscad))`, preserves
+  transform call order, and is never truncated. For example:
+  `union(sphere(radius=0.5).translate(0.0, 0.0, 0.5), cylinder(radius=0.5, height=0.0))`.
+- `str(node)` is a UTF-8 Unicode box-drawing tree. Transforms are shown as a
+  `trans:` chain attached to their node, not as tree levels. Long transform
+  chains, `convex_hull` point lists, and boolean child lists are truncated in
+  the tree with `... (+N more)`; `repr` remains complete.
+- Formatting reads the authoring AST only. It does not compile or mesh, and it
+  works even for nodes whose geometry would be unsupported (for example a
+  transform of a boolean).
+- Floats use shortest round-trip `ryu` formatting; `-0.0` is printed as `0.0`.
+
 ## 3. `Path2D` — persistent contour-set builder
 
 A `Path2D` is an immutable handle to a contour set in the same hidden authoring
@@ -170,6 +189,15 @@ Builder rules:
 
 The font pipeline produces a `Path2D` already normalized to CCW outers / CW
 holes. Author-created paths follow the same convention.
+
+### 3.1 Diagnostics
+
+- `repr(path)` is a complete `Path2D()` builder-chain expression, including
+  `.close()` for closed contours, and is valid as
+  `eval(repr(path), vars(jefscad))`.
+- `str(path)` is a summary:
+  `Path2D(contours=N, segments=M, closed=True|False, bounds=...)`; an empty path
+  reports `bounds=None`.
 
 ## 4. Boolean semantics
 

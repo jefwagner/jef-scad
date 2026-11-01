@@ -18,7 +18,7 @@ Suggested definitions:
 
 ## Suggested order
 
-1. `Node` debug/tree output (low risk, no API churn).
+1. ~~`Node` debug/tree output~~ (done 2026-11-01).
 2. MeshViewer QOL: camera, limits, lighting.
 3. Color metadata through b-rep → mesh → viewer.
 4. SSI completeness and tolerance robustness, including small-part booleans.
@@ -33,32 +33,31 @@ type stubs during development.
 
 ---
 
-## 1. Diagnostics: `Node` debug and pretty print
+## 1. Diagnostics: `Node` debug and pretty print — DONE 2026-11-01
 
-Current state: `Node.__repr__` is `Node(id=N)`. The hidden authoring arena
-already contains the full graph, so recursive formatting is straightforward.
+Current state: implemented on `agent/run-2026-11-01-node-debug`.
 
-- [ ] **One-line debug expression** — `repr(node)` should print the constructor
-      graph with real arguments, for example:
-      `Union(Cone(radius=2, height=5).translate(1, 0, 0).rotate_axis((0,1,0), 0.5), Cuboid(10, 10, 10).scale(2))`.
-- [ ] **Tree pretty print** — `str(node)` or `node.tree()` should show a
-      `tree(1)`-style hierarchy, including transform nodes.
-- [ ] **Path2D diagnostics** — optionally include contour/segment summaries in
-      `Path2D` output.
-- [ ] **Large payloads** — truncate long `convex_hull` point lists in the
-      default output, with a full-output option if needed.
+- [x] **One-line debug expression** — `repr(node)` prints a complete,
+      copy-pasteable lowercase Python expression:
+      `union(cone(radius=2, height=5).translate(1, 0, 0).rotate((0, 1, 0), 0.5), cuboid(dx=10, dy=10, dz=10).scale(2))`.
+- [x] **Tree pretty print** — `str(node)` shows a Unicode box-drawing hierarchy;
+      transforms are chains attached to their node, not tree levels.
+- [x] **Path2D diagnostics** — `repr(path)` is a builder-chain expression;
+      `str(path)` is a contour/segment/bounds summary.
+- [x] **Large payloads** — `str` truncates long transform chains, hull point
+      lists, and boolean child lists with `... (+N more)`; `repr` is complete.
 
-Open decisions:
+Resolved decisions:
 
-- Is `repr` the expression and `str` the tree, or are explicit
-  `debug_repr()` / `tree()` methods preferred?
-- Are transform nodes shown as tree levels, or collapsed into fluent call
-  chains? The fluent form is more readable; the tree form exposes the real graph.
-- Should the expression use the Python API spelling (`union(...)`,
-  `difference(...)`) or the internal/Rust spelling (`Union(...)`,
-  `Difference(...)`)? The example suggests capitalized Rust-style names.
+- `__repr__` is the debug expression; `__str__` is the tree. No extra public
+  `tree()`/`debug_repr()` methods.
+- Transforms are collapsed into per-node chains, not shown as tree levels.
+- The expression uses lowercase Python API spelling so it is valid copy-paste
+  Python (`eval(repr(node), vars(jefscad))`).
+- The AST stores transform commands; `Mat4` is constructed only when compiling
+  to the b-rep. Floats use `ryu`; tree connectors are UTF-8 Unicode.
 
-Dependencies: none. This is the safest first item.
+Dependencies: none. Completed before the color/MeshViewer tracks.
 
 ---
 
@@ -300,6 +299,8 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 
 ## Completed / historical
 
+- `Node`/`Path2D` diagnostics (2026-11-01) — `repr` expressions, Unicode tree
+  `str`, transform-command AST storage, `ryu` floats; `tests/test_node_debug.py`.
 - `mesh-dcel-plan.md` — internal half-edge mesh plus b-rep `EdgeClass`.
 - `viewer-plan.md` — WebGL-primary mesh viewer with canvas fallback.
 - `mesh-triangulation-slivers.md` — shading and planar cap-sliver cleanup.

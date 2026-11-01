@@ -275,9 +275,18 @@ The CSG tree is an immutable DAG of `NodeData` entries in the authoring arena
 ```rust
 pub enum NodeData {
     Primitive(Primitive),
-    Transform { child: NodeId, xform: Mat4 },
+    Transform { child: NodeId, op: TransformOp },
     Boolean { op: BoolOp, children: Vec<NodeId> },
     Select { child: NodeId, policy: SelectPolicy },
+}
+
+pub enum TransformOp {
+    Translate { dx: f64, dy: f64, dz: f64 },
+    RotateX { angle: f64 },
+    RotateY { angle: f64 },
+    RotateZ { angle: f64 },
+    Rotate { axis: Point3, angle: f64 },
+    Scale { sx: f64, sy: f64, sz: f64 },
 }
 
 pub enum Primitive {
@@ -293,8 +302,10 @@ pub enum Primitive {
 `NodeId` and `PathId` are typed indices into the hidden `AuthoringArena`. A
 Python `Node`/`Path2D` is just such a handle. Nodes are immutable after
 construction; transforms and booleans allocate new nodes and return new handles.
-`Transform` stores a `Mat4` accumulated at construction time; the compiler
-applies it to primitive geometry.
+`Transform` stores the authored command, not a matrix. The compiler constructs a
+`Mat4` only at the AST-to-b-rep boundary and accumulates it as `xform *
+op.to_matrix()` before applying it to primitive geometry. This keeps diagnostics
+able to reproduce the exact call chain.
 
 `SelectPolicy` is `Largest`, `ClosestTo(Point3)`, or `Contains(Point3)`. A select
 node evaluates its child to a `SolidSet`, runs PIS or a size metric, and returns a

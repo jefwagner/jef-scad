@@ -504,3 +504,26 @@ The oracle (two solids, 450π) is unchanged.
 - Counts: `cargo test` 92 passed / 0 ignored; `pytest` 68 passed / 0 xfailed;
   fmt/clippy clean.
 - Open numeric face splitting/Steinmetz still not green. Tier 2 retained.
+
+## Run 16 (2026-11-01) — node debug/pretty diagnostics
+
+- Approved goal: `goal.md` (cap $5.00, summary $4.00, freeze $4.25, stop
+  $4.75). New branch `agent/run-2026-11-01-node-debug`, starting commit
+  `d062141`.
+- Baseline: `cargo test` 177 passed / 2 ignored; `pytest` 126 passed;
+  fmt/clippy clean; spend $0.0506.
+- Scope: `Node.__repr__`/`__str__` and `Path2D.__repr__`/`__str__`; store
+  transforms as AST commands and build `Mat4` only at compile time; use `ryu`
+  for floats and Unicode box-drawing tree connectors.
+
+### Run 16 outcome (Node/Path2D diagnostics landed)
+
+- Transform AST refactor: commands stored in `NodeData::Transform`; `Mat4` only
+  at the compile boundary. Commit `462000f`.
+- `Node.__repr__`/`__str__` and `Path2D.__repr__`/`__str__` implemented with
+  `ryu` floats and Unicode tree connectors. Commits `462000f`, `a767088`.
+- Counts: `cargo test` 177 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 184 passed / 2 ignored; `pytest` 143 passed.
+- fmt clean; clippy clean on the default target set. Extension-feature clippy
+  retains only pre-existing PyO3 warnings.
+- Spend at last check: **$0.1362** of the $5.00 cap. Tier 2 retained.
