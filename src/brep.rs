@@ -3,6 +3,7 @@
 //! Only defining fields live on the structs; convenience references are rebuilt
 //! by `Context::rebuild_indices()`.
 
+use crate::color::Color;
 use crate::error::{JefscadError, Result, topology};
 use crate::geom::{Curve2, Curve3, Surface};
 use crate::linalg::{Aabb, Point2, Point3};
@@ -124,6 +125,7 @@ pub struct Face {
     pub inners: Vec<LoopId>,
     pub sense: FaceSense,
     pub prov: Provenance,
+    pub color: Option<Color>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +335,18 @@ impl Context {
         sense: FaceSense,
         prov: Provenance,
     ) -> FaceId {
+        self.add_face_with_color(surface, outer, inners, sense, prov, None)
+    }
+
+    pub fn add_face_with_color(
+        &mut self,
+        surface: SurfaceId,
+        outer: LoopId,
+        inners: Vec<LoopId>,
+        sense: FaceSense,
+        prov: Provenance,
+        color: Option<Color>,
+    ) -> FaceId {
         self.indices_valid = false;
         FaceId(self.faces.push(Face {
             surface,
@@ -340,6 +354,7 @@ impl Context {
             inners,
             sense,
             prov,
+            color,
         }))
     }
 
@@ -400,12 +415,13 @@ impl Context {
         }
         for f in src.faces.iter() {
             let inners = f.inners.iter().map(|l| map.loop_[l.0]).collect();
-            map.face.push(self.add_face(
+            map.face.push(self.add_face_with_color(
                 map.surface[f.surface.0],
                 map.loop_[f.outer.0],
                 inners,
                 f.sense,
                 f.prov,
+                f.color.clone(),
             ));
         }
         for sh in src.shells.iter() {

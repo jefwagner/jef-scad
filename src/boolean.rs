@@ -13,6 +13,7 @@ use crate::brep::{
     Provenance, ShellId, SolidSetId, SurfaceId, VertexId, classify_edge_between_faces,
     face_uv_contours,
 };
+use crate::color::Color;
 use crate::error::{JefscadError, Result, topology, unsupported};
 use crate::geom::{
     Curve2, Curve3, Cylinder, Ellipse3, Plane, Profile2, ProjectSurface, SsiCurve3, SsiKind,
@@ -371,7 +372,14 @@ pub fn boolean(
             .iter()
             .map(|(_, hes)| emit_loop(&mut ctx, hes, false))
             .collect();
-        new_faces.push(ctx.add_face(c.surface, outer, inners, c.sense, c.provenance));
+        new_faces.push(ctx.add_face_with_color(
+            c.surface,
+            outer,
+            inners,
+            c.sense,
+            c.provenance,
+            c.color.clone(),
+        ));
     }
 
     if std::env::var("JEF_DEBUG").is_ok() {
@@ -2458,6 +2466,7 @@ struct Candidate {
     surface: SurfaceId,
     sense: FaceSense,
     provenance: Provenance,
+    color: Option<Color>,
     from_b: bool,
     outer_pts: Vec<Point2>,
     outer_hes: Vec<OutHalfEdge>,
@@ -2679,6 +2688,7 @@ fn split_face_candidates(
             surface: face.surface,
             sense: face.sense,
             provenance: face.prov,
+            color: face.color.clone(),
             from_b,
             outer_pts,
             outer_hes,
@@ -2786,7 +2796,14 @@ fn emit_face_pieces(
             .iter()
             .map(|(_, hes)| emit_loop(ctx, hes, false))
             .collect();
-        faces.push(ctx.add_face(c.surface, outer, inners, c.sense, c.provenance));
+        faces.push(ctx.add_face_with_color(
+            c.surface,
+            outer,
+            inners,
+            c.sense,
+            c.provenance,
+            c.color.clone(),
+        ));
     }
     Ok(faces)
 }
@@ -3073,6 +3090,7 @@ fn merge_coplanar_group(
     let surface = ctx.face(fa).surface;
     let sense = ctx.face(fa).sense;
     let prov = ctx.face(fa).prov;
+    let color = ctx.face(fa).color.clone();
     let mut table =
         crate::patch::SurfaceTable::new(crate::patch::SurfaceMap::new(surface, None), snap);
     // Crossings first: they decide where member edges get split.
@@ -3124,6 +3142,7 @@ fn merge_coplanar_group(
         surface,
         sense,
         prov,
+        color,
         &plane,
         &region.loops,
         &loop_verts,
@@ -3143,6 +3162,7 @@ fn emit_patch_face(
     surface: SurfaceId,
     sense: FaceSense,
     prov: Provenance,
+    color: Option<Color>,
     plane: &Plane,
     loops_uv: &[Vec<Point2>],
     loop_verts: &[Vec<usize>],
@@ -3228,7 +3248,14 @@ fn emit_patch_face(
             .filter(|(hi, _)| owner[*hi] == Some(oi))
             .map(|(_, (_, lid))| *lid)
             .collect();
-        faces.push(ctx.add_face(surface, *outer_lid, inners, sense, prov));
+        faces.push(ctx.add_face_with_color(
+            surface,
+            *outer_lid,
+            inners,
+            sense,
+            prov,
+            color.clone(),
+        ));
     }
     let _ = plane;
     Ok(faces)
