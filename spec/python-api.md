@@ -320,7 +320,7 @@ vendored as a Python string or a package data file.
 from jefscad.viewers import Path2DViewer, MeshViewer
 
 Path2DViewer(path, width=600, height=400)
-MeshViewer(mesh, width=700, height=500)
+MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
 ```
 
 ### 8.1 `Path2DViewer`
@@ -340,12 +340,31 @@ MeshViewer(mesh, width=700, height=500)
 
 - Uses WebGL when available and falls back to a 2D canvas renderer when it is
   not. No three.js, CDN, network access, or runtime dependency download.
+- Camera is a standard orbit camera. `pitch` is elevation above the horizon:
+  `0` is the horizon, `+π/2` looks from above (top view), and `-π/2` looks from
+  below (bottom view). `yaw` is unbounded and periodic. `zoom` is a multiplier
+  on the fitted scale and clamps to `[0.1, 10]`.
+- `camera` is a per-widget synced dict:
+  `{"yaw": radians, "pitch": radians, "zoom": float}`. The default is
+  `{"yaw": -π/4, "pitch": atan(1/√2), "zoom": 1.0}`. Missing constructor keys
+  use defaults; unknown keys and non-finite values raise `ValueError`.
+- `viewer.get_camera()` returns a copy of the current camera dict. The frontend
+  updates the trait automatically after orbit drag, wheel zoom, Fit, and reset.
+  Camera state is never shared between widget instances.
+- Fit uses projected bounds at the current yaw/pitch, canvas aspect ratio, and a
+  margin. `zoom=1` means fitted. The visible Fit button keeps angles and
+  recomputes the fit; double-click resets to the constructor/default camera.
+  Mesh updates auto-fit only before the first user interaction.
+- `lighting="camera"` (default) uses a headlight/upper-left light in view space;
+  `lighting="world"` keeps the light fixed in world space.
 - WebGL path:
   - static GPU buffers for triangle positions, per-face normals, and feature
     edges;
   - GPU depth test for correct occlusion;
-  - flat shading from facet normals, simple directional light;
-  - orbit with mouse drag (yaw/pitch), zoom with wheel, reset button;
+  - flat shading from facet normals, camera-relative or world-fixed directional
+    light;
+  - orbit with mouse drag (yaw/pitch), wheel zoom, visible Fit button, and
+    double-click reset;
   - feature-edge overlay with depth bias to avoid z-fighting;
   - wireframe toggle defaults to feature edges; full triangle wireframe is a
     debug mode;
@@ -354,7 +373,7 @@ MeshViewer(mesh, width=700, height=500)
 - Canvas fallback:
   - cached static geometry, backface culling, improved depth sorting, and rAF
     input coalescing;
-  - same controls and feature-edge default;
+  - same camera controls, fit, reset, and lighting rules;
   - large meshes may remain slow; that limitation is documented rather than
     presented as equivalent to WebGL.
 - Feature edges come from the source DCEL `MeshEdge.feature` flags. For meshes

@@ -19,7 +19,7 @@ Suggested definitions:
 ## Suggested order
 
 1. ~~`Node` debug/tree output~~ (done 2026-11-01).
-2. MeshViewer QOL: camera, limits, lighting.
+2. ~~MeshViewer QOL: camera, limits, lighting~~ (done 2026-11-01).
 3. ~~Color metadata through b-rep → mesh → viewer~~ (done 2026-11-01).
 4. SSI completeness and tolerance robustness, including small-part booleans.
 5. Surface breadth: torus, revolution, arc profiles, elliptic extrusions,
@@ -93,36 +93,35 @@ SSI/surface work.
 
 ---
 
-## 3. MeshViewer QOL
+## 3. MeshViewer QOL — DONE 2026-11-01
 
-Current state: camera state is local JavaScript (`yaw=-0.6`, `pitch=0.5`,
-`zoom=1.0`); double-click resets. Reloading the mesh payload inside one live
-widget keeps the camera, but a marimo cell re-run creates a new widget and
-starts from the defaults. Lighting is world-fixed, so shading changes while
-orbiting.
+Current state: implemented on `agent/run-2026-11-01-viewer-qol`.
 
-- [ ] **Initial camera** — use a predictable isometric-like default.
-- [ ] **Initial zoom / fit** — fit from projected bounds, canvas aspect ratio,
-      and bbox with a margin. Recompute fit on reset; add a visible fit control.
-- [ ] **Camera persistence** — expose `yaw`, `pitch`, `zoom`, or a `camera`
-      dict as synced traitlets; accept a `camera=` constructor argument.
-      Update traits on pointer-up/wheel-end, not every frame.
-- [ ] **Marimo persistence pattern** — document using `mo.state` (or equivalent)
-      to pass the camera back into a rebuilt viewer.
-- [ ] **Angle limits** — clamp pitch near ±89°, wrap yaw, clamp zoom to a
-      sensible range relative to the auto-fit distance.
-- [ ] **Camera-relative lighting** — default to a headlight/upper-left light in
-      view space so shading stays readable while orbiting; retain an optional
-      world-fixed light.
-- [ ] Decide whether a mesh update auto-refits only before the user interacts.
+- [x] **Initial camera** — true isometric default with `+z` up:
+      `yaw=-π/4`, `pitch=atan(1/√2)`, `zoom=1`.
+- [x] **Initial zoom / fit** — projected-bounds fit with canvas aspect ratio and
+      margin; visible Fit button; double-click reset.
+- [x] **Camera persistence** — per-widget `camera` dict trait
+      (`yaw`, `pitch`, `zoom`), constructor `camera=`, automatic trait updates
+      on pointer-up/wheel-end/Fit/reset, and `get_camera()`.
+- [x] **Marimo persistence pattern** — documented and demonstrated in
+      `examples/mesh-viewer-camera.py` with `mo.state` and a save button.
+- [x] **Angle limits** — pitch elevation `[-π/2, +π/2]` reaches top and bottom
+      views; yaw is unbounded/periodic; zoom clamps to `[0.1, 10]`.
+- [x] **Camera-relative lighting** — view-space headlight/upper-left by default,
+      optional world-fixed `lighting="world"`.
+- [x] Mesh updates auto-fit only before the first user interaction; afterward
+      they preserve the camera.
 
-Open decision: is explicit `camera=`/`mo.state` persistence acceptable, or is
-automatic persistence across arbitrary notebook re-runs required? Automatic
-persistence needs an external state store because Python widget objects are
-recreated.
+Resolved decisions:
+
+- Camera persistence is per notebook via explicit `camera=`/`mo.state`, not
+  automatic across cell re-runs.
+- Each `MeshViewer` owns its own camera; there is no global camera store.
+- The orbit camera uses elevation semantics, not the old x-rotation pitch.
 
 Dependencies: per-face color and payload v3 landed in track 2; this track
-builds on that shader/payload path. This track is otherwise independent.
+builds on that shader/payload path.
 
 ---
 
@@ -289,6 +288,9 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 
 ## Completed / historical
 
+- MeshViewer camera and lighting QOL (2026-11-01) — orbit elevation camera,
+  projected-bounds fit, per-widget camera trait/get_camera, camera-relative
+  lighting, and `examples/mesh-viewer-camera.py`.
 - Per-face color through b-rep, mesh, and viewers (2026-11-01) — opaque
   `Color` API, node-entry color metadata, boolean/coincident propagation,
   `Mesh.face_colors`, viewer v3 colors; `tests/test_color.py`.

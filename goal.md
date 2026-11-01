@@ -1,10 +1,10 @@
 # Approval status
 
-**Aprooved**
-2026-11-01 15:33 local time
+**Approved** 
+2026-11-01 16:54 local time
 jef
 
-Branch: create `agent/run-2026-11-01-colors` from `main` at `ceb304b`.
+Branch: create `agent/run-2026-11-01-viewer-qol` from `main` at `bec8b1c`.
 Do not merge to `main`; push the branch.
 
 Proposed spend cap: **$8.00** this session. Summary trigger **$6.50**,
@@ -12,189 +12,243 @@ freeze **$7.00**, stop **$7.50**.
 
 # Goal
 
-Carry authored per-face color through the b-rep, mesh, and both viewers.
+Bring `MeshViewer` camera controls and lighting up to a predictable orbit-camera
+model, and demonstrate the controls in a new example notebook.
 
-- Add an opaque concrete `Color` value type. Consumers interact only through
-  accessors; no b-rep, mesh, or viewer code depends on its internal
-  representation.
-- Add `Node.color(Color)` as metadata on an authored node. It returns a new
-  handle to the same operation with the color set; applying it after a boolean
-  overrides the whole result.
-- Preserve per-face colors through booleans, coincident-face merges, transforms,
-  selection, meshing, refinement, and viewer payloads.
-- Keep the current default blue for uncolored faces.
+The camera must be a standard orbital camera. Replace the current
+x-rotation-as-pitch math, which cannot reach the bottom of a solid and makes
+`+z` point downward at the default view.
 
 # Starting state
 
-- `/workspace`, `main`, clean tree at `ceb304b`.
-- Baseline: `cargo test` 177 passed / 2 ignored; `cargo test --features
-  extension-module --lib` 184 passed / 2 ignored; `pytest` 143 passed;
+- `/workspace`, `main`, clean tree at `bec8b1c`.
+- Baseline: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 157 passed;
   fmt/clippy clean. Record actual baseline and spend before starting.
-- `Face` has no color. `MeshFace` has no color. The viewer shader has a fixed
-  default blue and no per-face color attribute.
-- `NodeData::Transform` stores commands; `Node.__repr__` is copy-paste Python
-  and `Node.__str__` is the Unicode tree.
+- `python/jefscad/viewers.py` contains two renderers with duplicated local
+  camera state:
+  - WebGL and canvas both use `yaw=-0.6`, `pitch=0.5`, `zoom=1.0`.
+  - The shader treats pitch as an x-axis rotation, not elevation.
+  - The light is a fixed world-space vector.
+  - Double-click resets the local camera; there is no fit control or camera
+    trait.
 
 # Required reading
 
-`notes/remaining-work.md` item 2, `spec/python-api.md` §1–3/§6/§8,
-`spec/architecture.md` §3/§8, `src/brep.rs`, `src/boolean.rs`, `src/mesh.rs`,
-`src/mesher.rs`, `src/refine.rs`, `src/py.rs`, `python/jefscad/viewers.py`.
+`notes/remaining-work.md` item 3, `spec/python-api.md` §8.2,
+`python/jefscad/viewers.py`, `examples/jefscad-examples.py`,
+`tests/test_viewers.py`, `tests/test_viewers_js.py`.
 
-# Step 1 — opaque `Color`
+# Camera model
 
-## Representation
+Use a standard orbit camera with `pitch` as elevation above the horizon:
 
-- Add `src/color.rs` with a concrete `Color` value type.
-- The internals must be private and extensible: store a color-space tag plus a
-  component vector, not a fixed RGB triple. This must allow adding OKHSV, OKHLS,
-  CMYK, CMYKW, or other spaces later without changing `Face`, `Mesh`, the viewer
-  payload, or the Python `Node.color` API.
-- `Color` is `Clone` and `PartialEq`; it need not be `Copy`.
-- Consumers use only:
-  - `space() -> &'static str`
-  - `components() -> &[f64]`
-  - `rgb() -> [u8; 3]` (display sRGB, clamped)
-  - `rgb01() -> [f64; 3]` (display sRGB, clamped)
-  - `hex() -> String`
-  - `to_expression() -> String` for canonical `repr`
-- Do not expose internal variants/fields. Do not match on color-space internals
-  outside `color.rs`.
+- `pitch = 0` → horizon view.
+- `pitch = +π/2` → camera above, looking down; `+z` points toward the camera →
+  top view.
+- `pitch = -π/2` → camera below, looking up; `+z` points away from the camera →
+  bottom view.
+- `yaw` is unbounded and periodic. Do not clamp or normalize the stored value;
+  use it directly in `sin`/`cos`.
+- `zoom` is a multiplier on the fitted scale and clamps to `[0.1, 10]`.
+- Drag down increases `pitch` toward the top view; drag up decreases `pitch`
+  toward the bottom view.
+- Exact `±π/2` is allowed; the basis remains well-defined.
 
-## Color spaces in this run
+View basis:
 
-Implement authoring and display conversion for:
+```text
+right = (-sin(yaw), cos(yaw), 0)
+up    = (-sin(pitch)cos(yaw), -sin(pitch)sin(yaw), cos(pitch))
+depth =  cos(pitch)cos(yaw)x + cos(pitch)sin(yaw)y + sin(pitch)z
+```
 
-- sRGB: `Color(r, g, b)` with 0–255 components and
-  `Color.from_hex("#RRGGBB")`.
-- OKLab: `Color.from_oklab(l, a, b)`.
-- OKLCh: `Color.from_oklch(l, c, h_rad)`.
+Projection:
 
-Hues are radians, consistent with the rest of the API. sRGB display conversion
-clamps out-of-gamut results to `[0, 1]` but does not discard the original
-components. OKHSV, OKHLS, CMYK, and CMYKW are representable by the design but
-their constructors/conversions are deferred; adding them must not require
-changing the storage or consumer APIs.
+```text
+screen_x = dot(point, right)
+screen_y = dot(point, up)
+depth    = dot(point, depth_axis)
+```
 
-## Python surface
+Both WebGL and canvas must use this same math.
 
-- Add `jefscad.Color` with:
-  - `Color(r, g, b)` — 8-bit sRGB components
-  - `Color.from_hex("#RRGGBB")`
-  - `Color.from_oklab(l, a, b)`
-  - `Color.from_oklch(l, c, h_rad)`
-  - `.space()`, `.components()`, `.rgb()`, `.rgb01()`, `.hex()`
-- `repr(color)` must be a valid canonical constructor expression, for example
-  `Color.from_hex("#ff8800")`, `Color.from_oklab(0.5, 0.1, -0.1)`, or
-  `Color.from_oklch(0.5, 0.1, 1.2)`. `eval(repr(color), vars(jefscad))` must
-  recreate an equal color.
-- Export `Color` from `python/jefscad/__init__.py`.
+Default camera:
 
-# Step 2 — b-rep face color and boolean propagation
+```python
+DEFAULT_CAMERA = {
+    "yaw": -math.pi / 4,
+    "pitch": math.atan(1 / math.sqrt(2)),  # ≈ 0.61548 rad, 35.264°
+    "zoom": 1.0,
+}
+```
 
-- Add `Face.color: Option<Color>`.
-- Keep `Context::add_face(...)` as the default-`None` helper; add
-  `add_face_with_color(...)` for internal propagation.
-- Copy color in `Context::import_context`.
-- Add `color` to the boolean `Candidate`; copy it from the parent face.
-- Emit boolean faces and split pieces with the candidate color.
-- Coincident straight-face merge: use the left/first operand face's color
-  (`fa`), including `None`. This is the strict deterministic left-operand rule.
-  If the left face is uncolored and the right is colored, the merged face stays
-  uncolored/default blue.
-- Keep the legacy keep/drop coincident path color-correct as well.
-- Add Rust/Python tests for color through union, intersection, difference,
-  face splitting, and coincident merge.
+At this default `+z` projects upward on screen.
 
-# Step 3 — `Node.color` metadata
+# Camera API and semantics
 
-- Color is metadata on an authored node, not a color-only AST node. Do not add a
-  `NodeData::Color` variant.
-- Store each authored entry as `NodeEntry { data: NodeData, color: Option<Color> }`
-  (or an equivalent entry struct). `push_node` stores `color: None`.
-- `Node.color(color)` clones the entry's `data`, replaces/sets `color`, appends a
-  new `NodeEntry`, and returns a new handle. The original handle is unchanged.
-- Compile the entry's `data` normally, then apply `entry.color` to every face in
-  the result set. Child colors already propagated through booleans; a color on a
-  boolean, transform, or select node overrides the faces in its own result.
-- Add `Node.color(color: Color) -> Node`.
-- `repr` must reproduce the command exactly, e.g.
-  `union(...).color(Color.from_hex("#ff8800"))`; round-trip with
-  `eval(repr(node), vars(jefscad))`. The `.color(...)` call appears at the node
-  that carries the metadata, preserving authored order.
-- `str` shows a `color: ...` line inside the node block, before transform lines.
-  It is appearance metadata, not a tree level. Use `#rrggbb` for sRGB colors and
-  a compact space expression for non-sRGB colors.
-- Add transform/selection/boolean-override tests, including applying color twice
-  to confirm replacement rather than nesting.
+- `camera` is a per-`MeshViewer` synced `traitlets.Dict`.
+- Each widget must get its own dict copy. Do not use module-global mutable
+  camera state; multiple viewers must keep independent cameras.
+- `MeshViewer(..., camera=None)`:
+  - `None` uses a copy of `DEFAULT_CAMERA`.
+  - A partial dict fills missing keys from `DEFAULT_CAMERA`.
+  - Unknown keys raise `ValueError`.
+  - Values must be finite numbers.
+- `viewer.get_camera() -> dict` returns a copy of the current camera dict.
+  After the user interacts, `viewer.get_camera()` must reflect the latest camera,
+  so it can be fed back into a new `MeshViewer(..., camera=...)`.
+- The frontend updates the `camera` trait automatically on:
+  - mouse/pointer release after an orbit drag;
+  - the end of a wheel zoom gesture (debounced, not every wheel event);
+  - fit button;
+  - double-click reset.
+- No automatic persistence across notebook re-runs. The example will show the
+  explicit `mo.state` + “Save camera” pattern.
+- Add `MeshViewer(..., lighting="camera" | "world")`, default `"camera"`.
+  Invalid values raise `ValueError`.
 
-# Step 4 — mesh and viewer
+# Fit and reset behavior
 
-- Add `MeshFace.color: Option<Color>`; copy it in `split_face`, `split_edge`,
-  refinement, and legalization. `Mesh::from_indexed` and imports use `None`.
-  If `Color` is not `Copy`, adjust `MeshFace` to `Clone` and fix any copy
-  assumptions.
-- Add `Mesh.face_colors` as a read-only per-triangle list of `Color | None`.
-- Extend `to_viewer_payload` to version 3 with a flat RGBA `colors` array:
-  - one RGBA per triangle;
-  - alpha `0.0` means “uncolored/default blue”;
-  - alpha `1.0` means an explicit color;
-  - emit an empty array when the mesh has no colors.
-- WebGL: add an `a_color` attribute and `v_color` varying. Uncolored fragments
-  keep the exact existing base/additive blue formula; explicit colors use the
-  color multiplied by the existing shade factor.
-- Canvas fallback: use per-triangle color when present, otherwise the current
-  default blue formula.
-- Keep feature-edge/wire rendering unchanged.
-- Add payload tests for colored, uncolored, boolean, override, and refined meshes.
-  Keep `node --check` and the no-network JS checks green. Actual pixel rendering
-  remains a manual check.
+- Fit uses projected bounds at the current yaw/pitch, canvas aspect ratio, and a
+  margin. `zoom = 1.0` means fitted.
+- Proposed margin: `pad = max(16 px, 0.08 * min(width, height))`.
+- `fit_scale`:
+  ```text
+  fit_scale = min(
+      (width  - 2*pad) / max(projected_width,  eps),
+      (height - 2*pad) / max(projected_height, eps),
+  )
+  ```
+- The visible Fit button keeps current yaw/pitch, recomputes `fit_scale`, and
+  sets `zoom = 1.0`.
+- Double-click resets to the constructor/default camera and recomputes
+  `fit_scale`.
+- Mesh updates auto-fit only until the first user interaction. After that they
+  preserve the camera; the Fit button remains available.
+- Keep the fit calculation shared by both renderers.
 
-# Step 5 — docs and state
+# Lighting
 
-- Update `spec/python-api.md`: `Color`, `Node.color`, `Mesh.face_colors`, and
-  the viewer payload color array.
-- Update `spec/architecture.md`: `Face.color`, color-space opacity, and the
-  strict left-operand merge rule.
-- Tick item 2 in `notes/remaining-work.md`.
-- Update `notes/run-status.md`; write `notes/unsupervised-2026-11-01-colors.md`.
+- Default `lighting="camera"`: view-space light vector `(-0.35, 0.45, 0.82)`
+  normalized, transformed into world space with the current camera basis each
+  redraw. This gives a headlight/upper-left light that stays readable while
+  orbiting.
+- `lighting="world"` keeps the same vector fixed in world space.
+- WebGL and canvas must use the same lighting rules.
+
+# Step 1 — shared camera controller
+
+- Refactor the duplicated WebGL/canvas camera code into shared JS helpers for:
+  - camera defaults/clamping;
+  - basis/projection;
+  - projected-bounds fit;
+  - view-space light to world-space conversion;
+  - camera-trait synchronization.
+- Export the pure camera helpers for Node tests.
+- Keep `w`/`W` wireframe toggles and feature-edge behavior unchanged.
+
+# Step 2 — Python widget API
+
+- Add `DEFAULT_CAMERA` and `get_camera()`.
+- Add the per-instance `camera` trait and `lighting` trait.
+- Validate constructor input as above.
+- Ensure two viewers with different cameras do not share state.
+- Update `spec/python-api.md` §8.2 with the camera dict schema, defaults, fit
+  semantics, reset behavior, lighting values, and `get_camera()`.
+
+# Step 3 — example notebook
+
+Add `examples/mesh-viewer-camera.py` as a marimo notebook:
+
+- A colored mesh (use the Steinmetz or another existing example mesh).
+- Visible instructions: drag orbit, wheel zoom, Fit button, double-click reset.
+- Construct a viewer with an explicit `camera=` dict.
+- Show `viewer.get_camera()` and feed it into a second `MeshViewer` to prove the
+  round-trip.
+- Show the `mo.state` pattern:
+  ```python
+  get_camera, set_camera = mo.state(None)
+  viewer = MeshViewer(mesh, camera=get_camera())
+  mo.ui.button(label="Save camera", on_click=lambda _: set_camera(viewer.get_camera()))
+  ```
+- Demonstrate that two viewers keep independent cameras.
+
+# Step 4 — tests and docs
+
+Python tests:
+
+- default camera and partial camera dicts;
+- unknown keys and invalid values raise `ValueError`;
+- `get_camera()` returns a copy, not the live trait object;
+- two viewers have independent camera traits;
+- `lighting` validation;
+- payload/widget construction still works.
+
+JavaScript tests (Node, no browser):
+
+- basis/projection at `pitch=0`, `+π/2`, `-π/2`;
+- `+z` projects up at the default isometric camera;
+- top/bottom reachability: at `+π/2`, `+z` is toward the camera; at `-π/2`,
+  `+z` is away;
+- yaw is periodic and unbounded;
+- zoom clamp `[0.1, 10]`;
+- projected-bounds fit respects the margin and aspect ratio;
+- view light converts to world space and remains normalized.
+
+Static/JS tests:
+
+- `node --check` for the viewer module;
+- shader/source contains the fit control and camera/lighting hooks;
+- no network access.
+
+Manual checklist:
+
+- Open `examples/mesh-viewer-camera.py`.
+- Drag to top and bottom views; confirm both are reachable.
+- Confirm `+z` points up at the default view.
+- Exercise wheel zoom, Fit, and double-click reset.
+- Save and restore a camera through `mo.state`.
+- Confirm two viewers keep independent cameras.
+- Confirm camera-relative lighting remains readable while orbiting.
+
+Docs/state:
+
+- Update `spec/python-api.md` §8.2.
+- Tick item 3 in `notes/remaining-work.md`.
+- Update `notes/run-status.md`; write
+  `notes/unsupervised-2026-11-01-viewer-qol.md`.
 - Commit, push the branch, email the summary.
 
 # Definition of done
 
-- `Color` is opaque and accessor-only; internal representation is not a fixed
-  RGB tuple.
-- Color is stored as metadata on authored node entries; there is no color-only
-  AST node.
-- sRGB, OKLab, and OKLCh authoring/display conversions work and round-trip
-  through `repr`.
-- Per-face colors survive union, intersection, difference, coincident merge,
-  transforms, selection, meshing, refinement, and legalization.
-- A color applied to a boolean/select node overrides all faces in that result.
-- `Mesh.face_colors` reports the original per-triangle colors.
-- Viewer payload carries per-triangle colors; WebGL and canvas both use them.
-- Uncolored meshes keep the existing default-blue look.
+- Standard orbit math is used by both WebGL and canvas.
+- The default is true isometric with `+z` up on screen.
+- Top and bottom views are reachable at `pitch = ±π/2`.
+- Yaw is unbounded; zoom clamps to `[0.1, 10]`.
+- Fit uses projected bounds, aspect ratio, and margin; the Fit button works.
+- Double-click reset restores the constructor/default camera.
+- `camera` is per-widget, auto-updated, and `get_camera()` returns a current copy.
+- `lighting="camera"` and `"world"` both work consistently.
+- `examples/mesh-viewer-camera.py` demonstrates the controls and `mo.state`.
 - `cargo test`, `cargo test --features extension-module --lib`, `pytest`,
   fmt, clippy, and `maturin develop --features extension-module` are green.
 - No merge to `main`.
 
 # Non-goals
 
-- Alpha/opacity, gradients, per-vertex colors, textures, or materials.
-- OKHSV, OKHLS, CMYK, and CMYKW constructors/conversions in this run. The type
-  must be able to add them later without changing consumers; do not add fake or
-  lossy placeholders.
-- `Path2D` colors or `Path2DViewer` color work.
-- STEP `COLOUR_RGB` / styled items.
-- Changing geometry, boolean topology, or default mesh appearance.
+- Automatic camera persistence across notebook re-runs.
+- An external camera state store or server-side camera sync.
+- New mesh/color/geometry features.
+- Path2DViewer camera work.
+- Headless-browser pixel tests; manual visual verification is acceptable.
 
 # Process guards
 
-- Keep geometry and boolean behavior unchanged except for color metadata.
-- Commit in coherent steps: Color API, b-rep propagation, Node API, mesh/viewer,
-  docs.
-- Preserve the strict left-operand coincidence rule.
-- Do not depend on `Color` internals outside `src/color.rs`; use accessors.
+- Replace the old camera math in both renderers; do not keep two divergent
+  camera implementations.
+- Keep camera state per widget instance.
+- Preserve existing color, feature-edge, wireframe, and payload behavior.
 - Keep the committed tree green after every step.
 - Do not merge to `main`; do not edit `goal.md` or `AGENTS.md` except for an
   outright error, noted.
@@ -208,15 +262,16 @@ changing the storage or consumer APIs.
 
 # Stop and report
 
-1. Full suite counts, branch tip, color propagation status, and known gaps.
+1. Full suite counts, branch tip, camera behavior status, and known gaps.
 2. Update `notes/run-status.md`; write
-   `notes/unsupervised-2026-11-01-colors.md`.
-3. Commit on `agent/run-2026-11-01-colors`, push. Do not merge to `main`.
+   `notes/unsupervised-2026-11-01-viewer-qol.md`.
+3. Commit on `agent/run-2026-11-01-viewer-qol`, push. Do not merge to `main`.
 4. Email jefwagner@gmail.com with subject
-   `[jefscad2] unsupervised run 2026-11-01 — colors`, same content plus final
+   `[jefscad2] unsupervised run 2026-11-01 — viewer QOL`, same content plus final
    spend.
 
 # First action
 
 Confirm the baseline and record start commit/spend, then create the branch and
-implement the `Color` type before touching `Face`, booleans, meshes, or viewers.
+replace the camera math/controller before adding the Python camera API or
+example notebook.

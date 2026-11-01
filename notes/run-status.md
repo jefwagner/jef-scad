@@ -551,3 +551,31 @@ The oracle (two solids, 450π) is unchanged.
 - fmt clean; clippy clean on the default target set. Extension-feature clippy
   retains only the pre-existing `wrong_self_convention` warning.
 - Spend at last check: **$0.3886** of the $8.00 cap. Tier 2 retained.
+
+## Run 18 (2026-11-01) — MeshViewer camera and lighting QOL
+
+- Approved goal: `goal.md` (cap $8.00, summary $6.50, freeze $7.00, stop
+  $7.50). New branch `agent/run-2026-11-01-viewer-qol`, starting commit
+  `bec8b1c`.
+- Baseline: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 157 passed;
+  fmt/clippy clean; spend $0.4663.
+- Scope: replace the current x-rotation camera with standard orbit elevation,
+  true isometric default, projected-bounds fit, per-widget synced camera trait,
+  get_camera(), camera/world lighting, and a new camera example notebook.
+
+### Run 18 outcome (MeshViewer camera QOL landed)
+
+- Replaced the camera math with a standard orbit/elevation controller shared by
+  WebGL and canvas. True isometric default, top/bottom views reachable at
+  `pitch=±π/2`, unbounded yaw, zoom `[0.1, 10]`.
+- Added projected-bounds fit, Fit button, double-click reset, per-widget
+  `camera` trait, `get_camera()`, and camera/world lighting.
+- Added `examples/mesh-viewer-camera.py` with `mo.state` save/restore and
+  independent-camera demos.
+- Counts: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 162 passed.
+- fmt/clippy clean on the default target set; extension clippy retains only the
+  pre-existing warning. `marimo check` passes.
+- Spend at last check: **$0.5394** of the $8.00 cap. Tier 2 retained.
+- Manual browser checklist remains for jef.
