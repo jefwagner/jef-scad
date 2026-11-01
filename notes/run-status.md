@@ -579,3 +579,5 @@ The oracle (two solids, 450π) is unchanged.
   pre-existing warning. `marimo check` passes.
 - Spend at last check: **$0.5394** of the $8.00 cap. Tier 2 retained.
 - Manual browser checklist remains for jef.
+- Manual-test follow-up on the same branch: inverted horizontal yaw drag and
+  added `model.save_changes()` so camera trait updates reach Python/get_camera().

@@ -331,7 +331,10 @@ function createCameraController({model, canvas, getScene, redraw}){
   let fit = fitScale(getScene(), camera, canvas.width, canvas.height);
   let drag = null, userInteracted = false, wheelTimer = null;
 
-  const sync = () => model.set("camera", copyCamera(camera));
+  const sync = () => {
+    model.set("camera", copyCamera(camera));
+    if(typeof model.save_changes === "function") model.save_changes();
+  };
   const redrawNow = () => redraw(camera, fit);
 
   const fitNow = () => {
@@ -374,7 +377,7 @@ function createCameraController({model, canvas, getScene, redraw}){
   });
   canvas.addEventListener("mousemove", e => {
     if(!drag) return;
-    camera.yaw += (e.clientX-drag.x)*0.01;
+    camera.yaw -= (e.clientX-drag.x)*0.01;
     camera.pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.pitch + (e.clientY-drag.y)*0.01));
     drag = {x:e.clientX, y:e.clientY};
     userInteracted = true;

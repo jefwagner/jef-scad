@@ -77,3 +77,14 @@
 - No touch/pointer gesture support beyond mouse drag/wheel.
 - Next decision: run the manual checklist in `examples/mesh-viewer-camera.py`,
   then merge `agent/run-2026-11-01-viewer-qol` to `main`.
+
+## Manual-test follow-up
+
+- Horizontal drag was inverted relative to the expected orbit direction; the
+  yaw delta is now subtracted instead of added.
+- The JS camera controller now calls `model.save_changes()` after
+  `model.set("camera", ...)`. Without it, the frontend updated its local camera
+  but the Python trait (and `get_camera()`) stayed at the constructor value,
+  which also made the `mo.state` save button store `None`.
+- Manual browser retest is still required for drag direction, trait updates,
+  save/restore, and live mesh updates.

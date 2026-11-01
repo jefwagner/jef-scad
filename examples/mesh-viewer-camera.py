@@ -27,7 +27,7 @@ def _(js, math):
         js.cylinder(radius=1.0, height=4.0)
         .rotate_y(math.pi / 2)
         .translate(-2.0, 0.0, 0.0)
-        .color(js.Color.from_hex("#00ff00"))
+        .color(js.Color.from_hex("#0000ff"))
     )
     mesh = js.intersection(a, b).mesh()
     return (mesh,)
