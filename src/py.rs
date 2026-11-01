@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyAny, PyDict, PyList};
 
 use crate::boolean::{BoolOp, boolean};
 use crate::brep::Context;
@@ -901,7 +901,7 @@ impl PyPath2D {
     }
 
     /// Split into single-outer components, each carrying its own holes.
-    fn components(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn components(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let parts = with_path(self.id, |p| p.components()).map_err(to_pyerr_path)?;
         let out = PyList::empty(py);
         for part in parts {
@@ -911,7 +911,7 @@ impl PyPath2D {
     }
 
     /// Full geometric payload for the Path2D viewer.
-    fn to_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn to_payload(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
         let contours = PyList::empty(py);
         for c in &data.contours {
@@ -968,7 +968,7 @@ impl PyPath2D {
         Ok(payload.into())
     }
 
-    fn contours(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn contours(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let data = with_path(self.id, |p| Ok(p.clone())).map_err(to_pyerr)?;
         let list = PyList::empty(py);
         for c in &data.contours {
@@ -1126,7 +1126,7 @@ impl PyNode {
     }
 
     /// Read-only face descriptors for the compiled result.
-    fn faces(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn faces(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let out = PyList::empty(py);
         let mut face_index = 0usize;
@@ -1226,7 +1226,7 @@ pub struct PyMesh {
     context: Option<Context>,
 }
 
-fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<PyObject> {
+fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<Py<PyAny>> {
     let out = PyDict::new(py);
     out.set_item("flips", stats.flips)?;
     out.set_item("rejected", stats.rejected)?;
@@ -1235,7 +1235,7 @@ fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<PyObje
     Ok(out.into())
 }
 
-fn refine_stats_dict(py: Python<'_>, stats: &RefineStats) -> PyResult<PyObject> {
+fn refine_stats_dict(py: Python<'_>, stats: &RefineStats) -> PyResult<Py<PyAny>> {
     let out = PyDict::new(py);
     match &stats.legalize {
         Some(legalize) => out.set_item("legalize", legalize_stats_dict(py, legalize)?)?,
@@ -1292,7 +1292,7 @@ impl PyMesh {
     }
 
     /// Aggregate triangle quality metrics for this mesh.
-    fn quality(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn quality(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let q = self.mesh.quality();
         let out = PyDict::new(py);
         out.set_item("triangle_count", q.triangle_count)?;
@@ -1318,7 +1318,7 @@ impl PyMesh {
         max_passes: usize,
         max_flips: usize,
         planar_only: bool,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Py<PyAny>> {
         let opts = LegalizeOptions {
             max_passes,
             max_flips,
@@ -1342,7 +1342,7 @@ impl PyMesh {
         legalize_first: bool,
         planar_only: bool,
         legalize_curved: bool,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Py<PyAny>> {
         if let Some(target) = target_size
             && !(target > 0.0)
         {
@@ -1374,7 +1374,7 @@ impl PyMesh {
 
     /// One-pass payload for `MeshViewer`: flat arrays plus bbox and DCEL
     /// feature edges.
-    fn to_viewer_payload(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn to_viewer_payload(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let indexed = self.mesh.to_indexed();
         let mut vertices = Vec::with_capacity(indexed.vertices.len() * 3);
         for p in &indexed.vertices {
