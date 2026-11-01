@@ -581,3 +581,6 @@ The oracle (two solids, 450π) is unchanged.
 - Manual browser checklist remains for jef.
 - Manual-test follow-up on the same branch: inverted horizontal yaw drag and
   added `model.save_changes()` so camera trait updates reach Python/get_camera().
+- Second manual-test follow-up: added a custom anywidget camera message + Python
+  `on_msg` handler, and split the example `mo.state` declaration/readout into
+  separate cells to avoid a state-definition/read cycle.

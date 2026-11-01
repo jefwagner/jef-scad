@@ -131,6 +131,21 @@ def test_mesh_viewer_camera_validation_and_independence():
     assert right.get_camera()["yaw"] == pytest.approx(0.7)
 
 
+def test_mesh_viewer_accepts_frontend_camera_messages():
+    from jefscad.viewers import MeshViewer
+
+    viewer = MeshViewer(js.cuboid(2, 2, 2).mesh())
+    viewer._handle_camera_message(
+        None,
+        {"type": "camera", "camera": {"yaw": 1.25, "pitch": 0.3, "zoom": 2.0}},
+        [],
+    )
+    camera = viewer.get_camera()
+    assert camera["yaw"] == pytest.approx(1.25)
+    assert camera["pitch"] == pytest.approx(0.3)
+    assert camera["zoom"] == pytest.approx(2.0)
+
+
 def test_mesh_viewer_lighting_trait():
     from jefscad.viewers import MeshViewer
 

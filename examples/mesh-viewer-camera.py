@@ -27,19 +27,35 @@ def _(js, math):
         js.cylinder(radius=1.0, height=4.0)
         .rotate_y(math.pi / 2)
         .translate(-2.0, 0.0, 0.0)
-        .color(js.Color.from_hex("#0000ff"))
+        .color(js.Color.from_hex("#00ff00"))
     )
     mesh = js.intersection(a, b).mesh()
     return (mesh,)
 
 
 @app.cell
-def _(DEFAULT_CAMERA, MeshViewer, mesh, mo):
+def _(mo):
     get_saved_camera, set_saved_camera = mo.state(None)
+    return get_saved_camera, set_saved_camera
+
+
+@app.cell
+def _(
+    DEFAULT_CAMERA,
+    MeshViewer,
+    get_saved_camera,
+    mesh,
+    mo,
+    set_saved_camera,
+):
     viewer = MeshViewer(mesh, camera=get_saved_camera() or DEFAULT_CAMERA)
+
+    def save_current_camera(_value):
+        set_saved_camera(viewer.get_camera())
+
     save_camera = mo.ui.button(
         label="Save current camera",
-        on_click=lambda _: set_saved_camera(viewer.get_camera()),
+        on_click=save_current_camera,
     )
     mo.vstack(
         [
@@ -57,10 +73,14 @@ def _(DEFAULT_CAMERA, MeshViewer, mesh, mo):
             ),
             mo.ui.anywidget(viewer),
             mo.hstack([save_camera], justify="start"),
-            mo.md(f"Saved camera: `{get_saved_camera()}`"),
         ]
     )
     return (viewer,)
+
+
+@app.cell
+def _(get_saved_camera, mo):
+    mo.md(f"Saved camera: `{get_saved_camera()}`")
 
 
 @app.cell

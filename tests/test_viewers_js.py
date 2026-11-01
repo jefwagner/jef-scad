@@ -39,6 +39,7 @@ def test_mesh_viewer_js_has_camera_controls():
     assert "createFitButton" in viewers._MESH_JS
     assert '"camera"' in viewers._MESH_JS
     assert "save_changes" in viewers._MESH_JS
+    assert "model.send" in viewers._MESH_JS
     assert "lighting" in viewers._MESH_JS
 
 

@@ -88,3 +88,11 @@
   which also made the `mo.state` save button store `None`.
 - Manual browser retest is still required for drag direction, trait updates,
   save/restore, and live mesh updates.
+
+- Trait sync still did not reach Python in marimo after `save_changes()`.
+  Added a custom anywidget `model.send({type:"camera", camera:...})` message and
+  a Python `on_msg` handler that updates the `camera` trait. This is now the
+  reliable JS-to-Python path.
+- The example’s `mo.state` declaration was split into its own cell so the cell
+  that creates the viewer depends on the state getter instead of both defining
+  and depending on the state. The saved-camera readout is its own reactive cell.

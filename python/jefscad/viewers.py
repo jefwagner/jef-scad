@@ -332,8 +332,10 @@ function createCameraController({model, canvas, getScene, redraw}){
   let drag = null, userInteracted = false, wheelTimer = null;
 
   const sync = () => {
-    model.set("camera", copyCamera(camera));
+    const payload = copyCamera(camera);
+    model.set("camera", payload);
     if(typeof model.save_changes === "function") model.save_changes();
+    if(typeof model.send === "function") model.send({type:"camera", camera:payload});
   };
   const redrawNow = () => redraw(camera, fit);
 
@@ -865,6 +867,13 @@ class MeshViewer(anywidget.AnyWidget):
             camera=_normalize_camera(camera),
             lighting=lighting,
         )
+        self.on_msg(self._handle_camera_message)
+
+    def _handle_camera_message(self, _widget, content, _buffers) -> None:
+        if isinstance(content, dict) and content.get("type") == "camera":
+            camera = content.get("camera")
+            if isinstance(camera, dict):
+                self.camera = _normalize_camera(camera)
 
     def get_camera(self) -> dict:
         """Return a copy of the current camera dict."""
