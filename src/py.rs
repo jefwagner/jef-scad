@@ -50,11 +50,36 @@ enum SelectKind {
     Contains(Point3),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TransformOp {
+    Translate { dx: f64, dy: f64, dz: f64 },
+    RotateX { angle: f64 },
+    RotateY { angle: f64 },
+    RotateZ { angle: f64 },
+    Rotate { axis: Point3, angle: f64 },
+    Scale { sx: f64, sy: f64, sz: f64 },
+}
+
+impl TransformOp {
+    /// Build the matrix at the AST-to-b-rep boundary. The AST itself stores
+    /// commands so diagnostics can reproduce the authored call chain exactly.
+    fn to_matrix(self) -> Option<Mat4> {
+        Some(match self {
+            Self::Translate { dx, dy, dz } => Mat4::translation(dx, dy, dz),
+            Self::RotateX { angle } => Mat4::rotation_x(angle),
+            Self::RotateY { angle } => Mat4::rotation_y(angle),
+            Self::RotateZ { angle } => Mat4::rotation_z(angle),
+            Self::Rotate { axis, angle } => Mat4::rotation_axis(axis, angle)?,
+            Self::Scale { sx, sy, sz } => Mat4::scaling(sx, sy, sz),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 enum NodeData {
     Primitive(Primitive),
     Select { child: usize, kind: SelectKind },
-    Transform { child: usize, xform: Mat4 },
+    Transform { child: usize, op: TransformOp },
     Boolean { op: BoolOp, children: Vec<usize> },
 }
 
@@ -351,10 +376,12 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
             ctx.validate_set(set)?;
             Ok(CompiledNode { model: ctx, set })
         }
-        NodeData::Transform {
-            child,
-            xform: inner,
-        } => compile_node(child, xform * inner),
+        NodeData::Transform { child, op } => {
+            let inner = op.to_matrix().ok_or_else(|| {
+                JefscadError::InvalidInput("rotation axis must be non-zero".into())
+            })?;
+            compile_node(child, xform * inner)
+        }
         NodeData::Boolean { op, children } => {
             if xform != Mat4::identity() {
                 return Err(JefscadError::Unsupported(
@@ -590,38 +617,42 @@ impl PyNode {
     fn translate(&self, dx: f64, dy: f64, dz: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::translation(dx, dy, dz),
+            op: TransformOp::Translate { dx, dy, dz },
         }))
     }
 
     fn rotate_x(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_x(angle_rad),
+            op: TransformOp::RotateX { angle: angle_rad },
         }))
     }
 
     fn rotate_y(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_y(angle_rad),
+            op: TransformOp::RotateY { angle: angle_rad },
         }))
     }
 
     fn rotate_z(&self, angle_rad: f64) -> Self {
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::rotation_z(angle_rad),
+            op: TransformOp::RotateZ { angle: angle_rad },
         }))
     }
 
     fn rotate(&self, axis: (f64, f64, f64), angle_rad: f64) -> PyResult<Self> {
         let axis = Point3::new(axis.0, axis.1, axis.2);
-        let m = Mat4::rotation_axis(axis, angle_rad)
-            .ok_or_else(|| PyValueError::new_err("rotation axis must be non-zero"))?;
+        if axis.normalize().is_none() {
+            return Err(PyValueError::new_err("rotation axis must be non-zero"));
+        }
         Ok(Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: m,
+            op: TransformOp::Rotate {
+                axis,
+                angle: angle_rad,
+            },
         })))
     }
 
@@ -631,7 +662,7 @@ impl PyNode {
         let sz = sz.unwrap_or(sx);
         Self::wrap(push_node(NodeData::Transform {
             child: self.id,
-            xform: Mat4::scaling(sx, sy, sz),
+            op: TransformOp::Scale { sx, sy, sz },
         }))
     }
 
