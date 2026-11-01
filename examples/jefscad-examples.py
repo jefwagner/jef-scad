@@ -96,8 +96,8 @@ def _(MeshViewer, after, before, coarse_mesh, mo, refine_stats, refined_mesh):
 def _(js):
     import math
 
-    a = js.cylinder(radius=1.0, height=4.0).translate(0.0, 0.0, -2.0)
-    b = js.cylinder(radius=1.0, height=4.0).rotate_y(math.pi / 2).translate(-2.0, 0.0, 0.0)
+    a = js.cylinder(radius=1.0, height=4.0).translate(0.0, 0.0, -2.0).color(js.Color.from_hex("#ff0000"))
+    b = js.cylinder(radius=1.0, height=4.0).rotate_y(math.pi / 2).translate(-2.0, 0.0, 0.0).color(js.Color.from_hex("#00ff00"))
     steinmetz = js.intersection(a, b)
     steinmetz_mesh = steinmetz.mesh()
     return (steinmetz_mesh,)
@@ -122,7 +122,7 @@ def _(MeshViewer, mo, steinmetz_mesh):
 
 @app.cell
 def _(js):
-    cone = js.cone(radius=1.0, height=2.0)
+    cone = js.cone(radius=1.0, height=2.0).color(js.Color.from_hex("#0000ff"))
     cone_mesh = cone.mesh()
     return (cone_mesh,)
 
@@ -141,6 +141,11 @@ def _(MeshViewer, cone_mesh, mo):
             mo.ui.anywidget(MeshViewer(cone_mesh)),
         ]
     )
+    return
+
+
+@app.cell
+def _():
     return
 
 
