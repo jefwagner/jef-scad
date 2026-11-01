@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::brep::{
     EdgeClass, EdgeId as BrepEdgeId, FaceId as BrepFaceId, VertexId as BrepVertexId,
 };
+use crate::color::Color;
 use crate::error::{Result, topology};
 use crate::linalg::{Aabb, Point2, Point3};
 
@@ -62,6 +63,7 @@ pub struct MeshFace {
     pub half_edge: HalfEdgeId,
     pub source: Option<BrepFaceId>,
     pub normal: Option<Point3>,
+    pub color: Option<Color>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -144,6 +146,7 @@ impl MeshBuilder {
         &mut self,
         tri: [u32; 3],
         source_face: Option<BrepFaceId>,
+        color: Option<Color>,
     ) -> Result<MeshFaceId> {
         let idx = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
         for &i in &idx {
@@ -178,6 +181,7 @@ impl MeshBuilder {
             half_edge: ids[0],
             source: source_face,
             normal: None,
+            color,
         });
 
         for k in 0..3 {
@@ -299,6 +303,11 @@ impl Mesh {
         &self.faces[id.0]
     }
 
+    /// Per-triangle face colors in triangle order.
+    pub fn face_colors(&self) -> Vec<Option<Color>> {
+        self.faces.iter().map(|face| face.color.clone()).collect()
+    }
+
     pub fn vertices(&self) -> impl Iterator<Item = (MeshVertexId, &MeshVertex)> {
         self.vertices
             .iter()
@@ -369,7 +378,7 @@ impl Mesh {
             builder.add_vertex(position, None);
         }
         for &tri in triangles {
-            builder.add_triangle(tri, None)?;
+            builder.add_triangle(tri, None, None)?;
         }
         let mesh = builder.finish();
         mesh.validate()?;
@@ -618,6 +627,7 @@ impl Mesh {
         let uv_c = self.half_edges[h2.0].uv;
         let source = self.faces[face.0].source;
         let normal = self.faces[face.0].normal;
+        let color = self.faces[face.0].color.clone();
 
         let m = MeshVertexId(self.vertices.len());
         self.vertices.push(MeshVertex {
@@ -652,11 +662,13 @@ impl Mesh {
             half_edge: h1,
             source,
             normal,
+            color: color.clone(),
         });
         self.faces.push(MeshFace {
             half_edge: h2,
             source,
             normal,
+            color,
         });
 
         self.half_edges.push(HalfEdge {
@@ -817,18 +829,22 @@ impl Mesh {
         let f1b = h1.map(|_| MeshFaceId(self.faces.len() + 1));
         let source0 = self.faces[face0.0].source;
         let normal0 = self.faces[face0.0].normal;
+        let color0 = self.faces[face0.0].color.clone();
         self.faces.push(MeshFace {
             half_edge: h_mb,
             source: source0,
             normal: normal0,
+            color: color0,
         });
         if let (Some(face1), Some(f1b)) = (face1, f1b) {
             let source1 = self.faces[face1.0].source;
             let normal1 = self.faces[face1.0].normal;
+            let color1 = self.faces[face1.0].color.clone();
             self.faces.push(MeshFace {
                 half_edge: h_ma.unwrap(),
                 source: source1,
                 normal: normal1,
+                color: color1,
             });
             let _ = f1b;
         }
@@ -1322,6 +1338,23 @@ mod tests {
         assert!(mesh.is_watertight());
         assert!(mesh.is_manifold());
         assert!((mesh.volume() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn split_face_copies_color_metadata() {
+        let (vertices, triangles) = cube();
+        let mut mesh = Mesh::from_indexed(&vertices, &triangles).unwrap();
+        let color = Color::from_hex("#ff8800").unwrap();
+        mesh.faces[0].color = Some(color.clone());
+        let face = MeshFaceId(0);
+        let [a, b, c] = mesh.triangle_positions(face);
+        let position = (a + b + c) * (1.0 / 3.0);
+        let split = mesh
+            .split_face(face, position, Some(Point2::new(0.5, 0.5)))
+            .unwrap();
+        for face in split.faces {
+            assert_eq!(mesh.face(face).color.as_ref(), Some(&color));
+        }
     }
 
     #[test]

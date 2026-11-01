@@ -339,7 +339,9 @@ impl<'a> MeshBuilder<'a> {
                 uv_by_vertex.get(&tri[1]).copied(),
                 uv_by_vertex.get(&tri[2]).copied(),
             ];
-            let fid = self.dcel.add_triangle(tri, Some(face_id))?;
+            let fid = self
+                .dcel
+                .add_triangle(tri, Some(face_id), face.color.clone())?;
             if uvs.iter().all(|uv| uv.is_some()) {
                 self.dcel.set_face_uvs(fid, uvs)?;
             }
