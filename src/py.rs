@@ -115,6 +115,386 @@ fn store_path(path: PathData) -> usize {
     a.paths.len() - 1
 }
 
+// ---------------------------------------------------------------------------
+// Diagnostics
+// ---------------------------------------------------------------------------
+
+/// Shortest round-trip float formatting. `ryu` is deliberately used instead of
+/// the standard library's `Display` so debug output is concise and stable.
+fn fmt_f64(value: f64) -> String {
+    if value == 0.0 {
+        return "0.0".to_string();
+    }
+    if value.is_nan() {
+        return "float(\"nan\")".to_string();
+    }
+    if value == f64::INFINITY {
+        return "float(\"inf\")".to_string();
+    }
+    if value == f64::NEG_INFINITY {
+        return "float(\"-inf\")".to_string();
+    }
+    let mut buffer = ryu::Buffer::new();
+    buffer.format_finite(value).to_string()
+}
+
+fn fmt_bool(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
+}
+
+fn fmt_point3(point: Point3) -> String {
+    format!(
+        "({}, {}, {})",
+        fmt_f64(point.x),
+        fmt_f64(point.y),
+        fmt_f64(point.z)
+    )
+}
+
+fn fmt_transform_call(op: TransformOp, leading_dot: bool) -> String {
+    let prefix = if leading_dot { "." } else { "" };
+    match op {
+        TransformOp::Translate { dx, dy, dz } => format!(
+            "{prefix}translate({}, {}, {})",
+            fmt_f64(dx),
+            fmt_f64(dy),
+            fmt_f64(dz)
+        ),
+        TransformOp::RotateX { angle } => format!("{prefix}rotate_x({})", fmt_f64(angle)),
+        TransformOp::RotateY { angle } => format!("{prefix}rotate_y({})", fmt_f64(angle)),
+        TransformOp::RotateZ { angle } => format!("{prefix}rotate_z({})", fmt_f64(angle)),
+        TransformOp::Rotate { axis, angle } => format!(
+            "{prefix}rotate(({}, {}, {}), {})",
+            fmt_f64(axis.x),
+            fmt_f64(axis.y),
+            fmt_f64(axis.z),
+            fmt_f64(angle)
+        ),
+        TransformOp::Scale { sx, sy, sz } if sx == sy && sy == sz => {
+            format!("{prefix}scale({})", fmt_f64(sx))
+        }
+        TransformOp::Scale { sx, sy, sz } => format!(
+            "{prefix}scale({}, {}, {})",
+            fmt_f64(sx),
+            fmt_f64(sy),
+            fmt_f64(sz)
+        ),
+    }
+}
+
+fn fmt_hull_points(points: &[Point3], limit: Option<usize>) -> String {
+    let shown = limit.unwrap_or(points.len()).min(points.len());
+    let mut parts: Vec<String> = points.iter().take(shown).map(|p| fmt_point3(*p)).collect();
+    if shown < points.len() {
+        parts.push(format!("... (+{} more)", points.len() - shown));
+    }
+    format!("[{}]", parts.join(", "))
+}
+
+fn fmt_path_summary(arena: &AuthoringArena, id: usize) -> String {
+    let Some(data) = arena.paths.get(id) else {
+        return format!("Path2D(<invalid {id}>)");
+    };
+    let contours = data.contours.len();
+    let segments: usize = data.contours.iter().map(|c| c.segments.len()).sum();
+    let closed = !data.has_open_contour();
+    let bounds = data
+        .bounds()
+        .ok()
+        .map(|(lo, hi)| {
+            format!(
+                "(({}, {}), ({}, {}))",
+                fmt_f64(lo.u),
+                fmt_f64(lo.v),
+                fmt_f64(hi.u),
+                fmt_f64(hi.v)
+            )
+        })
+        .unwrap_or_else(|| "None".to_string());
+    format!(
+        "Path2D(contours={contours}, segments={segments}, closed={}, bounds={bounds})",
+        fmt_bool(closed)
+    )
+}
+
+fn fmt_path_inline_summary(arena: &AuthoringArena, id: usize) -> String {
+    let Some(data) = arena.paths.get(id) else {
+        return format!("<Path2D: invalid {id}>");
+    };
+    let contours = data.contours.len();
+    let segments: usize = data.contours.iter().map(|c| c.segments.len()).sum();
+    format!("<Path2D: {contours} contours, {segments} segments>")
+}
+
+fn fmt_path_expr(arena: &AuthoringArena, id: usize) -> String {
+    let Some(data) = arena.paths.get(id) else {
+        return format!("Path2D(<invalid {id}>)");
+    };
+    if data.contours.is_empty() {
+        return "Path2D()".to_string();
+    }
+    let mut out = String::from("Path2D()");
+    for contour in &data.contours {
+        out.push_str(&format!(
+            ".start_contour({}, {})",
+            fmt_f64(contour.start.u),
+            fmt_f64(contour.start.v)
+        ));
+        for segment in &contour.segments {
+            match segment {
+                crate::geom::Curve2::Line(line) => out.push_str(&format!(
+                    ".line_to({}, {})",
+                    fmt_f64(line.p1.u),
+                    fmt_f64(line.p1.v)
+                )),
+                crate::geom::Curve2::Arc(arc) => out.push_str(&format!(
+                    ".arc_to({}, {}, {}, {}, {})",
+                    fmt_f64(arc.center.u),
+                    fmt_f64(arc.center.v),
+                    fmt_f64(arc.radius),
+                    fmt_f64(arc.t0),
+                    fmt_f64(arc.t1)
+                )),
+                crate::geom::Curve2::Quad(quad) => out.push_str(&format!(
+                    ".quad_to({}, {}, {}, {})",
+                    fmt_f64(quad.p1.u),
+                    fmt_f64(quad.p1.v),
+                    fmt_f64(quad.p2.u),
+                    fmt_f64(quad.p2.v)
+                )),
+                crate::geom::Curve2::Cubic(cubic) => out.push_str(&format!(
+                    ".cubic_to({}, {}, {}, {}, {}, {})",
+                    fmt_f64(cubic.p1.u),
+                    fmt_f64(cubic.p1.v),
+                    fmt_f64(cubic.p2.u),
+                    fmt_f64(cubic.p2.v),
+                    fmt_f64(cubic.p3.u),
+                    fmt_f64(cubic.p3.v)
+                )),
+                crate::geom::Curve2::Ssi(_) | crate::geom::Curve2::Numeric(_) => {
+                    return fmt_path_inline_summary(arena, id);
+                }
+            }
+        }
+        if contour.closed {
+            out.push_str(".close()");
+        }
+    }
+    out
+}
+
+fn fmt_primitive_expr(arena: &AuthoringArena, primitive: &Primitive) -> String {
+    match primitive {
+        Primitive::Cuboid { dx, dy, dz } => format!(
+            "cuboid(dx={}, dy={}, dz={})",
+            fmt_f64(*dx),
+            fmt_f64(*dy),
+            fmt_f64(*dz)
+        ),
+        Primitive::Extrude { path, height } => format!(
+            "extrude(path={}, height={})",
+            fmt_path_expr(arena, *path),
+            fmt_f64(*height)
+        ),
+        Primitive::Pyramid { path, height } => format!(
+            "pyramid(path={}, height={})",
+            fmt_path_expr(arena, *path),
+            fmt_f64(*height)
+        ),
+        Primitive::Cylinder { radius, height } => format!(
+            "cylinder(radius={}, height={})",
+            fmt_f64(*radius),
+            fmt_f64(*height)
+        ),
+        Primitive::Cone { radius, height } => format!(
+            "cone(radius={}, height={})",
+            fmt_f64(*radius),
+            fmt_f64(*height)
+        ),
+        Primitive::Sphere { radius } => format!("sphere(radius={})", fmt_f64(*radius)),
+        Primitive::Hull { points } => {
+            format!("convex_hull(points={})", fmt_hull_points(points, None))
+        }
+    }
+}
+
+fn fmt_primitive_header(arena: &AuthoringArena, primitive: &Primitive) -> String {
+    match primitive {
+        Primitive::Extrude { path, height } => format!(
+            "extrude(path={}, height={})",
+            fmt_path_inline_summary(arena, *path),
+            fmt_f64(*height)
+        ),
+        Primitive::Pyramid { path, height } => format!(
+            "pyramid(path={}, height={})",
+            fmt_path_inline_summary(arena, *path),
+            fmt_f64(*height)
+        ),
+        Primitive::Hull { points } => {
+            format!("convex_hull(points={})", fmt_hull_points(points, Some(4)))
+        }
+        _ => fmt_primitive_expr(arena, primitive),
+    }
+}
+
+fn fmt_node_expr(arena: &AuthoringArena, id: usize) -> String {
+    let Some(node) = arena.nodes.get(id) else {
+        return format!("Node(<invalid {id}>)");
+    };
+    match node {
+        NodeData::Primitive(primitive) => fmt_primitive_expr(arena, primitive),
+        NodeData::Select { child, kind } => match kind {
+            SelectKind::Largest => format!("select_largest({})", fmt_node_expr(arena, *child)),
+            SelectKind::ClosestTo(point) => format!(
+                "select_closest_to({}, {})",
+                fmt_node_expr(arena, *child),
+                fmt_point3(*point)
+            ),
+            SelectKind::Contains(point) => format!(
+                "select_contains({}, {})",
+                fmt_node_expr(arena, *child),
+                fmt_point3(*point)
+            ),
+        },
+        NodeData::Transform { child, op } => format!(
+            "{}{}",
+            fmt_node_expr(arena, *child),
+            fmt_transform_call(*op, true)
+        ),
+        NodeData::Boolean { op, children } => {
+            let name = match op {
+                BoolOp::Difference => "difference",
+                BoolOp::Union => "union",
+                BoolOp::Intersection => "intersection",
+            };
+            let args = children
+                .iter()
+                .map(|child| fmt_node_expr(arena, *child))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{name}({args})")
+        }
+    }
+}
+
+fn fmt_node_header(arena: &AuthoringArena, id: usize) -> String {
+    let Some(node) = arena.nodes.get(id) else {
+        return format!("Node(<invalid {id}>)");
+    };
+    match node {
+        NodeData::Primitive(primitive) => fmt_primitive_header(arena, primitive),
+        NodeData::Select { kind, .. } => match kind {
+            SelectKind::Largest => "select_largest".to_string(),
+            SelectKind::ClosestTo(point) => {
+                format!("select_closest_to({})", fmt_point3(*point))
+            }
+            SelectKind::Contains(point) => format!("select_contains({})", fmt_point3(*point)),
+        },
+        NodeData::Transform { .. } => fmt_node_expr(arena, id),
+        NodeData::Boolean { op, .. } => match op {
+            BoolOp::Difference => "difference".to_string(),
+            BoolOp::Union => "union".to_string(),
+            BoolOp::Intersection => "intersection".to_string(),
+        },
+    }
+}
+
+fn split_transforms(arena: &AuthoringArena, id: usize) -> (usize, Vec<TransformOp>) {
+    let mut ops = Vec::new();
+    let mut current = id;
+    let mut steps = 0;
+    while let Some(NodeData::Transform { child, op }) = arena.nodes.get(current) {
+        ops.push(*op);
+        current = *child;
+        steps += 1;
+        if steps > arena.nodes.len() {
+            break;
+        }
+    }
+    ops.reverse();
+    (current, ops)
+}
+
+fn node_children(arena: &AuthoringArena, id: usize) -> Vec<usize> {
+    match arena.nodes.get(id) {
+        Some(NodeData::Boolean { children, .. }) => children.clone(),
+        Some(NodeData::Select { child, .. }) => vec![*child],
+        _ => Vec::new(),
+    }
+}
+
+fn push_tree_line(out: &mut String, line: &str) {
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(line);
+}
+
+fn render_node_tree(
+    arena: &AuthoringArena,
+    id: usize,
+    line_prefix: &str,
+    child_prefix: &str,
+    out: &mut String,
+) {
+    let (base_id, transforms) = split_transforms(arena, id);
+    push_tree_line(
+        out,
+        &format!("{line_prefix}{}", fmt_node_header(arena, base_id)),
+    );
+
+    let shown_transforms = transforms.len().min(4);
+    for (index, op) in transforms.iter().take(shown_transforms).enumerate() {
+        let label = if index == 0 { "trans: " } else { "       " };
+        push_tree_line(
+            out,
+            &format!("{child_prefix}{label}{}", fmt_transform_call(*op, false)),
+        );
+    }
+    if transforms.len() > shown_transforms {
+        push_tree_line(
+            out,
+            &format!(
+                "{child_prefix}       ... (+{} more)",
+                transforms.len() - shown_transforms
+            ),
+        );
+    }
+
+    let children = node_children(arena, base_id);
+    let shown_children = children.len().min(8);
+    for (index, child) in children.iter().take(shown_children).enumerate() {
+        let last = index + 1 == shown_children && children.len() <= shown_children;
+        let (connector, continuation) = if last {
+            ("└── ", "    ")
+        } else {
+            ("├── ", "│   ")
+        };
+        render_node_tree(
+            arena,
+            *child,
+            &format!("{child_prefix}{connector}"),
+            &format!("{child_prefix}{continuation}"),
+            out,
+        );
+    }
+    if children.len() > shown_children {
+        push_tree_line(
+            out,
+            &format!(
+                "{child_prefix}└── ... (+{} more)",
+                children.len() - shown_children
+            ),
+        );
+    }
+}
+
+fn fmt_node_tree(arena: &AuthoringArena, id: usize) -> String {
+    let mut out = String::new();
+    render_node_tree(arena, id, "", "    ", &mut out);
+    out
+}
+
 /// Builder-state errors are `RuntimeError` per `python-api.md`; validation
 /// errors (`arc start mismatch`, `zero area`) remain `ValueError`.
 fn to_pyerr_path(e: JefscadError) -> PyErr {
@@ -430,6 +810,20 @@ impl PyPath2D {
     }
 }
 
+impl std::fmt::Debug for PyPath2D {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let a = arena().lock().expect("authoring arena poisoned");
+        f.write_str(&fmt_path_expr(&a, self.id))
+    }
+}
+
+impl std::fmt::Display for PyPath2D {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let a = arena().lock().expect("authoring arena poisoned");
+        f.write_str(&fmt_path_summary(&a, self.id))
+    }
+}
+
 #[pymethods]
 impl PyPath2D {
     #[new]
@@ -592,7 +986,11 @@ impl PyPath2D {
     }
 
     fn __repr__(&self) -> String {
-        format!("Path2D(id={})", self.id)
+        format!("{self:?}")
+    }
+
+    fn __str__(&self) -> String {
+        format!("{self}")
     }
 }
 
@@ -609,6 +1007,20 @@ pub struct PyNode {
 impl PyNode {
     fn wrap(id: usize) -> Self {
         Self { id }
+    }
+}
+
+impl std::fmt::Debug for PyNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let a = arena().lock().expect("authoring arena poisoned");
+        f.write_str(&fmt_node_expr(&a, self.id))
+    }
+}
+
+impl std::fmt::Display for PyNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let a = arena().lock().expect("authoring arena poisoned");
+        f.write_str(&fmt_node_tree(&a, self.id))
     }
 }
 
@@ -794,7 +1206,11 @@ impl PyNode {
     }
 
     fn __repr__(&self) -> String {
-        format!("Node(id={})", self.id)
+        format!("{self:?}")
+    }
+
+    fn __str__(&self) -> String {
+        format!("{self}")
     }
 }
 
@@ -1243,4 +1659,226 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_stl_py, m)?)?;
     m.add_function(wrap_pyfunction!(read_obj_py, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_node(a: &mut AuthoringArena, node: NodeData) -> usize {
+        a.nodes.push(node);
+        a.nodes.len() - 1
+    }
+
+    fn square_path() -> PathData {
+        PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 10.0)
+            .unwrap()
+            .close()
+            .unwrap()
+    }
+
+    #[test]
+    fn transform_op_matrices_match_the_constructor_helpers() {
+        let axis = Point3::new(1.0, 2.0, 3.0);
+        assert_eq!(
+            TransformOp::Translate {
+                dx: 1.0,
+                dy: 2.0,
+                dz: 3.0
+            }
+            .to_matrix(),
+            Some(Mat4::translation(1.0, 2.0, 3.0))
+        );
+        assert_eq!(
+            TransformOp::RotateX { angle: 0.5 }.to_matrix(),
+            Some(Mat4::rotation_x(0.5))
+        );
+        assert_eq!(
+            TransformOp::RotateY { angle: 0.5 }.to_matrix(),
+            Some(Mat4::rotation_y(0.5))
+        );
+        assert_eq!(
+            TransformOp::RotateZ { angle: 0.5 }.to_matrix(),
+            Some(Mat4::rotation_z(0.5))
+        );
+        assert_eq!(
+            TransformOp::Rotate { axis, angle: 0.5 }.to_matrix(),
+            Mat4::rotation_axis(axis, 0.5)
+        );
+        assert_eq!(
+            TransformOp::Scale {
+                sx: 2.0,
+                sy: 3.0,
+                sz: 4.0
+            }
+            .to_matrix(),
+            Some(Mat4::scaling(2.0, 3.0, 4.0))
+        );
+        assert!(
+            TransformOp::Rotate {
+                axis: Point3::ZERO,
+                angle: 0.5
+            }
+            .to_matrix()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn float_formatting_is_concise() {
+        assert_eq!(fmt_f64(1.0), "1.0");
+        assert_eq!(fmt_f64(0.5), "0.5");
+        assert_eq!(fmt_f64(1e-7), "1e-7");
+        assert_eq!(fmt_f64(-0.0), "0.0");
+        assert_eq!(fmt_f64(f64::INFINITY), "float(\"inf\")");
+        assert_eq!(fmt_f64(f64::NEG_INFINITY), "float(\"-inf\")");
+        assert_eq!(fmt_f64(f64::NAN), "float(\"nan\")");
+    }
+
+    #[test]
+    fn expression_preserves_transform_commands_and_arguments() {
+        let mut a = AuthoringArena::default();
+        let sphere = push_node(
+            &mut a,
+            NodeData::Primitive(Primitive::Sphere { radius: 0.5 }),
+        );
+        let translated = push_node(
+            &mut a,
+            NodeData::Transform {
+                child: sphere,
+                op: TransformOp::Translate {
+                    dx: 0.0,
+                    dy: 0.0,
+                    dz: 0.5,
+                },
+            },
+        );
+        let cuboid = push_node(
+            &mut a,
+            NodeData::Primitive(Primitive::Cuboid {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            }),
+        );
+        let union = push_node(
+            &mut a,
+            NodeData::Boolean {
+                op: BoolOp::Union,
+                children: vec![translated, cuboid],
+            },
+        );
+        assert_eq!(
+            fmt_node_expr(&a, union),
+            "union(sphere(radius=0.5).translate(0.0, 0.0, 0.5), cuboid(dx=10.0, dy=10.0, dz=10.0))"
+        );
+    }
+
+    #[test]
+    fn tree_collapses_transforms_into_the_node_block() {
+        let mut a = AuthoringArena::default();
+        let sphere = push_node(
+            &mut a,
+            NodeData::Primitive(Primitive::Sphere { radius: 0.5 }),
+        );
+        let translated = push_node(
+            &mut a,
+            NodeData::Transform {
+                child: sphere,
+                op: TransformOp::Translate {
+                    dx: 0.0,
+                    dy: 0.0,
+                    dz: 0.5,
+                },
+            },
+        );
+        let cuboid = push_node(
+            &mut a,
+            NodeData::Primitive(Primitive::Cuboid {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            }),
+        );
+        let union = push_node(
+            &mut a,
+            NodeData::Boolean {
+                op: BoolOp::Union,
+                children: vec![translated, cuboid],
+            },
+        );
+        assert_eq!(
+            fmt_node_tree(&a, union),
+            "union\n    ├── sphere(radius=0.5)\n    │   trans: translate(0.0, 0.0, 0.5)\n    └── cuboid(dx=10.0, dy=10.0, dz=10.0)"
+        );
+    }
+
+    #[test]
+    fn tree_truncates_long_transform_chains() {
+        let mut a = AuthoringArena::default();
+        let mut id = push_node(
+            &mut a,
+            NodeData::Primitive(Primitive::Sphere { radius: 1.0 }),
+        );
+        for _ in 0..6 {
+            id = push_node(
+                &mut a,
+                NodeData::Transform {
+                    child: id,
+                    op: TransformOp::Translate {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+            );
+        }
+        let tree = fmt_node_tree(&a, id);
+        assert!(tree.starts_with("sphere(radius=1.0)\n    trans: translate(1.0, 0.0, 0.0)"));
+        assert!(tree.contains("... (+2 more)"));
+        assert_eq!(
+            fmt_node_expr(&a, id)
+                .matches("translate(1.0, 0.0, 0.0)")
+                .count(),
+            6
+        );
+    }
+
+    #[test]
+    fn tree_truncates_hull_points() {
+        let mut a = AuthoringArena::default();
+        let points = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0),
+        ];
+        let hull = push_node(&mut a, NodeData::Primitive(Primitive::Hull { points }));
+        assert_eq!(
+            fmt_node_tree(&a, hull),
+            "convex_hull(points=[(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), ... (+1 more)])"
+        );
+        assert!(fmt_node_expr(&a, hull).contains("(1.0, 1.0, 1.0)"));
+    }
+
+    #[test]
+    fn path_expression_and_summary_round_trip_the_builder_chain() {
+        let mut a = AuthoringArena::default();
+        a.paths.push(square_path());
+        let id = 0;
+        assert_eq!(
+            fmt_path_expr(&a, id),
+            "Path2D().start_contour(0.0, 0.0).line_to(10.0, 0.0).line_to(10.0, 10.0).line_to(0.0, 0.0).close()"
+        );
+        assert_eq!(
+            fmt_path_summary(&a, id),
+            "Path2D(contours=1, segments=3, closed=True, bounds=((0.0, 0.0), (10.0, 10.0)))"
+        );
+    }
 }
