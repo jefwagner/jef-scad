@@ -15,6 +15,7 @@
 
 pub mod boolean;
 pub mod brep;
+pub mod color;
 pub mod compiler;
 pub mod coplanar;
 pub mod dcel;
