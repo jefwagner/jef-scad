@@ -1,8 +1,10 @@
 """M4 acceptance: offline anywidget viewers construct with real payloads."""
 
 import json
+import math
 
 import msgpack
+import pytest
 
 import jefscad as js
 
@@ -85,6 +87,56 @@ def test_mesh_viewer_accepts_stl_path(tmp_path):
     w = MeshViewer(str(p))
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
     assert len(payload["triangles"]) == 3 * 12
+
+
+def test_mesh_viewer_camera_defaults_and_get_camera():
+    from jefscad.viewers import DEFAULT_CAMERA, MeshViewer
+
+    mesh = js.cuboid(2, 2, 2).mesh()
+    viewer = MeshViewer(mesh)
+    camera = viewer.get_camera()
+    assert camera["yaw"] == pytest.approx(DEFAULT_CAMERA["yaw"])
+    assert camera["pitch"] == pytest.approx(DEFAULT_CAMERA["pitch"])
+    assert camera["zoom"] == pytest.approx(1.0)
+    assert viewer.camera == camera
+
+    partial = MeshViewer(mesh, camera={"yaw": 0.25})
+    assert partial.get_camera()["yaw"] == pytest.approx(0.25)
+    assert partial.get_camera()["pitch"] == pytest.approx(DEFAULT_CAMERA["pitch"])
+
+    copied = viewer.get_camera()
+    copied["yaw"] = 99.0
+    assert viewer.get_camera()["yaw"] != 99.0
+
+
+def test_mesh_viewer_camera_validation_and_independence():
+    from jefscad.viewers import MeshViewer
+
+    mesh = js.cuboid(2, 2, 2).mesh()
+    with pytest.raises(ValueError):
+        MeshViewer(mesh, camera={"bogus": 1})
+    with pytest.raises(ValueError):
+        MeshViewer(mesh, camera={"yaw": math.nan})
+    with pytest.raises(ValueError):
+        MeshViewer(mesh, camera=[1, 2, 3])
+    with pytest.raises(ValueError):
+        MeshViewer(mesh, lighting="sideways")
+
+    left = MeshViewer(mesh, camera={"yaw": -0.2})
+    right = MeshViewer(mesh, camera={"yaw": 0.7})
+    assert left.get_camera()["yaw"] == pytest.approx(-0.2)
+    assert right.get_camera()["yaw"] == pytest.approx(0.7)
+    left.camera = {"yaw": 1.5, "pitch": 0.0, "zoom": 2.0}
+    assert left.get_camera()["yaw"] == pytest.approx(1.5)
+    assert right.get_camera()["yaw"] == pytest.approx(0.7)
+
+
+def test_mesh_viewer_lighting_trait():
+    from jefscad.viewers import MeshViewer
+
+    mesh = js.cuboid(2, 2, 2).mesh()
+    assert MeshViewer(mesh).lighting == "camera"
+    assert MeshViewer(mesh, lighting="world").lighting == "world"
 
 
 def test_viewers_import_without_browser():

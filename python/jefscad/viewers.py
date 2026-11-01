@@ -7,6 +7,7 @@ No CDN, WebGL, or external JS is used. `Path2DViewer` builds inline SVG;
 from __future__ import annotations
 
 import json
+import math
 
 import anywidget
 import traitlets
@@ -254,6 +255,164 @@ function triangleData(scene){
   return {positions:new Float32Array(pos), normals:new Float32Array(nrm), colors:new Float32Array(col)};
 }
 
+
+const DEFAULT_CAMERA = Object.freeze({
+  yaw: -Math.PI / 4,
+  pitch: Math.atan(1 / Math.sqrt(2)),
+  zoom: 1.0,
+});
+const DEFAULT_LIGHT = Object.freeze([-0.35, 0.45, 0.82]);
+
+function copyCamera(camera){
+  return {yaw:camera.yaw, pitch:camera.pitch, zoom:camera.zoom};
+}
+
+function clampCamera(camera){
+  const c = camera || {};
+  const yaw = Number.isFinite(c.yaw) ? Number(c.yaw) : DEFAULT_CAMERA.yaw;
+  const pitch = Number.isFinite(c.pitch) ? Number(c.pitch) : DEFAULT_CAMERA.pitch;
+  const zoom = Number.isFinite(c.zoom) ? Number(c.zoom) : DEFAULT_CAMERA.zoom;
+  return {
+    yaw,
+    pitch: Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch)),
+    zoom: Math.max(0.1, Math.min(10, zoom)),
+  };
+}
+
+function cameraBasis(camera){
+  const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
+  const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+  return {
+    right: [-sy, cy, 0],
+    up: [-sp*cy, -sp*sy, cp],
+    depth: [cp*cy, cp*sy, sp],
+  };
+}
+
+function projectOffset(point, center, basis){
+  const x = point[0]-center[0], y = point[1]-center[1], z = point[2]-center[2];
+  return [
+    basis.right[0]*x + basis.right[1]*y + basis.right[2]*z,
+    basis.up[0]*x + basis.up[1]*y + basis.up[2]*z,
+    basis.depth[0]*x + basis.depth[1]*y + basis.depth[2]*z,
+  ];
+}
+
+function fitScale(scene, camera, W, H){
+  if(!scene.verts.length) return 1.0;
+  const basis = cameraBasis(camera);
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  for(const v of scene.verts){
+    const p = projectOffset(v, scene.center, basis);
+    minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]);
+    miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
+  }
+  const pad = Math.max(16, 0.08*Math.min(W, H));
+  const w = Math.max(maxx-minx, 1e-9), h = Math.max(maxy-miny, 1e-9);
+  return Math.min((W-2*pad)/w, (H-2*pad)/h);
+}
+
+function viewLightToWorld(light, camera){
+  const b = cameraBasis(camera);
+  return norm([
+    b.right[0]*light[0] + b.up[0]*light[1] + b.depth[0]*light[2],
+    b.right[1]*light[0] + b.up[1]*light[1] + b.depth[1]*light[2],
+    b.right[2]*light[0] + b.up[2]*light[1] + b.depth[2]*light[2],
+  ]);
+}
+
+function worldLight(camera, mode){
+  return mode === "world" ? norm([...DEFAULT_LIGHT]) : viewLightToWorld(DEFAULT_LIGHT, camera);
+}
+
+function createCameraController({model, canvas, getScene, redraw}){
+  const initial = clampCamera(model.get("camera") || DEFAULT_CAMERA);
+  let camera = copyCamera(initial);
+  let fit = fitScale(getScene(), camera, canvas.width, canvas.height);
+  let drag = null, userInteracted = false, wheelTimer = null;
+
+  const sync = () => model.set("camera", copyCamera(camera));
+  const redrawNow = () => redraw(camera, fit);
+
+  const fitNow = () => {
+    fit = fitScale(getScene(), camera, canvas.width, canvas.height);
+    camera.zoom = 1.0;
+    userInteracted = true;
+    redrawNow();
+    sync();
+  };
+
+  const reset = () => {
+    camera = copyCamera(initial);
+    fit = fitScale(getScene(), camera, canvas.width, canvas.height);
+    userInteracted = true;
+    redrawNow();
+    sync();
+  };
+
+  const sceneChanged = () => {
+    if(!userInteracted){
+      fit = fitScale(getScene(), camera, canvas.width, canvas.height);
+    }
+    redrawNow();
+  };
+
+  const syncWheel = () => {
+    if(wheelTimer !== null) clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => { wheelTimer = null; sync(); }, 250);
+  };
+
+  canvas.addEventListener("mousedown", e => {
+    drag = {x:e.clientX, y:e.clientY};
+    canvas.style.cursor = "grabbing";
+  });
+  window.addEventListener("mouseup", () => {
+    if(!drag) return;
+    drag = null;
+    canvas.style.cursor = "grab";
+    sync();
+  });
+  canvas.addEventListener("mousemove", e => {
+    if(!drag) return;
+    camera.yaw += (e.clientX-drag.x)*0.01;
+    camera.pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.pitch + (e.clientY-drag.y)*0.01));
+    drag = {x:e.clientX, y:e.clientY};
+    userInteracted = true;
+    redrawNow();
+  });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    camera.zoom = Math.max(0.1, Math.min(10, camera.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+    userInteracted = true;
+    redrawNow();
+    syncWheel();
+  }, {passive:false});
+  canvas.addEventListener("dblclick", reset);
+
+  return {
+    getCamera: () => copyCamera(camera),
+    getFitScale: () => fit,
+    fit: fitNow,
+    reset,
+    sceneChanged,
+    redraw: redrawNow,
+    sync,
+  };
+}
+
+function createFitButton(controller){
+  const button = document.createElement("button");
+  button.textContent = "Fit";
+  button.title = "Fit the mesh to the view";
+  button.style.cssText = "position:absolute;right:8px;top:8px;font:12px sans-serif;color:#233;background:rgba(255,255,255,.9);border:1px solid #9ab;border-radius:4px;padding:4px 8px;cursor:pointer;";
+  button.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    controller.fit();
+  });
+  return button;
+}
+
 function compileShader(gl, type, source){
   const sh = gl.createShader(type);
   gl.shaderSource(sh, source);
@@ -300,15 +459,14 @@ varying vec3 v_normal;
 varying vec4 v_color;
 void main(){
   vec3 p = a_position - u_center;
-  float x1 = u_cos_yaw*p.x - u_sin_yaw*p.y;
-  float y1 = u_sin_yaw*p.x + u_cos_yaw*p.y;
-  float y2 = u_cos_pitch*y1 - u_sin_pitch*p.z;
-  float z2 = u_sin_pitch*y1 + u_cos_pitch*p.z;
-  float sx = u_canvas.x*0.5 + x1*u_scale;
-  float sy = u_canvas.y*0.5 - y2*u_scale;
+  float vx = -u_sin_yaw*p.x + u_cos_yaw*p.y;
+  float vy = -u_sin_pitch*u_cos_yaw*p.x - u_sin_pitch*u_sin_yaw*p.y + u_cos_pitch*p.z;
+  float vz = u_cos_pitch*u_cos_yaw*p.x + u_cos_pitch*u_sin_yaw*p.y + u_sin_pitch*p.z;
+  float sx = u_canvas.x*0.5 + vx*u_scale;
+  float sy = u_canvas.y*0.5 - vy*u_scale;
   float ndc_x = (sx / u_canvas.x)*2.0 - 1.0;
   float ndc_y = 1.0 - (sy / u_canvas.y)*2.0;
-  float ndc_z = -z2 / u_diag + u_depth_bias;
+  float ndc_z = -vz / u_diag + u_depth_bias;
   gl_Position = vec4(ndc_x, ndc_y, ndc_z, 1.0);
   v_normal = a_normal;
   v_color = a_color;
@@ -347,6 +505,7 @@ function createWebGLRenderer(model, W, H, initialScene){
   canvas.style.cssText = "display:block;cursor:grab;";
   const bar = document.createElement("div");
   bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
+  bar.title = "Drag to orbit · Wheel to zoom · Double-click to reset";
   wrap.appendChild(canvas); wrap.appendChild(bar);
 
   const gl = canvas.getContext("webgl", {antialias:true, alpha:false})
@@ -371,21 +530,21 @@ function createWebGLRenderer(model, W, H, initialScene){
   const featureBuf = gl.createBuffer();
   const fullBuf = gl.createBuffer();
   let triangleCount = 0, featureCount = 0, fullCount = 0;
-  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, debugWire = false, drag = null;
+  let currentScene = initialScene;
+  let wire = true, debugWire = false;
 
-  const common = (program, depthBias) => {
+  const common = (program, depthBias, camera, fit) => {
     gl.uniform3f(gl.getUniformLocation(program, "u_center"), currentScene.center[0], currentScene.center[1], currentScene.center[2]);
     gl.uniform2f(gl.getUniformLocation(program, "u_canvas"), W, H);
-    gl.uniform1f(gl.getUniformLocation(program, "u_cos_yaw"), Math.cos(yaw));
-    gl.uniform1f(gl.getUniformLocation(program, "u_sin_yaw"), Math.sin(yaw));
-    gl.uniform1f(gl.getUniformLocation(program, "u_cos_pitch"), Math.cos(pitch));
-    gl.uniform1f(gl.getUniformLocation(program, "u_sin_pitch"), Math.sin(pitch));
-    gl.uniform1f(gl.getUniformLocation(program, "u_scale"), Math.min(W,H)*0.42/currentScene.diag*zoom);
+    gl.uniform1f(gl.getUniformLocation(program, "u_cos_yaw"), Math.cos(camera.yaw));
+    gl.uniform1f(gl.getUniformLocation(program, "u_sin_yaw"), Math.sin(camera.yaw));
+    gl.uniform1f(gl.getUniformLocation(program, "u_cos_pitch"), Math.cos(camera.pitch));
+    gl.uniform1f(gl.getUniformLocation(program, "u_sin_pitch"), Math.sin(camera.pitch));
+    gl.uniform1f(gl.getUniformLocation(program, "u_scale"), fit*camera.zoom);
     gl.uniform1f(gl.getUniformLocation(program, "u_diag"), currentScene.diag);
     gl.uniform1f(gl.getUniformLocation(program, "u_depth_bias"), depthBias);
   };
 
-  let currentScene = initialScene;
   const rebuildBuffers = () => {
     const tri = triangleData(currentScene);
     gl.bindBuffer(gl.ARRAY_BUFFER, triPosBuf);
@@ -407,7 +566,7 @@ function createWebGLRenderer(model, W, H, initialScene){
     fullCount = full.length / 3;
   };
 
-  const redraw = () => {
+  const draw = (camera, fit) => {
     gl.viewport(0,0,W,H);
     gl.clearColor(0.98,0.98,0.98,1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -417,8 +576,9 @@ function createWebGLRenderer(model, W, H, initialScene){
     gl.depthMask(true);
 
     gl.useProgram(triProgram);
-    common(triProgram, 0.0);
-    gl.uniform3f(gl.getUniformLocation(triProgram, "u_light"), 0.35, 0.45, 0.82);
+    common(triProgram, 0.0, camera, fit);
+    const light = worldLight(camera, model.get("lighting") || "camera");
+    gl.uniform3f(gl.getUniformLocation(triProgram, "u_light"), light[0], light[1], light[2]);
     gl.bindBuffer(gl.ARRAY_BUFFER, triPosBuf);
     gl.enableVertexAttribArray(triLoc.position);
     gl.vertexAttribPointer(triLoc.position, 3, gl.FLOAT, false, 0, 0);
@@ -437,7 +597,7 @@ function createWebGLRenderer(model, W, H, initialScene){
     const drawLines = debugWire || wire;
     if(drawLines && (debugWire ? fullCount : featureCount) > 0){
       gl.useProgram(lineProgram);
-      common(lineProgram, 0.0005);
+      common(lineProgram, 0.0005, camera, fit);
       gl.uniform3f(gl.getUniformLocation(lineProgram, "u_color"), 0.08, 0.16, 0.31);
       gl.bindBuffer(gl.ARRAY_BUFFER, debugWire ? fullBuf : featureBuf);
       gl.enableVertexAttribArray(lineLoc.position);
@@ -448,33 +608,32 @@ function createWebGLRenderer(model, W, H, initialScene){
     bar.textContent = `${currentScene.verts.length} vertices, ${currentScene.tris.length} triangles, ${mode}`;
   };
 
+  const controls = createCameraController({
+    model,
+    canvas,
+    getScene: () => currentScene,
+    redraw: draw,
+  });
+  wrap.appendChild(createFitButton(controls));
+
   const reload = () => {
     currentScene = sceneFromPayload(readMeshPayload(model));
     rebuildBuffers();
-    redraw();
+    controls.sceneChanged();
   };
 
-  canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
-  window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
-  canvas.addEventListener("mousemove", e => {
-    if(!drag) return;
-    yaw += (e.clientX-drag.x)*0.01;
-    pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
-    drag = {x:e.clientX, y:e.clientY};
-    redraw();
-  });
-  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); redraw(); }, {passive:false});
-  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; redraw(); });
   canvas.addEventListener("keydown", e => {
-    if(e.key === "w"){ wire = !wire; redraw(); }
-    else if(e.key === "W"){ debugWire = !debugWire; redraw(); }
+    if(e.key === "w"){ wire = !wire; controls.redraw(); }
+    else if(e.key === "W"){ debugWire = !debugWire; controls.redraw(); }
   });
   canvas.tabIndex = 0;
   model.on("change:_mesh_msgpack", reload);
   model.on("change:_mesh_json", reload);
+  model.on("change:lighting", controls.redraw);
   rebuildBuffers();
+  controls.redraw();
 
-  return {wrap, redraw};
+  return {wrap, redraw:controls.redraw};
 }
 
 function renderCanvas(model, el, W, H, initialScene){
@@ -485,36 +644,29 @@ function renderCanvas(model, el, W, H, initialScene){
   canvas.style.cssText = "display:block;cursor:grab;";
   const bar = document.createElement("div");
   bar.style.cssText = "position:absolute;left:8px;top:8px;font:12px sans-serif;color:#333;background:rgba(255,255,255,.85);padding:4px 6px;border-radius:4px;";
+  bar.title = "Drag to orbit · Wheel to zoom · Double-click to reset";
   wrap.appendChild(canvas); wrap.appendChild(bar); el.appendChild(wrap);
   const ctx = canvas.getContext("2d");
-  let yaw = -0.6, pitch = 0.5, zoom = 1.0, wire = true, debugWire = false, drag = null;
   let scene = initialScene;
-  let pending = false;
+  let pending = false, pendingCamera = null, pendingFit = 1;
+  let wire = true, debugWire = false;
 
-  const scheduleRedraw = () => {
-    if(pending) return;
-    pending = true;
-    requestAnimationFrame(() => { pending = false; redraw(); });
-  };
-
-  const redraw = () => {
+  const draw = (camera, fit) => {
     const {verts, tris, faceNormals, colors, center, diag, closed, featureSet} = scene;
     ctx.clearRect(0,0,W,H);
     ctx.fillStyle = "#fafafa"; ctx.fillRect(0,0,W,H);
     if(!verts.length){ bar.textContent = "empty mesh"; return; }
-    const scale = Math.min(W,H)*0.42/diag*zoom;
-    const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
+    const basis = cameraBasis(camera);
+    const scale = fit*camera.zoom;
     const proj = v => {
-      const x=v[0]-center[0], y=v[1]-center[1], z=v[2]-center[2];
-      const x1 = cy*x - sy*y, y1 = sy*x + cy*y;
-      const y2 = cp*y1 - sp*z, z2 = sp*y1 + cp*z;
-      return [W/2 + x1*scale, H/2 - y2*scale, z2];
+      const p = projectOffset(v, center, basis);
+      return [W/2 + p[0]*scale, H/2 - p[1]*scale, p[2]];
     };
     const pv = verts.map(proj);
     const faces = [];
     for(let i=0;i<tris.length;i++){
       const t = tris[i], n = faceNormals[i] || [0,0,1];
-      const nz = sp*(sy*n[0] + cy*n[1]) + cp*n[2];
+      const nz = dot(n, basis.depth);
       if(closed && nz <= 0) continue;
       const z0 = pv[t[0]][2], z1 = pv[t[1]][2], z2 = pv[t[2]][2];
       faces.push({
@@ -524,7 +676,7 @@ function renderCanvas(model, el, W, H, initialScene){
       });
     }
     faces.sort((a,b) => a.minDepth-b.minDepth || a.depth-b.depth || a.i-b.i);
-    const light = norm([0.35,0.45,0.82]);
+    const light = worldLight(camera, model.get("lighting") || "camera");
     for(const f of faces){
       const [i,j,k] = f.t;
       const shade = Math.min(1, 0.35 + 0.65*Math.abs(dot(f.n, light)));
@@ -559,29 +711,41 @@ function renderCanvas(model, el, W, H, initialScene){
     bar.textContent = `${verts.length} vertices, ${tris.length} triangles, ${mode} (canvas fallback)`;
   };
 
-  const reload = () => { scene = sceneFromPayload(readMeshPayload(model)); scheduleRedraw(); };
-  canvas.addEventListener("mousedown", e => { drag = {x:e.clientX, y:e.clientY}; canvas.style.cursor="grabbing"; });
-  window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor="grab"; });
-  canvas.addEventListener("mousemove", e => {
-    if(!drag) return;
-    yaw += (e.clientX-drag.x)*0.01;
-    pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY-drag.y)*0.01));
-    drag = {x:e.clientX, y:e.clientY};
-    scheduleRedraw();
+  const scheduleDraw = (camera, fit) => {
+    pendingCamera = camera;
+    pendingFit = fit;
+    if(pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      if(pendingCamera) draw(pendingCamera, pendingFit);
+    });
+  };
+
+  const controls = createCameraController({
+    model,
+    canvas,
+    getScene: () => scene,
+    redraw: scheduleDraw,
   });
-  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom *= (e.deltaY<0?1.1:0.9); scheduleRedraw(); }, {passive:false});
-  canvas.addEventListener("dblclick", () => { yaw=-0.6; pitch=0.5; zoom=1.0; scheduleRedraw(); });
+  wrap.appendChild(createFitButton(controls));
+
+  const reload = () => {
+    scene = sceneFromPayload(readMeshPayload(model));
+    controls.sceneChanged();
+  };
   canvas.addEventListener("keydown", e => {
-    if(e.key === "w"){ wire = !wire; scheduleRedraw(); }
-    else if(e.key === "W"){ debugWire = !debugWire; scheduleRedraw(); }
+    if(e.key === "w"){ wire = !wire; controls.redraw(); }
+    else if(e.key === "W"){ debugWire = !debugWire; controls.redraw(); }
   });
   canvas.tabIndex = 0;
   model.on("change:_mesh_msgpack", reload);
   model.on("change:_mesh_json", reload);
-  scheduleRedraw();
+  model.on("change:lighting", controls.redraw);
+  controls.redraw();
 }
 
-export { decodeMsgpack };
+export { decodeMsgpack, DEFAULT_CAMERA, clampCamera, cameraBasis, projectOffset, fitScale, viewLightToWorld, worldLight };
 
 export default {
   render({model, el}){
@@ -599,6 +763,35 @@ export default {
   }
 }
 """
+
+
+DEFAULT_CAMERA = {
+    "yaw": -math.pi / 4,
+    "pitch": math.atan(1 / math.sqrt(2)),
+    "zoom": 1.0,
+}
+
+
+def _normalize_camera(camera) -> dict:
+    if camera is None:
+        return dict(DEFAULT_CAMERA)
+    if not isinstance(camera, dict):
+        raise ValueError("camera must be a dict")
+    allowed = set(DEFAULT_CAMERA)
+    unknown = set(camera) - allowed
+    if unknown:
+        raise ValueError(f"unknown camera keys: {sorted(unknown)}")
+    merged = dict(DEFAULT_CAMERA)
+    for key, value in camera.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"camera[{key!r}] must be a finite number")
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"camera[{key!r}] must be a finite number")
+        merged[key] = value
+    merged["pitch"] = max(-math.pi / 2, min(math.pi / 2, merged["pitch"]))
+    merged["zoom"] = max(0.1, min(10.0, merged["zoom"]))
+    return merged
 
 
 def _path_payload(path) -> dict:
@@ -645,6 +838,8 @@ class MeshViewer(anywidget.AnyWidget):
     width = traitlets.Int(700).tag(sync=True)
     height = traitlets.Int(500).tag(sync=True)
     force_canvas = traitlets.Bool(False).tag(sync=True)
+    camera = traitlets.Dict().tag(sync=True)
+    lighting = traitlets.Unicode("camera").tag(sync=True)
 
     def __init__(
         self,
@@ -652,7 +847,11 @@ class MeshViewer(anywidget.AnyWidget):
         width: int = 700,
         height: int = 500,
         force_canvas: bool = False,
+        camera: dict | None = None,
+        lighting: str = "camera",
     ):
+        if lighting not in ("camera", "world"):
+            raise ValueError("lighting must be 'camera' or 'world'")
         packed, fallback = _encode_mesh_payload(_mesh_payload(mesh))
         super().__init__(
             _mesh_msgpack=packed,
@@ -660,4 +859,10 @@ class MeshViewer(anywidget.AnyWidget):
             width=width,
             height=height,
             force_canvas=force_canvas,
+            camera=_normalize_camera(camera),
+            lighting=lighting,
         )
+
+    def get_camera(self) -> dict:
+        """Return a copy of the current camera dict."""
+        return dict(self.camera)
