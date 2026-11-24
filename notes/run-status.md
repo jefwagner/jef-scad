@@ -584,3 +584,11 @@ The oracle (two solids, 450π) is unchanged.
 - Second manual-test follow-up: added a custom anywidget camera message + Python
   `on_msg` handler, and split the example `mo.state` declaration/readout into
   separate cells to avoid a state-definition/read cycle.
+
+## Run 19 — scale-robust booleans (2026-11-24)
+
+- Start: 2026-11-24T00:39:35+00:00, branch `scale-robust-booleans`, start commit
+  `7c4ecc1`. Budget: 7 steps / 16 commits / 6 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 163 passed; fmt and
+  clippy clean.
