@@ -2,8 +2,8 @@
 
 Status: active roadmap  
 Last updated: 2026-11-24  
-Baseline: `cargo test` 188 passed / 2 ignored (195 with `--features
-extension-module --lib`); `pytest` 295 passed / 5 xfailed.
+Baseline: `cargo test` 192 passed / 2 ignored (199 with `--features
+extension-module --lib`); `pytest` 337 passed / 1 xfailed (squares at 1e5).
 
 This file is the single running inventory of work not yet finished. Update it
 when an item lands: tick the item, move it to the completed section, and record
@@ -182,13 +182,15 @@ Capture this as an SSI support matrix:
       floors, marching step `(0.004*scale).max(1e-4)`, `1e-12`..`1e-15`
       degeneracy tests); the list is in `notes/tolerance-audit.md`.
 - [ ] Squares at 1e5 (`cut pcurve leaves its face uv domain`; anisotropic
-      natural-uv tolerances) and below 1e-7 (including a **silent** uncut result
-      at 1e-8, which should be an error).
-- [ ] Flush (zero-overcut) tool caps on some rotated faces end in `open result`
-      in the coplanar patch stage (xfail `test_flush_tool_cap_on_cube_faces`).
-- [ ] Compile caching: `Node.faces()` and `.mesh()` recompile the whole tree on
-      every call (~3-5 s for an 8-label d8); the full pytest run takes ~3.5 min,
-      mostly this.
+      natural-uv tolerances: one isotropic eps for `u` in [0,1] and `v` in model
+      units) and below ~1e-7 (now an `open result` error, not silent; see
+      `notes/tolerance-audit.md`). Squares work 1e-7 .. 1e4.
+- [x] Silent no-op difference — now an error (`ensure_not_silent_noop`,
+      2026-11-24 `compile-cache`).
+- [x] Flush (zero-overcut) tool caps — fixed 2026-11-24 (`compile-cache`):
+      cuts along a face's own boundary are ignored.
+- [x] Compile caching — done 2026-11-24 (`compile-cache`): per-node memoization;
+      full pytest 3m28s -> 1m20s.
 
 The hard part is not only computing the intersection curve; it is feeding open
 and closed numeric cuts through face splitting, classification, and shell

@@ -671,3 +671,8 @@ The oracle (two solids, 450π) is unchanged.
   1e5 gap). `test_flush_tool_cap` now covers all 6 cube and 8 octahedron faces
   at s = 1, 10 (28 cases); the xfail is gone. Remaining xfail: squares at 1e5.
   Counts: cargo 192 / 2 ignored (199 lib), pytest all green, 1m20s.
+- Step 6 (done): spec (`python-api.md` memoization, `boolean-ops.md` §11.1 guard
+  and boundary-cut rules), notes (remaining-work, tolerance-audit,
+  scale-sensitivity), run report `notes/unsupervised-2026-11-24-compile-cache.md`.
+  Final: cargo 192 / 2 ignored (199 lib), pytest 337 passed / 1 xfailed, 1m20s.
+  Budget: 6 of 6 steps, 7 commits of 12 (before the final docs commit), < 1 h of 4 h.

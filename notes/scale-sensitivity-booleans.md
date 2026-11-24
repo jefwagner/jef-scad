@@ -233,19 +233,17 @@ scaled. The notebook was moved back to the unit-scale octahedron.
 Still open (documented, not fixed):
 
 - Squares at s=1e5: `cut pcurve leaves its face uv domain` (xfail test).
-- Squares at s<=1e-7: `open result` (1e-7) and, worse, a **silent** uncut
-  result at 1e-8.
-- Multi-tool engraving still takes seconds (compile of the 8-tool difference is
-  ~3 s; `Node.faces()`/`mesh()` recompile each call and are not cached).
+- Squares at s<=1e-8: `open result` (since the `compile-cache` run: 1e-7 works
+  and 1e-8 is an error, no longer a silent uncut result).
+- Multi-tool engraving still takes ~3 s once (compile of the 8-tool
+  difference); since the `compile-cache` run `faces()`/`mesh()`/`num_solids()`
+  share one cached compile.
 - Reassembly is still all-or-nothing (better messages only).
-- Flush (zero-overcut) tool caps (`dice.extrude_on_face(.., overcut=0)`, its
-  default) fail on some faces, depending on orientation and scale (cube s=1
-  faces 1, 2; s=10 faces 0, 2; octahedron s=10 faces 0-3, 5, 7). The cap and die
-  face *are* detected as coincident and overlapping (`planes_coincident` and
-  `faces_overlap` both true; normals differ by rotation roundoff ~6e-17), so the
-  failure is later, in the coplanar patch handling (phase 4.5), which ends in
-  `open result`. Relative bbox margin in `faces_overlap` was tried and made no
-  difference. `engrave_*` avoid it with a small relative overcut. Pinned by the
-  xfail `test_flush_tool_cap_on_cube_faces`.
+- Flush (zero-overcut) tool caps: **fixed** in the `compile-cache` run. Cause:
+  with overcut 0 the tool's end walls sit ~1e-17 off the die plane, so the
+  plane-cut curve lay along each wall's own boundary; the coincident duplicate
+  half-edge made cycle enumeration walk the boundary repeatedly (a 192-point
+  loop) and `sample_region` returned no sample, dropping the wall. Cuts along
+  straight boundary edges are now ignored (`cut_runs_along_boundary`).
 - `dice` thickness warning is not applied to `engrave_on_face`, to avoid an
   extra compile of the node.

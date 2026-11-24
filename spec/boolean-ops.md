@@ -648,6 +648,16 @@ Rules that keep this true:
 - Tool geometry authored by helpers (for example the overcut that keeps an
   engraving tool's cap off the die face) must be relative to the cut, not a
   fixed length.
+- A difference must not silently do nothing. If the subtrahend has a vertex
+  strictly inside the minuend, the result must differ from the minuend in
+  (faces, edges, solids); otherwise the operation fails with an error naming
+  the operands. Touching, tangent, outside and containing tools never trigger
+  it. The check is not applied to intersections, which can legitimately keep
+  the face count of an operand.
+- A cut that runs entirely along straight boundary edges of the face it is
+  assigned to (for example a tool wall whose end sits within roundoff of the
+  other solid's face) carries no information and is ignored; a coincident
+  duplicate half-edge breaks cycle enumeration.
 
 Test: `tests/test_scale_robust.py` runs the same engravings at scales
 1 … 100 (and 1e-6 … 1e4) and compares topology and volume.
