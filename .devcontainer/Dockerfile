@@ -33,6 +33,19 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # also store models-store.json and sessions alongside it)
 RUN mkdir -p /home/vscode/.pi/agent && chown -R vscode:vscode /home/vscode/.pi
 
+# Claude Code, installed natively in the image like pi.
+#   - /home/vscode/.claude is the target of a named volume (devcontainer.json),
+#     with CLAUDE_CONFIG_DIR pointing at it so sessions, settings and
+#     .claude.json all survive a rebuild. Pre-created here so the volume is
+#     initialised owned by vscode rather than root.
+#   - Auth: the lab-bot OAuth token is bind-mounted read-only at
+#     ~/.claude-oauth-token and exported at shell start (never baked in).
+RUN npm install -g @anthropic-ai/claude-code \
+    && mkdir -p /home/vscode/.claude \
+    && chown -R vscode:vscode /home/vscode/.claude \
+    && echo '[ -r ~/.claude-oauth-token ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.claude-oauth-token)"' \
+       >> /home/vscode/.bashrc
+
 # Create workspace mountpoint
 RUN mkdir -p /workspace && chown vscode:vscode /workspace
 
