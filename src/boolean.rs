@@ -164,7 +164,7 @@ pub fn boolean(
 /// error so that a failure inside a many-tool engraving can be traced to the
 /// tool (and region of the model) that caused it.
 fn boolean_in_context(
-    ctx: Context,
+    mut ctx: Context,
     a: SolidSetId,
     b: SolidSetId,
     op: BoolOp,
@@ -192,13 +192,81 @@ fn boolean_in_context(
             )
         }
     };
-    boolean_core(ctx, a, b, op).map_err(|err| match err {
-        JefscadError::InvalidInput(m) => JefscadError::InvalidInput(m + &context_text()),
-        JefscadError::Unsupported(m) => JefscadError::Unsupported(m + &context_text()),
-        JefscadError::Degenerate(m) => JefscadError::Degenerate(m + &context_text()),
-        JefscadError::Topology(m) => JefscadError::Topology(m + &context_text()),
-        other => other,
-    })
+    ctx.rebuild_indices();
+    let shape_before = shape_counts(&ctx, a);
+    boolean_core(ctx, a, b, op)
+        .and_then(|(mut result_ctx, result)| {
+            ensure_not_silent_noop(&mut result_ctx, b, result, op, shape_before)?;
+            Ok((result_ctx, result))
+        })
+        .map_err(|err| match err {
+            JefscadError::InvalidInput(m) => JefscadError::InvalidInput(m + &context_text()),
+            JefscadError::Unsupported(m) => JefscadError::Unsupported(m + &context_text()),
+            JefscadError::Degenerate(m) => JefscadError::Degenerate(m + &context_text()),
+            JefscadError::Topology(m) => JefscadError::Topology(m + &context_text()),
+            other => other,
+        })
+}
+
+/// Topology fingerprint of a solid set: (faces, edges, solids). A boolean that
+/// really cuts the minuend adds the tool's boundary, so the fingerprint grows.
+fn shape_counts(ctx: &Context, set: SolidSetId) -> (usize, usize, usize) {
+    let faces = ctx.faces_of_set(set);
+    let mut edges = BTreeSet::new();
+    for &f in &faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                edges.insert(ctx.coedge(cid).edge);
+            }
+        }
+    }
+    (faces.len(), edges.len(), ctx.solid_set(set).solids.len())
+}
+
+/// Guard against a difference that silently did nothing.
+///
+/// If the subtrahend has a vertex strictly inside the minuend, the cut must add
+/// its boundary to the minuend (more faces and edges, or more solids). A result
+/// with exactly operand A's fingerprint means the cut was lost (for instance a
+/// tool far smaller than the tolerances can resolve), and returning it would
+/// hand the caller an uncut solid with no sign of failure. Legitimate no-ops
+/// (tool outside, touching, tangent) have no vertex strictly inside, so they
+/// pass: only an `Inside` verdict counts, never `OnBoundary`. Intersections are
+/// not checked: an intersection can legitimately keep the face count of A.
+fn ensure_not_silent_noop(
+    ctx: &mut Context,
+    b: SolidSetId,
+    result: SolidSetId,
+    op: BoolOp,
+    shape_before: (usize, usize, usize),
+) -> Result<()> {
+    if op != BoolOp::Difference {
+        return Ok(());
+    }
+    ctx.rebuild_indices();
+    if shape_counts(ctx, result) != shape_before {
+        return Ok(());
+    }
+    let tol = ctx.tolerance;
+    let mut seen = BTreeSet::new();
+    for edge in ctx.edges_of_set(b) {
+        for v in [ctx.edge(edge).v0, ctx.edge(edge).v1] {
+            if !seen.insert(v) {
+                continue;
+            }
+            let point = ctx.vertex(v).point;
+            if let Ok(Containment::Inside) = pis::classify_set(point, ctx, result, &tol) {
+                return Err(JefscadError::Degenerate(format!(
+                    "Difference had no effect although subtracted operand B has a vertex \
+                     strictly inside the minuend A at ({:.6e}, {:.6e}, {:.6e}); the tool is \
+                     probably too small or thin for the tolerances at this model scale",
+                    point.x, point.y, point.z
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Bounding box of one solid from its faces' boundary curves.
@@ -2676,18 +2744,28 @@ fn split_face_candidates(
 
     fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
         let mut pts: Vec<Point2> = Vec::new();
+        // Duplicate-point distance: the historical absolute 1e-12, shrunk for
+        // loops smaller than one uv unit so a few-1e-9 loop keeps its corners.
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for h in hes {
+            for p in &h.points {
+                lo = lo.min(p.u.min(p.v));
+                hi = hi.max(p.u.max(p.v));
+            }
+        }
+        let dup = 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
         for h in hes {
             for &p in &h.points {
                 let keep = match pts.last() {
                     None => true,
-                    Some(q) => q.distance(p) > 1e-12,
+                    Some(q) => q.distance(p) > dup,
                 };
                 if keep {
                     pts.push(p);
                 }
             }
         }
-        if pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= 1e-12 {
+        if pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= dup {
             pts.pop();
         }
         pts
@@ -2828,7 +2906,7 @@ fn split_face_candidates(
         }
         let pts = points_of(&hes);
         let area = polygon_area(&pts);
-        if area.abs() <= 1e-15 {
+        if area.abs() <= uv_area_eps(&pts) {
             continue;
         }
         if area * outer_sign > 0.0 {
@@ -3612,17 +3690,36 @@ fn reassemble(
     Ok((ctx, set))
 }
 
+/// Smallest uv-polygon area treated as non-degenerate: 1e-15 for loops whose
+/// uv bounding box has unit area or more (the historical absolute value), and
+/// proportionally smaller for smaller loops, so a face a few 1e-8 across is not
+/// dropped as a zero-area region.
+fn uv_area_eps(pts: &[Point2]) -> f64 {
+    let Some(first) = pts.first() else {
+        return 0.0;
+    };
+    let (mut lo, mut hi) = (*first, *first);
+    for p in pts {
+        lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+        hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+    }
+    1e-15 * ((hi.u - lo.u) * (hi.v - lo.v)).min(1.0)
+}
+
 fn component_volume(ctx: &Context, faces: &[FaceId]) -> f64 {
     let mut vol = 0.0;
     for &f in faces {
         let face = ctx.face(f);
         let surface = ctx.surface(face.surface);
         let mut area_region = 0.0;
+        let mut region_eps = 0.0f64;
         let mut weighted = Point2::new(0.0, 0.0);
         for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
             let pts = loop_points_uv(ctx, *lid);
             let a = polygon_area(&pts).abs();
-            if a <= 1e-15 {
+            let eps = uv_area_eps(&pts);
+            region_eps = region_eps.max(eps);
+            if a <= eps {
                 continue;
             }
             let mut cx = 0.0;
@@ -3646,7 +3743,7 @@ fn component_volume(ctx: &Context, faces: &[FaceId]) -> f64 {
                 weighted = weighted - cent * a;
             }
         }
-        if area_region.abs() <= 1e-15 {
+        if area_region.abs() <= region_eps {
             continue;
         }
         let centroid = weighted / area_region;
@@ -4089,6 +4186,66 @@ mod tests {
         let mesh = mesh_solid_set(ctx, set, &MeshParams::default()).unwrap();
         assert!(mesh.is_watertight() && mesh.is_manifold());
         (ctx.solid_set(set).solids.len(), mesh.volume())
+    }
+
+    /// Run the no-op guard as if the boolean had returned operand A unchanged.
+    fn unchanged_difference_guard(a_size: f64, b: (f64, f64)) -> Result<()> {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(a_size, 0.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[b]);
+        ctx.rebuild_indices();
+        let before = shape_counts(&ctx, a);
+        ensure_not_silent_noop(&mut ctx, b, a, BoolOp::Difference, before)
+    }
+
+    #[test]
+    fn guard_rejects_an_unchanged_result_when_the_tool_is_inside() {
+        // B's vertices (4..6, 2, 2) etc. lie strictly inside A.
+        let err = unchanged_difference_guard(10.0, (2.0, 4.0)).unwrap_err();
+        assert!(
+            err.to_string().contains("had no effect"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn guard_allows_legitimate_no_ops() {
+        // Tool outside, touching a face, and touching along a face region:
+        // no vertex strictly inside A.
+        for tool in [(10.0, 100.0), (10.0, 10.0), (2.0, 10.0)] {
+            let r = unchanged_difference_guard(10.0, tool);
+            assert!(r.is_ok(), "tool {tool:?} wrongly rejected: {r:?}");
+        }
+    }
+
+    #[test]
+    fn guard_ignores_union_and_intersection() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(2.0, 4.0)]);
+        ctx.rebuild_indices();
+        let before = shape_counts(&ctx, a);
+        for op in [BoolOp::Union, BoolOp::Intersection] {
+            assert!(ensure_not_silent_noop(&mut ctx, b, a, op, before).is_ok());
+        }
+    }
+
+    #[test]
+    fn real_differences_pass_the_guard() {
+        // Notch (changes topology), outside tool, touching tool, containing tool.
+        for (tool, volume) in [
+            ((2.0, 4.0), 1000.0 - 8.0),
+            ((10.0, 100.0), 1000.0),
+            ((10.0, 10.0), 1000.0),
+        ] {
+            let mut ctx = Context::new(Tolerance::default());
+            let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0)]);
+            let b = solid_set_of_cubes(&mut ctx, &[tool]);
+            let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference)
+                .unwrap_or_else(|e| panic!("tool {tool:?}: {e}"));
+            let (_, v) = set_volume(&mut ctx, set);
+            assert!((v - volume).abs() < 1e-6 * volume, "tool {tool:?}: {v}");
+        }
     }
 
     #[test]

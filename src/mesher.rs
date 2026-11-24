@@ -1448,6 +1448,21 @@ fn ear_clip(
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
 ) -> Result<Vec<[u32; 3]>> {
     let mut idx: Vec<usize> = (0..poly.len()).collect();
+    // Smallest triangle area (in uv) that still counts as non-degenerate. The
+    // historical absolute 1e-16 is kept for polygons of unit extent or larger,
+    // but shrinks with the square of the extent for smaller ones so that a
+    // face a few 1e-9 across is not rejected wholesale.
+    let area_eps = {
+        let (mut lo, mut hi) = (poly[0].0, poly[0].0);
+        for (p, _) in poly {
+            lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+            hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+        }
+        let extent = (hi.u - lo.u)
+            .max(hi.v - lo.v)
+            .max(crate::tolerance::MIN_SCALE);
+        1e-16 * extent.min(1.0).powi(2)
+    };
     let mut tris = Vec::new();
     let mut local: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
     let mut guard = 0usize;
@@ -1468,7 +1483,7 @@ fn ear_clip(
                 if orient2d(a, b, c) != Sign::Pos {
                     continue;
                 }
-                if (b - a).cross(c - a).abs() <= 1e-16 {
+                if (b - a).cross(c - a).abs() <= area_eps {
                     continue;
                 }
                 let mut contains = false;
@@ -1521,7 +1536,7 @@ fn ear_clip(
         let a = poly[idx[0]].0;
         let b = poly[idx[1]].0;
         let c = poly[idx[2]].0;
-        if orient2d(a, b, c) == Sign::Pos && (b - a).cross(c - a).abs() > 1e-16 {
+        if orient2d(a, b, c) == Sign::Pos && (b - a).cross(c - a).abs() > area_eps {
             tris.push([poly[idx[0]].1, poly[idx[1]].1, poly[idx[2]].1]);
         }
     }

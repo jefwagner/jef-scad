@@ -306,6 +306,7 @@ def test_extreme_scale_labels(s):
 @pytest.mark.parametrize(
     "s",
     [
+        1e-7,
         1e-6,
         1e-5,
         1e-4,
@@ -326,6 +327,26 @@ def test_extreme_scale_squares(s):
     mesh = assert_valid(square_result(s))
     expected = (4.0 / 3.0) * s**3 - 8 * (0.3 * s) ** 2 * (0.2 * s)
     assert mesh.volume() == pytest.approx(expected, rel=1e-3)
+
+
+@pytest.mark.parametrize("s", [1e-8, 1e-9])
+def test_tiny_scale_squares_error_instead_of_silently_not_cutting(s):
+    """Below ~1e-7 the engraving is not resolvable; it must say so, not return
+    the uncut octahedron (volume 4/3 s^3) as it once did at 1e-8."""
+    with pytest.raises(RuntimeError):
+        mesh = square_result(s).mesh()
+        # If a future fix makes this work, it must be a correct result: then
+        # delete this test and extend test_extreme_scale_squares.
+        assert mesh.volume() < (4.0 / 3.0) * s**3 * 0.99
+
+
+@pytest.mark.parametrize("s", [3e-8, 1e-8, 1e-9])
+def test_tiny_extrusion_meshes(s):
+    """Ear clipping used an absolute uv-area floor (1e-16) that rejected whole
+    faces a few 1e-9 across ('failed to triangulate face with holes')."""
+    tool = js.extrude(square(0.3 * s), 0.2 * s)
+    mesh = assert_valid(tool)
+    assert mesh.volume() == pytest.approx((0.3 * s) ** 2 * 0.2 * s, rel=1e-6)
 
 
 # ------------------------------------------------ known gap: flush tool caps

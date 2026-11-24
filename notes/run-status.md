@@ -642,3 +642,19 @@ The oracle (two solids, 450π) is unchanged.
   0.01 s, `mesh()` 0.05 s (pure meshing; default-parameter mesh is not cached
   because `Mesh` is mutable via `refine`), `num_solids()` 0.00 s. Full pytest
   1m19s (was 3m28s).
+- Step 4 (done): `ensure_not_silent_noop` in `boolean_in_context`: a Difference
+  whose subtrahend has a vertex strictly inside the minuend (`pis` verdict
+  `Inside` only) must change the minuend's (faces, edges, solids) fingerprint,
+  else `Degenerate("Difference had no effect ...")`. Intersection is NOT checked
+  (the first version was, and wrongly rejected a legitimate cube ∩ shifted
+  cube, which keeps A's face count; caught by an existing test).
+  Root cause of the 1e-8 silent result was bigger than an epsilon: a 3e-9 wide
+  extrusion could not even be meshed (ear clipping `1e-16` absolute uv area),
+  so tools were junk. Fixes (attempts 1 and 2 of the stall rule): `ear_clip`
+  area floor `1e-16 * min(1, extent²)`; `uv_area_eps` (1e-15 scaled by uv bbox
+  area, 3 sites in the region/volume code); relative duplicate-point distance
+  in `points_of`. Result: squares now work at 1e-7 (new passing test) and raise
+  `open result` at 1e-8/1e-9 (tested) instead of silently returning 4/3 s³.
+  No further numeric attempts at ≤1e-8 per the stall rule.
+  Counts: cargo 192 / 2 ignored (199 with extension-module lib); pytest all
+  green, 1m19s.
