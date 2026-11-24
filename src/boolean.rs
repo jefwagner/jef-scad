@@ -77,7 +77,7 @@ pub fn boolean(
     if a_solids.len() + b_solids.len() <= 2
         || !solids_have_reliable_bboxes(&ctx, &a_solids, &b_solids)
     {
-        return boolean_core(ctx, a, b, op);
+        return boolean_in_context(ctx, a, b, op, None);
     }
 
     let na = a_solids.len();
@@ -127,17 +127,19 @@ pub fn boolean(
         }
     }
     if order.len() == 1 {
-        return boolean_core(ctx, a, b, op);
+        return boolean_in_context(ctx, a, b, op, None);
     }
 
+    let group_count = order.len();
     let mut out: Vec<SolidId> = Vec::new();
-    for root in order {
+    for (group_index, root) in order.into_iter().enumerate() {
         let (ga, gb) = groups.remove(&root).unwrap_or_default();
         match (ga.is_empty(), gb.is_empty()) {
             (false, false) => {
                 let sa = ctx.add_solid_set(ga, 0);
                 let sb = ctx.add_solid_set(gb, 0);
-                let (next, result) = boolean_core(ctx, sa, sb, op)?;
+                let (next, result) =
+                    boolean_in_context(ctx, sa, sb, op, Some((group_index + 1, group_count)))?;
                 ctx = next;
                 out.extend(ctx.solid_set(result).solids.iter().copied());
             }
@@ -156,6 +158,47 @@ pub fn boolean(
     }
     let set = ctx.add_solid_set(out, 0);
     Ok((ctx, set))
+}
+
+/// Run the core boolean, naming the operation and operand locations in any
+/// error so that a failure inside a many-tool engraving can be traced to the
+/// tool (and region of the model) that caused it.
+fn boolean_in_context(
+    ctx: Context,
+    a: SolidSetId,
+    b: SolidSetId,
+    op: BoolOp,
+    group: Option<(usize, usize)>,
+) -> Result<(Context, SolidSetId)> {
+    let bbox_of = |ctx: &Context, set: SolidSetId| {
+        ctx.solid_set(set)
+            .solids
+            .iter()
+            .fold(Aabb::empty(), |acc, &sid| acc.union(&solid_bbox(ctx, sid)))
+    };
+    let (bbox_a, bbox_b) = (bbox_of(&ctx, a), bbox_of(&ctx, b));
+    let (count_a, count_b) = (ctx.solid_set(a).solids.len(), ctx.solid_set(b).solids.len());
+    let context_text = {
+        let group_text = match group {
+            Some((i, n)) => format!(", independent group {i} of {n}"),
+            None => String::new(),
+        };
+        move || {
+            format!(
+                " [while computing {op:?}{group_text}: operand A ({count_a} solid(s)) spans {}; \
+                 operand B ({count_b} solid(s)) spans {}]",
+                fmt_bbox(&bbox_a),
+                fmt_bbox(&bbox_b)
+            )
+        }
+    };
+    boolean_core(ctx, a, b, op).map_err(|err| match err {
+        JefscadError::InvalidInput(m) => JefscadError::InvalidInput(m + &context_text()),
+        JefscadError::Unsupported(m) => JefscadError::Unsupported(m + &context_text()),
+        JefscadError::Degenerate(m) => JefscadError::Degenerate(m + &context_text()),
+        JefscadError::Topology(m) => JefscadError::Topology(m + &context_text()),
+        other => other,
+    })
 }
 
 /// Bounding box of one solid from its faces' boundary curves.
@@ -3404,6 +3447,59 @@ fn emit_patch_face(
     Ok(faces)
 }
 
+fn fmt_point(p: Point3) -> String {
+    format!("({:.6e}, {:.6e}, {:.6e})", p.x, p.y, p.z)
+}
+
+fn fmt_bbox(b: &Aabb) -> String {
+    if b.is_empty() {
+        "empty".to_string()
+    } else {
+        format!("{} .. {}", fmt_point(b.min), fmt_point(b.max))
+    }
+}
+
+fn surface_label(ctx: &Context, f: FaceId) -> String {
+    match ctx.surface(ctx.face(f).surface) {
+        Surface::Plane(p) => format!("plane n={}", fmt_point(p.normal())),
+        Surface::Extrusion(_) => "extrusion wall".to_string(),
+        Surface::Cylinder(_) => "cylinder".to_string(),
+        Surface::Cone(_) => "cone".to_string(),
+        Surface::Sphere(_) => "sphere".to_string(),
+    }
+}
+
+/// Where an unmatched edge is and which faces use it, so an "open result"
+/// can be traced back to a region of the model instead of an arena index.
+fn describe_bad_edge(ctx: &Context, edge: usize, users: &[FaceId], bad_count: usize) -> String {
+    let Some((_, e)) = ctx.edges().find(|(id, _)| id.0 == edge) else {
+        return String::new();
+    };
+    let curve = ctx.curve3(e.curve);
+    let mut text = format!(
+        "; the edge runs from {} to {}",
+        fmt_point(curve.eval(e.t0)),
+        fmt_point(curve.eval(e.t1))
+    );
+    let shown: Vec<String> = users
+        .iter()
+        .take(4)
+        .map(|&f| format!("{f:?} ({})", surface_label(ctx, f)))
+        .collect();
+    text.push_str(&format!(", used by {}", shown.join(", ")));
+    if users.len() > 4 {
+        text.push_str(&format!(" and {} more", users.len() - 4));
+    }
+    if bad_count > 1 {
+        text.push_str(&format!("; {} edges are unmatched in total", bad_count));
+    }
+    text.push_str(
+        ". Common causes: a cut tool leaves the solid through another face, is tangent or \
+         coincident with a face, or is very small or thin relative to the model",
+    );
+    text
+}
+
 fn reassemble(
     mut ctx: Context,
     faces: Vec<FaceId>,
@@ -3416,18 +3512,30 @@ fn reassemble(
 
     // Every edge referenced by the new faces must have exactly two coedges.
     let mut edge_coedges: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut edge_faces: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
     for &f in &faces {
         let face = ctx.face(f);
         for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
             for &cid in &ctx.loop_(*lid).coedges {
-                *edge_coedges.entry(ctx.coedge(cid).edge.0).or_insert(0) += 1;
+                let e = ctx.coedge(cid).edge.0;
+                *edge_coedges.entry(e).or_insert(0) += 1;
+                let users = edge_faces.entry(e).or_default();
+                if !users.contains(&f) {
+                    users.push(f);
+                }
             }
         }
     }
-    for (e, count) in &edge_coedges {
-        if *count != 2 {
-            return topology(format!("open result: edge {e} has {count} coedges"));
-        }
+    let bad: Vec<(usize, usize)> = edge_coedges
+        .iter()
+        .filter(|(_, c)| **c != 2)
+        .map(|(e, c)| (*e, *c))
+        .collect();
+    if let Some(&(e, count)) = bad.first() {
+        return topology(format!(
+            "open result: edge {e} has {count} coedges{}",
+            describe_bad_edge(&ctx, e, &edge_faces[&e], bad.len())
+        ));
     }
 
     // Connected components of faces sharing an edge.
