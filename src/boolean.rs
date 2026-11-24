@@ -79,7 +79,7 @@ pub fn boolean(
         .solid_set_bbox(a)
         .union(&ctx.solid_set_bbox(b))
         .diagonal()
-        .max(1.0);
+        .max(crate::tolerance::MIN_SCALE);
     let snap = 1e-6 * scene_scale;
 
     // 1. Edge-face crossings become vertices and split points.
@@ -483,7 +483,14 @@ fn edge_face_intersections(
                     continue;
                 }
                 let p = curve.eval(t);
-                let uv = project_to_plane(&plane, p);
+                // The containment test runs in the face's *natural* uv. A
+                // planar ruled face (line extrusion) is a plane here, but its
+                // natural u is the normalized segment parameter, not world
+                // distance, so projecting with the plane frame mixes units and
+                // lets crossings far outside a small face test as inside.
+                let Some(uv) = project_to_surface(ctx.surface(ctx.face(fid).surface), p) else {
+                    continue;
+                };
                 if matches!(
                     crate::brep::point_in_face(ctx, fid, uv, tol),
                     Containment::Inside | Containment::OnBoundary
@@ -3571,7 +3578,7 @@ fn point_on_face(ctx: &Context, f: FaceId, p: Point3) -> bool {
     // `project_uv` returns parameters even for a point far off the surface.
     // Check the actual surface distance before treating the projection as a
     // coincidence.
-    let scale = ctx.face_bbox(f).diagonal().max(1.0);
+    let scale = ctx.face_bbox(f).diagonal().max(crate::tolerance::MIN_SCALE);
     if surf.eval(uv.u, uv.v).distance(p) > 10.0 * ctx.tolerance.eps_rel * scale {
         return false;
     }

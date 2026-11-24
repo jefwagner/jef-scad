@@ -77,7 +77,7 @@ fn bbox_scale(ctx: &Context, faces: &[FaceId]) -> f64 {
     for &f in faces {
         b = b.union(&ctx.face_bbox(f));
     }
-    b.diagonal().max(1.0)
+    b.diagonal().max(crate::tolerance::MIN_SCALE)
 }
 
 fn classify_faces(

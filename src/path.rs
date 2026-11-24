@@ -151,7 +151,10 @@ impl PathData {
         let center = Point2::new(cx, cy);
         let arc_start = center + Point2::new(r * t0.cos(), r * t0.sin());
         let tol = Tolerance::default();
-        let scale = r.max(1.0);
+        let scale = r
+            .max(arc_start.u.abs())
+            .max(arc_start.v.abs())
+            .max(crate::tolerance::MIN_SCALE);
         let (next, ()) = self.with_open_contour_mut(|c| {
             let from = c.current_point();
             if !tol.close(from.u, arc_start.u, scale) || !tol.close(from.v, arc_start.v, scale) {
@@ -344,7 +347,7 @@ impl PathData {
     /// Nesting depth (number of other contours containing a representative
     /// interior point) and the winding sign of each contour.
     pub fn nesting(&self) -> Result<Vec<ContourNesting>> {
-        let diag = self.bbox_diagonal().max(1.0);
+        let diag = self.bbox_diagonal().max(crate::tolerance::MIN_SCALE);
         let tol = Tolerance::default();
         let mut reps = Vec::with_capacity(self.contours.len());
         for c in &self.contours {

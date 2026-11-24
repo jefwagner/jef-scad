@@ -261,7 +261,7 @@ fn patch_is_planar(mesh: &Mesh, patch: &[MeshFaceId]) -> bool {
             .length()
             .max((c - b).length())
             .max((a - c).length())
-            .max(1.0);
+            .max(crate::tolerance::MIN_SCALE);
         match reference {
             None => reference = Some((a, normal, scale)),
             Some((p0, n0, s0)) => {

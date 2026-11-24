@@ -4,8 +4,9 @@ Every geometric result at scale ``s`` must equal the result at another scale
 scaled by the ratio: the same topology (b-rep face counts, solid counts) and
 volumes that scale as ``s**3``. See ``notes/scale-sensitivity-booleans.md``.
 
-Tests that are expected to fail until a later step of the scale-robust booleans
-run are marked with ``fixed_in(step)``; the marker is removed in that step.
+The unit-scale failures originally seen here were a units bug in
+``edge_face_intersections`` (plane-frame uv tested against natural uv), not a
+tolerance problem; ``test_small_tool_side_plane_crossing_outside_face`` pins it.
 """
 
 import pytest
@@ -17,10 +18,6 @@ FONT = "tests/data/DejaVuSans.ttf"
 
 SCALES = (1.0, 2.0, 10.0, 20.0, 100.0)
 REF_SCALE = 10.0
-
-
-def fixed_in(step, **kwargs):
-    return pytest.mark.xfail(reason=f"scale-robust booleans: fixed in step {step}", strict=False, **kwargs)
 
 
 # ---------------------------------------------------------------- helpers
@@ -93,7 +90,7 @@ def square_result(s):
 @pytest.mark.parametrize(
     "s",
     [
-        pytest.param(1.0, marks=fixed_in(2)),
+        1.0,
         2.0,
         10.0,
         20.0,
@@ -112,7 +109,7 @@ def test_octahedron_squares_all_faces_scale_invariant(s):
 @pytest.mark.parametrize(
     "s,face",
     [
-        pytest.param(s, face, marks=fixed_in(2) if (s == 1.0 and face in (1, 4, 5, 7)) else ())
+        (s, face)
         for s in SCALES
         for face in range(8)
     ],
@@ -135,8 +132,8 @@ def label_result(s):
 @pytest.mark.parametrize(
     "s",
     [
-        pytest.param(1.0, marks=fixed_in(2)),
-        pytest.param(2.0, marks=fixed_in(2)),
+        1.0,
+        2.0,
         10.0,
         20.0,
         100.0,
@@ -159,12 +156,7 @@ ORIENTATION_SCALES = (1.0, 10.0)
 @pytest.mark.parametrize(
     "shape,face,s",
     [
-        pytest.param(
-            shape,
-            face,
-            s,
-            marks=fixed_in(2) if (shape == "octa" and s == 1.0 and face in (0, 1, 4, 5)) else (),
-        )
+        (shape, face, s)
         for shape, count in (("cube", 6), ("octa", 8))
         for face in range(count)
         for s in ORIENTATION_SCALES
@@ -207,7 +199,7 @@ def test_union_of_disjoint_tools(s):
 
 @pytest.mark.parametrize(
     "s",
-    [pytest.param(1.0, marks=fixed_in("2 or 3")), 10.0],
+    [1.0, 10.0],
 )
 def test_difference_with_two_disjoint_subtractors(s):
     node = octahedron(s)
@@ -262,3 +254,23 @@ def test_small_cube_glyph_engraving(s):
     result = dice.engrave_on_face(node, top, path, depth=0.1 * s)
     mesh = assert_valid(result)
     assert mesh.volume() == pytest.approx(s**3 - path.area() * 0.1 * s, rel=0.02)
+
+
+# ------------------------------------------------- pinned root-cause regression
+
+
+@pytest.mark.parametrize("s", [1.0, 0.5, 2.0, 10.0])
+def test_untouched_octahedron_faces_gain_no_vertices(s):
+    """A tool inside one face must not split the octahedron's own edges.
+
+    ``edge_face_intersections`` once tested crossings in the plane-frame uv of
+    a line-extrusion wall against that wall's *natural* uv (u is the normalized
+    segment parameter in [0, 1]). For the 0.3-wide tool walls at unit scale,
+    crossings of the octahedron's edges with the wall *planes*, far outside the
+    walls, landed inside [0, 1] and were accepted, adding spurious vertices to
+    neighbouring faces and breaking the mesher.
+    """
+    result = engrave_squares(octahedron(s), [1], 0.3 * s, 0.2 * s)
+    outer_sizes = sorted(len(f["loops"][0]) for f in result.faces())
+    # Eight octahedron faces stay triangles; the tool walls and cap are 4-gons.
+    assert outer_sizes == [3] * 8 + [4] * 5
