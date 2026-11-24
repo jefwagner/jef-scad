@@ -1,6 +1,6 @@
 # Scale sensitivity: small-part engraving booleans are fragile
 
-Status: open / deferred — focus item for a future run  
+Status: **resolved 2026-11-24** (see "Resolution" at the end); remaining gaps listed there  
 Reported: while building the d8 `examples/dice-polytope.py` marimo notebook  
 Related: `notes/dice-polytope-plan.md`, `notes/mesh-triangulation-slivers.md`,
 `spec/boolean-ops.md`, `spec/meshing-export.md`, `src/boolean.rs`,
@@ -195,3 +195,57 @@ Add scale-parametrized regression coverage before changing tolerances:
 Definition of done: the original unit-scale octahedron notebook, with a
 reasonable inradius-based `size` and a depth less than the part thickness,
 produces a watertight manifold for all 8 labels without scaling the points.
+
+
+## Resolution (2026-11-24, branch `scale-robust-booleans`)
+
+The diagnosis above (hard-coded tolerances) was only partly right. The failures
+were dominated by a **units bug**: `edge_face_intersections` classified edge
+crossings against a face's *natural* uv contours using *plane-frame* uv. For
+the line-extrusion walls of a small tool, the natural `u` is the normalized
+segment parameter in `[0, 1]`, so crossings of the workpiece's own edges with
+the wall *planes*, far outside the walls, tested as inside whenever their world
+distance was below 1. The workpiece edges were split with spurious vertices and
+meshing failed. Larger models happened to dodge it (s=2, 3 passed; s=0.5, 1, 1.2,
+1.5 failed on different faces). Full write-up: `notes/tolerance-audit.md`.
+
+What changed (all on `scale-robust-booleans`):
+
+| Item in "Kernel-side causes" | Outcome |
+|---|---|
+| 1. absolute thresholds | The real cause was the uv units mismatch (fixed). Also made relative: `.max(1.0)` length floors, overlap-area threshold, bbox-containment margin, loop point dedup, mesh zero-area check, `dice` overcut (was an absolute `1e-3`). Remaining absolute ones are on the curved-SSI path; listed in the audit. |
+| 2. disjoint tools | `boolean()` partitions solids into bbox-connected groups; only groups with both operands run the pipeline. 8-tool union 2.1 s -> 0.1 s. |
+| 3. all-or-nothing reassembly | Still all-or-nothing, but errors now give edge endpoints, the faces using it, the operation, the group and operand extents. |
+| 4. text fitting | Auto size is `min(bbox rule, largest block that fits the face outline)`; square faces unchanged. |
+| 5. impossible cuts | `EngravingWarning` for oversized `size` and for `depth` beyond the part thickness (planar parts, `engrave_labels`). |
+
+Before/after, 8 engraved square tools on an octahedron (`s` = vertex distance):
+
+| s | before | after |
+|---|---|---|
+| 1.0 | `open result` / mesh errors on 4 of 8 faces individually; all 8 together fail | ok |
+| 2.0 – 100 | ok (single faces: some failed up to 20) | ok |
+
+Full 8-label engraving (`dice.engrave_labels`, auto-fit, shallow depth):
+fails at s<=2 before; now ok for s from 1e-4 to 1e5, volume exactly `s^3`
+scaled. The notebook was moved back to the unit-scale octahedron.
+
+Still open (documented, not fixed):
+
+- Squares at s=1e5: `cut pcurve leaves its face uv domain` (xfail test).
+- Squares at s<=1e-7: `open result` (1e-7) and, worse, a **silent** uncut
+  result at 1e-8.
+- Multi-tool engraving still takes seconds (compile of the 8-tool difference is
+  ~3 s; `Node.faces()`/`mesh()` recompile each call and are not cached).
+- Reassembly is still all-or-nothing (better messages only).
+- Flush (zero-overcut) tool caps (`dice.extrude_on_face(.., overcut=0)`, its
+  default) fail on some faces, depending on orientation and scale (cube s=1
+  faces 1, 2; s=10 faces 0, 2; octahedron s=10 faces 0-3, 5, 7). The cap and die
+  face *are* detected as coincident and overlapping (`planes_coincident` and
+  `faces_overlap` both true; normals differ by rotation roundoff ~6e-17), so the
+  failure is later, in the coplanar patch handling (phase 4.5), which ends in
+  `open result`. Relative bbox margin in `faces_overlap` was tried and made no
+  difference. `engrave_*` avoid it with a small relative overcut. Pinned by the
+  xfail `test_flush_tool_cap_on_cube_faces`.
+- `dice` thickness warning is not applied to `engrave_on_face`, to avoid an
+  extra compile of the node.

@@ -3790,7 +3790,16 @@ fn outward_normal(ctx: &Context, f: FaceId) -> Point3 {
 
 fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
     // Cheap reject: coplanar faces that cannot meet cannot overlap or abut.
-    if !bbox_overlap(&ctx.face_bbox(fa), &ctx.face_bbox(fb), 0.0) {
+    // The faces are coplanar to within the snap distance, so their boxes can
+    // miss each other by rounding (a rotated tool cap sits ~1e-17 off the die
+    // face). A zero margin made that depend on the face's orientation.
+    let (box_a, box_b) = (ctx.face_bbox(fa), ctx.face_bbox(fb));
+    let margin = 1e-9
+        * box_a
+            .diagonal()
+            .max(box_b.diagonal())
+            .max(crate::tolerance::MIN_SCALE);
+    if !bbox_overlap(&box_a, &box_b, margin) {
         return false;
     }
     for (this, other) in [(fa, fb), (fb, fa)] {

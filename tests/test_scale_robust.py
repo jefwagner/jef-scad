@@ -326,3 +326,21 @@ def test_extreme_scale_squares(s):
     mesh = assert_valid(square_result(s))
     expected = (4.0 / 3.0) * s**3 - 8 * (0.3 * s) ** 2 * (0.2 * s)
     assert mesh.volume() == pytest.approx(expected, rel=1e-3)
+
+
+# ------------------------------------------------ known gap: flush tool caps
+
+
+@pytest.mark.xfail(
+    reason="known gap: a tool cap exactly flush (overcut 0) with a rotated die face "
+    "is detected as coincident/overlapping but the coplanar patch handling leaves "
+    "an open result (rotation roundoff ~1e-17 in the cap's plane); dice avoids it "
+    "with a small relative overcut. See notes/scale-sensitivity-booleans.md.",
+    strict=False,
+)
+@pytest.mark.parametrize("s,face", [(1.0, 1), (1.0, 2), (10.0, 0), (10.0, 2)])
+def test_flush_tool_cap_on_cube_faces(s, face):
+    node = cube(s)
+    result = js.difference(node, dice.extrude_on_face(square(0.3 * s), node.faces()[face], 0.1 * s, 0.0))
+    mesh = assert_valid(result)
+    assert mesh.volume() == pytest.approx(s**3 - (0.3 * s) ** 2 * 0.1 * s, rel=1e-6)

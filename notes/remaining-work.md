@@ -1,8 +1,9 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-10-30  
-Baseline: `cargo test` 177 passed / 2 ignored; `pytest` 126 passed.
+Last updated: 2026-11-24  
+Baseline: `cargo test` 188 passed / 2 ignored (195 with `--features
+extension-module --lib`); `pytest` 295 passed / 5 xfailed.
 
 This file is the single running inventory of work not yet finished. Update it
 when an item lands: tick the item, move it to the completed section, and record
@@ -21,7 +22,9 @@ Suggested definitions:
 1. ~~`Node` debug/tree output~~ (done 2026-11-01).
 2. ~~MeshViewer QOL: camera, limits, lighting~~ (done 2026-11-01).
 3. ~~Color metadata through b-rep → mesh → viewer~~ (done 2026-11-01).
-4. SSI completeness and tolerance robustness, including small-part booleans.
+4. SSI completeness and tolerance robustness. Planar/extrusion scale
+   robustness and small-part booleans are DONE 2026-11-24 (see below); the
+   curved-SSI half remains.
 5. Surface breadth: torus, revolution, arc profiles, elliptic extrusions,
    NURBS fallback — each end-to-end before its SSI cases.
 6. STEP export.
@@ -169,8 +172,23 @@ Capture this as an SSI support matrix:
 - [ ] Add numeric fallback for plane–cone non-ellipse sections.
 - [ ] Define and test coincident curved-face semantics.
 - [ ] Expand degeneracy coverage: tangency, poles, seams, multiple branches.
-- [ ] Revisit the open `notes/scale-sensitivity-booleans.md` failures as part of
-      this track.
+- [x] Revisit the open `notes/scale-sensitivity-booleans.md` failures as part of
+      this track — resolved 2026-11-24 on `scale-robust-booleans`: units bug in
+      `edge_face_intersections`, relative tolerances on the planar path,
+      bbox-connected group partitioning, richer boolean errors, shape-aware text
+      fit and `EngravingWarning`. See that note's "Resolution" and
+      `notes/tolerance-audit.md`.
+- [ ] Finish the tolerance audit on the curved-SSI path (`numeric.rs` `.max(1.0)`
+      floors, marching step `(0.004*scale).max(1e-4)`, `1e-12`..`1e-15`
+      degeneracy tests); the list is in `notes/tolerance-audit.md`.
+- [ ] Squares at 1e5 (`cut pcurve leaves its face uv domain`; anisotropic
+      natural-uv tolerances) and below 1e-7 (including a **silent** uncut result
+      at 1e-8, which should be an error).
+- [ ] Flush (zero-overcut) tool caps on some rotated faces end in `open result`
+      in the coplanar patch stage (xfail `test_flush_tool_cap_on_cube_faces`).
+- [ ] Compile caching: `Node.faces()` and `.mesh()` recompile the whole tree on
+      every call (~3-5 s for an 8-label d8); the full pytest run takes ~3.5 min,
+      mostly this.
 
 The hard part is not only computing the intersection curve; it is feeding open
 and closed numeric cuts through face splitting, classification, and shell
@@ -278,9 +296,9 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 
 - **Completed:** `mesh-triangulation-slivers.md` — per-corner normals and the
   planar cap-sliver cleanup are complete.
-- **Open:** `scale-sensitivity-booleans.md` — unit-scale engraving booleans fail
-  where 10×/20× work; hard-coded tolerances, disjoint-tool union/difference, and
-  bbox-based text fitting are suspected. Fold into track 4.
+- **Done (2026-11-24):** `scale-sensitivity-booleans.md` — unit-scale engraving
+  now works (the dominant cause was a plane-frame vs natural-uv units mismatch,
+  not an epsilon). Remaining items are listed under track 4 above.
 - **Open:** transform of a boolean or select result is still explicitly
   unsupported.
 - **Open:** `js.revolve` appears in `spec/python-api.md` but is not implemented.
@@ -288,6 +306,15 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 
 ## Completed / historical
 
+- Scale-robust booleans (2026-11-24, branch `scale-robust-booleans`) — fixed the
+  uv units bug behind the unit-scale d8 failures; relative tolerances on the
+  planar/extrusion path (`tolerance::MIN_SCALE`, no more `.max(1.0)` floors
+  there); bbox-connected group partitioning in `boolean()`; boolean errors that
+  name the operation, group, operand extents and open-edge location;
+  shape-aware auto text size and `EngravingWarning`; scale suite
+  `tests/test_scale_robust.py` (1e-6..1e4), `tests/test_unit_scale_d8.py`,
+  `tests/test_dice_fit.py`, `tests/test_boolean_errors.py`;
+  `notes/tolerance-audit.md`.
 - MeshViewer camera and lighting QOL (2026-11-01) — orbit elevation camera,
   projected-bounds fit, per-widget camera trait/get_camera, camera-relative
   lighting, and `examples/mesh-viewer-camera.py`.

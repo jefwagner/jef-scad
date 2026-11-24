@@ -47,6 +47,24 @@ Compute an axis-aligned bounding box per solid and per face. Only test face pair
 whose boxes overlap. AABB overlap must be conservative: expand by
 `eps_rel * ref_scale`.
 
+### 3.1.1 Independent groups
+
+Before any splitting, partition the solids of both operands into groups
+connected by solid-bounding-box overlap (expanded as above); only an operand-A
+solid overlapping an operand-B solid connects. Run phases 1–6 per group that
+contains solids from **both** operands; every other solid passes through
+unchanged: union keeps it, difference keeps A's solids and drops B's,
+intersection drops it. Solids that merely touch stay in one group.
+
+Partitioning is only valid when each solid's bounding box really bounds it. A
+face's box is built from its boundary curves, which is exact for planes and
+extrusions but not for spheres, cones and cylinders, so any operand solid with
+another surface kind disables partitioning (the whole pair is one group).
+
+Consequences: unrelated tools (e.g. text on different faces of a die) cannot
+interact, a failure in one group is reported as that group's, and no face of an
+untouched solid is split, copied or reclassified.
+
 ### 3.2 Surface–surface intersection (SSI)
 
 For each face pair `(fa, fb)` with overlapping boxes, compute the intersection of
@@ -604,6 +622,36 @@ Tier 1 needs only ray–plane and ray–extrusion. Tier 2 adds cylinder/cone/sph
   half-edges; otherwise error rather than pick arbitrarily.
 - Every retry sequence is deterministic. No PRNG.
 
+### 11.1 Scale invariance
+
+A boolean MUST be invariant to the units of the model: the result for operands
+scaled by `s` is the result for the original operands scaled by `s`, with
+identical topology (face, edge and solid counts) and volumes scaling as `s³`.
+This holds over every scale at which the geometry is representable (the
+reference implementation validates 1e-6 … 1e4 for planar and extruded solids).
+
+Rules that keep this true:
+
+- A tolerance is always `eps_rel × (a length scale of the geometry it
+  compares)`. Use the scene or face bounding-box diagonal, an edge length, or
+  the magnitude of the coordinates involved. Never `max(scale, 1.0)`; the only
+  floor allowed is a value far below any physical length that merely prevents a
+  zero scale (`tolerance::MIN_SCALE`).
+- Thresholds on areas scale as the square of such a length.
+- Dimensionless quantities (angles, cosines against unit normals, normalized
+  parameters) keep fixed thresholds.
+- A point may only be tested against a face's loops in that face's **natural**
+  uv. Planar ruled faces (line extrusions) are planes for SSI, but their
+  natural `u` is the normalized segment parameter, not a world distance;
+  mixing the plane-frame uv with natural-uv contours silently accepts points far
+  outside the face.
+- Tool geometry authored by helpers (for example the overcut that keeps an
+  engraving tool's cap off the die face) must be relative to the cut, not a
+  fixed length.
+
+Test: `tests/test_scale_robust.py` runs the same engravings at scales
+1 … 100 (and 1e-6 … 1e4) and compares topology and volume.
+
 ## 12. Required acceptance cases
 
 Volumes are analytic oracles; the mesh-based measurement is in `acceptance.md`.
@@ -621,6 +669,11 @@ Volumes are analytic oracles; the mesh-based measurement is in `acceptance.md`.
    volume 45π.
 6. **Cylinder cut in two (Tier 2).** Cylinder r=5, h=20 centered at origin,
    subtract a block −1 ≤ z ≤ 1. Result: two solids; volumes sum to 500π − 50π.
+
+7. **Scale-invariant engraving.** An octahedron with vertices at ±s on the axes
+   and eight engraved glyph labels, for s from 1e-4 to 1e4, is a watertight
+   manifold with identical topology and volume ∝ s³; the unit-scale case is
+   `tests/test_unit_scale_d8.py`.
 
 Cases 1–4 MUST be green for Tier 1; case 5 for Tier 2; case 6 for Tier 2’s
 multi-solid requirement.
