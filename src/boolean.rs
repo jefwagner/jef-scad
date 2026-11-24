@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::brep::{
     CoEdge, CoEdgeId, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation,
-    Provenance, ShellId, SolidSetId, SurfaceId, VertexId, classify_edge_between_faces,
+    Provenance, ShellId, SolidId, SolidSetId, SurfaceId, VertexId, classify_edge_between_faces,
     face_uv_contours,
 };
 use crate::color::Color;
@@ -56,7 +56,141 @@ struct NumericBranchSegment {
     end_point: Point3,
 }
 
+/// Boolean of two solid sets.
+///
+/// Solids of the two operands are partitioned into groups connected by
+/// bounding-box overlap. Only groups that contain solids from *both* operands
+/// need the full split/classify/reassemble pipeline; the rest are passed
+/// through (union keeps them, difference keeps `a`'s and drops `b`'s,
+/// intersection drops them). This keeps unrelated solids (e.g. text tools on
+/// different faces of a die) from interacting at all, so a failure or
+/// tolerance sensitivity in one cut cannot reach another, and avoids
+/// classifying faces against solids they cannot touch.
 pub fn boolean(
+    mut ctx: Context,
+    a: SolidSetId,
+    b: SolidSetId,
+    op: BoolOp,
+) -> Result<(Context, SolidSetId)> {
+    let a_solids = ctx.solid_set(a).solids.clone();
+    let b_solids = ctx.solid_set(b).solids.clone();
+    if a_solids.len() + b_solids.len() <= 2
+        || !solids_have_reliable_bboxes(&ctx, &a_solids, &b_solids)
+    {
+        return boolean_core(ctx, a, b, op);
+    }
+
+    let na = a_solids.len();
+    let all: Vec<SolidId> = a_solids.iter().chain(b_solids.iter()).copied().collect();
+    let bboxes: Vec<Aabb> = all.iter().map(|&sid| solid_bbox(&ctx, sid)).collect();
+    let scene = bboxes
+        .iter()
+        .fold(Aabb::empty(), |acc, bb| acc.union(bb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    // Same order of magnitude as the boolean's own snap distance, so solids
+    // that merely touch (coincident faces) stay in one group.
+    let margin = 1e-6 * scene;
+
+    // Union-find over (a solids, then b solids); only a-b overlaps connect.
+    let mut parent: Vec<usize> = (0..all.len()).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..na {
+        for j in na..all.len() {
+            if bbox_overlap(&bboxes[i], &bboxes[j], margin) {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+    // Groups in order of first appearance, so results are deterministic.
+    let mut order: Vec<usize> = Vec::new();
+    let mut groups: BTreeMap<usize, (Vec<SolidId>, Vec<SolidId>)> = BTreeMap::new();
+    for (idx, &sid) in all.iter().enumerate() {
+        let root = find(&mut parent, idx);
+        if !groups.contains_key(&root) {
+            order.push(root);
+        }
+        let entry = groups.entry(root).or_default();
+        if idx < na {
+            entry.0.push(sid);
+        } else {
+            entry.1.push(sid);
+        }
+    }
+    if order.len() == 1 {
+        return boolean_core(ctx, a, b, op);
+    }
+
+    let mut out: Vec<SolidId> = Vec::new();
+    for root in order {
+        let (ga, gb) = groups.remove(&root).unwrap_or_default();
+        match (ga.is_empty(), gb.is_empty()) {
+            (false, false) => {
+                let sa = ctx.add_solid_set(ga, 0);
+                let sb = ctx.add_solid_set(gb, 0);
+                let (next, result) = boolean_core(ctx, sa, sb, op)?;
+                ctx = next;
+                out.extend(ctx.solid_set(result).solids.iter().copied());
+            }
+            (false, true) => {
+                if op != BoolOp::Intersection {
+                    out.extend(ga);
+                }
+            }
+            (true, false) => {
+                if op == BoolOp::Union {
+                    out.extend(gb);
+                }
+            }
+            (true, true) => {}
+        }
+    }
+    let set = ctx.add_solid_set(out, 0);
+    Ok((ctx, set))
+}
+
+/// Bounding box of one solid from its faces' boundary curves.
+fn solid_bbox(ctx: &Context, sid: SolidId) -> Aabb {
+    let solid = ctx.solid(sid);
+    let mut b = Aabb::empty();
+    for sh in std::iter::once(&solid.outer).chain(solid.inners.iter()) {
+        for &f in &ctx.shell(*sh).faces {
+            b = b.union(&ctx.face_bbox(f));
+        }
+    }
+    b
+}
+
+/// Face bounding boxes come from boundary curves, which bound a face only when
+/// it is ruled between them. Planes and extrusions are; spheres, cones and
+/// cylinders may bulge past their boundary, so any such solid disables
+/// partitioning and the whole pair goes through the full pipeline.
+fn solids_have_reliable_bboxes(ctx: &Context, a: &[SolidId], b: &[SolidId]) -> bool {
+    a.iter().chain(b.iter()).all(|&sid| {
+        let solid = ctx.solid(sid);
+        std::iter::once(&solid.outer)
+            .chain(solid.inners.iter())
+            .all(|sh| {
+                ctx.shell(*sh).faces.iter().all(|&f| {
+                    matches!(
+                        ctx.surface(ctx.face(f).surface),
+                        Surface::Plane(_) | Surface::Extrusion(_)
+                    )
+                })
+            })
+    })
+}
+
+fn boolean_core(
     mut ctx: Context,
     a: SolidSetId,
     b: SolidSetId,
@@ -3820,6 +3954,73 @@ mod tests {
             mesh.volume(),
             expected
         );
+    }
+
+    /// Cuboids as separate solids, combined into one solid set per call.
+    fn solid_set_of_cubes(ctx: &mut Context, cubes: &[(f64, f64)]) -> SolidSetId {
+        let mut solids = Vec::new();
+        for &(size, x) in cubes {
+            let set = build_cuboid(ctx, size, size, size, Mat4::translation(x, 0.0, 0.0)).unwrap();
+            solids.extend(ctx.solid_set(set).solids.iter().copied());
+        }
+        ctx.add_solid_set(solids, 0)
+    }
+
+    fn set_volume(ctx: &mut Context, set: SolidSetId) -> (usize, f64) {
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        (ctx.solid_set(set).solids.len(), mesh.volume())
+    }
+
+    #[test]
+    fn disjoint_solids_are_not_run_through_the_pipeline() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 200.0)]);
+        let faces_before = ctx.faces().count();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        // No face was split, created or copied: the operands are passed through.
+        assert_eq!(ctx.faces().count(), faces_before);
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 3);
+        assert!((volume - 3000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn partitioned_difference_only_cuts_the_overlapping_group() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        // One subtractor overlaps the first cube, one is far from everything.
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 2);
+        assert!((volume - 1500.0).abs() < 1e-6 * 1500.0, "volume {volume}");
+    }
+
+    #[test]
+    fn partitioned_intersection_drops_unmatched_solids() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 1);
+        assert!((volume - 500.0).abs() < 1e-6 * 500.0, "volume {volume}");
+    }
+
+    #[test]
+    fn partitioned_union_merges_only_the_overlapping_group() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        // (cube0 U cube@5) is one solid of volume 1500, plus two untouched cubes.
+        assert_eq!(solids, 3);
+        assert!((volume - 3500.0).abs() < 1e-6 * 3500.0, "volume {volume}");
     }
 
     #[test]
