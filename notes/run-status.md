@@ -658,3 +658,16 @@ The oracle (two solids, 450π) is unchanged.
   No further numeric attempts at ≤1e-8 per the stall rule.
   Counts: cargo 192 / 2 ignored (199 with extension-module lib); pytest all
   green, 1m19s.
+- Step 5 (done, first attempt): flush tool caps fixed. Cause (via the existing
+  `JEF_DEBUG` trace): with overcut 0 the tool's end walls sit ~1e-17 off the die
+  plane, so the plane-cut curve lay *along each wall's own boundary*. The
+  duplicate coincident half-edge made the DCEL cycle walk the wall boundary
+  repeatedly (192-point outer loop) and `sample_region` found no sample, so the
+  wall was dropped and the result was open. Fix: `cut_runs_along_boundary`
+  (`boolean.rs`) ignores a straight cut whose sample points (ends, quarters,
+  mid) all lie on straight boundary edges of the face, decided in 3D. A first
+  version used the uv `OnBoundary` verdict and broke squares at 1e-7: that test
+  uses one isotropic tolerance for anisotropic natural uv (same root as the
+  1e5 gap). `test_flush_tool_cap` now covers all 6 cube and 8 octahedron faces
+  at s = 1, 10 (28 cases); the xfail is gone. Remaining xfail: squares at 1e5.
+  Counts: cargo 192 / 2 ignored (199 lib), pytest all green, 1m20s.

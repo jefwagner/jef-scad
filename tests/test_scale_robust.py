@@ -349,19 +349,27 @@ def test_tiny_extrusion_meshes(s):
     assert mesh.volume() == pytest.approx((0.3 * s) ** 2 * 0.2 * s, rel=1e-6)
 
 
-# ------------------------------------------------ known gap: flush tool caps
+# ------------------------------------------------------ flush tool caps
+#
+# A tool cap exactly flush with the die face (overcut 0). Rotation roundoff puts
+# the tool's end walls ~1e-17 off the die plane, so the plane-cut curve lay
+# along each wall's own boundary; the duplicate half-edge made the cycle
+# enumeration walk the boundary repeatedly and the wall had no sample point.
+# Cuts that run entirely along the face's boundary are now ignored.
 
 
-@pytest.mark.xfail(
-    reason="known gap: a tool cap exactly flush (overcut 0) with a rotated die face "
-    "is detected as coincident/overlapping but the coplanar patch handling leaves "
-    "an open result (rotation roundoff ~1e-17 in the cap's plane); dice avoids it "
-    "with a small relative overcut. See notes/scale-sensitivity-booleans.md.",
-    strict=False,
+@pytest.mark.parametrize(
+    "shape,face,s",
+    [
+        (shape, face, s)
+        for shape, count in (("cube", 6), ("octa", 8))
+        for face in range(count)
+        for s in ORIENTATION_SCALES
+    ],
 )
-@pytest.mark.parametrize("s,face", [(1.0, 1), (1.0, 2), (10.0, 0), (10.0, 2)])
-def test_flush_tool_cap_on_cube_faces(s, face):
-    node = cube(s)
-    result = js.difference(node, dice.extrude_on_face(square(0.3 * s), node.faces()[face], 0.1 * s, 0.0))
-    mesh = assert_valid(result)
-    assert mesh.volume() == pytest.approx(s**3 - (0.3 * s) ** 2 * 0.1 * s, rel=1e-6)
+def test_flush_tool_cap(shape, face, s):
+    node = cube(s) if shape == "cube" else octahedron(s)
+    base = node.mesh().volume()
+    tool = dice.extrude_on_face(square(0.3 * s), node.faces()[face], 0.1 * s, 0.0)
+    mesh = assert_valid(js.difference(node, tool))
+    assert mesh.volume() == pytest.approx(base - (0.3 * s) ** 2 * 0.1 * s, rel=1e-6)

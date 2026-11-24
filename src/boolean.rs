@@ -2733,6 +2733,48 @@ struct Candidate {
 /// Preconditions (checked by the caller): every cut endpoint is already a
 /// b-rep vertex, and every boundary edge is already split at those endpoints.
 /// The DCEL itself is transient and may contain dangling half-edges.
+/// True when `cut` is a straight edge lying along the straight boundary edges of
+/// `face_id`: sample points along it (ends, quarter points, midpoint) each lie
+/// on some straight boundary edge. The boundary may be split into several edges
+/// at points where the cut is not, so each sample is matched independently.
+fn cut_runs_along_boundary(ctx: &Context, face_id: FaceId, cut: EdgeId) -> bool {
+    let line_chord = |e: &crate::brep::Edge| -> Option<(Point3, Point3)> {
+        matches!(ctx.curve3(e.curve), Curve3::Line(_))
+            .then(|| (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point))
+    };
+    let Some((c0, c1)) = line_chord(ctx.edge(cut)) else {
+        return false;
+    };
+    let eps = 1e-9
+        * ctx
+            .face_bbox(face_id)
+            .diagonal()
+            .max(crate::tolerance::MIN_SCALE);
+    let face = ctx.face(face_id);
+    let mut chords: Vec<(Point3, Point3)> = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let be = ctx.coedge(cid).edge;
+            if be != cut
+                && let Some(chord) = line_chord(ctx.edge(be))
+            {
+                chords.push(chord);
+            }
+        }
+    }
+    let near_boundary = |p: Point3| {
+        chords.iter().any(|&(b0, b1)| {
+            let d = b1 - b0;
+            let len2 = d.dot(d);
+            len2 > 0.0 && {
+                let t = ((p - b0).dot(d) / len2).clamp(0.0, 1.0);
+                p.distance(b0 + d * t) <= eps
+            }
+        })
+    };
+    (0..=4).all(|k| near_boundary(c0 + (c1 - c0) * (k as f64 / 4.0)))
+}
+
 fn split_face_candidates(
     ctx: &Context,
     face_id: FaceId,
@@ -2817,6 +2859,15 @@ fn split_face_candidates(
             ) {
                 return topology("boolean: cut pcurve leaves its face uv domain");
             }
+        }
+        // A straight cut that runs along one of the face's own straight
+        // boundary edges (a wall whose end sits within roundoff of the other
+        // solid's face) adds no information; as a second, coincident half-edge
+        // it makes the cycle enumeration traverse the boundary repeatedly and
+        // the region unsampleable. Decided in 3D from the endpoints, because
+        // the uv boundary test uses one isotropic tolerance for anisotropic uv.
+        if cut_runs_along_boundary(ctx, face_id, edge) {
+            continue;
         }
         seen.insert(edge.0);
         payloads.push((edge, pc));
