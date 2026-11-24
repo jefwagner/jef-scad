@@ -611,3 +611,22 @@ The oracle (two solids, 450π) is unchanged.
   flush tool caps on some rotated faces, compile caching, curved-SSI tolerances.
 - Budget: 7 steps done, 9 commits of 16, ~1.3 h of 6 h wall-clock (Pro plan; no
   spend tracking). Report: `notes/unsupervised-2026-11-24-scale-robust-booleans.md`.
+
+## Run 20 — compile cache and silent-failure hardening (2026-11-24)
+
+- Start: 2026-11-24T23:26:23Z, branch `compile-cache`, start commit `ac1c9aa`.
+  Budget: 6 steps / 12 commits / 4 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 188 passed / 2 ignored; `pytest` 295 passed / 5 xfailed
+  (+8 new equivalence tests in `tests/test_compile_cache.py`), wall time
+  **3m28s**. fmt/clippy clean.
+- Baseline timings (`examples/time-compile.py`; every call recompiles):
+
+  | case | faces() | mesh() | num_solids() |
+  |---|---|---|---|
+  | cuboid | ~0 | ~0 | ~0 |
+  | d8 + 8 squares | 0.47 s | 0.48 s | 0.48 s |
+  | d8 + 8 labels | 2.86 s | 2.91 s | 2.87 s |
+
+### Step log
+
+- Step 1 (done): timing script + equivalence tests (pass before caching).
