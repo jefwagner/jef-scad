@@ -1294,7 +1294,7 @@ impl PyNode {
         }
         Ok(PyMesh {
             mesh,
-            context: Some(compiled.model.clone()),
+            context: Some(Arc::clone(&compiled)),
         })
     }
 
@@ -1412,7 +1412,7 @@ pub struct PyMesh {
     mesh: Mesh,
     /// Present for meshes produced from a `Node`; required for surface-aware
     /// refinement. Imported STL/OBJ meshes have no b-rep context.
-    context: Option<Context>,
+    context: Option<Arc<CompiledNode>>,
 }
 
 fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<Py<PyAny>> {
@@ -1559,7 +1559,7 @@ impl PyMesh {
             legalize_curved,
         };
         let stats = if let Some(ctx) = &self.context {
-            refine_mesh_with_context(ctx, &mut self.mesh, &opts).map_err(to_pyerr)?
+            refine_mesh_with_context(&ctx.model, &mut self.mesh, &opts).map_err(to_pyerr)?
         } else {
             if !planar_only || legalize_curved {
                 return Err(PyValueError::new_err(

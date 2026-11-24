@@ -635,3 +635,10 @@ The oracle (two solids, 450π) is unchanged.
   entries, successes only (errors recompute and repeat the same message), no
   lock held while compiling. pytest 3m28s -> 1m19s; d8 + 8 labels repeat
   `faces()` 2.86 s -> 0.01 s, `num_solids()` 2.87 s -> 0.00 s.
+- Step 3 (done): `PyMesh` now holds `Arc<CompiledNode>` instead of cloning the
+  `Context` per `mesh()` call. Shared boolean children are compiled once via
+  the cache (verified by cache hits across `faces()`/`mesh()`/`num_solids()`).
+  d8 + 8 labels: first `faces()` 2.9 s (the one real compile), then `faces()`
+  0.01 s, `mesh()` 0.05 s (pure meshing; default-parameter mesh is not cached
+  because `Mesh` is mutable via `refine`), `num_solids()` 0.00 s. Full pytest
+  1m19s (was 3m28s).
