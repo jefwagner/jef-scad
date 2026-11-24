@@ -1,7 +1,7 @@
 # Approval status
 
-**DRAFT — awaiting approval by jef.** Do not start work until this line is
-replaced by an explicit approval with date/time.
+**Approved**
+2026-11-23 18:39 local time - jef
 
 Branch: `scale-robust-booleans` (already created by jef from `main`; the first
 commit on it is the devcontainer/AGENTS.md housekeeping). Work on this branch.
