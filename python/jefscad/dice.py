@@ -258,7 +258,10 @@ def _coerce_frame(
     return face_frame(face, up=up, rotate=rotate)
 
 
-_MIN_TOOL_OVERCUT = 1e-3
+# Minimum tool overcut as a fraction of the cut depth. It must be relative: an
+# absolute overcut is a large fraction of a small part and negligible on a big
+# one, and the coplanar-cap case it avoids is itself scale-independent.
+_MIN_TOOL_OVERCUT_FRACTION = 1e-3
 
 
 def _extrude_parts_on_face(
@@ -326,7 +329,7 @@ def engrave_on_face(
         path,
         frame,
         depth,
-        max(overcut, _MIN_TOOL_OVERCUT),
+        max(overcut, _MIN_TOOL_OVERCUT_FRACTION * abs(depth)),
     )
     return difference(node, _combine_tools(tools))
 
@@ -440,7 +443,7 @@ def engrave_labels(
                 path,
                 frame,
                 depth,
-                max(overcut, _MIN_TOOL_OVERCUT),
+                max(overcut, _MIN_TOOL_OVERCUT_FRACTION * abs(depth)),
             )
         )
     if not tools:

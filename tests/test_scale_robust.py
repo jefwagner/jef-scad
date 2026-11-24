@@ -9,6 +9,8 @@ The unit-scale failures originally seen here were a units bug in
 tolerance problem; ``test_small_tool_side_plane_crossing_outside_face`` pins it.
 """
 
+import functools
+
 import pytest
 
 import jefscad as js
@@ -67,6 +69,13 @@ def engrave_squares(node, indices, side, depth):
     return js.difference(node, tool)
 
 
+@functools.lru_cache(maxsize=None)
+def reference(kind):
+    """(signature, volume / s**3) of the REF_SCALE result, computed once."""
+    result = {"squares": square_result, "labels": label_result}[kind](REF_SCALE)
+    return signature(result), result.mesh().volume() / REF_SCALE**3
+
+
 def assert_valid(result):
     mesh = result.mesh()
     assert mesh.is_watertight()
@@ -98,12 +107,13 @@ def square_result(s):
     ],
 )
 def test_octahedron_squares_all_faces_scale_invariant(s):
-    mesh = assert_valid(square_result(s))
+    result = square_result(s)
+    mesh = assert_valid(result)
     expected = (4.0 / 3.0) * s**3 - 8 * (0.3 * s) ** 2 * (0.2 * s)
     assert mesh.volume() == pytest.approx(expected, rel=1e-3)
-    ref = square_result(REF_SCALE)
-    assert signature(square_result(s)) == signature(ref)
-    assert mesh.volume() / s**3 == pytest.approx(ref.mesh().volume() / REF_SCALE**3, rel=1e-6)
+    ref_signature, ref_volume = reference("squares")
+    assert signature(result) == ref_signature
+    assert mesh.volume() / s**3 == pytest.approx(ref_volume, rel=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -143,9 +153,9 @@ def test_octahedron_labels_scale_invariant(s):
     result = label_result(s)
     mesh = assert_valid(result)
     assert result.num_solids() == 1
-    ref = label_result(REF_SCALE)
-    assert signature(result) == signature(ref)
-    assert mesh.volume() / s**3 == pytest.approx(ref.mesh().volume() / REF_SCALE**3, rel=1e-6)
+    ref_signature, ref_volume = reference("labels")
+    assert signature(result) == ref_signature
+    assert mesh.volume() / s**3 == pytest.approx(ref_volume, rel=1e-6)
 
 
 # ------------------------------------------- 3. orientation sweep (cube + d8)
@@ -274,3 +284,43 @@ def test_untouched_octahedron_faces_gain_no_vertices(s):
     outer_sizes = sorted(len(f["loops"][0]) for f in result.faces())
     # Eight octahedron faces stay triangles; the tool walls and cap are 4-gons.
     assert outer_sizes == [3] * 8 + [4] * 5
+
+
+# ------------------------------------------------------- extreme scales
+#
+# Beyond the 1..100 range of the main sweep. The dice engraving overcut used to
+# be an absolute 1e-3, which broke labels at 1e-4 (larger than the die) and at
+# 1e3 (a pcurve consistency error equal to the overcut).
+
+
+@pytest.mark.parametrize("s", [1e-4, 1e-3, 1e3, 1e4])
+def test_extreme_scale_labels(s):
+    result = label_result(s)
+    mesh = assert_valid(result)
+    assert result.num_solids() == 1
+    ref_signature, ref_volume = reference("labels")
+    assert signature(result) == ref_signature
+    assert mesh.volume() / s**3 == pytest.approx(ref_volume, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    "s",
+    [
+        1e-4,
+        1e-3,
+        1e3,
+        1e4,
+        pytest.param(
+            1e5,
+            marks=pytest.mark.xfail(
+                reason="known gap: 'cut pcurve leaves its face uv domain' at 1e5; "
+                "see notes/tolerance-audit.md (anisotropic natural-uv tolerances)",
+                strict=False,
+            ),
+        ),
+    ],
+)
+def test_extreme_scale_squares(s):
+    mesh = assert_valid(square_result(s))
+    expected = (4.0 / 3.0) * s**3 - 8 * (0.3 * s) ** 2 * (0.2 * s)
+    assert mesh.volume() == pytest.approx(expected, rel=1e-3)

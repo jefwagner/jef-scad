@@ -949,9 +949,12 @@ impl Context {
                     .length()
                     .max(want.length())
                     .max(crate::tolerance::MIN_SCALE);
-                if p3.distance(want) > 1e-7 * r {
+                let err = p3.distance(want);
+                if err > 1e-7 * r {
                     return topology(format!(
-                        "coedge {ci:?} pcurve is inconsistent with its 3D curve"
+                        "coedge {ci:?} pcurve is inconsistent with its 3D curve \
+                         (face {face_id:?}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                        1e-7 * r
                     ));
                 }
             }
