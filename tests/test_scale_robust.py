@@ -306,6 +306,8 @@ def test_extreme_scale_labels(s):
 @pytest.mark.parametrize(
     "s",
     [
+        1e-6,
+        1e-5,
         1e-4,
         1e-3,
         1e3,

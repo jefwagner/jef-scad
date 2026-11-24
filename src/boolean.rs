@@ -220,7 +220,7 @@ pub fn boolean(
     let area_contact = pairs.iter().any(|(fb, fa, _)| {
         face_is_straight(&ctx, *fa)
             && face_is_straight(&ctx, *fb)
-            && pair_overlap_area(&ctx, *fa, *fb, &tol) > 1e-9
+            && pair_overlap_area(&ctx, *fa, *fb, &tol) > positive_overlap_area(&ctx, *fa, *fb)
     });
     let mut merged_faces: Vec<FaceId> = Vec::new();
     let mut dropped: Vec<FaceId> = Vec::new();
@@ -2943,7 +2943,8 @@ fn has_straight_coincident_pair(ctx: &Context, a: SolidSetId, b: SolidSetId, sna
                 continue;
             }
             if faces_overlap(ctx, fa, fb)
-                && pair_overlap_area(ctx, fa, fb, &Tolerance::default()) > 1e-9
+                && pair_overlap_area(ctx, fa, fb, &Tolerance::default())
+                    > positive_overlap_area(ctx, fa, fb)
             {
                 return true;
             }
@@ -2987,6 +2988,7 @@ fn face_is_straight(ctx: &Context, f: FaceId) -> bool {
 fn face_loops_uv(ctx: &Context, f: FaceId, plane: &Plane) -> Vec<Vec<Point2>> {
     let face = ctx.face(f);
     let mut out = Vec::new();
+    let dedup = 1e-9 * ctx.face_bbox(f).diagonal().max(crate::tolerance::MIN_SCALE);
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
         let mut pts: Vec<Point2> = Vec::new();
         for &cid in &ctx.loop_(*lid).coedges {
@@ -2998,12 +3000,12 @@ fn face_loops_uv(ctx: &Context, f: FaceId, plane: &Plane) -> Vec<Vec<Point2>> {
             };
             for v in [a, b] {
                 let p = uv_of_point(plane, ctx.vertex(v).point);
-                if pts.last().map(|q| q.distance(p)).unwrap_or(1.0) > 1e-9 {
+                if pts.last().map(|q| q.distance(p)).unwrap_or(f64::INFINITY) > dedup {
                     pts.push(p);
                 }
             }
         }
-        if pts.len() > 1 && pts.first().unwrap().distance(*pts.last().unwrap()) <= 1e-9 {
+        if pts.len() > 1 && pts.first().unwrap().distance(*pts.last().unwrap()) <= dedup {
             pts.pop();
         }
         if pts.len() >= 3 {
@@ -3624,13 +3626,30 @@ fn aabb_corners(b: &Aabb) -> Vec<Point3> {
     out
 }
 
+/// Smallest coplanar overlap area that counts as area contact (as opposed to
+/// edge or point contact): a fixed fraction of the smaller face's extent
+/// squared, so the decision does not depend on the model's units.
+fn positive_overlap_area(ctx: &Context, fa: FaceId, fb: FaceId) -> f64 {
+    let scale = ctx
+        .face_bbox(fa)
+        .diagonal()
+        .min(ctx.face_bbox(fb).diagonal())
+        .max(crate::tolerance::MIN_SCALE);
+    1e-9 * scale * scale
+}
+
 fn bbox_contains(outer: &Aabb, inner: &Aabb) -> bool {
-    outer.min.x <= inner.min.x + 1e-9
-        && outer.min.y <= inner.min.y + 1e-9
-        && outer.min.z <= inner.min.z + 1e-9
-        && outer.max.x >= inner.max.x - 1e-9
-        && outer.max.y >= inner.max.y - 1e-9
-        && outer.max.z >= inner.max.z - 1e-9
+    let m = 1e-9
+        * outer
+            .diagonal()
+            .max(inner.diagonal())
+            .max(crate::tolerance::MIN_SCALE);
+    outer.min.x <= inner.min.x + m
+        && outer.min.y <= inner.min.y + m
+        && outer.min.z <= inner.min.z + m
+        && outer.max.x >= inner.max.x - m
+        && outer.max.y >= inner.max.y - m
+        && outer.max.z >= inner.max.z - m
 }
 
 impl Orientation {
