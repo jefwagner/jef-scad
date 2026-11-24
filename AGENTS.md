@@ -36,12 +36,11 @@ classification, shell reassembly) are the risk concentration, so `pip2d`,
 ray-surface intersection, point-in-solid, and DCEL cycle enumeration are built
 and tested standalone before being assembled.
 
-**Status (2026-11-24):** the first unsupervised runs reached Tier 1 and the
-viewer/color/diagnostics tracks (see `notes/run-status.md`). About 23k lines of
-Rust exist, with `cargo test` 184 passed / 2 ignored and `pytest` 163 passed.
-`notes/remaining-work.md` is the roadmap; the current focus is scale-robust
-booleans (`notes/scale-sensitivity-booleans.md`), the first half of roadmap
-track 4. `goal.md` holds the prompt for the current/most recent run.
+**Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
+viewer/color/diagnostics tracks, and scale-robust planar booleans (see
+`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 188
+passed / 2 ignored and `pytest` 295 passed / 5 xfailed. `notes/remaining-work.md`
+is the roadmap; no `goal.md` exists between runs.
 
 ## System layout
 
