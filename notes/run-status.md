@@ -630,3 +630,8 @@ The oracle (two solids, 450π) is unchanged.
 ### Step log
 
 - Step 1 (done): timing script + equivalence tests (pass before caching).
+- Step 2 (done, `compile_node` memoized in `src/py.rs`): cache keyed by
+  `(node id, bits of accumulated transform)`, `Arc<CompiledNode>`, FIFO cap 256
+  entries, successes only (errors recompute and repeat the same message), no
+  lock held while compiling. pytest 3m28s -> 1m19s; d8 + 8 labels repeat
+  `faces()` 2.86 s -> 0.01 s, `num_solids()` 2.87 s -> 0.00 s.
