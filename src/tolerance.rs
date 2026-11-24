@@ -8,6 +8,15 @@ use crate::linalg::Point3;
 /// This is a continuity tolerance, not a display or mesh-quality threshold.
 pub const TANGENT_ANGLE_EPS: f64 = 1e-7;
 
+/// Floor for a *length scale* used to build a relative tolerance.
+///
+/// It exists only to keep a degenerate (zero-extent) scale from collapsing a
+/// tolerance to exactly zero. It is deliberately far below any physical length,
+/// so that models authored in any units (millimetres, metres, or unit-sized)
+/// get the same relative behaviour. Do not use `.max(1.0)` for this: that bakes
+/// in the assumption that models are about one unit across.
+pub const MIN_SCALE: f64 = 1e-30;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tolerance {
     pub eps_rel: f64,

@@ -8,6 +8,7 @@ points and nodes between face-local coordinates and world coordinates.
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -258,7 +259,10 @@ def _coerce_frame(
     return face_frame(face, up=up, rotate=rotate)
 
 
-_MIN_TOOL_OVERCUT = 1e-3
+# Minimum tool overcut as a fraction of the cut depth. It must be relative: an
+# absolute overcut is a large fraction of a small part and negligible on a big
+# one, and the coplanar-cap case it avoids is itself scale-independent.
+_MIN_TOOL_OVERCUT_FRACTION = 1e-3
 
 
 def _extrude_parts_on_face(
@@ -326,7 +330,7 @@ def engrave_on_face(
         path,
         frame,
         depth,
-        max(overcut, _MIN_TOOL_OVERCUT),
+        max(overcut, _MIN_TOOL_OVERCUT_FRACTION * abs(depth)),
     )
     return difference(node, _combine_tools(tools))
 
@@ -379,6 +383,78 @@ def _normalize_labels(labels: Any) -> list[tuple[int, Any]]:
     return out
 
 
+class EngravingWarning(UserWarning):
+    """An engraving request is likely to cut or draw outside where intended."""
+
+
+def _point_in_polygon(point: Vec2, poly: Sequence[Vec2]) -> bool:
+    x, y = point
+    inside = False
+    for i, (x0, y0) in enumerate(poly):
+        x1, y1 = poly[(i + 1) % len(poly)]
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _ray_boundary_distance(poly: Sequence[Vec2], direction: Vec2) -> float | None:
+    """Distance from the origin along ``direction`` to the polygon boundary."""
+    dx, dy = direction
+    best: float | None = None
+    for i, (ax, ay) in enumerate(poly):
+        bx, by = poly[(i + 1) % len(poly)]
+        ex, ey = bx - ax, by - ay
+        denom = dx * ey - dy * ex
+        if abs(denom) <= 1e-300:
+            continue
+        t = (ax * ey - ay * ex) / denom
+        s = (ax * dy - ay * dx) / denom
+        if t > 0.0 and -1e-12 <= s <= 1.0 + 1e-12 and (best is None or t < best):
+            best = t
+    return best
+
+
+def _text_fit(frame: FaceFrame, font: str, text: Any) -> float | None:
+    """Largest slot size at which the text block fits inside the face outline.
+
+    The slot is the ``target_size`` of ``font_text`` with ``margin=0``: the text
+    block is centered on the face origin and its longest side equals the slot.
+    The block is a rectangle, so this is the largest ``k`` such that the
+    rectangle with half extents ``k * (hw, hh)`` lies inside the outer loop,
+    found by casting rays from the origin through points along its perimeter.
+    The result is a pure ratio, so it does not depend on units.
+
+    Returns ``None`` when the face has no loops or the origin is not inside the
+    outer loop (a non-convex face), in which case no shape-aware size is known.
+    """
+    if not frame.loops:
+        return None
+    poly = [frame.to_local(p) for p in frame.loops[0]]
+    if len(poly) < 3 or not _point_in_polygon((0.0, 0.0), poly):
+        return None
+    lo, hi = font_text(font, _label_text(text), target_size=1.0, margin=0.0).bounds()
+    hw = 0.5 * (hi[0] - lo[0])
+    hh = 0.5 * (hi[1] - lo[1])
+    if not (hw > 0.0 or hh > 0.0):
+        return None
+    samples: list[Vec2] = []
+    n = 8
+    for i in range(n + 1):
+        f = -1.0 + 2.0 * i / n
+        samples += [(f * hw, -hh), (f * hw, hh), (-hw, f * hh), (hw, f * hh)]
+    fit: float | None = None
+    for sx, sy in samples:
+        if sx == 0.0 and sy == 0.0:
+            continue
+        # The ray direction is the sample itself, so the hit parameter ``t`` is
+        # the factor by which the block can grow before this point leaves.
+        t = _ray_boundary_distance(poly, (sx, sy))
+        if t is None:
+            continue
+        fit = t if fit is None else min(fit, t)
+    return fit
+
+
 def _fitted_face_text(
     face: dict[str, Any],
     font: str,
@@ -389,14 +465,80 @@ def _fitted_face_text(
     up: Vec3,
 ) -> tuple[FaceFrame, Path2D]:
     frame = face_frame(face, up=up, rotate=rotate)
+    fit = _text_fit(frame, font, text)
     target = size
     if target is None:
         (lo, hi) = face_outline(face, frame).bounds()
         target = min(hi[0] - lo[0], hi[1] - lo[1])
         if not target > 0.0:
             raise ValueError("face has zero local extent")
+        # The bounding box over-estimates the usable area of non-rectangular
+        # faces (a triangle's bbox is far larger than its inscribed area), so
+        # never exceed the size at which the text block fits the face outline.
+        if fit is not None:
+            target = min(target, fit)
+    elif fit is not None and size * (1.0 - 2.0 * margin) > fit * (1.0 + 1e-9):
+        warnings.warn(
+            f"size {size:g} is larger than the {fit / (1.0 - 2.0 * margin):.3g} that fits "
+            f"inside face {frame.index} with margin {margin:g}; the text will extend past "
+            "the face edge",
+            EngravingWarning,
+            stacklevel=3,
+        )
     path = font_text(font, _label_text(text), target_size=target, margin=margin)
     return frame, path
+
+
+def _ray_depth(faces: Sequence[dict[str, Any]], frame: FaceFrame) -> float | None:
+    """Distance from the face origin, into the solid, to its next planar face.
+
+    Only planar faces are considered, so the answer is ``None`` (unknown) when
+    the ray might leave through a curved face.
+    """
+    direction = _mul(frame.n, -1.0)
+    best: float | None = None
+    for face in faces:
+        if face.get("index") == frame.index:
+            continue
+        if face.get("surface") != "plane":
+            return None
+        normal = _unit(tuple(face["normal"]))
+        denom = _dot(direction, normal)
+        if abs(denom) <= 1e-12:
+            continue
+        loops = face.get("loops") or ()
+        if not loops:
+            continue
+        t = _dot(_sub(tuple(loops[0][0]), frame.origin), normal) / denom
+        if t <= 0.0:
+            continue
+        hit = _add(frame.origin, _mul(direction, t))
+        base = tuple(loops[0][0])
+        u = _perp(normal)
+        v = _cross(normal, u)
+
+        def local(p: Vec3) -> Vec2:
+            d = _sub(tuple(p), base)
+            return (_dot(d, u), _dot(d, v))
+
+        if _point_in_polygon(local(hit), [local(p) for p in loops[0]]) and (
+            best is None or t < best
+        ):
+            best = t
+    return best
+
+
+def _warn_if_too_deep(
+    faces: Sequence[dict[str, Any]], frame: FaceFrame, depth: float
+) -> None:
+    thickness = _ray_depth(faces, frame)
+    if thickness is not None and depth > thickness * (1.0 + 1e-9):
+        warnings.warn(
+            f"depth {depth:g} exceeds the part thickness {thickness:.3g} under face "
+            f"{frame.index}; the tool will cut through the opposite side",
+            EngravingWarning,
+            stacklevel=3,
+        )
 
 
 def engrave_labels(
@@ -416,6 +558,12 @@ def engrave_labels(
     ``labels`` maps zero-based face indices to a string, or to a sequence of
     strings which are stacked as lines. All text is fitted to the face and
     placed upright from the same local frame used by ``face_preview``.
+
+    With ``size=None`` the text is sized to the face outline, never larger than
+    fits inside it (a triangle gets smaller text than its bounding box would
+    allow). An :class:`EngravingWarning` is issued when an explicit ``size``
+    would extend past the face edge, or when ``depth`` exceeds the part
+    thickness under a face (checked against planar faces only).
     """
     faces = node.faces()
     tools = []
@@ -435,12 +583,13 @@ def engrave_labels(
             face_rotate,
             up,
         )
+        _warn_if_too_deep(faces, frame, depth)
         tools.extend(
             _extrude_parts_on_face(
                 path,
                 frame,
                 depth,
-                max(overcut, _MIN_TOOL_OVERCUT),
+                max(overcut, _MIN_TOOL_OVERCUT_FRACTION * abs(depth)),
             )
         )
     if not tools:
@@ -469,6 +618,7 @@ def face_preview(
 
 
 __all__ = [
+    "EngravingWarning",
     "FaceFrame",
     "engrave_labels",
     "engrave_on_face",

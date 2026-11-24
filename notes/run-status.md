@@ -584,3 +584,30 @@ The oracle (two solids, 450π) is unchanged.
 - Second manual-test follow-up: added a custom anywidget camera message + Python
   `on_msg` handler, and split the example `mo.state` declaration/readout into
   separate cells to avoid a state-definition/read cycle.
+
+## Run 19 — scale-robust booleans (2026-11-24)
+
+- Start: 2026-11-24T00:39:35+00:00, branch `scale-robust-booleans`, start commit
+  `7c4ecc1`. Budget: 7 steps / 16 commits / 6 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 184 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 191 passed / 2 ignored; `pytest` 163 passed; fmt and
+  clippy clean.
+
+### Run 19 outcome (scale-robust booleans landed)
+
+- Root cause of the unit-scale d8 failures was **not** an epsilon: a units
+  mismatch in `edge_face_intersections` (plane-frame uv tested against natural
+  uv contours). Fixed with `project_to_surface`; all unit-scale cases pass.
+- Also: relative planar-path tolerances (`tolerance::MIN_SCALE`), relative
+  `dice` overcut, bbox-connected group partitioning in `boolean()`, boolean
+  errors with operation/group/operand extents/open-edge location, shape-aware
+  auto text size and `EngravingWarning`, unit-scale d8 acceptance test and
+  notebook.
+- Counts: `cargo test` 188 passed / 2 ignored; `cargo test --features
+  extension-module --lib` 195 passed / 2 ignored; `pytest` 295 passed /
+  5 xfailed (squares at 1e5; four flush-cap cases). fmt/clippy clean.
+- Validated scale range (octahedron, squares and 8 labels): 1e-6 .. 1e4 (labels
+  to 1e5). Known gaps: squares at 1e5, <=1e-7 (silent uncut result at 1e-8),
+  flush tool caps on some rotated faces, compile caching, curved-SSI tolerances.
+- Budget: 7 steps done, 9 commits of 16, ~1.3 h of 6 h wall-clock (Pro plan; no
+  spend tracking). Report: `notes/unsupervised-2026-11-24-scale-robust-booleans.md`.

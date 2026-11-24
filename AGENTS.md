@@ -36,9 +36,12 @@ classification, shell reassembly) are the risk concentration, so `pip2d`,
 ray-surface intersection, point-in-solid, and DCEL cycle enumeration are built
 and tested standalone before being assembled.
 
-**Status:** `spec/` and `goal.md` are drafted; no implementation code exists
-yet. Next: review/approve the spec and goal, then run the tiered unsupervised
-build and record which tier was reached.
+**Status (2026-11-24):** the first unsupervised runs reached Tier 1 and the
+viewer/color/diagnostics tracks (see `notes/run-status.md`). About 23k lines of
+Rust exist, with `cargo test` 184 passed / 2 ignored and `pytest` 163 passed.
+`notes/remaining-work.md` is the roadmap; the current focus is scale-robust
+booleans (`notes/scale-sensitivity-booleans.md`), the first half of roadmap
+track 4. `goal.md` holds the prompt for the current/most recent run.
 
 ## System layout
 
@@ -64,6 +67,13 @@ build and record which tier was reached.
   If that host file is edited, restart the container — single-file bind mounts
   pin the inode, so the container keeps serving the old content until it is
   restarted (`docker restart <container>` or a fresh `devcontainer up`).
+- Claude Code: installed in the image. Auth is a lab-bot OAuth token mounted
+  read-only at `~/.claude-oauth-token` from host
+  `~/.config/lab-bot/claude-oauth-token` and exported as
+  `CLAUDE_CODE_OAUTH_TOKEN` by `~/.bashrc` (bash shells only). State lives in
+  the named volume `claude-code-${devcontainerId}` on `~/.claude`, with
+  `CLAUDE_CONFIG_DIR` pointing there, so sessions and settings survive a
+  rebuild. The same single-file-mount restart caveat as pi auth applies.
 
 ## Build and test
 
@@ -158,23 +168,40 @@ independently (e.g. overnight or long-running jobs).
 
 1. **Goal stage (conversational)**: work with jef to draft `goal.md` at the repo
    root. It must contain: the goal, constraints, a definition of done, and a
-   **spend cap in dollars** agreed during the conversation. Write `goal.md` as a
+   **work budget** agreed during the conversation (see Budget below). Write `goal.md` as a
    complete prompt — an agent with no other context should be able to do the work
    from it alone.
 2. **Approval gate**: do not start work until jef explicitly approves `goal.md`.
    Revise and re-submit until approved.
-3. **Independent work**: once approved, proceed without further check-ins. Track
-   spend against the cap with:
-   `uv run ~/tools/spend.py --cap <cap from goal.md>`
-   (the script prints session spend and exits non-zero once the cap is exceeded).
-   Check periodically as you work.
-4. **Stop and report**: stop when the goal is met, the cap is exceeded, or the
-   work is blocked. In every case, write a summary email — what was done, what
-   was learned, current state, and next steps, including the final spend from
-   `uv run ~/tools/spend.py` — and send it to jef with:
+3. **Independent work**: once approved, proceed without further check-ins.
+   Track the work budget from `goal.md` (see Budget below) and re-check it after
+   every step.
+4. **Stop and report**: stop when the goal is met, the budget is exhausted, or
+   the work is blocked. In every case, write a summary email — what was done,
+   what was learned, current state, and next steps, including the budget
+   consumed (steps, commits, wall-clock) — and send it to jef with:
    `msmtp -t < summary-email.txt`
    (mail is configured via the mounted `~/.msmtprc`; from address is
    jefwagner@gmail.com).
+
+#### Budget
+
+Claude Code runs on jef's Anthropic Pro plan (OAuth token), so dollar spend is
+**not observable** and `~/tools/spend.py` does not apply to Claude Code
+sessions (it is only meaningful for the pi/OpenRouter key). Instead the budget
+is expressed in things the agent can count:
+
+- an ordered list of **steps**, each ending in a green, committed tree;
+- a **maximum commit count** and a **wall-clock limit** (check with `date`
+  against the recorded start time);
+- a **stall rule**: after two consecutive failed attempts at the same sub-problem,
+  record findings in `notes/` and move on or stop — do not loop.
+
+The plan's own usage limit is a hard backstop: if the session is cut off, the
+last green commit and the notes are the handoff. So keep the tree green, commit
+after each step, and update `notes/` as you go rather than only at the end. If
+a usage-limit or rate-limit message appears, stop starting new work, commit,
+and write the summary email immediately.
 
 ## Git
 

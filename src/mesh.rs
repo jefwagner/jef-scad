@@ -1143,7 +1143,13 @@ impl Mesh {
                 }
             }
             let [a, b, c] = self.triangle_positions(MeshFaceId(face_index));
-            if (b - a).cross(c - a).length() <= 1e-14 {
+            // Relative to the triangle's own size, and only for genuinely zero
+            // area (duplicate or exactly collinear vertices). The old absolute
+            // 1e-14 over-flagged tiny models and never fired on large ones;
+            // nearly-collinear slivers (relative area ~1e-16) are a mesher
+            // quality matter, not a topology error.
+            let longest = (b - a).length().max((c - a).length()).max((c - b).length());
+            if (b - a).cross(c - a).length() <= 1e-18 * longest * longest {
                 return topology(format!("mesh face {face_index} has zero area"));
             }
         }

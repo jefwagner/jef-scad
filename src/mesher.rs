@@ -472,7 +472,7 @@ impl<'a> MeshBuilder<'a> {
         }
         let uspan = (umax - umin).max(1e-12);
         let vspan = (vmax - vmin).max(1e-12);
-        let span = uspan.max(vspan).max(1.0);
+        let span = uspan.max(vspan).max(crate::tolerance::MIN_SCALE);
         let tol = 1e-7 * span;
 
         let mut horiz: Vec<Vec<(Point2, u32)>> = Vec::new();
@@ -683,7 +683,7 @@ impl<'a> MeshBuilder<'a> {
             return Ok(None);
         }
         let h = ext.height;
-        let eps = (h.abs().max(1.0)) * 1e-9;
+        let eps = h.abs().max(crate::tolerance::MIN_SCALE) * 1e-9;
         let mut bottom: Option<Vec<(Point2, u32)>> = None;
         let mut top: Option<Vec<(Point2, u32)>> = None;
         for cid in coedges {
@@ -921,7 +921,7 @@ fn validate_face_pcurves(
     scale: f64,
 ) -> Result<()> {
     let face = ctx.face(face_id);
-    let tol = 1e-7 * scale.max(1.0);
+    let tol = 1e-7 * scale.max(crate::tolerance::MIN_SCALE);
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
         for &cid in &ctx.loop_(*lid).coedges {
             let coedge = ctx.coedge(cid);
@@ -972,7 +972,9 @@ fn normalize_face_domain(
     let scale = loops
         .iter()
         .flat_map(|l| l.iter())
-        .fold(1.0_f64, |scale, p| scale.max(p.0.u.abs()).max(p.0.v.abs()));
+        .fold(crate::tolerance::MIN_SCALE, |scale, p| {
+            scale.max(p.0.u.abs()).max(p.0.v.abs())
+        });
     let eps = 1e-11 * scale;
     for loop_ in loops.iter_mut() {
         dedupe_loop(loop_, eps);

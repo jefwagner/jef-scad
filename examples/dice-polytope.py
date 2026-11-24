@@ -19,13 +19,15 @@ def _():
 
 @app.cell
 def _(js):
+    # A unit-scale octahedron (vertices at +-1 on the axes). Booleans are
+    # scale-independent, so there is no need to model in larger units.
     points = [
-        (0,0,-10),
-        (10,0,0),
-        (-10,0,0),
-        (0,10,0),
-        (0,-10,0),
-        (0,0,10),
+        (0,0,-1),
+        (1,0,0),
+        (-1,0,0),
+        (0,1,0),
+        (0,-1,0),
+        (0,0,1),
     ]
     octohedron = js.convex_hull(points)
     octohedron_mesh = octohedron.mesh()
@@ -48,14 +50,17 @@ def _():
 @app.cell
 def _(Path2DViewer, dice, mo, my_font, my_labels, octohedron):
     mo.vstack([
-        mo.ui.anywidget(Path2DViewer(dice.face_preview(octohedron, index, number, my_font, size=8))) for index, number in my_labels.items()
+        mo.ui.anywidget(Path2DViewer(dice.face_preview(octohedron, index, number, my_font))) for index, number in my_labels.items()
             ])
     return
 
 
 @app.cell
 def _(dice, my_font, my_labels, octohedron):
-    d8 = dice.engrave_labels(octohedron, my_labels, my_font, size=8, depth=0.5)
+    # size=None fits each label to its triangular face; the depth is a few
+    # percent of the 1.155 face-to-face thickness (an EngravingWarning is issued
+    # if it would cut through).
+    d8 = dice.engrave_labels(octohedron, my_labels, my_font, depth=0.05)
     d8_mesh = d8.mesh(delaunay=True)
     return (d8_mesh,)
 

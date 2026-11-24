@@ -1,277 +1,251 @@
 # Approval status
 
-**Approved** 
-2026-11-01 16:54 local time
-jef
+**Approved**
+2026-11-23 18:39 local time - jef
 
-Branch: create `agent/run-2026-11-01-viewer-qol` from `main` at `bec8b1c`.
+Branch: `scale-robust-booleans` (already created by jef from `main`; the first
+commit on it is the devcontainer/AGENTS.md housekeeping). Work on this branch.
 Do not merge to `main`; push the branch.
 
-Proposed spend cap: **$8.00** this session. Summary trigger **$6.50**,
-freeze **$7.00**, stop **$7.50**.
+Budget (Claude Code on jef's Pro plan — dollar spend is not observable; see
+`AGENTS.md` → Budget): **7 ordered steps, at most 16 commits, at most 6 hours
+wall-clock** from the recorded start time. Do not use `~/tools/spend.py`.
 
 # Goal
 
-Bring `MeshViewer` camera controls and lighting up to a predictable orbit-camera
-model, and demonstrate the controls in a new example notebook.
+Make boolean operations behave identically at any model scale, so that the
+unit-scale octahedron (d8) with eight engraved face labels produces a watertight
+manifold — without scaling the points up by 10×. This is the first half of
+roadmap track 4 in `notes/remaining-work.md` ("SSI completeness and tolerance
+robustness"); the detailed analysis is in `notes/scale-sensitivity-booleans.md`.
 
-The camera must be a standard orbital camera. Replace the current
-x-rotation-as-pitch math, which cannot reach the bottom of a solid and makes
-`+z` point downward at the default view.
+Today the same geometry works at 10× and fails at 1× with errors such as
+`open result: edge N has 1 coedges`, `boolean: cut pcurve leaves its face uv
+domain`, `mesh face N has zero area`, and `failed to triangulate face with
+holes`. The cause is a cluster of hard-coded absolute tolerances, no handling of
+spatially disjoint tools, all-or-nothing reassembly with opaque errors, and
+bbox-based text fitting that ignores triangular faces.
 
 # Starting state
 
-- `/workspace`, `main`, clean tree at `bec8b1c`.
-- Baseline: `cargo test` 184 passed / 2 ignored; `cargo test --features
-  extension-module --lib` 191 passed / 2 ignored; `pytest` 157 passed;
-  fmt/clippy clean. Record actual baseline and spend before starting.
-- `python/jefscad/viewers.py` contains two renderers with duplicated local
-  camera state:
-  - WebGL and canvas both use `yaw=-0.6`, `pitch=0.5`, `zoom=1.0`.
-  - The shader treats pitch as an x-axis rotation, not elevation.
-  - The light is a fixed world-space vector.
-  - Double-click resets the local camera; there is no fit control or camera
-    trait.
+- `/workspace`, branch `scale-robust-booleans`. Baseline measured 2026-11-24 on
+  `main`: `cargo test` **184 passed / 2 ignored**; `pytest` **163 passed**.
+  Re-measure before starting and record the numbers and start time in
+  `notes/run-status.md`.
+- `src/` is ~23k lines of Rust. Relevant files: `src/boolean.rs`, `src/mesh.rs`,
+  `src/mesher.rs`, `src/tolerance.rs`, `src/coplanar.rs`, `src/dcel.rs`,
+  `python/jefscad/dice.py`. Existing engraving tests: `tests/test_engrave_face.py`,
+  `tests/test_engrave_labels.py`, `tests/test_face_frame.py`,
+  `tests/test_dice_polytope_workflow.py`, `examples/dice-polytope.py`.
+- The spec in `spec/` is normative. The original jefscad repo is not available.
+  `notes/scale-sensitivity-booleans.md` is the primary analysis; its line
+  references and constants may have drifted — search for them.
 
 # Required reading
 
-`notes/remaining-work.md` item 3, `spec/python-api.md` §8.2,
-`python/jefscad/viewers.py`, `examples/jefscad-examples.py`,
-`tests/test_viewers.py`, `tests/test_viewers_js.py`.
+`AGENTS.md`, `notes/scale-sensitivity-booleans.md`, `notes/remaining-work.md`
+(track 4 and "Other known gaps"), `spec/boolean-ops.md`, `spec/meshing-export.md`,
+`notes/dice-polytope-plan.md`, `notes/design-decisions.md`.
 
-# Camera model
+# Steps (do in order; each ends with a green, committed tree)
 
-Use a standard orbit camera with `pitch` as elevation above the horizon:
+Green means: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`,
+`cargo test --features extension-module --lib`, and, after
+`uv run maturin develop --features extension-module`, `pytest -v` all pass
+(previously ignored tests may stay ignored). New regression tests that are
+expected to fail until a later step must be marked `xfail`/`#[ignore]` with a
+reason naming the step that fixes them, and un-marked in that step.
 
-- `pitch = 0` → horizon view.
-- `pitch = +π/2` → camera above, looking down; `+z` points toward the camera →
-  top view.
-- `pitch = -π/2` → camera below, looking up; `+z` points away from the camera →
-  bottom view.
-- `yaw` is unbounded and periodic. Do not clamp or normalize the stored value;
-  use it directly in `sin`/`cos`.
-- `zoom` is a multiplier on the fitted scale and clamps to `[0.1, 10]`.
-- Drag down increases `pitch` toward the top view; drag up decreases `pitch`
-  toward the bottom view.
-- Exact `±π/2` is allowed; the basis remains well-defined.
+## Step 1 — Scale-parametrized regression suite (tests first)
 
-View basis:
+Add tests, before touching any tolerance:
 
-```text
-right = (-sin(yaw), cos(yaw), 0)
-up    = (-sin(pitch)cos(yaw), -sin(pitch)sin(yaw), cos(pitch))
-depth =  cos(pitch)cos(yaw)x + cos(pitch)sin(yaw)y + sin(pitch)z
-```
+1. Octahedron (vertices `±s` on the axes) with a single square engraving
+   (`0.3·s` × `0.3·s`, depth `0.2·s`) on **each of its 8 faces**, for
+   `s ∈ {1, 2, 10, 20, 100}`. Assert success, watertight manifold, and volume
+   equal to the `s=10` result scaled by `(s/10)^3` within a tight relative
+   tolerance; assert identical face/edge/vertex counts across scales.
+2. The same for the full 8-label engraving via `dice.engrave_labels`, using a
+   size derived from the face inradius (≈ `0.4·s` for this octahedron) and depth
+   `< 0.1·s`.
+3. A face-orientation sweep: the same engraving applied to cube faces in all 6
+   orientations plus the octahedron's 8 faces, at two scales.
+4. Disjoint-tool tests: union of two spatially disjoint solids, and difference
+   with two disjoint subtractors, must equal the combination of the individual
+   results (volume and component count). Include a 1× and a 10× variant.
+5. A small-part test: a ~1 mm-scale cuboid with a 0.1 mm-deep shallow engraving
+   (to cover the case where a model is small in absolute units).
 
-Projection:
+Record which tests fail at the start (expected: most 1× cases). Mark them per
+the rule above. Commit.
 
-```text
-screen_x = dot(point, right)
-screen_y = dot(point, up)
-depth    = dot(point, depth_axis)
-```
+## Step 2 — Tolerance audit and scene-scale tolerances
 
-Both WebGL and canvas must use this same math.
+1. Inventory every hard-coded epsilon/threshold in `src/boolean.rs`,
+   `src/mesh.rs`, `src/mesher.rs`, `src/coplanar.rs`, `src/dcel.rs`,
+   `src/tolerance.rs` (`rg '1e-\d+'`). Write the table (location, value, role,
+   absolute vs relative, decision) to `notes/tolerance-audit.md`.
+2. Introduce (or extend `src/tolerance.rs` with) a single scale-aware tolerance
+   source derived from the scene bounding-box diagonal (and, where a quantity is
+   inherently local — e.g. a face's own extent — from that local scale). Replace
+   absolute thresholds with relative ones. Dimensionless thresholds (cosines,
+   parameter-space ratios) stay as they are; say so in the audit.
+3. Keep scale-invariance as the invariant: results at scale `s` must equal the
+   `s=1` results scaled by `s`. Un-mark the Step 1 tests that now pass.
+4. Do not loosen tolerances to make a test pass at one scale; if a tolerance
+   must change, derive it from scale and re-verify across all scales.
 
-Default camera:
+Commit (split the audit note and the code change into separate commits if
+convenient).
 
-```python
-DEFAULT_CAMERA = {
-    "yaw": -math.pi / 4,
-    "pitch": math.atan(1 / math.sqrt(2)),  # ≈ 0.61548 rad, 35.264°
-    "zoom": 1.0,
-}
-```
+## Step 3 — Bbox-disjoint fast path for union/difference
 
-At this default `+z` projects upward on screen.
+Implement partitioning by connected bounding-box overlap for union and
+difference (and the n-ary forms used by `engrave_labels`): operands/tools whose
+inflated bounding boxes do not overlap are processed independently and the
+results are concatenated as separate shells/components, without running
+surface–surface intersection across unrelated face pairs. Intersection with a
+disjoint operand is empty. Preserve color propagation and the existing
+left-operand-wins coincidence rules. Un-mark the Step 1 disjoint-tool tests.
+Add a test showing the multi-tool engraving no longer runs SSI across disjoint
+tool pairs (e.g. via a counter exposed to tests, or timing-free structural
+assertion). Commit.
 
-# Camera API and semantics
+## Step 4 — Diagnosable, partially-isolating reassembly
 
-- `camera` is a per-`MeshViewer` synced `traitlets.Dict`.
-- Each widget must get its own dict copy. Do not use module-global mutable
-  camera state; multiple viewers must keep independent cameras.
-- `MeshViewer(..., camera=None)`:
-  - `None` uses a copy of `DEFAULT_CAMERA`.
-  - A partial dict fills missing keys from `DEFAULT_CAMERA`.
-  - Unknown keys raise `ValueError`.
-  - Values must be finite numbers.
-- `viewer.get_camera() -> dict` returns a copy of the current camera dict.
-  After the user interacts, `viewer.get_camera()` must reflect the latest camera,
-  so it can be fed back into a new `MeshViewer(..., camera=...)`.
-- The frontend updates the `camera` trait automatically on:
-  - mouse/pointer release after an orbit drag;
-  - the end of a wheel zoom gesture (debounced, not every wheel event);
-  - fit button;
-  - double-click reset.
-- No automatic persistence across notebook re-runs. The example will show the
-  explicit `mo.state` + “Save camera” pattern.
-- Add `MeshViewer(..., lighting="camera" | "world")`, default `"camera"`.
-  Invalid values raise `ValueError`.
+1. Make the `open result: edge N has K coedges` family of errors report the
+   originating faces/operands (and, for engraving, the tool or face index where
+   known) in addition to the edge id. Errors remain `RuntimeError` in Python
+   with a message that names the offending operation.
+2. When a boolean is composed of independent components (from Step 3), a failure
+   in one component must be reported as that component's failure, naming it,
+   rather than invalidating the diagnostics for the whole result. It is fine —
+   and expected — that the overall operation still returns an error; the goal is
+   an actionable message.
+3. Tests asserting the new error text for at least two failure classes (use
+   deliberately impossible cuts).
 
-# Fit and reset behavior
+Commit.
 
-- Fit uses projected bounds at the current yaw/pitch, canvas aspect ratio, and a
-  margin. `zoom = 1.0` means fitted.
-- Proposed margin: `pad = max(16 px, 0.08 * min(width, height))`.
-- `fit_scale`:
-  ```text
-  fit_scale = min(
-      (width  - 2*pad) / max(projected_width,  eps),
-      (height - 2*pad) / max(projected_height, eps),
-  )
-  ```
-- The visible Fit button keeps current yaw/pitch, recomputes `fit_scale`, and
-  sets `zoom = 1.0`.
-- Double-click resets to the constructor/default camera and recomputes
-  `fit_scale`.
-- Mesh updates auto-fit only until the first user interaction. After that they
-  preserve the camera; the Fit button remains available.
-- Keep the fit calculation shared by both renderers.
+## Step 5 — Shape-aware text fitting and guard rails in `dice.py`
 
-# Lighting
+1. Replace the bbox-based auto-size in `_fitted_face_text` / the face-size
+   logic with one based on the face's inscribed radius (distance-to-boundary of
+   the face outline from the text anchor), or glyph-outline containment in the
+   face outline. Triangles must get text that fits inside the face.
+2. Add a warning (`warnings.warn`, a dedicated `UserWarning` subclass) when
+   `depth` exceeds the local part thickness along the face normal (tool would
+   exit the solid through a non-target face), and when explicit `size` exceeds
+   the face's inscribed fit. Warnings, not errors; existing valid calls must be
+   unchanged.
+3. Tests: auto-sized labels on octahedron faces at `s=1` are contained in the
+   face; warnings fire for the two cases; cube behavior is unchanged.
 
-- Default `lighting="camera"`: view-space light vector `(-0.35, 0.45, 0.82)`
-  normalized, transformed into world space with the current camera basis each
-  redraw. This gives a headlight/upper-left light that stays readable while
-  orbiting.
-- `lighting="world"` keeps the same vector fixed in world space.
-- WebGL and canvas must use the same lighting rules.
+Commit.
 
-# Step 1 — shared camera controller
+## Step 6 — End-to-end acceptance and the notebook
 
-- Refactor the duplicated WebGL/canvas camera code into shared JS helpers for:
-  - camera defaults/clamping;
-  - basis/projection;
-  - projected-bounds fit;
-  - view-space light to world-space conversion;
-  - camera-trait synchronization.
-- Export the pure camera helpers for Node tests.
-- Keep `w`/`W` wireframe toggles and feature-edge behavior unchanged.
+1. The original reproducer from `notes/scale-sensitivity-booleans.md` with an
+   inradius-based `size` and `depth` less than the part thickness, **at unit
+   scale**, produces a watertight manifold with all 8 labels; add it as a test.
+2. Update `examples/dice-polytope.py` (marimo) to use the unit-scale octahedron
+   with auto-fit text and shallow depth, or add a clearly named second cell/
+   notebook demonstrating it. The notebook must import and its cells must run
+   headlessly (`python examples/dice-polytope.py` or the project's marimo check).
+3. Export an STL at unit scale and verify it re-imports, is watertight, and its
+   volume matches the expected value from the scaled-up version within
+   tolerance.
 
-# Step 2 — Python widget API
+Commit.
 
-- Add `DEFAULT_CAMERA` and `get_camera()`.
-- Add the per-instance `camera` trait and `lighting` trait.
-- Validate constructor input as above.
-- Ensure two viewers with different cameras do not share state.
-- Update `spec/python-api.md` §8.2 with the camera dict schema, defaults, fit
-  semantics, reset behavior, lighting values, and `get_camera()`.
+## Step 7 — Docs, notes, report
 
-# Step 3 — example notebook
-
-Add `examples/mesh-viewer-camera.py` as a marimo notebook:
-
-- A colored mesh (use the Steinmetz or another existing example mesh).
-- Visible instructions: drag orbit, wheel zoom, Fit button, double-click reset.
-- Construct a viewer with an explicit `camera=` dict.
-- Show `viewer.get_camera()` and feed it into a second `MeshViewer` to prove the
-  round-trip.
-- Show the `mo.state` pattern:
-  ```python
-  get_camera, set_camera = mo.state(None)
-  viewer = MeshViewer(mesh, camera=get_camera())
-  mo.ui.button(label="Save camera", on_click=lambda _: set_camera(viewer.get_camera()))
-  ```
-- Demonstrate that two viewers keep independent cameras.
-
-# Step 4 — tests and docs
-
-Python tests:
-
-- default camera and partial camera dicts;
-- unknown keys and invalid values raise `ValueError`;
-- `get_camera()` returns a copy, not the live trait object;
-- two viewers have independent camera traits;
-- `lighting` validation;
-- payload/widget construction still works.
-
-JavaScript tests (Node, no browser):
-
-- basis/projection at `pitch=0`, `+π/2`, `-π/2`;
-- `+z` projects up at the default isometric camera;
-- top/bottom reachability: at `+π/2`, `+z` is toward the camera; at `-π/2`,
-  `+z` is away;
-- yaw is periodic and unbounded;
-- zoom clamp `[0.1, 10]`;
-- projected-bounds fit respects the margin and aspect ratio;
-- view light converts to world space and remains normalized.
-
-Static/JS tests:
-
-- `node --check` for the viewer module;
-- shader/source contains the fit control and camera/lighting hooks;
-- no network access.
-
-Manual checklist:
-
-- Open `examples/mesh-viewer-camera.py`.
-- Drag to top and bottom views; confirm both are reachable.
-- Confirm `+z` points up at the default view.
-- Exercise wheel zoom, Fit, and double-click reset.
-- Save and restore a camera through `mo.state`.
-- Confirm two viewers keep independent cameras.
-- Confirm camera-relative lighting remains readable while orbiting.
-
-Docs/state:
-
-- Update `spec/python-api.md` §8.2.
-- Tick item 3 in `notes/remaining-work.md`.
-- Update `notes/run-status.md`; write
-  `notes/unsupervised-2026-11-01-viewer-qol.md`.
-- Commit, push the branch, email the summary.
+1. `notes/remaining-work.md`: tick the scale-robustness items, mark the
+   `scale-sensitivity-booleans.md` item resolved or partially resolved (state
+   exactly what is still open), update the baseline counts and the SSI support
+   matrix section if touched.
+2. `notes/scale-sensitivity-booleans.md`: set status to resolved/partial with a
+   short results section (before/after table over the scale matrix).
+3. `notes/run-status.md` (append) and `notes/unsupervised-2026-11-24-scale-robust-booleans.md`
+   (the run report: what was done, what was learned, tolerances changed, known
+   gaps).
+4. `spec/boolean-ops.md`: add the scale-invariance requirement and the
+   disjoint-component rule if not already stated.
+5. Final commit, push the branch, send the summary email.
 
 # Definition of done
 
-- Standard orbit math is used by both WebGL and canvas.
-- The default is true isometric with `+z` up on screen.
-- Top and bottom views are reachable at `pitch = ±π/2`.
-- Yaw is unbounded; zoom clamps to `[0.1, 10]`.
-- Fit uses projected bounds, aspect ratio, and margin; the Fit button works.
-- Double-click reset restores the constructor/default camera.
-- `camera` is per-widget, auto-updated, and `get_camera()` returns a current copy.
-- `lighting="camera"` and `"world"` both work consistently.
-- `examples/mesh-viewer-camera.py` demonstrates the controls and `mo.state`.
-- `cargo test`, `cargo test --features extension-module --lib`, `pytest`,
-  fmt, clippy, and `maturin develop --features extension-module` are green.
-- No merge to `main`.
+- The unit-scale d8 with 8 inradius-fitted labels is a watertight manifold; the
+  same model at scales 1, 2, 10, 20, 100 yields identical topology and volumes
+  scaling as `s^3`.
+- Disjoint unions/differences work and are checked by tests.
+- Remaining hard-coded absolute tolerances are either removed or listed and
+  justified (dimensionless) in `notes/tolerance-audit.md`.
+- Boolean failure messages identify the offending operation/face/tool, not just
+  an edge id.
+- `dice.py` fitting is shape-aware and warns on over-deep or over-large cuts.
+- Full suite green (cargo test, extension-module lib test, pytest, fmt, clippy,
+  maturin develop); no test count regressions versus the recorded baseline
+  except intentional, noted marker changes.
+- Notes, spec, and remaining-work updated; branch pushed; **not merged to
+  `main`**.
 
 # Non-goals
 
-- Automatic camera persistence across notebook re-runs.
-- An external camera state store or server-side camera sync.
-- New mesh/color/geometry features.
-- Path2DViewer camera work.
-- Headless-browser pixel tests; manual visual verification is acceptable.
+- New surface types (torus, revolution, NURBS), arc-profile extrusion SSI,
+  extrusion-vs-curved SSI, curved coincidence semantics — separate runs.
+- STEP export, documentation/Sphinx/stubs.
+- Transforming boolean/select results (still unsupported).
+- Performance work beyond the fast path in Step 3.
+- Changing public Python API signatures except for additive warnings; no
+  breaking changes to `dice` call signatures.
 
 # Process guards
 
-- Replace the old camera math in both renderers; do not keep two divergent
-  camera implementations.
-- Keep camera state per widget instance.
-- Preserve existing color, feature-edge, wireframe, and payload behavior.
-- Keep the committed tree green after every step.
-- Do not merge to `main`; do not edit `goal.md` or `AGENTS.md` except for an
-  outright error, noted.
+- **Tests first, then fix.** Do not change a tolerance without a failing
+  regression test that it fixes and a passing multi-scale sweep afterward.
+- **Never weaken or delete an existing test** to get green. If an existing test
+  is genuinely wrong, record why in `notes/` and in the commit message.
+- Prefer scale-derived tolerances over larger constants. A fix that only works
+  at one scale is not a fix.
+- Keep each commit green; commit after every step (and sub-step if large). Do
+  not leave uncommitted work for more than one step.
+- Do not edit `goal.md` or `AGENTS.md` except for an outright error (note it).
+- Do not install system packages; Python/Rust dependencies only if essential and
+  recorded in the report.
+- **Stall rule:** two consecutive failed attempts at the same sub-problem →
+  write findings to `notes/`, mark the related tests with a reason, and either
+  continue with the next step or stop and report. Do not spend the whole run on
+  one stubborn case (the most likely trap is a unit-scale octahedron label that
+  still fails after Steps 2–3 for a genuine geometric reason; if so, document the
+  specific label/face and minimal reproducer and proceed).
 
 # Budget and stop rules
 
-- Cap **$8.00**; check with `uv run ~/tools/spend.py --cap 8.00` after each step.
-- At **$6.50** start the summary alongside the current step; start no new step.
-- At **$7.00** freeze; at **$7.50** stop feature work; at **$8.00** or a
-  non-zero `spend.py`, stop immediately.
+- Record the start time (`date -Is`) in `notes/run-status.md` at the beginning;
+  re-check with `date` after each step.
+- At **4.5 h** or after **12 commits**: begin the summary and run no new step
+  beyond finishing the current one; skip to Step 7.
+- At **6 h** or **16 commits**: stop immediately, commit what is green, report.
+- If any usage-limit/rate-limit message from the plan appears: commit the green
+  state, write the notes and email, and stop.
+- If a step would require leaving the tree red at the end of the run, revert it
+  (keep the tests as marked xfail with notes) rather than commit broken code.
 
 # Stop and report
 
-1. Full suite counts, branch tip, camera behavior status, and known gaps.
-2. Update `notes/run-status.md`; write
-   `notes/unsupervised-2026-11-01-viewer-qol.md`.
-3. Commit on `agent/run-2026-11-01-viewer-qol`, push. Do not merge to `main`.
-4. Email jefwagner@gmail.com with subject
-   `[jefscad2] unsupervised run 2026-11-01 — viewer QOL`, same content plus final
-   spend.
+1. Final counts (cargo, extension-module lib, pytest), branch tip, status of the
+   Definition of done item by item, and known gaps.
+2. Update notes as in Step 7; commit; push `scale-robust-booleans`. Do not merge.
+3. Email jefwagner@gmail.com with subject
+   `[jefscad2] unsupervised run 2026-11-24 — scale-robust booleans`, same
+   content as the run report plus consumption: steps completed, commit count,
+   wall-clock. (No dollar figure: spend is not observable on the Pro plan.) Send
+   with `msmtp -t < summary-email.txt`.
 
 # First action
 
-Confirm the baseline and record start commit/spend, then create the branch and
-replace the camera math/controller before adding the Python camera API or
-example notebook.
+Run `date -Is`, confirm the branch is `scale-robust-booleans` and the tree is
+clean (the housekeeping commit and this approved `goal.md` should already be
+committed), run the full suite and record the
+baseline and start time in `notes/run-status.md`, then begin Step 1.

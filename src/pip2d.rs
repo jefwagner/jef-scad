@@ -101,7 +101,7 @@ pub fn classify_sampled(
         }
     }
 
-    let scale = ref_scale.max(1.0);
+    let scale = ref_scale.max(crate::tolerance::MIN_SCALE);
     for &dir in &RAY_DIRS {
         if let Some(count) = count_crossings(point, dir, contours, eps, scale) {
             return Ok(if count % 2 == 0 {

@@ -16,7 +16,9 @@
     "source=${localEnv:HOME}/tools/llm-instructions,target=/home/vscode/tools/llm-instructions,type=bind,readonly",
     "source=${localEnv:HOME}/tools,target=/home/vscode/host-tools,type=bind,readonly",
     "source=${localEnv:HOME}/wiki,target=/home/vscode/wiki,type=bind,readonly",
-    "source=${localEnv:HOME}/.config/lab-bot/pi-auth.json,target=/home/vscode/.pi/agent/auth.json,type=bind,readonly"
+    "source=${localEnv:HOME}/.config/lab-bot/pi-auth.json,target=/home/vscode/.pi/agent/auth.json,type=bind,readonly",
+    "source=${localEnv:HOME}/.config/lab-bot/claude-oauth-token,target=/home/vscode/.claude-oauth-token,type=bind,readonly",
+    "source=claude-code-${devcontainerId},target=/home/vscode/.claude,type=volume"
   ],
 
   "runArgs": [
@@ -38,6 +40,7 @@
     "UV_PROJECT_ENVIRONMENT": "/workspace/.venv",
     "CARGO_HOME": "/home/vscode/.cargo",
     "RUSTUP_HOME": "/home/vscode/.rustup",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
     "PATH": "${containerEnv:PATH}:/home/vscode/.cargo/bin:/workspace/.venv/bin",
     "SHELL": "/bin/bash",
     "GIT_ASKPASS": "/workspace/.devcontainer/git-askpass.sh",

@@ -801,7 +801,11 @@ impl Context {
             // Endpoints must agree with the geometric curve.
             let p0 = self.curve3(edge.curve).eval(edge.t0);
             let p1 = self.curve3(edge.curve).eval(edge.t1);
-            let r = (p1 - p0).length().max(1.0);
+            let r = (p1 - p0)
+                .length()
+                .max(p0.length())
+                .max(p1.length())
+                .max(crate::tolerance::MIN_SCALE);
             if self.vertex(edge.v0).point.distance(p0) > self.tolerance.eps_rel * r
                 || self.vertex(edge.v1).point.distance(p1) > self.tolerance.eps_rel * r
             {
@@ -878,7 +882,7 @@ impl Context {
                 None => continue,
             };
             let scale = self.face_uv_scale(self.face_of_loop(li).unwrap());
-            let eps = 1e-9 * scale.max(1.0);
+            let eps = 1e-9 * scale.max(crate::tolerance::MIN_SCALE);
             // Boundary orientation is consistent with the outward normal:
             // Aligned faces have CCW outers, AntiAligned faces CW outers.
             let sign = match face.sense {
@@ -941,10 +945,16 @@ impl Context {
                 let p2 = pcurve.eval(t);
                 let p3 = surface.eval(p2.u, p2.v);
                 let want = curve3.eval(t);
-                let r = (curve3.eval(e.t1) - curve3.eval(e.t0)).length().max(1.0);
-                if p3.distance(want) > 1e-7 * r + 1e-12 {
+                let r = (curve3.eval(e.t1) - curve3.eval(e.t0))
+                    .length()
+                    .max(want.length())
+                    .max(crate::tolerance::MIN_SCALE);
+                let err = p3.distance(want);
+                if err > 1e-7 * r {
                     return topology(format!(
-                        "coedge {ci:?} pcurve is inconsistent with its 3D curve"
+                        "coedge {ci:?} pcurve is inconsistent with its 3D curve \
+                         (face {face_id:?}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                        1e-7 * r
                     ));
                 }
             }
