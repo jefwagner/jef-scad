@@ -99,10 +99,6 @@ KNOWN_FAILURES: dict = {
         "face's loop traverses two of them twice (dangling arcs; an edge with the "
         "wrong endpoint pair is reused)"
     ),
-    "cylinder-minus-crossing-cylinder": (
-        "pcurve inconsistent with its 3D curve at the seam crossing (pcurve v is 0 "
-        "where the curve is at the tool's tangent height)"
-    ),
     "sphere-minus-crossing-cylinder": "open result: edge with 3 coedges at the crossing of the sections",
 }
 

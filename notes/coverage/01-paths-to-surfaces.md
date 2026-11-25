@@ -21,7 +21,7 @@ Current status:
 | P-LN-EX | line → extrude | ✅ | ✅ | `test_primitives::test_extruded_square`, `test_boolean_planar` |
 | P-QD-EX | quad Bézier → extrude | ✅ | ✅ vs plane | `test_primitives::test_extruded_circle_quadratic_area`, `test_boolean_glyph` (glyphs are quad/cubic) |
 | P-CB-EX | cubic Bézier → extrude | ✅ | ✅ vs plane | `test_boolean_glyph::test_glyph_engraving` |
-| P-AR-EX | circular arc → extrude | ✅ stadium, D, circle from two arcs, arc annulus (clockwise hole arcs), rotated, uniformly scaled | ❌ plane × arc wall (S-PL-EXA, Step 3); arc wall × anything else unsupported | `test_probes::test_arc_profile_extrusion_builds[...]` (6), `path.rs` unit tests (closing arcs, roundoff nesting). Spec §3.2 "builder rejects arcs" was out of date |
+| P-AR-EX | circular arc → extrude | ✅ stadium, D, circle from two arcs, arc annulus (clockwise hole arcs), rotated, uniformly scaled | ✅ vs planes (S-PL-EXA); arc wall × curved surface unsupported | `test_probes::test_arc_profile_extrusion_builds[...]` (6), `path.rs` unit tests (closing arcs, roundoff nesting). Spec §3.2 "builder rejects arcs" was out of date |
 | P-EL-EX | elliptical arc → extrude | ⬜ no segment type | ⬜ | — |
 | P-*-RV | any segment → revolve | ⬜ no `revolve` API, no `Revolution` surface | ⬜ | spec §3.7 only |
 

@@ -27,8 +27,8 @@ Cells with ❌ in the EX rows fall through to
 | S-PL-PL | plane–plane | line | A `plane_plane_line` + `clip_line_to_faces` | ✅ ✅scale 1e-10..1e10 | `test_boolean_planar`, `test_scale_robust` |
 | S-PL-EXL | plane–wall (line profile) | line | via `planar_surface` → S-PL-PL | ✅ | `test_boolean_planar`, glyph tests |
 | S-PL-EXQ | plane–extrusion (quad/cubic profile) | same-degree Bézier image, or isoline | A `plane_extrusion_cuts` | ✅ ✅scale | `test_boolean_glyph`, `test_engrave_*`, `test_scale_robust` |
-| S-PL-EXA | plane–extrusion (arc profile) | elliptical arc | A planned (spec) | ❌ "arc profile in plane-extrusion SSI" | — |
-| S-PL-EXP | plane ∥ extrusion direction | rulings | — | ❌ "plane parallel to extrusion direction" | — |
+| S-PL-EXA | plane–extrusion (arc profile) | ellipse / circle arc, clipped to both faces | A: the wall is treated as a cylinder (`ArcWall::cylinder`), `plane_cylinder_ellipse` + `plane_ellipse_clipped_cuts`; natural uv via `ProjectSurface::ArcWall` | ✅ ✅scale 1e-3, 1e3 (stadium, D, ring; side, end, join, caps, tilted, pockets) | `test_plane_arc_extrusion::test_plane_tool_on_arc_extrusion` (21 cases × 3 scales), `test_arc_extrusion_as_tool` |
+| S-PL-EXP | plane ∥ extrusion direction | rulings | A `plane_cylinder_rulings` for arc walls; ❌ still unsupported for quad/cubic profiles ("plane parallel to extrusion direction") | 🟡 arc ✅ | `test_plane_arc_extrusion` (straight-side, through-slab, pocket cases) |
 | S-PL-CY-O | plane–cylinder, oblique/perpendicular | ellipse / circle, clipped to both faces, seam-split | A `plane_cylinder_cuts` | ✅ ✅scale | `test_plane_curved` (cyl-* cases, ×1e-3/1e3) |
 | S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
 | S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | 🟡 ✅ unit scale; ❌ roundoff-dependent at 1e-3 | `test_plane_curved::cyl-tangent-box` (xfail @1e-3) |
@@ -53,13 +53,13 @@ Interior pockets (a closed section entirely inside one curved face):
 | S-SP-CY-D | sphere − offset cylinder hole | `test_curved_pairs::sphere-minus-offset-hole` | ✅ |
 | S-SP-CY-X | sphere − crossing cylinder (perpendicular axes) | `test_curved_pairs::sphere-minus-crossing-cylinder` xfail: edge with 3 coedges | ❌ |
 | S-CY-CY-P | cylinder − parallel cylinder | xfail: dangling cap arcs | ❌ |
-| S-CY-CY-X | cylinder − crossing cylinder (different radii) | xfail: pcurve inconsistent at seam | ❌ |
+| S-CY-CY-X | cylinder − crossing cylinder (different radii) | `test_curved_pairs::cylinder-minus-crossing-cylinder` — passes since the arc bbox fix (`angle_in_range` for backward sweeps) and finer cap polygons; the earlier xfail was a symptom | ✅ |
 | S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
 | S-CY-CY-ST | tangent cylinders | internal: `test_probes::cylinder-in-cylinder-internal-tangent` ❌ classification sample on boundary; external union `cylinders-external-tangent-union` ❌ open result (edge with 1 coedge) | ❌ |
 | S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone` | ✅ |
 | S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone` | ✅ |
 | S-CO-CY-Z | cone − parallel-axis cylinder | `test_probes::cone-minus-cylinder-z` xfail: open result, edge with 3 coedges | ❌ |
-| S-CO-CY-X | cone − crossing cylinder | `test_probes::cone-minus-cylinder-x` xfail: pcurve inconsistent (cone face) | ❌ |
+| S-CO-CY-X | cone − crossing cylinder | `test_probes::cone-minus-cylinder-x` (passes after the same fixes) | ✅ |
 | S-SP-SP-T | tangent spheres (internal, external) | `test_probes::sphere-in-sphere-internal-tangent`, `spheres-external-tangent-union` | ✅ |
 | S-CY-SP-T | tangent sphere/cylinder | — | ❓ not probed |
 
@@ -67,7 +67,7 @@ Interior pockets (a closed section entirely inside one curved face):
 
 | ID | Pair | Status |
 |---|---|---|
-| S-EX-EX | extrusion–extrusion (non-planar) | ❌ unsupported surface pair |
+| S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls) | ❌ unsupported surface pair |
 | S-EX-CY / CO / SP | curved extrusion with an analytic quadric | ❌ unsupported surface pair |
 
 ## Missing surface types (rows/columns to add later)

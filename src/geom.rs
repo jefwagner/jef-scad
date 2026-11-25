@@ -408,12 +408,11 @@ fn max2(a: Point2, b: Point2) -> Point2 {
     Point2::new(a.u.max(b.u), a.v.max(b.v))
 }
 
+/// Whether `angle` (modulo 2π) lies in the sweep between `t0` and `t1`, in
+/// either direction (an arc swept backwards has `t1 < t0`).
 fn angle_in_range(angle: f64, t0: f64, t1: f64) -> bool {
-    let mut a = angle;
-    while a < t0 {
-        a += std::f64::consts::TAU;
-    }
-    a <= t1
+    let (lo, hi) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+    lo + (angle - lo).rem_euclid(std::f64::consts::TAU) <= hi
 }
 
 // ---------------------------------------------------------------------------
@@ -515,6 +514,36 @@ pub enum ProjectSurface {
     /// A straight-profile extrusion (a planar wall) in its *natural* uv: `u` is
     /// the normalized parameter along the profile segment, `v` the height.
     LineWall(LineWall),
+    /// An arc-profile extrusion (part of a cylinder) in its natural uv: `u` is
+    /// the profile's arc angle, `v` the height.
+    ArcWall(ArcWall),
+}
+
+/// Flat description of a circular-arc extrusion wall. `u_ref` is the middle of
+/// the wall's angle range: a projected angle is returned within `pi` of it, so
+/// the wall's whole range is one continuous branch and a point beyond the arc's
+/// ends is not clamped onto the wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArcWall {
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub center: Point2,
+    pub radius: f64,
+    pub u_ref: f64,
+}
+
+impl ArcWall {
+    /// The same wall as a (periodic) cylinder, for the plane section.
+    pub fn cylinder(&self) -> Cylinder {
+        Cylinder {
+            p0: self.origin + self.u_dir * self.center.u + self.v_dir * self.center.v,
+            axis: self.dir,
+            ref_dir: self.u_dir,
+            radius: self.radius,
+        }
+    }
 }
 
 /// Flat description of a single-segment extrusion, so that a pcurve can project
@@ -546,6 +575,15 @@ impl ProjectSurface {
                     p0: l.p0,
                     p1: l.p1,
                 })),
+                Profile2::Arc(a) => Some(Self::ArcWall(ArcWall {
+                    origin: e.origin,
+                    u_dir: e.u_dir,
+                    v_dir: e.v_dir,
+                    dir: e.dir,
+                    center: a.center,
+                    radius: a.radius,
+                    u_ref: 0.5 * (a.t0 + a.t1),
+                })),
                 _ => None,
             },
         }
@@ -553,6 +591,17 @@ impl ProjectSurface {
 
     pub fn project_uv(&self, p: Point3) -> Option<Point2> {
         match self {
+            Self::ArcWall(w) => {
+                let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
+                let rel = q - w.center;
+                if rel.u == 0.0 && rel.v == 0.0 {
+                    return None;
+                }
+                let tau = std::f64::consts::TAU;
+                let th = rel.v.atan2(rel.u);
+                let th = th + tau * ((w.u_ref - th) / tau).round();
+                Some(Point2::new(th, (p - w.origin).dot(w.dir)))
+            }
             Self::LineWall(w) => {
                 let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
                 let d = w.p1 - w.p0;
@@ -712,7 +761,7 @@ impl NumericPcurve2 {
         // away from its 3D curve for models larger than a few units.
         if matches!(
             self.surface,
-            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_)
+            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_) | ProjectSurface::ArcWall(_)
         ) {
             return uv;
         }
@@ -1552,5 +1601,49 @@ mod tests {
         for (r, want) in roots.iter().zip([1.0, 2.0, 3.0]) {
             assert!(approx(*r, want, 1e-9), "root {r} != {want}");
         }
+    }
+
+    #[test]
+    fn angle_in_range_handles_backward_and_negative_sweeps() {
+        let pi = std::f64::consts::PI;
+        // forward, negative start
+        assert!(angle_in_range(0.0, -pi / 2.0, pi / 2.0));
+        assert!(!angle_in_range(pi, -pi / 2.0, pi / 2.0));
+        // backward sweep (a hole's circle drawn clockwise)
+        assert!(angle_in_range(1.5 * pi, 2.0 * pi, pi));
+        assert!(!angle_in_range(0.5 * pi, 2.0 * pi, pi));
+        // negative, backward (the reversed parameter of a bottom-cap edge)
+        // [-2pi, -pi] is the same set of directions as [0, pi]
+        assert!(angle_in_range(0.5 * pi, -pi, -2.0 * pi));
+        assert!(!angle_in_range(1.5 * pi, -pi, -2.0 * pi));
+    }
+
+    #[test]
+    fn arc_wall_projection_is_continuous_around_the_wall_middle() {
+        let pi = std::f64::consts::PI;
+        // a wall over angles [-pi/2, pi/2] (u_ref = 0): the seam at angle 0 of
+        // the principal range must not split it, and a point beyond the arc's
+        // end keeps its own angle instead of being clamped onto the wall
+        let wall = ArcWall {
+            origin: Point3::ZERO,
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+            dir: Point3::new(0.0, 0.0, 1.0),
+            center: Point2::new(2.0, 0.0),
+            radius: 0.5,
+            u_ref: 0.0,
+        };
+        let proj = ProjectSurface::ArcWall(wall);
+        let at = |theta: f64| {
+            proj.project_uv(Point3::new(2.0 + 0.5 * theta.cos(), 0.5 * theta.sin(), 0.7))
+                .unwrap()
+        };
+        for theta in [-1.4, -0.3, 0.0, 0.3, 1.4] {
+            let uv = at(theta);
+            assert!((uv.u - theta).abs() < 1e-12, "{theta}: {}", uv.u);
+            assert!((uv.v - 0.7).abs() < 1e-12);
+        }
+        assert!((at(pi * 0.9).u - pi * 0.9).abs() < 1e-12);
+        assert!((at(-pi * 0.9).u + pi * 0.9).abs() < 1e-12);
     }
 }

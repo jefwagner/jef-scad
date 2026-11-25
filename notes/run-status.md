@@ -962,3 +962,43 @@ Four defects, all in construction/validation, none in the SSI code:
 
 Probe cells moved: P-AR-EX build ❌ → ✅ (6 probes un-xfailed). New tests: 2 in
 `path.rs`. Counts: cargo 197 / 2 ignored (204 lib); pytest all green, 6 fewer xfail.
+
+### Step 3 — plane × arc-profile wall (done)
+
+New: `plane_arc_wall_cuts` (boolean.rs) treats an arc-profile wall as the cylinder it
+is (`ArcWall::cylinder`) for the conic, and `ProjectSurface::ArcWall` projects in the
+wall's natural uv (arc angle unwrapped to within π of the wall's middle, so a point
+past the arc's end is not clamped onto the wall). Section, clipping, seam splitting,
+pcurves and the flush-rim handling are the plane–cylinder code of the previous run
+(`plane_ellipse_clipped_cuts`, `clip_ellipse_to_faces`); a plane parallel to the
+extrusion direction takes `plane_cylinder_rulings`.
+
+Defects the matrix exposed (none in the SSI itself):
+
+1. `Curve3::bbox` / `Curve2::bbox` used `angle_in_range`, which assumed `t0 ≤ t1`
+   and `t ≥ 0`: a backward or negative arc (hole circles; every bottom-cap edge)
+   lost its cardinal points, the bottom cap's bbox was too small, and every
+   cap/wall pair was culled. Fixed (also fixed two curved–curved probes).
+2. `face_uv_contours` sampled 16 points per pcurve: a half circle's polygon
+   misplaced its rim by 0.5% of the radius, so rays through a cap near a hole were
+   classified on the wrong side (point-in-solid wrong for the ring). Curved pcurves
+   now get 64 samples.
+3. `split_edges` reused *any* existing edge with the same two vertices for a
+   straight piece: the cut arc joining the endpoints of a chord replaced the chord
+   (the tool-wall face got an arc edge with a line pcurve). It now requires the
+   existing edge to be a line.
+4. Partial-height arc walls were ear-clipped: a fan across the curved wall cut up to
+   10% off the volume. New `try_mesh_strip` (a wall between two chains that are
+   functions of `u` becomes a merged triangle strip); non-strip trimmed arc walls
+   go through the same Delaunay + refinement path as cylinder faces.
+5. Edge-endpoint validation compared to `eps_rel` (1e-10); a clipped arc ends at the
+   middle of a boundary's tolerance band. Now 10 `eps_rel`.
+
+Results: `tests/test_plane_arc_extrusion.py` — 21 plane-tool cases × {1, 1e-3, 1e3},
+8 arc-extrusion-as-tool cases × 3 scales, a label on a D solid × 3 scales. Open
+(xfail, diagnosed): `boss-on-top` (coplanar touching union with a curved outline,
+all scales) and `d-hole-at-edge` at 1e-3 (sliver arc, absolute 1e-12 zero-length
+test). Cases that start exactly at a profile join or a seam vertex (a tool face
+through the join of line and arc, or through a hole's seam vertex) are degenerate
+and were moved off the vertex; they are not covered.
+Counts: cargo 199 / 2 ignored; pytest all green + 11 xfail.

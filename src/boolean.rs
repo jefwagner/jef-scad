@@ -364,6 +364,9 @@ fn boolean_core(
                     continue;
                 };
                 let intervals = clip_line_to_faces(&ctx, fa, fb, origin, dir, scene_scale, &tol);
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!("PLPL {fa:?} {fb:?} origin={origin:?} dir={dir:?} ivs={intervals:?}");
+                }
                 for (ta, tb) in intervals {
                     let p0 = origin + dir * ta;
                     let p1 = origin + dir * tb;
@@ -435,6 +438,19 @@ fn boolean_core(
             } else {
                 return unsupported("boolean: unsupported surface pair");
             }
+        }
+    }
+    if std::env::var("JEF_DEBUG").is_ok() {
+        for c in &cuts {
+            eprintln!(
+                "CUT edge {:?} curve {} faces {:?}",
+                c.edge,
+                ctx.curve3(ctx.edge(c.edge).curve).type_name(),
+                c.face_pcurves
+                    .iter()
+                    .map(|(f, pc)| (*f, ctx.curve2(*pc).type_name()))
+                    .collect::<Vec<_>>()
+            );
         }
     }
     // Split every face boundary at cut endpoints. Numeric arcs terminate on
@@ -832,8 +848,11 @@ fn split_edges(
             let existing = matches!(ctx.curve3(e.curve), Curve3::Line(_))
                 .then(|| {
                     ctx.edges().find_map(|(id, x)| {
-                        let same = (x.v0 == verts[i] && x.v1 == verts[i + 1])
-                            || (x.v0 == verts[i + 1] && x.v1 == verts[i]);
+                        // A curved edge can join the same two vertices as the
+                        // straight piece (a cut arc and the chord below it).
+                        let same = (x.v0 == verts[i] && x.v1 == verts[i + 1]
+                            || x.v0 == verts[i + 1] && x.v1 == verts[i])
+                            && matches!(ctx.curve3(x.curve), Curve3::Line(_));
                         if same { Some(id) } else { None }
                     })
                 })
@@ -932,7 +951,7 @@ fn plane_extrusion_cuts(
     cuts: &mut Vec<CutSeg>,
 ) -> Result<()> {
     if matches!(ext.profile, Profile2::Arc(_)) {
-        return unsupported("boolean: arc profile in plane-extrusion SSI");
+        return plane_arc_wall_cuts(ctx, fp, fe, plane, ext, snap, cuts);
     }
     let n = plane.normal();
     let c = n.dot(ext.dir);
@@ -1005,6 +1024,34 @@ fn plane_extrusion_cuts(
         )?;
     }
     Ok(())
+}
+
+/// A plane against an arc-profile wall (part of a cylinder): the same conics as
+/// the plane-cylinder section, clipped to both face domains. The wall is
+/// projected in its natural uv (the arc angle, unwrapped around the middle of
+/// the wall's range).
+fn plane_arc_wall_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let wall = Surface::Extrusion(*ext);
+    let Some(ProjectSurface::ArcWall(arc)) = ProjectSurface::from_surface(&wall) else {
+        return unsupported("boolean: arc profile in plane-extrusion SSI");
+    };
+    let cyl = arc.cylinder();
+    let n = plane.normal();
+    if n.dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
+        return plane_cylinder_rulings(ctx, fp, fe, plane, &cyl, snap, cuts);
+    }
+    let Some(ellipse) = plane_cylinder_ellipse(plane, &cyl) else {
+        return Ok(());
+    };
+    plane_ellipse_clipped_cuts(ctx, fp, fe, &ellipse, snap, cuts)
 }
 
 fn build_plane_extrusion_cut(
@@ -1173,6 +1220,9 @@ fn add_curve_cut(
 fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
     match surface {
         Surface::Plane(pl) => Some(project_to_plane(pl, p)),
+        Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_)) => {
+            ProjectSurface::from_surface(surface)?.project_uv(p)
+        }
         Surface::Extrusion(e) => {
             let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
             let s = match e.profile {
@@ -4956,6 +5006,12 @@ mod tests {
                         ProjectSurface::LineWall(w) => {
                             let q2 = w.p0 + (w.p1 - w.p0) * uv.u;
                             w.origin + w.u_dir * q2.u + w.v_dir * q2.v + w.dir * uv.v
+                        }
+                        ProjectSurface::ArcWall(w) => {
+                            let c = w.cylinder();
+                            c.p0 + c.ref_dir * (c.radius * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
+                                + c.axis * uv.v
                         }
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");

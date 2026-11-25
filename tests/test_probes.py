@@ -342,11 +342,6 @@ KNOWN: dict = {
         "RuntimeError: open result: edge has 3 coedges (cone seam meets the crossing "
         "section: same defect as sphere-minus-crossing-cylinder)"
     ),
-    "cone-minus-cylinder-x": (
-        "RuntimeError: coedge pcurve is inconsistent with its 3D curve (face on a cone, "
-        "section crossing the cone seam/apex region: same family as "
-        "cylinder-minus-crossing-cylinder)"
-    ),
     "cylinder-in-cylinder-internal-tangent": _CLASSIFY,
     "cylinders-external-tangent-union": (
         "RuntimeError: open result: edge has 1 coedge (tangent contact line is "
