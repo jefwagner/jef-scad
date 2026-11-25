@@ -20,7 +20,7 @@ def failure(build):
 
 def test_open_result_names_edge_location_and_faces():
     message = failure(
-        lambda: js.difference(js.sphere(radius=5), js.sphere(radius=5).translate(3, 0, 0))
+        lambda: js.difference(js.sphere(radius=5), js.sphere(radius=3).translate(4, 0, 0))
     )
     assert message.startswith("open result: edge ")
     assert "the edge runs from (" in message
@@ -56,7 +56,9 @@ def test_multi_tool_engraving_failure_has_operand_context():
     """A failing many-tool engraving reports the operation and operand extents."""
     from jefscad import dice
 
-    s = 1e-7  # currently fails inside the tool union
+    # Currently fails: eight tools cut deeper than the part is thick overlap in the
+    # middle (was a 1e-7-scale case before the small-scale thresholds were fixed).
+    s = 1.0
     node = js.convex_hull(
         [(x * s, y * s, z * s) for x, y, z in [(0, 0, -1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)]]
     )
@@ -67,7 +69,7 @@ def test_multi_tool_engraving_failure_has_operand_context():
 
     def build():
         tools = [
-            dice.extrude_on_face(square(), node.faces()[i], 0.2 * s, 0.01 * s)
+            dice.extrude_on_face(square(), node.faces()[i], 1.3 * s, 0.01 * s)
             for i in range(8)
         ]
         return js.difference(node, js.union(*tools))

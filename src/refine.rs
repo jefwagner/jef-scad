@@ -26,6 +26,10 @@ pub struct LegalizeOptions {
     /// R1 safety gate: only legalize patches whose triangles are coplanar.
     /// Curved-face legalization is a later stage.
     pub planar_only: bool,
+    /// Multiplier on `u` when legalizing in a uv chart (`DelaunayChart::Uv`): the
+    /// chart is anisotropic (a cylinder's `u` is an angle, its `v` a length), so
+    /// the circle test must see `(radius * u, v)`. 1.0 leaves the raw chart.
+    pub uv_u_scale: f64,
 }
 
 impl Default for LegalizeOptions {
@@ -34,6 +38,7 @@ impl Default for LegalizeOptions {
             max_passes: 64,
             max_flips: 1_000_000,
             planar_only: true,
+            uv_u_scale: 1.0,
         }
     }
 }
@@ -403,7 +408,7 @@ fn should_flip_surface(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
 
 /// True when the opposite vertex lies inside the current triangle's
 /// circumcircle in the face's UV chart.
-fn should_flip_uv(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
+fn should_flip_uv(mesh: &Mesh, edge: MeshEdgeId, u_scale: f64) -> Result<bool> {
     let edge = mesh.edge(edge);
     let h0 = edge.half_edge;
     let Some(h1) = mesh.half_edge(h0).twin else {
@@ -420,6 +425,8 @@ fn should_flip_uv(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
     ) else {
         return Ok(false);
     };
+    let scaled = |p: Point2| Point2::new(p.u * u_scale, p.v);
+    let (a, b, c, d) = (scaled(a), scaled(b), scaled(c), scaled(d));
 
     // `incircle2d` is defined for a CCW triangle. Faces with anti-aligned
     // sense can carry clockwise UV triangles, so orient the test explicitly.
@@ -432,10 +439,15 @@ fn should_flip_uv(mesh: &Mesh, edge: MeshEdgeId) -> Result<bool> {
     Ok(inside == Sign::Pos)
 }
 
-fn should_flip(mesh: &Mesh, edge: MeshEdgeId, chart: DelaunayChart) -> Result<bool> {
+fn should_flip(
+    mesh: &Mesh,
+    edge: MeshEdgeId,
+    chart: DelaunayChart,
+    opts: &LegalizeOptions,
+) -> Result<bool> {
     match chart {
         DelaunayChart::Surface3D => should_flip_surface(mesh, edge),
-        DelaunayChart::Uv => should_flip_uv(mesh, edge),
+        DelaunayChart::Uv => should_flip_uv(mesh, edge, opts.uv_u_scale),
     }
 }
 
@@ -477,7 +489,7 @@ fn legalize_patch_with_chart(
         if pops > max_pops || stats.flips >= opts.max_flips {
             break;
         }
-        if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart)? {
+        if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart, opts)? {
             continue;
         }
         match mesh.flip_edge(edge) {
@@ -493,7 +505,7 @@ fn legalize_patch_with_chart(
     }
 
     for edge in candidate_edges(mesh, patch, &patch_set) {
-        if is_flippable_edge(mesh, edge) && should_flip(mesh, edge, chart)? {
+        if is_flippable_edge(mesh, edge) && should_flip(mesh, edge, chart, opts)? {
             stats.illegal_remaining += 1;
         }
     }

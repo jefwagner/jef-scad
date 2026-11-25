@@ -820,7 +820,17 @@ fn closest_and_normal(surface: &Surface, p: Point3) -> Option<(Point3, f64)> {
             let n = local.normalize()?;
             Some((n, len - s.radius))
         }
-        Surface::Extrusion(_) => None,
+        Surface::Extrusion(e) => {
+            // A straight-profile extrusion is a plane (the tool walls and cube
+            // sides); curved profiles are not supported here.
+            let crate::geom::Profile2::Line(l) = e.profile else {
+                return None;
+            };
+            let p0 = e.point2(l.p0);
+            let u = (e.point2(l.p1) - p0).normalize()?;
+            let n = u.cross(e.dir).normalize()?;
+            Some((n, (p - p0).dot(n)))
+        }
     }
 }
 

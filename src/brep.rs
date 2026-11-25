@@ -809,7 +809,15 @@ impl Context {
             if self.vertex(edge.v0).point.distance(p0) > self.tolerance.eps_rel * r
                 || self.vertex(edge.v1).point.distance(p1) > self.tolerance.eps_rel * r
             {
-                return topology(format!("edge {ei:?} endpoints do not match its vertices"));
+                return topology(format!(
+                    "edge {ei:?} endpoints do not match its vertices (curve ends {} and {}, \
+                     vertices {} and {}, tolerance {:.3e})",
+                    fmt_pt(p0),
+                    fmt_pt(p1),
+                    fmt_pt(self.vertex(edge.v0).point),
+                    fmt_pt(self.vertex(edge.v1).point),
+                    self.tolerance.eps_rel * r
+                ));
             }
         }
         Ok(())
@@ -957,9 +965,14 @@ impl Context {
                 if err > 1e-7 * r {
                     return topology(format!(
                         "coedge {ci:?} pcurve is inconsistent with its 3D curve \
-                         (face {face_id:?} on a {}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                         (face {face_id:?} on a {}, t={t:.6}, error {err:.3e}, tolerance {:.3e}; \
+                         pcurve gives uv ({:.6e}, {:.6e}) = {}, the 3D curve is at {})",
                         surface.type_name(),
-                        1e-7 * r
+                        1e-7 * r,
+                        p2.u,
+                        p2.v,
+                        fmt_pt(p3),
+                        fmt_pt(want)
                     ));
                 }
             }
@@ -1119,6 +1132,10 @@ pub fn face_area_in_uv(ctx: &Context, loop_id: LoopId) -> f64 {
         area += 0.5 * pts[i].cross(pts[(i + 1) % pts.len()]);
     }
     area
+}
+
+fn fmt_pt(p: Point3) -> String {
+    format!("({:.9e}, {:.9e}, {:.9e})", p.x, p.y, p.z)
 }
 
 pub fn err_invalid_input<T>(msg: impl Into<String>) -> Result<T> {

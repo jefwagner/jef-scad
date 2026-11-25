@@ -136,3 +136,23 @@ Still absolute (not reached by any sweep case): `geom.rs` polynomial
 normalisations `.max(1.0)` (`solve_quadratic/cubic`), `raycast.rs` cone/cylinder
 quadratics (`1e-14 * aa.max(1.0)`), `linalg.rs`, `quality.rs`, and
 `geom.rs` finite-difference steps `1e-6 * (t1 - t0).max(1.0)`.
+
+## Plane-curved SSI run (2026-11-25): more mixed-unit bugs
+
+Found by the scaled matrix (`tests/test_plane_curved.py`); each fixed, none an epsilon:
+
+| Where | Bug | Fix |
+|---|---|---|
+| `mesher.rs` `delaunayize_face_uv` on trimmed cylinder/cone faces | circle test in raw uv, an anisotropic chart (`u` rad, `v` length): at 1e3 skinny triangles, 55 000 triangles, 57 s | legalise in `(radius * u, v)` (`LegalizeOptions::uv_u_scale`) |
+| `mesher.rs::uv_is_parameter_singularity` (cone) | `du <= 0.15 * dv`: a length compared with the absolute 0.15, so every small cone was "singular everywhere" (38 000 triangles at 1e-3) | relative to the model size |
+| `mesher.rs::unwrap_loop_u` | a half-period jump at a pole was resolved by `round` to +2*pi | half-period jumps are pole traversals: left alone |
+| `mesher.rs` `loop_points` / `dedupe_loop` | two uv images of one pole vertex treated as duplicates | distinct unless the uv also coincides |
+| `boolean.rs::find_numeric_seeds` | the sample grid lined up with the domain's round fractions; a section exactly on a grid row was skipped as "touching" | offset grid |
+| `boolean.rs::clip_line_to_faces`, `clip_ellipse_to_faces` | endpoint at the outer edge of the tolerance band, up to 1e-9 of the face size off the boundary | middle of the band |
+| `geom.rs` `Arc3::closest_point`, `boolean.rs::split_edges` | a backwards sweep (`t1 < t0`) was treated as empty | direction-aware |
+| `geom.rs::SsiPcurve2::eval` | `u` projected into [0, 2*pi): an arc ending on a seam of a face spanning [pi, 2*pi] ended at 0 | continuous along the arc |
+| `boolean.rs::add_cut_segment` | reused any edge joining the same two vertices (a rim arc for a chord) | midpoint must match |
+
+Still open: the apex of a cone is one DCEL node but a segment in the uv chart
+(plane-through-apex cuts at 1e3), and the symmetric configurations where a section
+passes through several seam/equator crossings at once.

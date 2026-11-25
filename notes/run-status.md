@@ -762,3 +762,138 @@ The oracle (two solids, 450π) is unchanged.
 - Bonus: `engrave_on_face` depth warning (+2 tests).
 - Final: cargo 195 / 2 ignored (202 lib); pytest 413 collected, 412 passed /
   1 xfailed; fmt/clippy clean.
+
+## Run 22 — plane-curved SSI (2026-11-25)
+
+- Start: 2026-11-25T01:23:09Z, branch `agent/plane-curved-ssi`, start commit
+  `c9be1ee`. Budget: 7 steps / 16 commits / 5 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 195 passed / 2 ignored; pytest 413 collected, 412
+  passed / 1 xfailed; fmt/clippy clean.
+
+### Step 1 — matrix (done, with the first fixes it exposed)
+
+`tests/test_plane_curved.py`: 23 box-minus-{cylinder,sphere,cone} cases with an
+indicator-integrated reference volume. First run: **20 of 23 failed**, including
+the simplest cylinder side cut and interior pockets. Root causes found, in order:
+
+1. The analytic plane-quadric cuts are whole arcs and never checked the *plane
+   face's* domain, so a bounded tool wall smaller than the section produced
+   `cut pcurve leaves its face uv domain` (interior pockets failed too).
+   Now they return `Ok(false)` (not handled) and the marcher clips the section
+   (`section_inside_plane_face`, "leaves the face", "hemisphere boundary" and
+   "not an ellipse" all fall back to `numeric_ssi_cuts`).
+2. Planar tool walls are `Extrusion` surfaces; neither pcurve projection
+   (`ProjectSurface` had no extrusion variant) nor the marcher
+   (`closest_and_normal` returned None) supported them, so the marcher found 0
+   seeds and silently produced no cut. Added `ProjectSurface::LineWall` (natural
+   uv) and plane-style normals for straight extrusions.
+3. `add_cut_segment` reused *any* existing edge joining the same two vertices,
+   including a circular rim arc for a chord: the chord got the arc's edge and a
+   line pcurve evaluated outside its domain. It now requires the midpoint to match.
+4. Plane parallel to the axis with an extrusion wall: direct rulings
+   (`plane_cylinder_rulings`); true planes keep the marcher (Steinmetz relies on it).
+
+Result: 11 of 23 pass (was 3); the rest are `xfail` with the observed error:
+`cyl-tilted/steep` (mesh is empty), sphere half/cap/pole (pcurve leaves domain),
+sphere seam-side caps (open result), sphere tilted (mesh is empty), cone
+hyperbola (triangulate), cone through axis (pcurve leaves domain), cone oblique
+and base-edge (mesh is empty). Existing suite unchanged (cargo 195, pytest green).
+
+### Step 2 — sphere sections (done; found and fixed 6 more bugs)
+
+Exact conic clipping (`clip_ellipse_to_faces` + `plane_ellipse_clipped_cuts`): the
+analytic circle is cut into arcs that lie strictly inside both faces; each boundary
+is the midpoint of the two tolerance-band edges (strict inside / not outside), found
+by bisection, with periodic images of `u` so the band is symmetric at a seam. All
+plane-sphere sections go through it (the old whole-circle code assigned both
+half-circles to one sphere face, wrong for the four-face sphere). Bugs it exposed:
+
+1. `SsiPcurve2::eval` projected `u` into [0, 2π): an arc ending on the seam of a
+   face spanning [π, 2π] came out at 0. Now continuous along the arc (referenced
+   to its midpoint).
+2. `Curve::closest_point` for an `Arc` with a backwards sweep (t1 < t0, the
+   meridians) returned an endpoint, so cut vertices never split them.
+3. `split_edges` discarded split parameters on a reversed edge (`retain` assumed
+   t0 < t1).
+4. `mesher::unwrap_loop_u` resolved the half-period jump at a pole by `round` to
+   +2π; a half-period jump is a pole traversal and must be left alone.
+5. `mesher::loop_points` and `dedupe_loop` treated two uv images of one pole
+   vertex as a duplicate and dropped one, leaving a chord instead of the pole
+   segment; and the triangles that repeat a vertex id are now dropped.
+6. Test input of `test_boolean_errors` that exercised "open result" now succeeds
+   or fails differently; replaced with sphere − translated smaller sphere and the
+   tool-union case with 8 over-deep tools.
+
+Matrix: 17 of 23 pass (was 3 at the start of the run). Remaining xfail: cylinder
+tilted/steep ("mesh is empty"), sphere half-through-centre (cut coincides with the
+equator edge), cap near the pole (triangulation), sphere tilted (empty), cone
+through-axis (pcurve domain), cone oblique and base-edge (empty). Full pytest and
+cargo green (cargo 195/2; pytest all, 2m20s).
+
+### Steps 3–4 — cylinder and cone sections (done; matrix 23 of 23)
+
+Two of my own matrix cases were wrong, not the kernel: the "tilted through centre"
+boxes were centred on the plane and so removed the whole part. Fixed in the test
+(`half_space()` helper). The real fixes:
+
+- **Cylinder** (Step 3): unchanged analytic path when the whole arc lies in both
+  faces; everything else (arc leaves the face, or the tool wall is smaller than the
+  section) now uses the exact-conic clipping. Plane parallel to the axis: rulings
+  for tool walls, marcher for true planes (Steinmetz needs it).
+- **Cone** (Step 4): the old analytic code assumed the ellipse parameter is linear
+  in `u`, true for a cylinder, not a cone (a 0.004 rad error at the seam). All
+  ellipse sections now go through the clipping; hyperbola/parabola sections go to
+  the marcher (works with planar walls now); a plane through the apex gives two
+  generator lines (`plane_cone_apex_lines`), whose apex end has an explicit uv
+  because the apex has no unique `u`.
+- Coplanar flush: a tool face lying in the plane of a sphere's equator gets a pcurve
+  on the existing boundary edges (`attach_coplanar_boundary_edges`).
+- `clip_line_to_faces` now returns the middle of the tolerance band instead of the
+  outer edge (the outer edge failed the cut's own domain check by roundoff).
+- Mesher: `snap_axis_runs` snaps constant-u / constant-v runs (1e-16 trigonometric
+  noise left ear clipping with no valid ear on a plain rectangle).
+
+All 412 previous tests green; 23/23 matrix cases pass. Debug traces added behind
+`JEF_DEBUG` (kept: `NUMSSI`, `BRANCH`, `TRIFAIL`, `EARFAIL`).
+
+### Step 5 — curved–curved leftovers (time-boxed; done)
+
+`tests/test_curved_pairs.py`: 7 generic-position cases with indicator-integrated
+volumes. 4 pass: sphere ∩ coaxial cylinder, sphere minus an offset through-hole,
+sphere minus a sphere in generic position, the sphere lens. Fixed on the way: the
+numeric seed grid was aligned with the domain's natural fractions, so a section
+circle at v = 60° passed *exactly* through grid row 16 of 24 and the "touching,
+skip" rule dropped every sign change across it (`find_numeric_seeds` now samples at
+offset positions). Three remain `xfail` (two attempts each, stall rule):
+
+- cylinder minus a parallel cylinder (open result; after the tool's lateral arcs
+  and the cap-plane arcs are added, the cap face's loop walks two arcs twice —
+  dangling arcs, an edge with the wrong endpoint pair was reused);
+- cylinder minus a crossing cylinder (a pcurve starts at v = 0 where its 3D curve is
+  at the tool's tangent height);
+- sphere minus a crossing cylinder (an edge with 3 coedges at the crossing of the
+  sections).
+
+Not fixed and not in the matrix: sphere(5) − sphere(3) centred at (4,0,0) (the section
+passes through four seam/equator crossings of both spheres at once) stays the
+"currently failing" fixture of `tests/test_boolean_errors.py`.
+Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 4 xfail, 3m05s.
+
+### Step 6 — scale and end-to-end checks (done)
+
+- `tests/test_plane_curved.py` also runs every case at 1e-3 and 1e3 (all lengths
+  scaled, volume `s^3`), plus two end-to-end parts (a shaft with three flats, a ball
+  with a flat and a pocket). Three scaled cells remain xfail (see the test): the apex
+  line cases at 1e3 and an exact tangency at 1e-3.
+- The scaled run exposed two further unit bugs, both in the mesher, both showing as
+  *minutes* of meshing rather than failures:
+  1. Delaunay legalisation of a trimmed cylinder face used the raw uv chart (`u`
+     radians, `v` length). At 1e3 the chart is a thousand times anisotropic: skinny
+     triangles, 55 000 triangles, 57 s. It now legalises in `(radius * u, v)`
+     (`LegalizeOptions::uv_u_scale`; a cone uses its mean radius).
+  2. `uv_is_parameter_singularity` compared a cone's circle of latitude (a length)
+     with the absolute `0.15`: every cone of a few thousandths was "singular
+     everywhere", so refinement used a 3D edge target ~ the deflection and produced
+     38 000 triangles (27 s). Now relative to the model size.
+  Mesh sizes are now identical at 1e-3, 1 and 1e3 for the cylinder and cone cases.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 7 xfail, 3m26s.

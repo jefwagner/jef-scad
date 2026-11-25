@@ -360,8 +360,26 @@ impl<'a> MeshBuilder<'a> {
             )
         {
             if let Some(&seed) = added_faces.first() {
-                let stats =
-                    delaunayize_face_uv(self.dcel.mesh_mut(), seed, &LegalizeOptions::default())?;
+                // A cylinder's `u` is an angle and its `v` a length: legalize in
+                // (radius * u, v), the arc-length chart.
+                let uv_u_scale = match surface {
+                    crate::geom::Surface::Cylinder(c) => c.radius.abs(),
+                    // A cone's circumference grows with `v`: use its mean radius.
+                    crate::geom::Surface::Cone(c) => {
+                        let (sum, n) = all_loops
+                            .iter()
+                            .flatten()
+                            .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
+                        (sum / n.max(1) as f64) * c.half_angle.tan().abs()
+                    }
+                    _ => 1.0,
+                };
+                let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
+                let opts = LegalizeOptions {
+                    uv_u_scale,
+                    ..LegalizeOptions::default()
+                };
+                let stats = delaunayize_face_uv(self.dcel.mesh_mut(), seed, &opts)?;
                 let _ = stats;
             }
             let refined_faces = self.refine_curved_faces(face_id, *surface)?;
@@ -407,6 +425,13 @@ impl<'a> MeshBuilder<'a> {
                         to_split.entry(edge).or_insert((position, uv));
                     }
                 }
+            }
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!(
+                    "REFINE {source_face:?} pass faces={} to_split={}",
+                    faces.len(),
+                    to_split.len()
+                );
             }
             if to_split.is_empty() {
                 return Ok(faces);
@@ -726,13 +751,20 @@ impl<'a> MeshBuilder<'a> {
         for &cid in &ctx.loop_(lid).coedges {
             let list = self.coedge_points(ctx, cid);
             for (i, item) in list.into_iter().enumerate() {
-                if i == 0 && out.last().map(|l| l.1) == Some(item.1) {
+                if i == 0
+                    && out
+                        .last()
+                        .is_some_and(|l| l.1 == item.1 && same_uv(l.0, item.0))
+                {
                     continue;
                 }
                 out.push(item);
             }
         }
-        if out.len() > 1 && out.first().map(|p| p.1) == out.last().map(|p| p.1) {
+        if out.len() > 1
+            && out.first().map(|p| p.1) == out.last().map(|p| p.1)
+            && same_uv(out[0].0, out[out.len() - 1].0)
+        {
             out.pop();
         }
         out
@@ -763,13 +795,30 @@ impl<'a> MeshBuilder<'a> {
     }
 }
 
-fn uv_is_parameter_singularity(surface: &crate::geom::Surface, uv: Point2) -> bool {
+/// Two uv points that are the same point of the chart. A shared vertex can have
+/// *different* uv on its two sides (a sphere pole or cone apex: one 3D point, a
+/// whole row of uv), and then both points belong in the polygon.
+fn same_uv(a: Point2, b: Point2) -> bool {
+    let scale = a.u.abs().max(a.v.abs()).max(b.u.abs()).max(b.v.abs());
+    a.distance(b) <= 1e-9 * scale.max(crate::tolerance::MIN_SCALE)
+}
+
+/// Whether `uv` is so close to a parameter singularity (sphere pole, cone apex)
+/// that uv bisection stops converging. `length_scale` is the model size: a cone's
+/// circle of latitude is "small" relative to it (the test used to compare a length
+/// with the absolute number 0.15, so every cone of a few thousandths was
+/// singular everywhere).
+fn uv_is_parameter_singularity(
+    surface: &crate::geom::Surface,
+    uv: Point2,
+    length_scale: f64,
+) -> bool {
     match surface {
         crate::geom::Surface::Sphere(_) => uv.v.cos().abs() <= 0.15,
         crate::geom::Surface::Cone(_) => {
             let du = surface.du(uv.u, uv.v).length();
             let dv = surface.dv(uv.u, uv.v).length();
-            du <= 0.15 * dv.max(1e-12)
+            du <= 0.15 * dv.max(1e-12) * length_scale
         }
         _ => false,
     }
@@ -793,8 +842,32 @@ fn unwrap_loop_u(points: &mut [(Point2, u32)], period: f64) {
     for i in 1..points.len() {
         let previous = points[i - 1].0.u;
         let mut u = points[i].0.u;
-        u += period * ((previous - u) / period).round();
+        let ratio = (previous - u) / period;
+        // A jump of exactly half a period is a pole traversal (the pole is one
+        // point whose `u` is arbitrary): it is not a seam crossing, so keep the
+        // value as is instead of letting `round` pick +1 period.
+        if (ratio.abs() - 0.5).abs() > 1e-9 {
+            u += period * ratio.round();
+        }
         points[i].0.u = u;
+    }
+}
+
+/// Consecutive points that differ by less than the tolerance in `u` (or `v`) lie
+/// on a constant-`u` (constant-`v`) line: a latitude circle or a meridian
+/// evaluated through trigonometry carries 1e-16 noise, which makes a straight
+/// run of the polygon a sequence of microscopic reflex and convex corners that
+/// ear clipping cannot work with. Snap each point to its predecessor's value.
+fn snap_axis_runs(points: &mut [(Point2, u32)], eps_u: f64, eps_v: f64) {
+    for i in 1..points.len() {
+        let prev = points[i - 1].0;
+        let cur = &mut points[i].0;
+        if (cur.u - prev.u).abs() <= eps_u {
+            cur.u = prev.u;
+        }
+        if (cur.v - prev.v).abs() <= eps_v {
+            cur.v = prev.v;
+        }
     }
 }
 
@@ -802,7 +875,12 @@ fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps_u: f64, eps_v: f64) {
     points.dedup_by(|a, b| {
         a.1 == b.1 && (a.0.u - b.0.u).abs() <= eps_u && (a.0.v - b.0.v).abs() <= eps_v
     });
-    if points.len() > 1 && points.first().map(|p| p.1) == points.last().map(|p| p.1) {
+    // The closing duplicate of the start vertex goes, unless it is the *other*
+    // uv image of a pole / apex (same vertex, different uv): then it is a corner.
+    if points.len() > 1
+        && points.first().map(|p| p.1) == points.last().map(|p| p.1)
+        && same_uv(points[0].0, points[points.len() - 1].0)
+    {
         points.pop();
     }
 }
@@ -989,6 +1067,7 @@ fn normalize_face_domain(
     let eps_area = eps_u * eps_v;
     for loop_ in loops.iter_mut() {
         dedupe_loop(loop_, eps_u, eps_v);
+        snap_axis_runs(loop_, eps_u, eps_v);
     }
 
     let period = periodic_u_period(surface);
@@ -1202,7 +1281,12 @@ fn edge_split_data(
     let h0_next = mesh.half_edge(h0).next;
     let uv0 = mesh.half_edge(h0).uv?;
     let uv1 = mesh.half_edge(h0_next).uv?;
-    if uv_is_parameter_singularity(&surface, uv0) || uv_is_parameter_singularity(&surface, uv1) {
+    // The mesh deflection is 1e-3 of the bbox diagonal; a diagonal of 3 is the
+    // reference (a unit cone) at which the historical absolute 0.15 was tuned.
+    let length_scale = params.linear_deflection * 1e3 / 3.0;
+    if uv_is_parameter_singularity(&surface, uv0, length_scale)
+        || uv_is_parameter_singularity(&surface, uv1, length_scale)
+    {
         // Near a pole the UV chart is singular, so use a 3D edge-length target
         // derived from the deflection instead of the recursive UV variance.
         let target = match surface {
@@ -1330,10 +1414,29 @@ fn triangulate_with_holes(
                 continue;
             }
             let mut attempt_used = used_diagonals.clone();
-            if let Ok(tris) = ear_clip(&poly, &mut attempt_used) {
-                *used_diagonals = attempt_used;
-                return Ok(tris);
+            match ear_clip(&poly, &mut attempt_used) {
+                Ok(tris) => {
+                    *used_diagonals = attempt_used;
+                    return Ok(tris);
+                }
+                Err(e) => {
+                    if std::env::var("JEF_DEBUG").is_ok() {
+                        eprintln!("EARFAIL n={} {e}", poly.len());
+                    }
+                }
             }
+        }
+    }
+    if std::env::var("JEF_DEBUG").is_ok() {
+        for (i, l) in loops.iter().enumerate() {
+            eprintln!(
+                "TRIFAIL loop {i} ({} pts): {:?}",
+                l.len(),
+                l.iter()
+                    .step_by(1)
+                    .map(|p| (p.0.u, p.0.v, p.1))
+                    .collect::<Vec<_>>()
+            );
         }
     }
     degenerate("failed to triangulate face with holes")
@@ -1554,6 +1657,11 @@ fn ear_clip(
             tris.push([poly[idx[0]].1, poly[idx[1]].1, poly[idx[2]].1]);
         }
     }
+    // A triangle that repeats a vertex id (the two uv images of a pole, one 3D
+    // point) is degenerate in 3D. Its other two sides fold onto one mesh edge
+    // that the neighbouring triangles already share, so dropping it keeps the
+    // mesh closed.
+    tris.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
     Ok(tris)
 }
 
@@ -2117,8 +2225,13 @@ mod tests {
         });
         assert!(uv_is_parameter_singularity(
             &sphere,
-            Point2::new(0.0, std::f64::consts::FRAC_PI_2)
+            Point2::new(0.0, std::f64::consts::FRAC_PI_2),
+            1.0
         ));
-        assert!(!uv_is_parameter_singularity(&sphere, Point2::new(0.0, 0.0)));
+        assert!(!uv_is_parameter_singularity(
+            &sphere,
+            Point2::new(0.0, 0.0),
+            1.0
+        ));
     }
 }
