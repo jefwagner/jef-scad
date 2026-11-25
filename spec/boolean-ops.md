@@ -130,6 +130,35 @@ hyperbola: **`Unsupported` until the numeric SSI curve lands**, and it must not
 be approximated by a polyline edge. A plane through the apex is degenerate (one
 or two ruling lines).
 
+**Bounded planar faces and clipped sections (Tier 2).**
+The conic of a plane × quadric pair is a curve on the *whole* surfaces; it
+becomes cut edges only where it lies in both faces (Phase 2). A tool wall
+smaller than the section, a section that leaves the quadric's face (a cap rim, a
+hemisphere or `u` seam) or one that crosses several of the quadric's faces (a
+cylinder, cone or sphere is split into half faces at `u = 0, pi`, the sphere also
+at the equator) is the normal case, not an exception. Rules:
+
+1. If the whole analytic arc over the quadric face's `u` range lies in the plane
+   face, it is one cut (the plane face contains the arc).
+2. Otherwise clip the exact conic (`Ellipse`) to both face domains: sample, find
+   each transition, and place the endpoint at the **middle of the tolerance
+   band** (the mean of the last strictly-inside parameter and the first
+   not-inside one), never at an outer band edge, so the arc's endpoints lie on the
+   boundary edges and match the vertices there. The `u` of an angular surface is
+   tested at its periodic images (`u`, `u ± 2*pi`) so the band is symmetric at a
+   seam. A conic that lies in both faces entirely is two half arcs.
+3. A plane parallel to a cylinder's axis gives two ruling `Line`s, clipped the same
+   way (tangent: no cut). A plane through a cone's apex gives up to two generator
+   lines; the apex end has an explicit `u` (the line's own), because the apex has no
+   unique one.
+4. A face boundary edge that already lies in the plane (a tool face flush with a
+   sphere's equator, say) gets a pcurve on the plane face; it is not cut again.
+5. A straight cut that runs entirely along straight boundary edges of its face
+   is ignored: a coincident duplicate half-edge breaks cycle enumeration.
+
+Planar *walls* (a straight-profile extrusion) are planes for SSI but have their
+own natural uv; every pcurve on them is in that uv (`ProjectSurface::LineWall`).
+
 **Curved–curved (Tier 3).**
 Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
 curved–curved pair: if the marcher degenerates (tangency, no seed, no
@@ -148,7 +177,7 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | plane × extrusion | 1 | affine image of the profile: line / quad / cubic, `IsolineOnExtrusion`, `BezierOnExtrusion`, or `Ellipse` for an arc profile |
 | plane × cylinder | 2 | `Ellipse` (circle when perpendicular) |
 | plane × sphere | 2 | `Ellipse` with `a == b` |
-| plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Unsupported` |
+| plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Numeric`; a plane through the apex gives generator `Line`s |
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
 | NURBS × anything | 3 | `Numeric` |
 

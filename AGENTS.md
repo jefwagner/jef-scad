@@ -39,7 +39,7 @@ and tested standalone before being assembled.
 **Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
 viewer/color/diagnostics tracks, and scale-robust planar booleans (see
 `notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 195
-passed / 2 ignored and `pytest` 412 passed / 1 xfailed. `notes/remaining-work.md`
+passed / 2 ignored and `pytest` 488 passed / 7 xfailed. `notes/remaining-work.md`
 is the roadmap; no `goal.md` exists between runs.
 
 ## System layout

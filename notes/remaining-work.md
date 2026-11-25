@@ -3,7 +3,7 @@
 Status: active roadmap  
 Last updated: 2026-11-24  
 Baseline: `cargo test` 195 passed / 2 ignored (202 with `--features
-extension-module --lib`); `pytest` 412 passed / 1 xfailed (truncated Steinmetz at 1e-6), ~2m20s.
+extension-module --lib`); `pytest` 488 passed / 7 xfailed, ~3m25s.
 
 This file is the single running inventory of work not yet finished. Update it
 when an item lands: tick the item, move it to the completed section, and record
@@ -167,7 +167,17 @@ Capture this as an SSI support matrix:
 | coincident curved | coincident curved | partial/unsupported | — |
 
 - [ ] Add the support matrix and keep it current.
-- [ ] Close the extrusion-vs-curved and extrusion-vs-extrusion cases.
+- [x] Plane-bounded tools against cylinder / sphere / cone — done 2026-11-25
+      (`agent/plane-curved-ssi`): 23-case matrix plus scaled and end-to-end tests
+      (`tests/test_plane_curved.py`); exact-conic clipping, apex lines, flush
+      equator, planar-wall pcurves. Open: plane through a cone's apex and the
+      cone seam at large scale (DCEL node vs uv segment at the apex).
+- [ ] Curved–curved leftovers (`tests/test_curved_pairs.py`, 3 xfail): cylinder
+      minus a parallel cylinder (dangling arcs on the cap face), cylinder minus a
+      crossing cylinder (pcurve v at the tangent height), sphere minus a crossing
+      cylinder (3 coedges); and the symmetric sphere(5) − sphere(3)@(4,0,0).
+- [ ] Close the extrusion-vs-curved and extrusion-vs-extrusion cases (planar walls
+      done; curved profiles remain).
 - [ ] Support arc profile segments in extrusion SSI and in the extrusion builder.
 - [ ] Add numeric fallback for plane–cone non-ellipse sections.
 - [ ] Define and test coincident curved-face semantics.
