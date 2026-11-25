@@ -1230,15 +1230,21 @@ impl Surface {
 
 /// Real roots of `a t^2 + b t + c`, deduplicated within `scale * 1e-12`.
 pub fn roots_quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
-    let scale = a.abs().max(b.abs()).max(c.abs()).max(1.0);
-    if a.abs() <= 1e-14 * scale {
-        if b.abs() <= 1e-14 * scale {
-            return Vec::new();
-        }
+    // The coefficients carry different units (for a ray: a is dimensionless, b
+    // a length, c a length squared), so no single "scale" can normalise them;
+    // the old `max(|a|,|b|,|c|).max(1.0)` treated a genuine quadratic as linear
+    // once c reached 1e14 (models ~1e6 across) and had an absolute floor for
+    // models below 1. The invariant combinations are b^2 and 4ac.
+    let mag = (b * b).max((4.0 * a * c).abs());
+    if a == 0.0 {
+        return if b == 0.0 { Vec::new() } else { vec![-c / b] };
+    }
+    if b != 0.0 && (4.0 * a * c).abs() <= 1e-14 * b * b {
+        // a is negligible next to b^2 / (4c): the finite root is -c / b.
         return vec![-c / b];
     }
     let disc = b * b - 4.0 * a * c;
-    let disc_tol = 1e-14 * (b * b).max((4.0 * a * c).abs()).max(1.0);
+    let disc_tol = 1e-14 * mag;
     if disc < -disc_tol {
         return Vec::new();
     }
@@ -1252,7 +1258,10 @@ pub fn roots_quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
     } else {
         out.push((-b) / (2.0 * a));
     }
-    dedupe_roots(&mut out, scale);
+    let root_scale = out
+        .iter()
+        .fold(crate::tolerance::MIN_SCALE, |m, r| m.max(r.abs()));
+    dedupe_roots(&mut out, root_scale);
     out
 }
 

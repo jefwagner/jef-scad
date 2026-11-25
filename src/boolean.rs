@@ -1791,10 +1791,16 @@ fn find_numeric_seeds(
             }
         }
     }
-    let snap = 1e-9
-        * (umax - umin)
-            .max(vmax - vmin)
-            .max(crate::tolerance::MIN_SCALE);
+    // Both are 3D distances (a signed distance and a seed spacing), so they come
+    // from the face's 3D size. They used to come from the uv extents, where `u`
+    // is an angle: 1e-6 * 2*pi exceeded a 1e-6-radius model and every seed after
+    // the first was discarded as a duplicate.
+    let length = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let snap = 1e-9 * length;
     let mut out: Vec<(Point3, Point3)> = Vec::new();
     for j in 0..=n {
         for i in 0..=n {
@@ -1864,9 +1870,7 @@ fn find_numeric_seeds(
                 let Some(dir) = dir.normalize() else {
                     continue;
                 };
-                if !out.iter().any(|(p, _)| {
-                    p.distance(seed) <= 1e-6 * (umax - umin).max(crate::tolerance::MIN_SCALE)
-                }) {
+                if !out.iter().any(|(p, _)| p.distance(seed) <= 1e-6 * length) {
                     out.push((seed, dir));
                 }
             }

@@ -120,14 +120,14 @@ and 1e2..1e4; sphere lens failed at 1e-3, 1e-2 (triangulate).
 | `numeric.rs` `p.length().max(1.0)` (7 places), steps `(0.01*scale).max(1e-4)` | length scale floored at 1 (a model 1e-3 across was marched with 10x-radius steps) | new `feature_scale(a, b, p)` = max(\|p\|, surface radii / height / cone slant), floor `MIN_SCALE`; no step floor |
 | `boolean.rs` two marching sites `diagonal().max(1.0)`, `(0.004*scale).max(1e-4)` | same | `MIN_SCALE`, no step floor |
 | `boolean.rs` radius / span / uv-extent floors `.max(1.0)` (8 sites) | unit-assuming | `MIN_SCALE` |
+| `geom.rs::roots_quadratic` | normalised a, b, c (units 1, L, L²) by one `max(..).max(1.0)` scale: a genuine quadratic became linear once c reached 1e14 (models ~1e6 across), and the disc tolerance had an absolute floor below 1 | normalise by the invariant combinations `b²`, `4ac`; no floors; root dedupe relative to root size |
+| `boolean.rs::find_numeric_seeds` | `snap` and seed-dedupe distances taken from the **uv extents** (u is an angle): `1e-6 * 2*pi` exceeds a 1e-6-radius model, so all but one seed were dropped | 3D face-pair diagonal |
 | `geom.rs::NumericPcurve2::eval` | applied the angular seam logic (`u > 2*pi - 1e-6 -> u -= 2*pi`) to **plane** pcurves, where `u` is a length: any x above 6.28 was moved 2*pi away from its 3D curve | planes return the projected uv untouched |
 | `boolean.rs::numeric_u_shift` | returned `TAU` for any face whose `u > pi/2`, including planes | only for cylinder / cone / sphere |
 
-**After:** all 66 cells at 1e-6, 1e-4 .. 1e4 (and 0.1, 4) pass except four extreme
-cells that remain `xfail` (not investigated further): `cube-cyl-inside` and
-`cyl-cut-in-two` at 1e6 (`open result`; analytic plane/cylinder path, an
-absolute threshold remains below `geom.rs` / `mesher.rs` or in the plane-cylinder
-code), `steinmetz` and `steinmetz-trunc` at 1e-6.
+**After:** all cells at 1e-6 .. 1e6 pass except one: truncated Steinmetz at 1e-6
+(`open result` at the singular crossing in the plane/cylinder cut stage, works at
+1e-4; stays `xfail`, not investigated further). Steinmetz itself works to 1e-8.
 
 Still absolute (not reached by any sweep case): `geom.rs` polynomial
 normalisations `.max(1.0)` (`solve_quadratic/cubic`), `raycast.rs` cone/cylinder

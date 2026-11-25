@@ -747,3 +747,9 @@ The oracle (two solids, 450π) is unchanged.
   four cells at 1e-6/1e6 stay xfail.
 - Counts: cargo 195 / 2 ignored (202 lib); pytest all green incl. 66 curved
   cells (4 xfail), 2m19s total.
+- Step 5 addendum: two more units bugs found by extending the sweep to 1e-6 and
+  1e6: `geom.rs::roots_quadratic` (mixed-unit coefficient normalisation; broke
+  plane/cylinder booleans at 1e6) and `find_numeric_seeds` (3D snap/dedupe from
+  angular uv extents; broke Steinmetz at 1e-6). Only truncated Steinmetz at 1e-6
+  remains xfail. Counts: cargo 195 / 2 ignored (202 lib); pytest green (1 xfail
+  in the curved sweep), 2m20s.

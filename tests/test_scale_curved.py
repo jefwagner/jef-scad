@@ -77,12 +77,12 @@ CASES = {
 }
 
 # (case, scale) -> xfail reason; filled from the sweep.
-# (case, scale) -> xfail reason for the cells that still fail (1e+-6 extremes).
+# (case, scale) -> xfail reason for the cells that still fail.
 KNOWN_FAILURES: dict = {
-    ("cube-cyl-inside", 1e6): "open result (extrusion wall edge, 2e7-sized cube) at 1e6",
-    ("cyl-cut-in-two", 1e6): "open result (plane face edge) at 1e6",
-    ("steinmetz", 1e-6): "classification sample lies on the other solid's boundary",
-    ("steinmetz-trunc", 1e-6): "open result (cylinder wall edge) at 1e-6",
+    ("steinmetz-trunc", 1e-6): (
+        "open result at the singular crossing (plane/cylinder cuts of the "
+        "truncated Steinmetz); works at 1e-4, not investigated further"
+    ),
 }
 
 
