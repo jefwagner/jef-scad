@@ -806,8 +806,12 @@ impl Context {
                 .max(p0.length())
                 .max(p1.length())
                 .max(crate::tolerance::MIN_SCALE);
-            if self.vertex(edge.v0).point.distance(p0) > self.tolerance.eps_rel * r
-                || self.vertex(edge.v1).point.distance(p1) > self.tolerance.eps_rel * r
+            // A clipped arc ends at the middle of a face boundary's tolerance
+            // band, up to half a band width (a few times `eps_rel`) from the
+            // vertex it was snapped to.
+            let end_tol = 10.0 * self.tolerance.eps_rel * r;
+            if self.vertex(edge.v0).point.distance(p0) > end_tol
+                || self.vertex(edge.v1).point.distance(p1) > end_tol
             {
                 return topology(format!(
                     "edge {ei:?} endpoints do not match its vertices (curve ends {} and {}, \
@@ -816,7 +820,7 @@ impl Context {
                     fmt_pt(p1),
                     fmt_pt(self.vertex(edge.v0).point),
                     fmt_pt(self.vertex(edge.v1).point),
-                    self.tolerance.eps_rel * r
+                    end_tol
                 ));
             }
         }
@@ -963,6 +967,18 @@ impl Context {
                     .max(crate::tolerance::MIN_SCALE);
                 let err = p3.distance(want);
                 if err > 1e-7 * r {
+                    if std::env::var("JEF_DEBUG").is_ok() {
+                        eprintln!(
+                            "BADCOEDGE {ci:?} edge {:?} t=[{},{}] curve3 {} pcurve {} v=({:?},{:?})",
+                            c.edge,
+                            e.t0,
+                            e.t1,
+                            curve3.type_name(),
+                            pcurve.type_name(),
+                            e.v0,
+                            e.v1
+                        );
+                    }
                     return topology(format!(
                         "coedge {ci:?} pcurve is inconsistent with its 3D curve \
                          (face {face_id:?} on a {}, t={t:.6}, error {err:.3e}, tolerance {:.3e}; \
@@ -1083,7 +1099,14 @@ pub fn face_uv_contours(ctx: &Context, face_id: FaceId) -> Vec<Vec<Point2>> {
             let c = ctx.coedge(cid);
             let e = ctx.edge(c.edge);
             let curve = ctx.curve2(c.pcurve);
-            let n = 16;
+            // A polygon through 16 samples of a half circle misplaces its
+            // boundary by 0.5% of the radius, enough for a ray that crosses a
+            // cap near a hole's rim to be classified on the wrong side. Curved
+            // pcurves get a finer polygon.
+            let n = match curve {
+                Curve2::Line(_) | Curve2::Quad(_) | Curve2::Cubic(_) => 16,
+                Curve2::Arc(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => 64,
+            };
             for i in 0..n {
                 let f = i as f64 / n as f64;
                 let t = match c.orientation {

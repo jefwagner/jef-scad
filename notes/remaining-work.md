@@ -1,9 +1,9 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-11-24  
-Baseline: `cargo test` 195 passed / 2 ignored (202 with `--features
-extension-module --lib`); `pytest` 488 passed / 7 xfailed, ~3m25s.
+Last updated: 2026-11-25  
+Baseline: `cargo test` 199 passed / 2 ignored (206 with `--features
+extension-module --lib`); `pytest` 665 collected = 643 passed / 22 xfailed, ~5m25s.
 
 See `notes/coverage/` for the feature/surface/intersection coverage matrices
 (what exists, what is tested, what is missing).
@@ -145,7 +145,6 @@ Known missing or weak areas:
 
 - Extrusion vs non-planar faces: extrusion × cylinder/cone/sphere,
   extrusion × extrusion, and curved-profile extrusions.
-- Arc-profile extrusion SSI is explicitly rejected.
 - Plane–cone parabola/hyperbola sections are unsupported; the numeric SSI path
   is the intended fallback.
 - Coincident curved faces and partial curved coincidence are limited or
@@ -160,7 +159,7 @@ Capture this as an SSI support matrix:
 | Surface A | Surface B | Status | Tests |
 |---|---|---|---|
 | plane | plane | done | existing |
-| plane | extrusion | done (line/quad/cubic) | existing |
+| plane | extrusion | done (line/quad/cubic/arc) | existing, `tests/test_plane_arc_extrusion.py` |
 | plane | cylinder/cone/sphere | done (ellipse cases) | existing |
 | cylinder/cone/sphere | cylinder/cone/sphere | partial numeric | Steinmetz/bicylinder |
 | plane | cone (parabola/hyperbola) | missing | — |
@@ -181,7 +180,18 @@ Capture this as an SSI support matrix:
       cylinder (3 coedges); and the symmetric sphere(5) − sphere(3)@(4,0,0).
 - [ ] Close the extrusion-vs-curved and extrusion-vs-extrusion cases (planar walls
       done; curved profiles remain).
-- [ ] Support arc profile segments in extrusion SSI and in the extrusion builder.
+- [x] Arc profile segments in the extrusion builder and plane SSI — done 2026-11-25
+      (`agent/arc-extrusion`): stadium/D/ring/rounded-rectangle extrusions build,
+      plane × arc wall via the plane–cylinder conic and `ProjectSurface::ArcWall`;
+      strip meshing for partial-height walls; matrices at three scales. Open: a
+      touching union with a curved outline (`boss-on-top`), arc wall × any curved
+      surface, `d-hole-at-edge` at 1e-3.
+- [x] Coverage matrices (`notes/coverage/`) and the probe pass (`tests/test_probes.py`)
+      — 2026-11-25. Biggest probe findings: coincident curved surfaces fail
+      (identical sphere/cylinder/cone), tangent cylinders fail, cone–cylinder
+      parallel axes (3 coedges).
+- [ ] Coincident curved surfaces and touching coplanar faces with curved outlines
+      (union/intersection, difference of identical or coaxial equal-radius solids).
 - [ ] Add numeric fallback for plane–cone non-ellipse sections.
 - [ ] Define and test coincident curved-face semantics.
 - [ ] Expand degeneracy coverage: tangency, poles, seams, multiple branches.
@@ -225,8 +235,7 @@ Missing or partial from the spec:
   transforms.
 - **Rational NURBS fallback** — for non-uniformly scaled arcs/cones/spheres and
   the general Tier 3 constrained-NURBS fallback.
-- **Arc profile segments in extrusions** — `Path2D.arc_to` exists, but the
-  extrusion/boolean path rejects arcs.
+- ~~Arc profile segments in extrusions~~ — done 2026-11-25 (planes only).
 - **Elliptic cylinder via extrusion of an ellipse** — needed for axis-preserving
   non-uniform cylinder scaling.
 - **Non-uniform transform substitution** — cylinder → elliptic extrusion,
@@ -234,7 +243,7 @@ Missing or partial from the spec:
 
 - [ ] Complete torus end-to-end.
 - [ ] Implement `js.revolve` and the revolution surface end-to-end.
-- [ ] Support arc profile extrusions.
+- [x] Arc profile extrusions (planar tools) — 2026-11-25.
 - [ ] Support elliptic extrusion from non-uniformly scaled cylinders.
 - [ ] Implement the constrained rational NURBS fallback.
 - [ ] For each new surface, add its SSI matrix rows in track 4.

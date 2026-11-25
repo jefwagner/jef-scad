@@ -175,7 +175,21 @@ impl PathData {
     pub fn close(&self) -> Result<Self> {
         let (next, ()) = self.with_open_contour_mut(|c| {
             let cur = c.current_point();
-            if cur.distance(c.start) > 0.0 {
+            // An arc that returns to the start only up to roundoff
+            // (cos 2π, sin 2π) closes without a zero-length segment; a
+            // degenerate edge would break the b-rep. The tolerance is relative
+            // to the coordinates involved.
+            let scale = cur
+                .u
+                .abs()
+                .max(cur.v.abs())
+                .max(c.start.u.abs())
+                .max(c.start.v.abs())
+                .max(crate::tolerance::MIN_SCALE);
+            let tol = Tolerance::default();
+            let closed_up_to_roundoff =
+                tol.close(cur.u, c.start.u, scale) && tol.close(cur.v, c.start.v, scale);
+            if cur.distance(c.start) > 0.0 && !closed_up_to_roundoff {
                 c.append(Curve2::line(cur, c.start));
             }
             c.closed = true;
@@ -479,10 +493,13 @@ fn representative_point(c: &Contour, diag: f64, tol: &Tolerance) -> Result<Point
 fn point_in_contour_approx(p: Point2, c: &Contour) -> bool {
     // Even-odd ray cast along +u over a 32-sample polyline per segment.
     let mut inside = false;
+    let mut first: Option<Point2> = None;
+    let mut last = Point2::new(0.0, 0.0);
     for seg in &c.segments {
         let (t0, t1) = seg.domain();
         let n = 32;
         let mut prev = seg.eval(t0);
+        first.get_or_insert(prev);
         for i in 1..=n {
             let t = t0 + (t1 - t0) * i as f64 / n as f64;
             let cur = seg.eval(t);
@@ -491,6 +508,13 @@ fn point_in_contour_approx(p: Point2, c: &Contour) -> bool {
             }
             prev = cur;
         }
+        last = prev;
+    }
+    // A contour closed only up to roundoff (an arc ending at cos 2π, sin 2π)
+    // has a gap of a few ulps between its last and first points; a ray passing
+    // through that gap must still count the crossing.
+    if first.is_some_and(|first| crosses_ray(p, last, first)) {
+        inside = !inside;
     }
     inside
 }
@@ -748,5 +772,50 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!((parts[0].area().unwrap() - 100.0).abs() < 1e-12);
         assert!((parts[1].area().unwrap() - 100.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn full_circle_from_two_arcs_closes_without_a_zero_length_segment() {
+        let pi = std::f64::consts::PI;
+        let p = PathData::new()
+            .start_contour(1.0, 0.0)
+            .unwrap()
+            .arc_to(0.0, 0.0, 1.0, 0.0, pi)
+            .unwrap()
+            .arc_to(0.0, 0.0, 1.0, pi, 2.0 * pi)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        assert_eq!(p.contours[0].segments.len(), 2);
+        assert!((p.area().unwrap() - pi).abs() < 1e-12);
+    }
+
+    #[test]
+    fn arc_annulus_nests_despite_roundoff_gaps() {
+        let pi = std::f64::consts::PI;
+        let p = PathData::new()
+            .start_contour(2.0, 0.0)
+            .unwrap()
+            .arc_to(0.0, 0.0, 2.0, 0.0, pi)
+            .unwrap()
+            .arc_to(0.0, 0.0, 2.0, pi, 2.0 * pi)
+            .unwrap()
+            .close()
+            .unwrap()
+            .start_contour(1.0, 0.0)
+            .unwrap()
+            .arc_to(0.0, 0.0, 1.0, 2.0 * pi, pi)
+            .unwrap()
+            .arc_to(0.0, 0.0, 1.0, pi, 0.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let nesting = p.validate_winding().unwrap();
+        assert!(nesting[0].is_outer && !nesting[1].is_outer);
+        assert!((p.area().unwrap() - 3.0 * pi).abs() < 1e-12);
     }
 }

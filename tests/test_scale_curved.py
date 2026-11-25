@@ -67,7 +67,56 @@ def sphere_sphere_lens(s):
     return js.intersection(a, b), lens, 1
 
 
+def _stadium(s):
+    r, length = 0.5, 2.0
+    path = (
+        js.Path2D()
+        .start_contour(0, -r)
+        .line_to(length, -r)
+        .arc_to(length, 0, r, -math.pi / 2, math.pi / 2)
+        .line_to(0, r)
+        .arc_to(0, 0, r, math.pi / 2, 3 * math.pi / 2)
+        .close()
+        .finish()
+    )
+    return js.extrude(path, 1.0).scale(s, s, s)
+
+
+STADIUM_AREA = 2 * 2.0 * 0.5 + math.pi * 0.25
+
+
+def stadium_end_cut(s):
+    """An arc-profile extrusion with the tip of a round end sliced off by a box."""
+    cut = js.cuboid(1.8, 3.0, 3.0).translate(2.2, -1.5, -1.0).scale(s, s, s)
+    segment = 0.25 * math.acos(0.4) - 0.2 * math.sqrt(0.21)
+    return js.difference(_stadium(s), cut), (STADIUM_AREA - segment) * 1.0, 1
+
+
+def stadium_slab_through(s):
+    cut = js.cuboid(0.4, 3.0, 3.0).translate(0.8, -1.5, -1.0).scale(s, s, s)
+    return js.difference(_stadium(s), cut), (STADIUM_AREA - 0.4 * 1.0) * 1.0, 2
+
+
+def plate_with_slot(s):
+    plate = js.cuboid(4.0, 3.0, 1.0).translate(-1.0, -1.5, 0.0).scale(s, s, s)
+    slot = js.extrude(
+        js.Path2D()
+        .start_contour(0, -0.5)
+        .line_to(2.0, -0.5)
+        .arc_to(2.0, 0, 0.5, -math.pi / 2, math.pi / 2)
+        .line_to(0, 0.5)
+        .arc_to(0, 0, 0.5, math.pi / 2, 3 * math.pi / 2)
+        .close()
+        .finish(),
+        2.0,
+    ).translate(0.0, 0.0, -0.5).scale(s, s, s)
+    return js.difference(plate, slot), 12.0 - STADIUM_AREA * 1.0, 1
+
+
 CASES = {
+    "stadium-end-cut": stadium_end_cut,
+    "stadium-slab-through": stadium_slab_through,
+    "plate-with-slot": plate_with_slot,
     "cube-cyl-top": cube_minus_cylinder_top,
     "cube-cyl-inside": cube_minus_cylinder_inside,
     "cyl-cut-in-two": cylinder_cut_in_two,

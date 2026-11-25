@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | cuboid | `cuboid(dx,dy,dz)` | 6 Plane | line | `test_primitives::test_cuboid_mesh` |
 | extrusion | `extrude(path, h)` | 2 Plane caps + walls (`Extrusion`) | line, quad, cubic (cap rims and vertical lines) | `test_primitives::test_extruded_*`, `test_boolean_glyph` |
-| pyramid | `pyramid(path, h)` | planes | line | ❓ only `test_node_debug` (repr); no volume or boolean test |
+| pyramid | `pyramid(path, h)` | planes | line | ✅ `test_probes::pyramid-volume`, `pyramid-rotated`, `cube-minus-pyramid`, `pyramid-minus-offcenter-cube`; ❌ `pyramid-minus-cube` (symmetric cube: classification sample on boundary) |
 | convex hull | `convex_hull(points)` | planes | line | `test_hull.py` |
 | cylinder | `cylinder(r, h)` | Cylinder (2 half-faces), 2 Plane caps | arc (rims, 2 half arcs each), line (seam) | `test_curved::test_cylinder_volume` |
 | cone | `cone(r, h)` | Cone (2 half-faces), 1 Plane cap; apex point | arc, line (seam), apex vertex | `test_curved::test_cone_volume` |
@@ -27,7 +27,7 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 | cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ❌ "reflected transforms" |
 | extrusion / glyph | ✅ | ✅ | ❌ "non-uniform scale of an extrusion" | ❌ | ❌ |
 | cylinder, cone, sphere | ✅ | ✅ | ❌ "non-uniform scale of a curved primitive" | ❌ | ❌ |
-| pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ❓ | ❓ | ❓ |
+| pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
 Consequence: **no elliptic cylinder, elliptic cone or ellipsoid can be built.**
 Spec 3.6 intends elliptic cylinders to be `Extrusion` of an ellipse and the

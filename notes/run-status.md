@@ -897,3 +897,121 @@ Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 4 xfail, 3m05s.
      38 000 triangles (27 s). Now relative to the model size.
   Mesh sizes are now identical at 1e-3, 1 and 1e3 for the cylinder and cone cases.
 - Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 7 xfail, 3m26s.
+
+---
+
+# Run: arc-profile extrusions and coverage probes (2026-11-25)
+
+- **Branch:** `agent/arc-extrusion` (from `main` 598502c). **Goal:** `goal.md`,
+  approved 2026-11-25 14:45 local.
+- **Start:** 2026-11-25T20:48:24Z. Budget: 6 steps, 14 commits, 4 h (ends 00:48Z).
+- **Baseline:** cargo test 195 passed / 2 ignored; pytest 495 collected,
+  488 passed / 7 xfailed (from the previous run; cargo re-measured).
+
+### Step 1 — probe pass (done)
+
+`tests/test_probes.py`: 6 arc-extrusion build probes + 29 other probes, each
+asserting the desired result; failures are `xfail` with the observed error.
+
+| Probe group | Result | Root cause |
+|---|---|---|
+| Arc-profile extrusion (stadium, D, circle from 2 arcs, arc annulus, rotated, scaled) — 6 | all fail at build: `pcurve is inconsistent with its 3D curve (face on a plane)` | the mirrored arc on the top cap (`mirror_v`; `Curve2::Arc` cannot express `t -> -t`). Step 2 |
+| Pyramid volume / rotated / cube−pyramid / pyramid−off-centre cube | pass | — |
+| Pyramid − symmetric cube | `classification sample lies on the other solid's boundary` | coincident diagonals (planar; not in scope) |
+| Plane tangent to sphere (above, below, point-contact union) | pass | — |
+| Cone − sphere, sphere − cone, cone − cone, cone ∩ inverted cone | pass | — |
+| Cone − cylinder (parallel axes) | open result, edge with 3 coedges | same family as sphere − crossing cylinder |
+| Cone − cylinder (crossing) | pcurve inconsistent on a cone face | same family as cylinder − crossing cylinder |
+| Sphere in sphere (internal tangent), tangent spheres union | pass | — |
+| Cylinder in cylinder (internal tangent) | classification sample on boundary | tangent contact line |
+| Tangent cylinders union | open result, edge with 1 coedge | tangent contact line |
+| Identical / longer / sub-range coaxial cylinder, identical sphere (diff/union/intersection), identical cone | all `classification sample lies on the other solid's boundary` | **coincident curved surfaces are unimplemented**: every classification sample lies on the other boundary |
+| Stacked equal cylinders (union) | `coincident faces in union/intersection are not implemented` | equal circular caps; the coplanar-group pass handles straight outlines only |
+| Hull: non-uniform scale, rotate-then-scale, reflection | pass | — |
+
+Findings that change planning: (1) the spec statement that the extrusion builder
+rejects arcs is outdated — the compiler accepts them but validation fails;
+(2) coincident curved surfaces are a whole unimplemented class (cheap to hit:
+`sphere − sphere`), worth its own run; (3) most of the cone pairs work.
+
+### Step 2 — arc-profile extrusions build (done)
+
+Four defects, all in construction/validation, none in the SSI code:
+
+1. `close()` appended a zero-length line after an arc that returns to its start up
+   to roundoff (`sin 2π ≈ -2.4e-16`); the degenerate edge gave two vertex ids at
+   one point and the mesher's loop was "self-intersecting". `close()` now skips the
+   closing line when the gap is within `Tolerance` relative to the coordinates.
+2. `point_in_contour_approx` (nesting) had no closing edge, so a ray through the
+   few-ulp gap miscounted and an arc hole was classified as an outer contour. It
+   now includes the closing edge.
+3. The bottom cap's chart is the mirror of the profile; `Curve2::Arc` cannot express
+   a reversed parameter (the `t -> -t` gap in `design-decisions.md`). Instead of a
+   new curve type, an arc's *bottom edge* is stored with the reversed parameter
+   (`Arc3` about `-w`, `s = -t`, running v1→v0). The mirrored cap pcurve is then an
+   ordinary arc and the lateral pcurve the line `(0,0)→(-1,0)`. Lines and Béziers
+   are unchanged. (A first attempt, a non-mirrored `AntiAligned` bottom plane as the
+   cylinder uses, broke every planar boolean because cuboids are extrusions.)
+4. Lateral bottom/top pcurves were `line((s0,·),(s1,·))` evaluated at the edge
+   parameter `t`: right for `[0,1]` profiles, wrong for an arc's angle domain. Now
+   always `(0,·)→(1,·)` (`u = t`).
+5. A clockwise (backwards) arc wall has `profile.dt` opposite to the travel
+   direction, so its surface normal points into the material: those faces are
+   `AntiAligned`, and `try_mesh_ruled` (strip meshing) now accepts `AntiAligned`
+   faces and flips a clockwise strip.
+
+Probe cells moved: P-AR-EX build ❌ → ✅ (6 probes un-xfailed). New tests: 2 in
+`path.rs`. Counts: cargo 197 / 2 ignored (204 lib); pytest all green, 6 fewer xfail.
+
+### Step 3 — plane × arc-profile wall (done)
+
+New: `plane_arc_wall_cuts` (boolean.rs) treats an arc-profile wall as the cylinder it
+is (`ArcWall::cylinder`) for the conic, and `ProjectSurface::ArcWall` projects in the
+wall's natural uv (arc angle unwrapped to within π of the wall's middle, so a point
+past the arc's end is not clamped onto the wall). Section, clipping, seam splitting,
+pcurves and the flush-rim handling are the plane–cylinder code of the previous run
+(`plane_ellipse_clipped_cuts`, `clip_ellipse_to_faces`); a plane parallel to the
+extrusion direction takes `plane_cylinder_rulings`.
+
+Defects the matrix exposed (none in the SSI itself):
+
+1. `Curve3::bbox` / `Curve2::bbox` used `angle_in_range`, which assumed `t0 ≤ t1`
+   and `t ≥ 0`: a backward or negative arc (hole circles; every bottom-cap edge)
+   lost its cardinal points, the bottom cap's bbox was too small, and every
+   cap/wall pair was culled. Fixed (also fixed two curved–curved probes).
+2. `face_uv_contours` sampled 16 points per pcurve: a half circle's polygon
+   misplaced its rim by 0.5% of the radius, so rays through a cap near a hole were
+   classified on the wrong side (point-in-solid wrong for the ring). Curved pcurves
+   now get 64 samples.
+3. `split_edges` reused *any* existing edge with the same two vertices for a
+   straight piece: the cut arc joining the endpoints of a chord replaced the chord
+   (the tool-wall face got an arc edge with a line pcurve). It now requires the
+   existing edge to be a line.
+4. Partial-height arc walls were ear-clipped: a fan across the curved wall cut up to
+   10% off the volume. New `try_mesh_strip` (a wall between two chains that are
+   functions of `u` becomes a merged triangle strip); non-strip trimmed arc walls
+   go through the same Delaunay + refinement path as cylinder faces.
+5. Edge-endpoint validation compared to `eps_rel` (1e-10); a clipped arc ends at the
+   middle of a boundary's tolerance band. Now 10 `eps_rel`.
+
+Results: `tests/test_plane_arc_extrusion.py` — 21 plane-tool cases × {1, 1e-3, 1e3},
+8 arc-extrusion-as-tool cases × 3 scales, a label on a D solid × 3 scales. Open
+(xfail, diagnosed): `boss-on-top` (coplanar touching union with a curved outline,
+all scales) and `d-hole-at-edge` at 1e-3 (sliver arc, absolute 1e-12 zero-length
+test). Cases that start exactly at a profile join or a seam vertex (a tool face
+through the join of line and arc, or through a hole's seam vertex) are degenerate
+and were moved off the vertex; they are not covered.
+Counts: cargo 199 / 2 ignored; pytest all green + 11 xfail.
+
+### Steps 4 and 5 — end-to-end examples and scale checks (done)
+
+`tests/test_plane_arc_extrusion.py` (all × {1, 1e-3, 1e3}): a plate with a rounded-end
+slot (through, blind, flush top, turned 25°), a D-shaped hole (through, at the plate
+edge), a rounded-rectangle pocket and boss, a boss overlapping the plate, an
+intersection, and a label engraved into the flat face of a D solid with
+`dice.engrave_on_face`. `tests/test_scale_curved.py` gained three arc cases
+(stadium end cut, stadium slab-through, plate with slot) over 1e-6 … 1e6: all 33 cells
+pass without new epsilons (the scale-dependent issues found earlier were mixed units
+in the same defects listed under Step 3).
+Counts: cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed
+(~5m25s; +155 tests, +2 min from the matrices, a quarter of it the finer cap polygons).

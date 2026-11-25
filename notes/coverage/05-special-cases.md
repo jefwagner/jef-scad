@@ -9,13 +9,14 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | ID | Case | Status | Evidence |
 |---|---|---|---|
 | X-COPL | coplanar faces, straight outline algebra | ✅ ✅scale | `test_tier2::test_flush_pocket_contained_outline`, `test_union_contained_outline`, `test_nested_region_island_in_hole`, `test_scale_robust::test_flush_tool_cap` |
-| X-COPL-C | coplanar faces with curved outlines (glyph cap flush) | ✅ (older keep/drop rule) | `test_boolean_glyph`, `test_engrave_face` |
+| X-COPL-C | coplanar faces with curved outlines (glyph cap flush) | 🟡 ✅ flush cuts (tool top coplanar with the plate top: `slot-flush-top`, glyph engraving); ❌ touching union (`boss-on-top`: `coincident faces in union/intersection are not implemented`) | `test_boolean_glyph`, `test_engrave_face`, `test_plane_arc_extrusion::slot-flush-top`, xfail `boss-on-top` |
 | X-KISS | kissing solids (face contact) | ✅ | `test_tier2::test_kissing_cubes_union`, `test_kissing_cubes_intersection_is_empty` |
 | X-EDGE | edge-on-edge / point contact | ✅ | `test_tier2::test_curve_and_point_contact` |
-| X-COCY | coincident cylindrical / spherical / conical surfaces (same axis & radius) | ❓ no test | — |
+| X-COCY | coincident cylindrical / spherical / conical surfaces (identical, longer, sub-range) | ❌ all fail: `classification sample lies on the other solid's boundary` (cylinder, sphere, cone; difference, union and intersection) | `test_probes::cylinder-minus-*`, `sphere-*-identical`, `cone-minus-identical` (xfail) |
+| X-COCY-CAP | stacked equal cylinders (coplanar circular caps, union) | ❌ `coincident faces in union/intersection are not implemented` | `test_probes::cylinders-stacked-union` (xfail) |
 | X-COPL-CV | coplanar cap vs curved face boundary (flush equator, cap corner) | ✅ | `test_plane_curved` (sph-half-through-center, cone-through-base-edge) |
 | X-TANG | tangency (plane–cylinder) | 🟡 | see S-PL-CY-T |
-| X-TANG-CC | tangency curved–curved | ❓ | — |
+| X-TANG-CC | tangency curved–curved | 🟡 spheres ✅, cylinders ❌ (see S-CY-CY-ST) | `test_probes` |
 | X-IDEM | silent no-op guard (difference that removed nothing) | ✅ | `boolean.rs::ensure_not_silent_noop`, `test_boolean_errors` |
 
 ## Parametric singularities

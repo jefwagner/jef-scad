@@ -295,11 +295,15 @@ impl<'a> MeshBuilder<'a> {
         self.curved_patch_uvs.clear();
         let curved = self.try_mesh_curved_patch(ctx, face_id)?;
         let used_standard_patch = curved.is_some();
-        let ruled = if curved.is_none() && face.sense == FaceSense::Aligned {
-            self.try_mesh_ruled(ctx, face_id)?
+        let ruled = if curved.is_none() {
+            match self.try_mesh_ruled(ctx, face_id)? {
+                Some(t) => Some(t),
+                None => self.try_mesh_strip(ctx, face_id)?,
+            }
         } else {
             None
         };
+        let used_strip = ruled.is_some();
         let mut tris = match curved.or(ruled) {
             Some(t) => t,
             None => {
@@ -351,19 +355,32 @@ impl<'a> MeshBuilder<'a> {
         // clipping gives a coarse triangulation; first clean its diagonals in
         // the face UV chart, then split those faces at their uv centroids,
         // leaving shared boundary edges untouched.
-        if !used_standard_patch
+        // An arc-profile wall is a piece of a cylinder and is treated like one
+        // when it is trimmed (a partial-height region): ear clipping alone
+        // would leave chords across the curved wall.
+        let trimmed_arc_wall = !used_strip
             && matches!(
                 surface,
-                crate::geom::Surface::Cylinder(_)
-                    | crate::geom::Surface::Cone(_)
-                    | crate::geom::Surface::Sphere(_)
-            )
+                crate::geom::Surface::Extrusion(e) if matches!(e.profile, crate::geom::Profile2::Arc(_))
+            );
+        if !used_standard_patch
+            && (trimmed_arc_wall
+                || matches!(
+                    surface,
+                    crate::geom::Surface::Cylinder(_)
+                        | crate::geom::Surface::Cone(_)
+                        | crate::geom::Surface::Sphere(_)
+                ))
         {
             if let Some(&seed) = added_faces.first() {
                 // A cylinder's `u` is an angle and its `v` a length: legalize in
                 // (radius * u, v), the arc-length chart.
                 let uv_u_scale = match surface {
                     crate::geom::Surface::Cylinder(c) => c.radius.abs(),
+                    crate::geom::Surface::Extrusion(e) => match e.profile {
+                        crate::geom::Profile2::Arc(a) => a.radius.abs(),
+                        _ => 1.0,
+                    },
                     // A cone's circumference grows with `v`: use its mean radius.
                     crate::geom::Surface::Cone(c) => {
                         let (sum, n) = all_loops
@@ -734,14 +751,118 @@ impl<'a> MeshBuilder<'a> {
             return Ok(None);
         }
         let n = b.len();
+        // The strip is built counter-clockwise in uv; a clockwise loop (an
+        // `AntiAligned` wall, such as a hole drawn with a backwards arc) is
+        // flipped so the caller's `AntiAligned` swap yields the outward winding.
+        let outline: Vec<(Point2, u32)> = b.iter().chain(t.iter()).copied().collect();
+        let clockwise = polygon_area_loop(&outline) < 0.0;
         let mut tris = Vec::with_capacity((n - 1) * 2);
         for i in 0..n - 1 {
             let b0 = b[i].1;
             let b1 = b[i + 1].1;
             let t0 = t[n - 1 - i].1;
             let t1 = t[n - 2 - i].1;
-            tris.push([b0, b1, t1]);
-            tris.push([b0, t1, t0]);
+            if clockwise {
+                tris.push([b0, t1, b1]);
+                tris.push([b0, t0, t1]);
+            } else {
+                tris.push([b0, b1, t1]);
+                tris.push([b0, t1, t0]);
+            }
+        }
+        Ok(Some(tris))
+    }
+
+    /// A wall region between two curves that are functions of the profile
+    /// parameter `u` (a partial-height wall: the lower chain is the bottom edge
+    /// or a cut, the upper chain a cut or the top edge, the sides are
+    /// constant-`u` verticals or degenerate). The two chains are merged into a
+    /// triangle strip. Ear clipping would fan across the wall and cut through
+    /// a curved (arc) wall.
+    fn try_mesh_strip(&self, ctx: &Context, face_id: FaceId) -> Result<Option<Vec<[u32; 3]>>> {
+        let face = ctx.face(face_id);
+        if !face.inners.is_empty()
+            || !matches!(
+                ctx.surface(face.surface),
+                crate::geom::Surface::Extrusion(_)
+            )
+        {
+            return Ok(None);
+        }
+        let coedges = ctx.loop_(face.outer).coedges.clone();
+        if !(3..=4).contains(&coedges.len()) {
+            return Ok(None);
+        }
+        let chains: Vec<Vec<(Point2, u32)>> = coedges
+            .iter()
+            .map(|&cid| self.coedge_points(ctx, cid))
+            .collect();
+        if chains.iter().any(|c| c.len() < 2) {
+            return Ok(None);
+        }
+        let (mut umin, mut umax) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in chains.iter().flatten() {
+            umin = umin.min(p.0.u);
+            umax = umax.max(p.0.u);
+        }
+        let du = umax - umin;
+        if !(du > 0.0) {
+            return Ok(None);
+        }
+        let eps = 1e-9 * du;
+        let mut curves: Vec<Vec<(Point2, u32)>> = Vec::new();
+        for c in chains {
+            let first = c[0].0.u;
+            if c.iter().all(|p| (p.0.u - first).abs() <= eps) {
+                continue; // a vertical side
+            }
+            let mut c = c;
+            if c[0].0.u > c[c.len() - 1].0.u {
+                c.reverse();
+            }
+            if c.windows(2).any(|w| w[1].0.u < w[0].0.u - eps)
+                || (c[0].0.u - umin).abs() > eps
+                || (c[c.len() - 1].0.u - umax).abs() > eps
+            {
+                return Ok(None);
+            }
+            curves.push(c);
+        }
+        if curves.len() != 2 {
+            return Ok(None);
+        }
+        let v_at = |c: &[(Point2, u32)], u: f64| {
+            for w in c.windows(2) {
+                let (a, b) = (w[0].0, w[1].0);
+                if u >= a.u - eps && u <= b.u + eps && b.u > a.u {
+                    return a.v + (b.v - a.v) * ((u - a.u) / (b.u - a.u)).clamp(0.0, 1.0);
+                }
+            }
+            c[0].0.v
+        };
+        let um = 0.5 * (umin + umax);
+        let (lower, upper) = if v_at(&curves[0], um) <= v_at(&curves[1], um) {
+            (&curves[0], &curves[1])
+        } else {
+            (&curves[1], &curves[0])
+        };
+        let (mut i, mut j) = (0usize, 0usize);
+        let mut tris = Vec::with_capacity(lower.len() + upper.len());
+        while i + 1 < lower.len() || j + 1 < upper.len() {
+            let advance_lower = if i + 1 >= lower.len() {
+                false
+            } else if j + 1 >= upper.len() {
+                true
+            } else {
+                lower[i + 1].0.u <= upper[j + 1].0.u
+            };
+            if advance_lower {
+                push_triangle(&mut tris, lower[i].1, lower[i + 1].1, upper[j].1);
+                i += 1;
+            } else {
+                push_triangle(&mut tris, lower[i].1, upper[j + 1].1, upper[j].1);
+                j += 1;
+            }
         }
         Ok(Some(tris))
     }
