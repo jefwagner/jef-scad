@@ -1109,3 +1109,21 @@ Counts: cargo 200 / 2 ignored (207 lib); pytest 698 collected, 0 failures, 15 xf
 Remaining in the matrix: `boss-overhanging-union`, `stacked-stadiums-shifted-union`
 (partial curved plane overlap, no cuts where the outlines cross), tangent
 cylinders (Step 4).
+
+### Step 4 — tangent contact (done)
+
+A classification sample can lie *exactly* on the other solid's boundary when the contact
+is tangent: the centre of a cap through which an internally tangent cylinder's rim
+passes, or the middle of a wall half that contains the tangent line. Region samples
+now have fallbacks (`sample_region_candidates`: centred points ranked by clearance,
+then quarter points); an `OnBoundary` verdict retries them before the error.
+Results: internal tangent cylinders in **intersection** (and the configuration moved
+off the seam: with the tangent line on both seams the coincident vertical edges give
+an edge with 4 coedges, a degenerate placement, not covered); external tangent
+cylinders, a cylinder tangent to a box face (all three operations), a sphere resting on
+a cylinder cap (point contact) pass.
+Not representable: internal tangent **difference** and **union** (`face loops 0 and 1
+intersect`): a cap face whose hole touches its outer loop at one point is a pinched
+face, and the difference solid touches itself along the contact line.
+Counts: cargo 200 / 2 ignored (207 lib); pytest 701 collected, 0 failures, 13 xfail,
+398 s (+20% from the 256-sample ray-hit polygons).

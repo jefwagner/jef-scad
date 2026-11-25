@@ -144,13 +144,13 @@ CASES = {
     ),
     # ---- tangent contact along a line
     "cylinder-in-cylinder-difference": case(
-        "difference", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (1.0, 0.0)), 6 * PI, 1
+        "difference", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (0.0, 1.0)), 6 * PI, 1
     ),
     "cylinder-in-cylinder-intersection": case(
-        "intersection", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (1.0, 0.0)), 2 * PI, 1
+        "intersection", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (0.0, 1.0)), 2 * PI, 1
     ),
     "cylinder-in-cylinder-union": case(
-        "union", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (1.0, 0.0)), 9 * PI, 1
+        "union", lambda: cyl(2.0, 0.0, 2.0), lambda: cyl(1.0, -0.5, 2.5, (0.0, 1.0)), 9 * PI, 1
     ),
     "cylinders-external-union": case(
         "union", lambda: cyl(1.0, 0.0, 2.0), lambda: cyl(1.0, 0.0, 2.0, (2.0, 0.0)), 4 * PI, 2
@@ -167,6 +167,23 @@ CASES = {
         lambda: cyl(1.0, 0.0, 2.0),
         96 - 2 * PI,
         1,
+    ),
+    "sphere-on-cap-union": case(
+        "union", lambda: cyl(1.0, 0.0, 2.0), lambda: js.sphere(1.0).translate(0.0, 0.0, 3.0), 2 * PI + 4 / 3 * PI, 2
+    ),
+    "cylinder-tangent-to-box-face-union": case(
+        "union",
+        lambda: js.cuboid(2.0, 6.0, 4.0).translate(-3.0, -3.0, -1.0),
+        lambda: cyl(1.0, 0.0, 2.0),
+        48 + 2 * PI,
+        2,
+    ),
+    "cylinder-tangent-to-box-face-intersection": case(
+        "intersection",
+        lambda: js.cuboid(2.0, 6.0, 4.0).translate(-3.0, -3.0, -1.0),
+        lambda: cyl(1.0, 0.0, 2.0),
+        0,
+        0,
     ),
     # ---- controls that already work
     "control-cubes-stacked-union": case(
@@ -207,16 +224,16 @@ _PARTIAL_CURVED = (
     "ValueError: boolean: coplanar faces with curved outlines that overlap only partly are not "
     "implemented (neither outline contains the other: needs curved outline algebra)"
 )
-_TANGENT = (
-    "RuntimeError: open or unclassified result at a tangent contact line (the surfaces "
-    "touch along a line; no cut, samples on the contact). Step 4"
+_PINCHED = (
+    "RuntimeError: face loops 0 and 1 intersect: an internally tangent cylinder pinches a cap "
+    "face (its hole touches the outer loop at one point) and the difference is a solid "
+    "that touches itself along the contact line; neither is representable (non-manifold)"
 )
 KNOWN: dict = {
     "boss-overhanging-union": _PARTIAL_CURVED,
     "stacked-stadiums-shifted-union": _PARTIAL_CURVED,
-    "cylinder-in-cylinder-difference": _TANGENT,
-    "cylinder-in-cylinder-intersection": _TANGENT,
-    "cylinder-in-cylinder-union": _TANGENT,
+    "cylinder-in-cylinder-difference": _PINCHED,
+    "cylinder-in-cylinder-union": _PINCHED,
 }
 
 

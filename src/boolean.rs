@@ -686,7 +686,27 @@ fn boolean_core(
         } else {
             (b, false)
         };
-        let containment = pis::classify_set(p3, &ctx, other_set, &tol)?;
+        let mut containment = pis::classify_set(p3, &ctx, other_set, &tol)?;
+        if containment == Containment::OnBoundary {
+            // The representative point can lie exactly on the other solid's
+            // boundary (the centre of a cap that a tangent cylinder's rim passes
+            // through): any other point of the same region classifies it.
+            for alt in sample_region_candidates(&c.outer_pts, &c.hole_pts)
+                .into_iter()
+                .skip(1)
+                .take(24)
+            {
+                if !point_in_face_domain(&ctx, c.parent, alt) {
+                    continue;
+                }
+                let q3 = surface_point(&ctx, c.parent, alt);
+                let alt_containment = pis::classify_set(q3, &ctx, other_set, &tol)?;
+                if alt_containment != Containment::OnBoundary {
+                    containment = alt_containment;
+                    break;
+                }
+            }
+        }
         if containment == Containment::OnBoundary {
             if std::env::var("JEF_DEBUG").is_ok() {
                 eprintln!(
@@ -4916,9 +4936,9 @@ fn loop_points_uv(ctx: &Context, lid: LoopId) -> Vec<Point2> {
 // Sampling helpers
 // ---------------------------------------------------------------------------
 
-fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
+fn sample_region_candidates(outer: &[Point2], holes: &[Vec<Point2>]) -> Vec<Point2> {
     if outer.len() < 3 {
-        return None;
+        return Vec::new();
     }
     let mut vs: Vec<f64> = outer.iter().map(|p| p.v).collect();
     for h in holes {
@@ -4927,13 +4947,13 @@ fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
     vs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     vs.dedup();
     if vs.len() < 2 {
-        return None;
+        return Vec::new();
     }
     let tol = Tolerance::default();
     let contours: Vec<Vec<Point2>> = std::iter::once(outer.to_vec())
         .chain(holes.iter().cloned())
         .collect();
-    let mut best: Option<(f64, Point2)> = None;
+    let mut found: Vec<(f64, Point2)> = Vec::new();
     for w in vs.windows(2) {
         let v = 0.5 * (w[0] + w[1]);
         let mut xs = Vec::new();
@@ -4950,31 +4970,47 @@ fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
         xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         for pair in xs.chunks(2) {
             if pair.len() == 2 {
-                let p = Point2::new(0.5 * (pair[0] + pair[1]), v);
-                if !matches!(
-                    pip2d::classify_sampled(p, &contours, &tol),
-                    Ok(Containment::Inside)
-                ) {
-                    continue;
-                }
-                // Prefer the sample farthest from every contour. Thin lobes
-                // otherwise put the scanline midpoint right on a corner, where
-                // PIS can misclassify a point that is actually interior.
-                let mut clearance = f64::INFINITY;
-                for contour in &contours {
-                    for i in 0..contour.len() {
-                        let a = contour[i];
-                        let b = contour[(i + 1) % contour.len()];
-                        clearance = clearance.min(point_segment_distance(p, a, b));
+                // The middle of the span first; the quarter points are fallbacks
+                // (the middle can lie on the other solid's boundary, as a face
+                // half way round a cylinder does for a tangent cylinder).
+                for (rank, frac) in [0.5, 0.25, 0.75].into_iter().enumerate() {
+                    let p = Point2::new(pair[0] + frac * (pair[1] - pair[0]), v);
+                    if !matches!(
+                        pip2d::classify_sampled(p, &contours, &tol),
+                        Ok(Containment::Inside)
+                    ) {
+                        continue;
                     }
-                }
-                if best.map(|(bc, _)| clearance > bc).unwrap_or(true) {
-                    best = Some((clearance, p));
+                    // Prefer the sample farthest from every contour. Thin lobes
+                    // otherwise put the scanline midpoint right on a corner, where
+                    // PIS can misclassify a point that is actually interior.
+                    let mut clearance = f64::INFINITY;
+                    for contour in &contours {
+                        for i in 0..contour.len() {
+                            let a = contour[i];
+                            let b = contour[(i + 1) % contour.len()];
+                            clearance = clearance.min(point_segment_distance(p, a, b));
+                        }
+                    }
+                    // Off-centre points rank below every centred one.
+                    let key = if rank == 0 {
+                        clearance
+                    } else {
+                        clearance * 1e-6
+                    };
+                    found.push((key, p));
                 }
             }
         }
     }
-    best.map(|(_, p)| p)
+    // Farthest from every contour first; the rest are fallbacks for a sample
+    // that happens to lie on the other solid's boundary.
+    found.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
+    sample_region_candidates(outer, holes).into_iter().next()
 }
 
 fn point_segment_distance(p: Point2, a: Point2, b: Point2) -> f64 {
