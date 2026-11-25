@@ -151,7 +151,37 @@ pub fn face_contains_uv(
     uv: Point2,
     tol: &crate::tolerance::Tolerance,
 ) -> bool {
-    let contours = crate::brep::face_uv_contours(ctx, face_id);
+    // A curved boundary is a polygon of finitely many samples; its chords run up
+    // to the sagitta inside the true curve (7e-5 of the radius at 256 samples
+    // per pcurve). A ray that crosses exactly on the rim of one face must be
+    // seen on the adjacent face as well (and so flagged as a degenerate hit by
+    // the caller), so the boundary band of a curved outline is that wide. The
+    // polygon is finer than for the general domain test to keep that band small.
+    let contours = crate::brep::face_uv_contours_n(ctx, face_id, 256);
+    let curved = {
+        let face = ctx.face(face_id);
+        std::iter::once(&face.outer)
+            .chain(face.inners.iter())
+            .flat_map(|l| ctx.loop_(*l).coedges.iter())
+            .any(|&c| {
+                !matches!(
+                    ctx.curve2(ctx.coedge(c).pcurve),
+                    crate::geom::Curve2::Line(_)
+                        | crate::geom::Curve2::Quad(_)
+                        | crate::geom::Curve2::Cubic(_)
+                )
+            })
+    };
+    let wide;
+    let tol = if curved {
+        wide = crate::tolerance::Tolerance {
+            eps_rel: tol.eps_rel.max(1e-4),
+            ..*tol
+        };
+        &wide
+    } else {
+        tol
+    };
     matches!(
         crate::pip2d::classify_sampled(uv, &contours, tol),
         Ok(Containment::Inside) | Ok(Containment::OnBoundary)

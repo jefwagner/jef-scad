@@ -341,12 +341,8 @@ fn boolean_core(
     // shared crossing vertices so the group pass sees one identity. Leaving it
     // off otherwise keeps the curved-boundary paths unchanged.
     let planar_groups = has_straight_coincident_pair(&ctx, a, b, snap);
-    split_edges(
-        &mut ctx,
-        &splits,
-        if planar_groups { snap } else { 0.0 },
-        &tol,
-    )?;
+    let _ = planar_groups;
+    split_edges(&mut ctx, &splits, snap, &tol)?;
     ctx.rebuild_indices();
     // 2. Surface-surface intersection clipped to both face domains.
     let mut cuts: Vec<CutSeg> = Vec::new();
@@ -359,6 +355,11 @@ fn boolean_core(
             }
             let surf_a = *ctx.surface(ctx.face(fa).surface);
             let surf_b = *ctx.surface(ctx.face(fb).surface);
+            if same_quadric(&surf_a, &surf_b, snap) {
+                // The same surface: no transversal intersection. The overlap is
+                // resolved as a coincident pair (Phase 4.5).
+                continue;
+            }
             if let (Some(pa), Some(pb)) = (planar_surface(&surf_a), planar_surface(&surf_b)) {
                 let Some((origin, dir)) = plane_plane_line(&pa, &pb, &tol) else {
                     continue;
@@ -534,12 +535,50 @@ fn boolean_core(
         } else if matches!((op, aligned), (BoolOp::Difference, true)) {
             coincident_b.push(fb);
             coincident_a.push((fb, fa, aligned));
-        } else if let Some((rule, skip, weld)) = curved_overlap_rule(&ctx, fa, fb, aligned, op)? {
+        } else if let Some((rule, skip, weld)) =
+            curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
+        {
             if weld {
                 weld_equal_rims(&mut ctx, fa, fb, snap)?;
             }
             overlap_rules.push(rule);
             skipped.extend(skip);
+        }
+    }
+    // Faces on the same quadric surface (a coaxial equal-radius cylinder, an
+    // identical sphere or cone): the same table of rules as for coplanar faces.
+    for &fb in &b_faces {
+        for &fa in &a_faces {
+            let (sa, sb) = (
+                *ctx.surface(ctx.face(fa).surface),
+                *ctx.surface(ctx.face(fb).surface),
+            );
+            if !same_quadric(&sa, &sb, snap) {
+                continue;
+            }
+            let rel = footprint_relation(&ctx, fa, fb);
+            if rel == Footprints::Touch {
+                continue;
+            }
+            let Some(&probe) = boundary_points_3d(&ctx, fb).first() else {
+                continue;
+            };
+            let (Some(na), Some(nb)) = (
+                outward_normal_at(&ctx, fa, probe),
+                outward_normal_at(&ctx, fb, probe),
+            ) else {
+                continue;
+            };
+            let aligned = na.dot(nb) > 0.0;
+            if matches!((op, aligned), (BoolOp::Difference, true)) {
+                coincident_b.push(fb);
+                coincident_a.push((fb, fa, aligned));
+            } else if let Some((rule, skip, _)) =
+                curved_overlap_rule(&ctx, fa, fb, aligned, op, true)?
+            {
+                overlap_rules.push(rule);
+                skipped.extend(skip);
+            }
         }
     }
     if !dropped.is_empty() {
@@ -563,6 +602,13 @@ fn boolean_core(
             })
             .collect();
         let mut cs = split_face_candidates(&ctx, f, &face_cuts, from_b, &tol)?;
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "SPLIT {f:?} cuts={} -> {} candidates",
+                face_cuts.len(),
+                cs.len()
+            );
+        }
         candidates.append(&mut cs);
     }
 
@@ -601,7 +647,12 @@ fn boolean_core(
                 continue;
             }
             match action {
-                Some(OverlapAction::Drop) => continue 'candidates,
+                Some(OverlapAction::Drop) => {
+                    if std::env::var("JEF_DEBUG").is_ok() {
+                        eprintln!("DROP overlap {:?} on {other:?}", c.parent);
+                    }
+                    continue 'candidates;
+                }
                 Some(OverlapAction::Keep) => keep_without_classifying = true,
                 None => {}
             }
@@ -614,7 +665,12 @@ fn boolean_core(
             for (fb, _fa, aligned) in &coincident_a {
                 if point_on_face(&ctx, *fb, p3) {
                     match op {
-                        BoolOp::Difference if *aligned => continue 'candidates,
+                        BoolOp::Difference if *aligned => {
+                            if std::env::var("JEF_DEBUG").is_ok() {
+                                eprintln!("DROP coincident {:?} on {fb:?}", c.parent);
+                            }
+                            continue 'candidates;
+                        }
                         BoolOp::Difference => {}
                         _ => {
                             return unsupported(
@@ -1698,6 +1754,11 @@ fn plane_cylinder_cuts(
             }
         }
     }
+    if let Some(eid) = existing_edge_for_curve(ctx, &curve, snap)
+        && attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?
+    {
+        return Ok(true);
+    }
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_cyl = *ctx.surface(ctx.face(fc).surface);
     add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cyl, snap, cuts)?;
@@ -1922,6 +1983,11 @@ fn plane_ellipse_clipped_cuts(
             t0,
             t1,
         };
+        if let Some(eid) = existing_edge_for_curve(ctx, &curve, snap)
+            && attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?
+        {
+            continue;
+        }
         add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_curved, snap, cuts)?;
     }
     attach_coplanar_boundary_edges(ctx, fp, fc, &surf_plane, snap, cuts)?;
@@ -1956,7 +2022,7 @@ fn attach_coplanar_boundary_edges(
     }
     for eid in candidates {
         let e = *ctx.edge(eid);
-        if e.v0 == e.v1 || face_has_edge(ctx, fp, eid) {
+        if e.v0 == e.v1 || face_has_edge(ctx, fp, eid) || face_has_edge_like(ctx, fp, eid, snap) {
             continue;
         }
         let curve = ctx.curve3(e.curve).clone();
@@ -3402,6 +3468,22 @@ fn split_face_candidates(
         let dir_b = curve2.dt(e.t1).normalize();
         dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
     }
+    if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+        for (idx, &(edge, pc)) in payloads.iter().enumerate() {
+            let e = *ctx.edge(edge);
+            let c2 = ctx.curve2(pc);
+            eprintln!(
+                "  PAYLOAD {face_id:?} #{idx} edge {:?} v {:?}->{:?} t=[{:.4},{:.4}] uv {:?} -> {:?}",
+                edge,
+                e.v0,
+                e.v1,
+                e.t0,
+                e.t1,
+                c2.eval(e.t0),
+                c2.eval(e.t1)
+            );
+        }
+    }
     dcel.build();
 
     // Enumerate every directed cycle. Positive (`area * outer_sign > 0`) cycles
@@ -3463,6 +3545,15 @@ fn split_face_candidates(
         }
     }
 
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "  CYCLES {face_id:?} payloads={} positives={} negatives={} areas={:?}",
+            payloads.len(),
+            positives.len(),
+            negatives.len(),
+            positives.iter().map(|p| p.2).collect::<Vec<_>>()
+        );
+    }
     let mut out = Vec::new();
     for pi in 0..positives.len() {
         let (outer_hes, outer_pts, area) = positives[pi].clone();
@@ -3851,6 +3942,45 @@ struct OverlapRule {
     b: Option<OverlapAction>,
 }
 
+/// Two quadric surfaces that are the same surface (same axis line and radius,
+/// same centre and radius, same apex, axis and half-angle).
+fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
+    let near =
+        |x: f64, y: f64, scale: f64| (x - y).abs() <= 1e-9 * scale.max(crate::tolerance::MIN_SCALE);
+    match (a, b) {
+        (Surface::Cylinder(x), Surface::Cylinder(y)) => {
+            if x.axis.cross(y.axis).length() > 1e-9 || !near(x.radius, y.radius, x.radius) {
+                return false;
+            }
+            let d = y.p0 - x.p0;
+            let off = d - x.axis * d.dot(x.axis);
+            off.length() <= 10.0 * snap
+        }
+        (Surface::Sphere(x), Surface::Sphere(y)) => {
+            x.center.distance(y.center) <= 10.0 * snap && near(x.radius, y.radius, x.radius)
+        }
+        (Surface::Cone(x), Surface::Cone(y)) => {
+            x.apex.distance(y.apex) <= 10.0 * snap
+                && x.axis.cross(y.axis).length() <= 1e-9
+                && x.axis.dot(y.axis) > 0.0
+                && (x.half_angle - y.half_angle).abs() <= 1e-9
+        }
+        _ => false,
+    }
+}
+
+/// Outward normal of the face `f` at the 3D point `p` on its surface.
+fn outward_normal_at(ctx: &Context, f: FaceId, p: Point3) -> Option<Point3> {
+    let face = ctx.face(f);
+    let surf = ctx.surface(face.surface);
+    let uv = project_to_surface(surf, p)?;
+    let n = surf.normal(uv.u, uv.v)?;
+    Some(match face.sense {
+        FaceSense::Aligned => n,
+        FaceSense::AntiAligned => -n,
+    })
+}
+
 /// How two coplanar faces' footprints relate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Footprints {
@@ -3864,6 +3994,9 @@ enum Footprints {
     Equal,
     /// Neither contains the other.
     Partial,
+    /// Neither contains the other, but both faces are split along the other's
+    /// boundary.
+    PartialSplit,
 }
 
 /// Boundary of a face sampled in 3D (finely along curved pcurves).
@@ -3876,17 +4009,51 @@ fn boundary_points_3d(ctx: &Context, f: FaceId) -> Vec<Point3> {
         .collect()
 }
 
-/// Containment of `pts` (coplanar with `other`) in the face `other`:
-/// `(none outside, any strictly inside)`.
+/// Containment of `pts` (on the same surface as `other`) in the face `other`:
+/// `(none outside, any strictly inside)`. An angular `u` is only defined modulo
+/// 2π, so its periodic images are tried and the best verdict is taken.
 fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) {
     let surf = ctx.surface(ctx.face(other).surface);
+    let angular = matches!(
+        surf,
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+    );
+    let tau = std::f64::consts::TAU;
+    let shifts: &[f64] = if angular { &[0.0, -tau, tau] } else { &[0.0] };
     let mut none_outside = true;
     let mut any_inside = false;
     for &p in pts {
         let Some(uv) = project_to_surface(surf, p) else {
+            // A cone's apex has no uv; it is on every face's boundary there.
+            if let Surface::Cone(c) = surf
+                && p.distance(c.apex)
+                    <= 1e-9
+                        * ctx
+                            .face_bbox(other)
+                            .diagonal()
+                            .max(crate::tolerance::MIN_SCALE)
+            {
+                continue;
+            }
             return (false, false);
         };
-        match crate::brep::point_in_face(ctx, other, uv, &ctx.tolerance) {
+        let mut best = Containment::Outside;
+        for &shift in shifts {
+            match crate::brep::point_in_face(
+                ctx,
+                other,
+                Point2::new(uv.u + shift, uv.v),
+                &ctx.tolerance,
+            ) {
+                Containment::Inside => {
+                    best = Containment::Inside;
+                    break;
+                }
+                Containment::OnBoundary => best = Containment::OnBoundary,
+                Containment::Outside => {}
+            }
+        }
+        match best {
             Containment::Inside => any_inside = true,
             Containment::OnBoundary => {}
             Containment::Outside => none_outside = false,
@@ -3929,6 +4096,7 @@ fn curved_overlap_rule(
     fb: FaceId,
     aligned: bool,
     op: BoolOp,
+    both_split: bool,
 ) -> Result<Option<(OverlapRule, Vec<FaceId>, bool)>> {
     use OverlapAction::{Drop, Keep};
     let rel = footprint_relation(ctx, fa, fb);
@@ -3940,6 +4108,15 @@ fn curved_overlap_rule(
             "boolean: coplanar faces with curved outlines that overlap only partly are not implemented",
         )
     };
+    // Two faces on a shared quadric are cut along each other's boundary by the
+    // other operand's caps, so every candidate region lies wholly on or off the
+    // other face and a partial overlap resolves like the others (a coplanar
+    // curved outline gets no such cuts where the outlines cross).
+    let rel = if rel == Footprints::Partial && both_split {
+        Footprints::PartialSplit
+    } else {
+        rel
+    };
     let (a, b, skip): (Option<OverlapAction>, Option<OverlapAction>, Vec<FaceId>) =
         match (op, aligned) {
             // Touching (opposite normals): union fuses the faces, intersection has
@@ -3948,6 +4125,7 @@ fn curved_overlap_rule(
                 Footprints::BInA => (Some(Drop), None, vec![fb]),
                 Footprints::AInB => (None, Some(Drop), vec![fa]),
                 Footprints::Equal => (None, None, vec![fa, fb]),
+                Footprints::PartialSplit => (Some(Drop), Some(Drop), vec![]),
                 _ => return partial(),
             },
             (BoolOp::Intersection, false) => (None, None, vec![fa, fb]),
@@ -3957,6 +4135,7 @@ fn curved_overlap_rule(
             (BoolOp::Union | BoolOp::Intersection, true) => match rel {
                 Footprints::BInA | Footprints::Equal => (Some(Keep), None, vec![fb]),
                 Footprints::AInB => (None, Some(Keep), vec![fa]),
+                Footprints::PartialSplit => (Some(Keep), Some(Drop), vec![]),
                 _ => return partial(),
             },
             // The flush-tool rule handles this one.
@@ -3964,6 +4143,96 @@ fn curved_overlap_rule(
         };
     let weld = rel == Footprints::Equal && op == BoolOp::Union && !aligned;
     Ok(Some((OverlapRule { fa, fb, a, b }, skip, weld)))
+}
+
+/// An existing edge that is the same curve as the section `curve` (same two
+/// vertices, same middle). A section that coincides with a rim of the plane's
+/// own face (a cap of the other solid sitting on this wall) is that edge, not a
+/// second edge between the same vertices.
+fn existing_edge_for_curve(ctx: &Context, curve: &SsiCurve3, snap: f64) -> Option<EdgeId> {
+    let (p0, p1) = (curve.eval(curve.t0), curve.eval(curve.t1));
+    let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+    ctx.edges().find_map(|(id, e)| {
+        let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+        let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+            || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+        if !ends || e.v0 == e.v1 {
+            return None;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+        (em.distance(mid) <= snap).then_some(id)
+    })
+}
+
+/// Whether `f` already has an edge along the same curve as `eid` (a coincident
+/// twin of it).
+fn face_has_edge_like(ctx: &Context, f: FaceId, eid: EdgeId, snap: f64) -> bool {
+    let e0 = ctx.edge(eid);
+    let (p0, p1) = (ctx.vertex(e0.v0).point, ctx.vertex(e0.v1).point);
+    let mid = ctx.curve3(e0.curve).eval(0.5 * (e0.t0 + e0.t1));
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = ctx.edge(ctx.coedge(c).edge);
+            let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+            let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+                || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+            ends && e.v0 != e.v1
+                && ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1)).distance(mid) <= snap
+        })
+}
+
+/// Whether the face already has an edge that is the same curve as `curve`.
+fn face_has_matching_edge(ctx: &Context, f: FaceId, curve: &SsiCurve3, snap: f64) -> bool {
+    let (p0, p1) = (curve.eval(curve.t0), curve.eval(curve.t1));
+    let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = ctx.edge(ctx.coedge(c).edge);
+            let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+            let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+                || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+            ends && e.v0 != e.v1
+                && ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1)).distance(mid) <= snap
+        })
+}
+
+/// Give both faces a trace of the existing edge `eid` (in the edge's own
+/// parameter) where they have no edge along this curve yet. A face that already
+/// bounds the curve with an edge of its own keeps it (the two operands' rims on
+/// a shared surface are two coincident edges; the face that is dropped does not
+/// need the other's).
+fn attach_existing_edge(
+    ctx: &mut Context,
+    faces: [FaceId; 2],
+    eid: EdgeId,
+    curve: &SsiCurve3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let mut face_pcurves = Vec::new();
+    for f in faces {
+        if face_has_edge(ctx, f, eid) || face_has_matching_edge(ctx, f, curve, snap) {
+            continue;
+        }
+        let surface = *ctx.surface(ctx.face(f).surface);
+        let Some(pc) = edge_trace_on_surface(ctx, eid, &surface) else {
+            return Ok(false);
+        };
+        face_pcurves.push((f, ctx.add_curve2(pc)));
+    }
+    if !face_pcurves.is_empty() {
+        cuts.push(CutSeg {
+            edge: eid,
+            face_pcurves,
+        });
+    }
+    Ok(true)
 }
 
 /// The trace of edge `eid` on a surface, in the edge's own parameter.

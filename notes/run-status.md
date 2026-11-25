@@ -1076,3 +1076,36 @@ Results: boss unions (circle, stadium, rounded rectangle, below, smaller/larger)
 intersections, differences, stacked equal cylinders (all ops), shifted stadium
 intersection, and `boss-on-top` of the arc matrix all pass. Open: partial curved
 overlap (`boss-overhanging-union`, `stacked-stadiums-shifted-union`).
+
+### Step 3 — coincident quadric surfaces (done)
+
+Faces on the same quadric (`same_quadric`: cylinder = same axis line and radius, sphere,
+cone) get no SSI cut (the numeric marcher had nothing to march) and are resolved as a
+coincident pair with the same rule table as coplanar faces (`curved_overlap_rule`).
+Because the other operand's caps cut both faces along each other's boundary, a partial
+overlap on a quadric (`PartialSplit`) resolves too (A keeps the overlap, B's copy
+drops): overlapping coaxial cylinders in union and intersection. Identical sphere,
+cylinder and cone, and longer/shorter/sub-range coaxial cylinders in every operation
+pass.
+
+Defects found on the way:
+
+1. `split_edges` did not snap a new split vertex onto an existing vertex unless a
+   straight coplanar group was present: a seam crossing the other operand's rim
+   created a second vertex at the same point, so the cut (using the first vertex)
+   dangled and the wall was never split (2 candidates became 1). Always snapped now.
+2. An SSI section coinciding with an *existing* edge made a second edge between the
+   same vertices (a boundary of the other operand's cap): `existing_edge_for_curve` /
+   `attach_existing_edge` reuse it; a face that already bounds the curve with an
+   edge of its own keeps that one. `attach_coplanar_boundary_edges` likewise skips a
+   twin.
+3. Ray hits on a curved rim: the cap is a polygon, the wall a rectangle, so a ray
+   through the rim was a hit on one face and not the other (parity error, exposed by
+   axis sample points where the ray slope is exactly 1). `face_contains_uv` for curved
+   outlines now uses 256 samples and a band of the sagitta (1e-4), so both faces see
+   the hit and the caller retries another direction.
+4. Cone apex has no uv: the footprint test treats it as boundary.
+Counts: cargo 200 / 2 ignored (207 lib); pytest 698 collected, 0 failures, 15 xfail.
+Remaining in the matrix: `boss-overhanging-union`, `stacked-stadiums-shifted-union`
+(partial curved plane overlap, no cuts where the outlines cross), tangent
+cylinders (Step 4).

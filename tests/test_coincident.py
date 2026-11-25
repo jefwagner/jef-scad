@@ -203,28 +203,9 @@ CASES = {
 }
 
 # Root causes (see notes/run-status.md, "Coincident faces, Step 1").
-_TOUCH_UNION = (
-    "ValueError: boolean: coincident faces in union/intersection are not implemented "
-    "(touching coplanar faces with a curved outline; the coplanar-group pass handles "
-    "straight outlines only). Step 2"
-)
-_TOUCH_DIFF = (
-    "RuntimeError: classification sample lies on the other solid's boundary (touching "
-    "coplanar curved-outline faces in a difference: the sample lies on the contact face). Step 2"
-)
 _PARTIAL_CURVED = (
     "ValueError: boolean: coplanar faces with curved outlines that overlap only partly are not "
     "implemented (neither outline contains the other: needs curved outline algebra)"
-)
-_COQUAD = (
-    "RuntimeError: classification sample lies on the other solid's boundary (the two "
-    "operands share a quadric surface; every sample of the shared face is on the other "
-    "boundary). Step 3"
-)
-_OPEN_COAXIAL = (
-    "RuntimeError: open result: edge with 1 coedge (coaxial equal-radius cylinders with "
-    "overlapping axial ranges: the shared lateral surface is cut by the other's cap circles "
-    "but the seam/overlap is not merged). Step 3"
 )
 _TANGENT = (
     "RuntimeError: open or unclassified result at a tangent contact line (the surfaces "
@@ -233,22 +214,6 @@ _TANGENT = (
 KNOWN: dict = {
     "boss-overhanging-union": _PARTIAL_CURVED,
     "stacked-stadiums-shifted-union": _PARTIAL_CURVED,
-    "cylinder-identical-difference": _COQUAD,
-    "cylinder-identical-union": _COQUAD,
-    "cylinder-identical-intersection": _COQUAD,
-    "sphere-identical-difference": _COQUAD,
-    "sphere-identical-union": _COQUAD,
-    "sphere-identical-intersection": _COQUAD,
-    "cone-identical-difference": _COQUAD,
-    "cone-identical-union": _COQUAD,
-    "cone-identical-intersection": _COQUAD,
-    "cylinder-minus-longer": _COQUAD,
-    "cylinder-minus-middle": _COQUAD,
-    "cylinder-minus-lower-half": _COQUAD,
-    "cylinder-minus-lower-overshoot": _COQUAD,
-    "overlapping-cylinders-union": _OPEN_COAXIAL,
-    "overlapping-cylinders-intersection": _OPEN_COAXIAL,
-    "cylinder-minus-half-of-itself": _COQUAD,
     "cylinder-in-cylinder-difference": _TANGENT,
     "cylinder-in-cylinder-intersection": _TANGENT,
     "cylinder-in-cylinder-union": _TANGENT,
