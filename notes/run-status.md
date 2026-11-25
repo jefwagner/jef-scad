@@ -753,3 +753,12 @@ The oracle (two solids, 450π) is unchanged.
   angular uv extents; broke Steinmetz at 1e-6). Only truncated Steinmetz at 1e-6
   remains xfail. Counts: cargo 195 / 2 ignored (202 lib); pytest green (1 xfail
   in the curved sweep), 2m20s.
+
+### Step 6 + bonus (done)
+
+- Docs: `spec/boolean-ops.md` §11.1 (per-axis rule, dimensionless thresholds,
+  validated ranges), `notes/remaining-work.md`, `notes/tolerance-audit.md`,
+  report `notes/unsupervised-2026-11-25-anisotropic-uv.md`, AGENTS.md status.
+- Bonus: `engrave_on_face` depth warning (+2 tests).
+- Final: cargo 195 / 2 ignored (202 lib); pytest 413 collected, 412 passed /
+  1 xfailed; fmt/clippy clean.

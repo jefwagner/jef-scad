@@ -627,8 +627,11 @@ Tier 1 needs only ray–plane and ray–extrusion. Tier 2 adds cylinder/cone/sph
 A boolean MUST be invariant to the units of the model: the result for operands
 scaled by `s` is the result for the original operands scaled by `s`, with
 identical topology (face, edge and solid counts) and volumes scaling as `s³`.
-This holds over every scale at which the geometry is representable (the
-reference implementation validates 1e-6 … 1e4 for planar and extruded solids).
+This holds over every scale at which the geometry is representable. The
+reference implementation validates: planar and extruded solids from 1e-10 to
+1e10 (octahedron with eight square engravings), eight glyph labels from 1e-8 to
+1e8, and curved booleans (plane/cylinder, cylinder/cylinder, sphere/sphere) from
+1e-6 to 1e6, with one documented exception (see `notes/tolerance-audit.md`).
 
 Rules that keep this true:
 
@@ -645,6 +648,18 @@ Rules that keep this true:
   natural `u` is the normalized segment parameter, not a world distance;
   mixing the plane-frame uv with natural-uv contours silently accepts points far
   outside the face.
+- Parameter spaces are anisotropic (an extrusion wall has `u` in `[0, 1]` and
+  `v` in model units; a cylinder `u` in radians and `v` in model units), so a
+  uv tolerance is per axis: contours and query points are mapped to the unit
+  square by the contours' own extent along each axis before any distance or
+  parallel test (`pip2d::classify_sampled`), and uv area tolerances are
+  fractions of the uv bounding-box *area*. An angle or a normalized parameter is
+  never used as a 3D length: seed spacing, snap distances and step sizes come
+  from 3D sizes (face or surface bounding boxes, radii).
+- Thresholds on dimensionless quantities (for example `|n_a x n_b|` of unit
+  normals, used to detect singular SSI crossings) are fixed numbers, never
+  multiplied by a length scale. Polynomial root finding normalises by the
+  invariant combinations (`b^2`, `4ac` for a quadratic), not by a single scale.
 - Tool geometry authored by helpers (for example the overcut that keeps an
   engraving tool's cap off the die face) must be relative to the cut, not a
   fixed length.

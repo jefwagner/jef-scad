@@ -85,9 +85,12 @@ volume-scaling as `s^3`:
 
 | s | squares | labels |
 |---|---|---|
-| <= 1e-8 | `open result` error (**no longer silent**; the tool itself now meshes) | not tried |
-| 1e-7 .. 1e4 | ok | 1e-4 .. 1e5 ok (smaller not tried) |
-| 1e5 | `cut pcurve leaves its face uv domain` (xfail, documented) | ok |
+| 1e-10 .. 1e10 | ok (13 points tested) | 1e-8 .. 1e8 ok (8 points tested; 1e-10 also ok) |
+
+(History: before the `compile-cache` run squares failed at 1e5 and <= 1e-7 with
+a silent uncut result at 1e-8; the `anisotropic-uv` run closed the whole range:
+per-axis uv tolerances in `pip2d::classify_sampled`, brep winding, mesher and
+`points_of`, plus a height-relative slack in the `raycast.rs` extrusion hit.)
 
 Update (`compile-cache` run): the 1e-8 case returned the uncut solid because the
 tool solid itself was junk: a 3e-9-wide extrusion could not be meshed (absolute
