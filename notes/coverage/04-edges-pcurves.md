@@ -20,7 +20,7 @@ that face's uv domain (`Curve2`). Both must agree (checked by
 | Edge curve ↓ / face surface → | Plane | LineWall | Cylinder | Cone | Sphere | Curved Extrusion |
 |---|---|---|---|---|---|---|
 | Line | ✅ | ✅ natural u | ✅ | ✅ | ✅ (meridians) | ✅ |
-| Arc | ✅ | ✅ | ✅ | ✅ | ✅ | ❓ |
+| Arc | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (arc-profile extrusions do not build yet) |
 | Ssi ellipse | ✅ | ✅ (`ProjectSurface::LineWall`) | ✅ | ✅ | ✅ | ❌ |
 | Numeric | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 

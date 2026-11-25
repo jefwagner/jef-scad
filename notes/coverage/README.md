@@ -48,3 +48,7 @@ generate the status column from a test run so it cannot go stale.
    no ellipsoid, elliptic cylinder or elliptic cone exists.
 4. No revolve, no torus, no arc/elliptic-arc profiles in booleans (01, 03).
 5. Extrusion × extrusion with curved profiles (03, S-EX-EX).
+6. Coincident curved surfaces (05, X-COCY): identical or coaxial equal-radius
+   cylinders/spheres/cones all fail; tangent cylinders fail.
+7. Arc-profile extrusions do not build (01, P-AR-EX) — first target of the
+   2026-11-25 run.

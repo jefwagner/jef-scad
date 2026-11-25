@@ -897,3 +897,39 @@ Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 4 xfail, 3m05s.
      38 000 triangles (27 s). Now relative to the model size.
   Mesh sizes are now identical at 1e-3, 1 and 1e3 for the cylinder and cone cases.
 - Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 7 xfail, 3m26s.
+
+---
+
+# Run: arc-profile extrusions and coverage probes (2026-11-25)
+
+- **Branch:** `agent/arc-extrusion` (from `main` 598502c). **Goal:** `goal.md`,
+  approved 2026-11-25 14:45 local.
+- **Start:** 2026-11-25T20:48:24Z. Budget: 6 steps, 14 commits, 4 h (ends 00:48Z).
+- **Baseline:** cargo test 195 passed / 2 ignored; pytest 495 collected,
+  488 passed / 7 xfailed (from the previous run; cargo re-measured).
+
+### Step 1 — probe pass (done)
+
+`tests/test_probes.py`: 6 arc-extrusion build probes + 29 other probes, each
+asserting the desired result; failures are `xfail` with the observed error.
+
+| Probe group | Result | Root cause |
+|---|---|---|
+| Arc-profile extrusion (stadium, D, circle from 2 arcs, arc annulus, rotated, scaled) — 6 | all fail at build: `pcurve is inconsistent with its 3D curve (face on a plane)` | the mirrored arc on the top cap (`mirror_v`; `Curve2::Arc` cannot express `t -> -t`). Step 2 |
+| Pyramid volume / rotated / cube−pyramid / pyramid−off-centre cube | pass | — |
+| Pyramid − symmetric cube | `classification sample lies on the other solid's boundary` | coincident diagonals (planar; not in scope) |
+| Plane tangent to sphere (above, below, point-contact union) | pass | — |
+| Cone − sphere, sphere − cone, cone − cone, cone ∩ inverted cone | pass | — |
+| Cone − cylinder (parallel axes) | open result, edge with 3 coedges | same family as sphere − crossing cylinder |
+| Cone − cylinder (crossing) | pcurve inconsistent on a cone face | same family as cylinder − crossing cylinder |
+| Sphere in sphere (internal tangent), tangent spheres union | pass | — |
+| Cylinder in cylinder (internal tangent) | classification sample on boundary | tangent contact line |
+| Tangent cylinders union | open result, edge with 1 coedge | tangent contact line |
+| Identical / longer / sub-range coaxial cylinder, identical sphere (diff/union/intersection), identical cone | all `classification sample lies on the other solid's boundary` | **coincident curved surfaces are unimplemented**: every classification sample lies on the other boundary |
+| Stacked equal cylinders (union) | `coincident faces in union/intersection are not implemented` | equal circular caps; the coplanar-group pass handles straight outlines only |
+| Hull: non-uniform scale, rotate-then-scale, reflection | pass | — |
+
+Findings that change planning: (1) the spec statement that the extrusion builder
+rejects arcs is outdated — the compiler accepts them but validation fails;
+(2) coincident curved surfaces are a whole unimplemented class (cheap to hit:
+`sphere − sphere`), worth its own run; (3) most of the cone pairs work.

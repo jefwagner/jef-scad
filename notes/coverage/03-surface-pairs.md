@@ -33,7 +33,7 @@ Cells with ❌ in the EX rows fall through to
 | S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
 | S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | 🟡 ✅ unit scale; ❌ roundoff-dependent at 1e-3 | `test_plane_curved::cyl-tangent-box` (xfail @1e-3) |
 | S-PL-SP | plane–sphere | circle clipped to 4 faces | A `plane_sphere_ellipse` + `plane_ellipse_clipped_cuts` | ✅ ✅scale | `test_plane_curved` sph-* |
-| S-PL-SP-T | plane tangent to sphere | point | — | ❓ no test | — |
+| S-PL-SP-T | plane tangent to sphere | point | — | ✅ difference above/below and point-contact union | `test_probes::plane-tangent-sphere-*` |
 | S-PL-CO-E | plane–cone, ellipse | ellipse | A `plane_cone_ellipse` | ✅ ✅scale | `test_plane_curved` cone-perpendicular, -oblique-ellipse, -near-apex-cap |
 | S-PL-CO-H | plane–cone, hyperbola/parabola | hyperbola, parabola | N (falls to `numeric_ssi_cuts`) | ✅ unit scale; ❌ at 1e3 (seam near apex) | `test_plane_curved::cone-parallel-hyperbola` (xfail @1e3) |
 | S-PL-CO-A | plane through apex | 2 generator lines (or 1 / point) | A `plane_cone_apex_lines` | ✅ unit scale; ❌ at 1e3 | `test_plane_curved::cone-through-axis` (xfail @1e3) |
@@ -55,9 +55,13 @@ Interior pockets (a closed section entirely inside one curved face):
 | S-CY-CY-P | cylinder − parallel cylinder | xfail: dangling cap arcs | ❌ |
 | S-CY-CY-X | cylinder − crossing cylinder (different radii) | xfail: pcurve inconsistent at seam | ❌ |
 | S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
-| S-CY-CY-ST | tangent / nearly tangent cylinders | — | ❓ |
-| S-CO-* | cone with cylinder, sphere, cone | — | ❓ no tests at all |
-| S-CY-SP-T | tangent sphere/cylinder (kissing curve) | — | ❓ |
+| S-CY-CY-ST | tangent cylinders | internal: `test_probes::cylinder-in-cylinder-internal-tangent` ❌ classification sample on boundary; external union `cylinders-external-tangent-union` ❌ open result (edge with 1 coedge) | ❌ |
+| S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone` | ✅ |
+| S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone` | ✅ |
+| S-CO-CY-Z | cone − parallel-axis cylinder | `test_probes::cone-minus-cylinder-z` xfail: open result, edge with 3 coedges | ❌ |
+| S-CO-CY-X | cone − crossing cylinder | `test_probes::cone-minus-cylinder-x` xfail: pcurve inconsistent (cone face) | ❌ |
+| S-SP-SP-T | tangent spheres (internal, external) | `test_probes::sphere-in-sphere-internal-tangent`, `spheres-external-tangent-union` | ✅ |
+| S-CY-SP-T | tangent sphere/cylinder | — | ❓ not probed |
 
 ## Everything with Extrusion
 
