@@ -1,0 +1,50 @@
+# Coverage matrices
+
+Status: DRAFT v1, 2026-11-25. Audited from `src/` and `tests/` at `main` 6ef3b37.
+Purpose: one place that answers "what can the kernel build, what can it
+intersect, and what proves it?" Each run's `goal.md` should name cells from
+these tables. `notes/remaining-work.md` stays the roadmap; this is the map.
+
+| File | Layer | Question |
+|---|---|---|
+| `01-paths-to-surfaces.md` | 2D path segments → surfaces | What does extrude / revolve produce? |
+| `02-primitives-transforms.md` | primitives, transforms | Which surfaces does each solid contain, and which survive each transform? |
+| `03-surface-pairs.md` | surface × surface → curve | **The core table.** Which intersections exist, how are they computed? |
+| `04-edges-pcurves.md` | edge and pcurve types | What can an edge be, and does every edge have a pcurve on every surface? |
+| `05-special-cases.md` | degeneracies | Coincidence, tangency, seams, poles, scale |
+
+## Legend
+
+| Mark | Meaning |
+|---|---|
+| ✅ | implemented and covered by a named test |
+| 🟡 | partial: works for some configurations (stated) |
+| ❌ | known unsupported; fails with a clear error or an xfail |
+| ➖ | not applicable or impossible by construction |
+| ❓ | **unverified**: code suggests an answer but no test or probe confirms it |
+| ⬜ | not started, not yet needed |
+
+Test references are `file::name` (`pytest`) or `module::name` (`cargo test`).
+Scale column: ✅ means also tested at scales other than 1 (the sweep files
+`test_scale_robust.py`, `test_scale_curved.py`, or the scaled half of
+`test_plane_curved.py`).
+
+## How to keep this current
+
+Update the cell in the same commit that changes the behaviour. Never tick a
+cell without a test reference; use ❓ instead. When a run's `goal.md` is
+drafted, list the cell IDs (e.g. `S-PL-CY`) it targets; the run report records
+which cells moved.
+
+Future automation (not done): tag tests with a cell ID (pytest marker) and
+generate the status column from a test run so it cannot go stale.
+
+## Biggest gaps (as of this draft)
+
+1. Curved × curved surface pairs (03, rows CY-CY, CY-CO, SP-CY, ...): mostly
+   numeric and only partly working; 3 xfail cases in `test_curved_pairs.py`.
+2. Plane through a cone apex at large scale; cone seam (03, S-PL-CO).
+3. Non-uniform scale of anything curved or extruded (02): rejected outright, so
+   no ellipsoid, elliptic cylinder or elliptic cone exists.
+4. No revolve, no torus, no arc/elliptic-arc profiles in booleans (01, 03).
+5. Extrusion × extrusion with curved profiles (03, S-EX-EX).

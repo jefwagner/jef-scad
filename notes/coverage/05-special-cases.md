@@ -1,0 +1,58 @@
+# 05 — Special cases
+
+Cross-cutting situations. Each row lists where it applies and its evidence.
+`spec/boolean-ops.md` §7 (coincident faces), §7.5 (degenerate contact), §11
+(degeneracy/scale) are normative.
+
+## Coincidence and contact
+
+| ID | Case | Status | Evidence |
+|---|---|---|---|
+| X-COPL | coplanar faces, straight outline algebra | ✅ ✅scale | `test_tier2::test_flush_pocket_contained_outline`, `test_union_contained_outline`, `test_nested_region_island_in_hole`, `test_scale_robust::test_flush_tool_cap` |
+| X-COPL-C | coplanar faces with curved outlines (glyph cap flush) | ✅ (older keep/drop rule) | `test_boolean_glyph`, `test_engrave_face` |
+| X-KISS | kissing solids (face contact) | ✅ | `test_tier2::test_kissing_cubes_union`, `test_kissing_cubes_intersection_is_empty` |
+| X-EDGE | edge-on-edge / point contact | ✅ | `test_tier2::test_curve_and_point_contact` |
+| X-COCY | coincident cylindrical / spherical / conical surfaces (same axis & radius) | ❓ no test | — |
+| X-COPL-CV | coplanar cap vs curved face boundary (flush equator, cap corner) | ✅ | `test_plane_curved` (sph-half-through-center, cone-through-base-edge) |
+| X-TANG | tangency (plane–cylinder) | 🟡 | see S-PL-CY-T |
+| X-TANG-CC | tangency curved–curved | ❓ | — |
+| X-IDEM | silent no-op guard (difference that removed nothing) | ✅ | `boolean.rs::ensure_not_silent_noop`, `test_boolean_errors` |
+
+## Parametric singularities
+
+| ID | Case | Status | Evidence |
+|---|---|---|---|
+| D-SEAM-CY | cut crossing the cylinder `u` seam | ✅ | `test_plane_curved::cyl-side-segment-seam` |
+| D-SEAM-SP | cut crossing the sphere seam / hemisphere boundary | ✅ | `sph-cap-seam-side`, `sph-half-through-center` |
+| D-SEAM-CO | cut crossing the cone seam | 🟡 unit scale ✅; ❌ near apex at 1e3 | `cone-parallel-hyperbola` |
+| D-POLE | section through/near a sphere pole | ✅ | `sph-cap-near-pole` |
+| D-APEX | cut through the cone apex | 🟡 | S-PL-CO-A |
+| D-SEAM-CC | curved–curved cut across a seam | ❌ | S-CY-CY-X |
+| D-CAP | cut crossing a cap rim | ✅ | `cyl-steep-crosses-caps`, `cyl-cap-corner` |
+
+## Result topology
+
+| ID | Case | Status | Evidence |
+|---|---|---|---|
+| T-SPLIT | difference producing 2 solids | ✅ | `test_tier2::test_cylinder_cut_in_two`, `cyl-through-slab` |
+| T-EMPTY | empty result | ✅ | `test_boolean_planar::...disjoint`, `test_tier2::kissing` |
+| T-INNER | interior void (closed pocket) | ✅ | `*-interior-pocket` |
+| T-NOOP | disjoint subtractor | ✅ ✅scale | `test_scale_robust::test_difference_with_disjoint_subtractor_is_noop` |
+| T-PARTIAL | partial / isolating reassembly (non-closed results) | ⬜ non-goal so far | — |
+
+## Scale and tolerance (spec §11.1)
+
+| ID | Case | Status | Evidence |
+|---|---|---|---|
+| K-PLANAR | planar booleans, squares 1e-10..1e10, labels 1e-8..1e8 | ✅ | `test_scale_robust` |
+| K-CURVED | curved pairs 1e-6..1e6 | 🟡 (steinmetz-trunc 1e-6 xfail) | `test_scale_curved` |
+| K-PL-CV | plane–curved matrix at 1e-3, 1e3 | 🟡 (3 xfail) | `test_plane_curved` scaled params |
+| K-ANISO | anisotropic uv (thin cylinders, fine cones) | ✅ | `cargo test` pip2d anisotropic tests, `test_scale_robust` |
+| K-MESH | mesher legalization is scale invariant | ✅ cyl/cone | `test_plane_curved` scaled |
+
+## Diagnostics
+
+| ID | Case | Status | Evidence |
+|---|---|---|---|
+| E-MSG | failure messages name operation, operands, face, uv | ✅ | `test_boolean_errors` |
+| E-DEPTH | engraving depth warnings | ✅ | `test_dice_fit` |

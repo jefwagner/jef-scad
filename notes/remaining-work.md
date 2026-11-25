@@ -5,6 +5,9 @@ Last updated: 2026-11-24
 Baseline: `cargo test` 195 passed / 2 ignored (202 with `--features
 extension-module --lib`); `pytest` 488 passed / 7 xfailed, ~3m25s.
 
+See `notes/coverage/` for the feature/surface/intersection coverage matrices
+(what exists, what is tested, what is missing).
+
 This file is the single running inventory of work not yet finished. Update it
 when an item lands: tick the item, move it to the completed section, and record
 any decision that changes later work. Keep detailed design history in the
