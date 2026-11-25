@@ -85,12 +85,17 @@ volume-scaling as `s^3`:
 
 | s | squares | labels |
 |---|---|---|
-| 1e-8 | **silently returns the uncut solid** (volume 4/3) | not tried |
-| 1e-7 | `open result` error | not tried |
-| 1e-6 .. 1e-5 | ok | not tried |
-| 1e-4 .. 1e4 | ok | ok |
+| <= 1e-8 | `open result` error (**no longer silent**; the tool itself now meshes) | not tried |
+| 1e-7 .. 1e4 | ok | 1e-4 .. 1e5 ok (smaller not tried) |
 | 1e5 | `cut pcurve leaves its face uv domain` (xfail, documented) | ok |
 
-Squares at 1e-8 returning an uncut solid with no error is the worst outcome in
-the table and should be turned into an error or fixed when the remaining
-absolute thresholds are handled.
+Update (`compile-cache` run): the 1e-8 case returned the uncut solid because the
+tool solid itself was junk: a 3e-9-wide extrusion could not be meshed (absolute
+`1e-16` uv-area floor in `mesher.rs::ear_clip`), and several region/point
+thresholds in `boolean.rs` (`1e-15` uv area in `split_face_candidates` and
+`component_volume`, `1e-12` duplicate-point distance in `points_of`) were
+absolute. They now scale down for loops smaller than one uv unit
+(`uv_area_eps`), which moved the working range from 1e-6 to 1e-7. Below that
+the boolean still fails (two attempts used; stall rule), but a difference whose
+tool has a vertex strictly inside the minuend can no longer return the uncut
+solid silently (`ensure_not_silent_noop`).

@@ -611,3 +611,68 @@ The oracle (two solids, 450π) is unchanged.
   flush tool caps on some rotated faces, compile caching, curved-SSI tolerances.
 - Budget: 7 steps done, 9 commits of 16, ~1.3 h of 6 h wall-clock (Pro plan; no
   spend tracking). Report: `notes/unsupervised-2026-11-24-scale-robust-booleans.md`.
+
+## Run 20 — compile cache and silent-failure hardening (2026-11-24)
+
+- Start: 2026-11-24T23:26:23Z, branch `compile-cache`, start commit `ac1c9aa`.
+  Budget: 6 steps / 12 commits / 4 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 188 passed / 2 ignored; `pytest` 295 passed / 5 xfailed
+  (+8 new equivalence tests in `tests/test_compile_cache.py`), wall time
+  **3m28s**. fmt/clippy clean.
+- Baseline timings (`examples/time-compile.py`; every call recompiles):
+
+  | case | faces() | mesh() | num_solids() |
+  |---|---|---|---|
+  | cuboid | ~0 | ~0 | ~0 |
+  | d8 + 8 squares | 0.47 s | 0.48 s | 0.48 s |
+  | d8 + 8 labels | 2.86 s | 2.91 s | 2.87 s |
+
+### Step log
+
+- Step 1 (done): timing script + equivalence tests (pass before caching).
+- Step 2 (done, `compile_node` memoized in `src/py.rs`): cache keyed by
+  `(node id, bits of accumulated transform)`, `Arc<CompiledNode>`, FIFO cap 256
+  entries, successes only (errors recompute and repeat the same message), no
+  lock held while compiling. pytest 3m28s -> 1m19s; d8 + 8 labels repeat
+  `faces()` 2.86 s -> 0.01 s, `num_solids()` 2.87 s -> 0.00 s.
+- Step 3 (done): `PyMesh` now holds `Arc<CompiledNode>` instead of cloning the
+  `Context` per `mesh()` call. Shared boolean children are compiled once via
+  the cache (verified by cache hits across `faces()`/`mesh()`/`num_solids()`).
+  d8 + 8 labels: first `faces()` 2.9 s (the one real compile), then `faces()`
+  0.01 s, `mesh()` 0.05 s (pure meshing; default-parameter mesh is not cached
+  because `Mesh` is mutable via `refine`), `num_solids()` 0.00 s. Full pytest
+  1m19s (was 3m28s).
+- Step 4 (done): `ensure_not_silent_noop` in `boolean_in_context`: a Difference
+  whose subtrahend has a vertex strictly inside the minuend (`pis` verdict
+  `Inside` only) must change the minuend's (faces, edges, solids) fingerprint,
+  else `Degenerate("Difference had no effect ...")`. Intersection is NOT checked
+  (the first version was, and wrongly rejected a legitimate cube ∩ shifted
+  cube, which keeps A's face count; caught by an existing test).
+  Root cause of the 1e-8 silent result was bigger than an epsilon: a 3e-9 wide
+  extrusion could not even be meshed (ear clipping `1e-16` absolute uv area),
+  so tools were junk. Fixes (attempts 1 and 2 of the stall rule): `ear_clip`
+  area floor `1e-16 * min(1, extent²)`; `uv_area_eps` (1e-15 scaled by uv bbox
+  area, 3 sites in the region/volume code); relative duplicate-point distance
+  in `points_of`. Result: squares now work at 1e-7 (new passing test) and raise
+  `open result` at 1e-8/1e-9 (tested) instead of silently returning 4/3 s³.
+  No further numeric attempts at ≤1e-8 per the stall rule.
+  Counts: cargo 192 / 2 ignored (199 with extension-module lib); pytest all
+  green, 1m19s.
+- Step 5 (done, first attempt): flush tool caps fixed. Cause (via the existing
+  `JEF_DEBUG` trace): with overcut 0 the tool's end walls sit ~1e-17 off the die
+  plane, so the plane-cut curve lay *along each wall's own boundary*. The
+  duplicate coincident half-edge made the DCEL cycle walk the wall boundary
+  repeatedly (192-point outer loop) and `sample_region` found no sample, so the
+  wall was dropped and the result was open. Fix: `cut_runs_along_boundary`
+  (`boolean.rs`) ignores a straight cut whose sample points (ends, quarters,
+  mid) all lie on straight boundary edges of the face, decided in 3D. A first
+  version used the uv `OnBoundary` verdict and broke squares at 1e-7: that test
+  uses one isotropic tolerance for anisotropic natural uv (same root as the
+  1e5 gap). `test_flush_tool_cap` now covers all 6 cube and 8 octahedron faces
+  at s = 1, 10 (28 cases); the xfail is gone. Remaining xfail: squares at 1e5.
+  Counts: cargo 192 / 2 ignored (199 lib), pytest all green, 1m20s.
+- Step 6 (done): spec (`python-api.md` memoization, `boolean-ops.md` §11.1 guard
+  and boundary-cut rules), notes (remaining-work, tolerance-audit,
+  scale-sensitivity), run report `notes/unsupervised-2026-11-24-compile-cache.md`.
+  Final: cargo 192 / 2 ignored (199 lib), pytest 337 passed / 1 xfailed, 1m20s.
+  Budget: 6 of 6 steps, 7 commits of 12 (before the final docs commit), < 1 h of 4 h.

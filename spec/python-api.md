@@ -96,7 +96,16 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   connectivity but not the vertex set; the default is `False` so `mesh()` stays
   a direct b-rep triangulation.
 - `num_solids()` compiles and returns the number of solids in the result (0, 1,
-  or more). It is cheap enough for tests; it does not mesh.
+  or more). It does not mesh.
+- Compilation is memoized. Nodes are immutable handles over an append-only
+  arena, so the compiled b-rep of a node never changes; `faces()`, `mesh()`,
+  `num_solids()`, `contains()` and the exporters share one compile per node (and
+  per accumulated transform). There is no observable behaviour change: results
+  are identical with or without a cache hit, and every returned `Mesh` or
+  face list is independent of later calls. The cache holds the most recent 256
+  compiled nodes (oldest evicted first); failures are not cached and report the
+  same error each time. Different `mesh()` parameters are never cached
+  together.
 - `contains(point)` runs PIS and returns true for `Inside` or `OnBoundary`. It
   is the thin user-facing PIS wrapper (the selection operator uses the same
   primitive).

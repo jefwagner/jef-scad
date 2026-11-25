@@ -1,7 +1,8 @@
 //! PyO3 bindings: immutable authoring handles over a hidden append-only arena.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::Path as FsPath;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -686,12 +687,60 @@ fn face_outward_normal(
 // Compilation
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct CompiledNode {
     model: Context,
     set: crate::brep::SolidSetId,
 }
 
-fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
+/// Cache key: node handle plus the exact bits of the accumulated transform.
+///
+/// Nodes are immutable and the arena is append-only, so the compiled result of
+/// `(id, xform)` never changes. Only successes are cached; a failed compile is
+/// recomputed (deterministically) and reports the same error each time.
+type CompileKey = (usize, [u64; 16]);
+
+/// Upper bound on cached compiled nodes. Each entry owns a full `Context`, so
+/// the cache is bounded; the oldest entry is evicted first.
+const COMPILE_CACHE_CAP: usize = 256;
+
+#[derive(Default)]
+struct CompileCache {
+    map: HashMap<CompileKey, Arc<CompiledNode>>,
+    order: VecDeque<CompileKey>,
+}
+
+fn compile_cache() -> &'static Mutex<CompileCache> {
+    static CACHE: OnceLock<Mutex<CompileCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(CompileCache::default()))
+}
+
+fn compile_node(id: usize, xform: Mat4) -> Result<Arc<CompiledNode>> {
+    let key: CompileKey = (id, xform.0.map(f64::to_bits));
+    if let Some(hit) = compile_cache()
+        .lock()
+        .expect("compile cache poisoned")
+        .map
+        .get(&key)
+    {
+        return Ok(Arc::clone(hit));
+    }
+    // Compile without holding either lock (compile_node_uncached takes the
+    // arena lock briefly and recurses into this function).
+    let compiled = Arc::new(compile_node_uncached(id, xform)?);
+    let mut cache = compile_cache().lock().expect("compile cache poisoned");
+    if cache.map.insert(key, Arc::clone(&compiled)).is_none() {
+        cache.order.push_back(key);
+        while cache.map.len() > COMPILE_CACHE_CAP {
+            if let Some(old) = cache.order.pop_front() {
+                cache.map.remove(&old);
+            }
+        }
+    }
+    Ok(compiled)
+}
+
+fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
     let entry = {
         let a = arena().lock().expect("authoring arena poisoned");
         a.nodes
@@ -745,7 +794,7 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
                 ));
             }
             let compiled = compile_node(child, Mat4::identity())?;
-            let mut ctx = compiled.model;
+            let mut ctx = compiled.model.clone();
             let solids = ctx.solid_set(compiled.set).solids.clone();
             let tol = ctx.tolerance;
             let params = MeshParams::defaults_for(&ctx.solid_set_bbox(compiled.set));
@@ -811,7 +860,7 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
             let inner = op.to_matrix().ok_or_else(|| {
                 JefscadError::InvalidInput("rotation axis must be non-zero".into())
             })?;
-            compile_node(child, xform * inner)
+            compile_node(child, xform * inner).map(|shared| (*shared).clone())
         }
         NodeData::Boolean { op, children } => {
             if xform != Mat4::identity() {
@@ -845,7 +894,7 @@ fn compile_node(id: usize, xform: Mat4) -> Result<CompiledNode> {
     Ok(compiled)
 }
 
-fn compile(id: usize) -> Result<CompiledNode> {
+fn compile(id: usize) -> Result<Arc<CompiledNode>> {
     compile_node(id, Mat4::identity())
 }
 
@@ -1245,7 +1294,7 @@ impl PyNode {
         }
         Ok(PyMesh {
             mesh,
-            context: Some(compiled.model),
+            context: Some(Arc::clone(&compiled)),
         })
     }
 
@@ -1363,7 +1412,7 @@ pub struct PyMesh {
     mesh: Mesh,
     /// Present for meshes produced from a `Node`; required for surface-aware
     /// refinement. Imported STL/OBJ meshes have no b-rep context.
-    context: Option<Context>,
+    context: Option<Arc<CompiledNode>>,
 }
 
 fn legalize_stats_dict(py: Python<'_>, stats: &LegalizeStats) -> PyResult<Py<PyAny>> {
@@ -1510,7 +1559,7 @@ impl PyMesh {
             legalize_curved,
         };
         let stats = if let Some(ctx) = &self.context {
-            refine_mesh_with_context(ctx, &mut self.mesh, &opts).map_err(to_pyerr)?
+            refine_mesh_with_context(&ctx.model, &mut self.mesh, &opts).map_err(to_pyerr)?
         } else {
             if !planar_only || legalize_curved {
                 return Err(PyValueError::new_err(
