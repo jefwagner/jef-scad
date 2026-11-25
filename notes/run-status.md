@@ -1015,3 +1015,33 @@ pass without new epsilons (the scale-dependent issues found earlier were mixed u
 in the same defects listed under Step 3).
 Counts: cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed
 (~5m25s; +155 tests, +2 min from the matrices, a quarter of it the finer cap polygons).
+
+---
+
+# Run: coincident faces (2026-11-25)
+
+- **Branch:** `agent/coincident-faces` (from `main` a990636). **Goal:** `goal.md`.
+- **Start:** 2026-11-25T22:35:53Z. Budget: 6 steps, 14 commits, 4 h (ends 02:35Z).
+- **Baseline:** cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed.
+
+### Step 1 — failure matrix (done)
+
+`tests/test_coincident.py`: 41 cases (the coincident/tangent probes of `test_probes.py`
+moved here). 34 fail today, grouped by root cause:
+
+| Root cause | Error | Cases |
+|---|---|---|
+| A. touching coplanar faces, curved outline, union/intersection | `coincident faces in union/intersection are not implemented` | boss-union, boss-intersection, boss-below-union, stadium-boss-{union,intersection}, stacked-equal-cylinders-{union,intersection}, stacked-smaller/larger-cylinder-union, stacked-stadiums-shifted-{union,intersection}, round-rect-boss-union (12) |
+| B. touching curved-outline faces in a **difference** | `classification sample lies on the other solid's boundary` | boss-difference, stacked-equal-cylinders-difference (2) |
+| C. coincident quadric surface | `classification sample lies on the other solid's boundary` | identical cylinder/sphere/cone × 3 ops (9), cylinder minus longer/middle/lower-half/lower-overshoot (4), cylinder minus half of itself (1) |
+| D. coaxial equal-radius cylinders, overlapping ranges | `open result: edge ... 1 coedges` | overlapping-cylinders-{union,intersection} (2) |
+| E. tangent contact line | classification error (internal); open result (external union, box face) | cylinder-in-cylinder × 3, cylinders-external-union, cylinder-tangent-to-box-face-difference (5) |
+| F. **straight** outlines overlapping only partly (union) | `edge ... has two Reverse coedges` | control-cubes-partial-overlap-union (1) |
+| G. boss partly beyond the plate edge | open result | boss-overhanging-union (1) |
+
+Surprises: (1) causes B and F show that even *straight* partial coplanar overlap in a
+union is unresolved, and a touching **difference** with a curved outline fails; the
+goal's Step 2 should treat these with the union cases. (2) External tangent
+cylinders in intersection and difference already work.
+Green controls: cubes stacked union/difference, tangent spheres union, sphere in sphere
+tangent difference, external-tangent cylinders intersection/difference.
