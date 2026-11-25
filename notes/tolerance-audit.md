@@ -153,6 +153,19 @@ Found by the scaled matrix (`tests/test_plane_curved.py`); each fixed, none an e
 | `geom.rs::SsiPcurve2::eval` | `u` projected into [0, 2*pi): an arc ending on a seam of a face spanning [pi, 2*pi] ended at 0 | continuous along the arc |
 | `boolean.rs::add_cut_segment` | reused any edge joining the same two vertices (a rim arc for a chord) | midpoint must match |
 
+## Arc-extrusion run (2026-11-25)
+
+| Where | Bug | Fix |
+|---|---|---|
+| `geom.rs::angle_in_range` (arc bbox) | assumed `0 <= t0 <= t1`: a backward or negative sweep lost its extremes, so the bottom cap of any ring/hole extrusion had a too-small bbox and was culled from every pair | modular, direction-free |
+| `brep.rs::face_uv_contours` | 16 samples per pcurve: a half circle's polygon moved the rim by 0.5% of the radius, wrong inside/outside for rays near a hole | 64 samples for arc/ssi/numeric pcurves |
+| `brep.rs` edge-endpoint check | `eps_rel` (1e-10) vs the middle of a 1e-9 tolerance band | 10 `eps_rel` |
+| `path.rs::close` / `point_in_contour_approx` | a closing line of a few ulps after `sin 2π`; nesting ray test without the closing edge | skip within `Tolerance`; closing edge in the test |
+| `boolean.rs::split_edges` | reused any edge with the same two vertices for a straight piece | must be a line |
+
+Still absolute: `mesher.rs::validate_domain_loops` zero-length test `1e-12`
+(`d-hole-at-edge` at 1e-3).
+
 Still open: the apex of a cone is one DCEL node but a segment in the uv chart
 (plane-through-apex cuts at 1e3), and the symmetric configurations where a section
 passes through several seam/equator crossings at once.

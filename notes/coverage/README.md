@@ -1,6 +1,6 @@
 # Coverage matrices
 
-Status: DRAFT v1, 2026-11-25. Audited from `src/` and `tests/` at `main` 6ef3b37.
+Status: v1.1, 2026-11-25. Audited from `src/` and `tests/` at `main` 6ef3b37; probe results and the arc-extrusion rows updated by the 2026-11-25 `agent/arc-extrusion` run.
 Purpose: one place that answers "what can the kernel build, what can it
 intersect, and what proves it?" Each run's `goal.md` should name cells from
 these tables. `notes/remaining-work.md` stays the roadmap; this is the map.

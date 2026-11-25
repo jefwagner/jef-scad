@@ -94,10 +94,23 @@ Let `c = n·dir`.
   Either it misses the profile plane (no intersection) or contains a ruling line
   (degenerate/tangent); emit no transversal SSI. Report a degeneracy only if the
   caller requires a crossing.
-- If the profile segment is an arc, the affine image is an **elliptical arc**:
-  emit `SsiKind::Ellipse` with the arc's angle range mapped to the conic
-  parameter. (Reachable once extrusions accept arc profile segments; the
-  extrusion builder still rejects them, see `design-decisions.md`.)
+- If the profile segment is an arc, the affine image is an **elliptical arc**
+  (a circle when the plane is perpendicular to the extrusion direction). The
+  wall is a piece of a cylinder, so the section is the plane–cylinder conic
+  (below), **clipped to both face domains** — the plane face and the wall's arc
+  range × height range — with the wall projected in its natural uv: `u` is the
+  profile's arc angle (not wrapped to [0, 2π)), returned within π of the middle of
+  the wall's angle range so a point beyond the arc's end is not clamped onto the
+  wall (`ProjectSurface::ArcWall`). A plane parallel to the extrusion direction
+  gives the zero, one (tangent) or two ruling lines of the plane–cylinder case.
+  Arc-profile extrusions build (stadium, D, rounded rectangle, circles from two
+  arcs, holes drawn with clockwise arcs), mesh, and take planar tools. Supported:
+  plane × arc wall, with the wall cut at any height and angle, across caps, ends
+  and the join of a line and an arc, at any scale. Unsupported: an arc wall against
+  another extrusion wall, a cylinder, cone or sphere (`unsupported surface pair`);
+  a tool face through an exact join vertex or a hole's seam vertex (degenerate,
+  treat as untested); a *touching* union of coplanar faces with curved outlines
+  (`coincident faces in union/intersection are not implemented`).
 
 **Plane–cylinder (Tier 2).**
 `C(u,v) = p0 + r(cos u·ref + sin u·perp) + v·axis`, plane `n·p = d`.
