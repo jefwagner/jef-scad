@@ -329,22 +329,11 @@ PROBES = {
 }
 
 # name -> observed error / diagnosis for the probes that fail today.
-_ARC_PCURVE = (
-    "arc-profile extrusion does not build: a cap's pcurve is inconsistent with its 3D "
-    "curve (the mirrored arc on the top cap runs on the wrong side; `Curve2::Arc` cannot "
-    "express the t -> -t reparameterisation, see design-decisions.md). Step 2."
-)
 _CLASSIFY = (
     "RuntimeError: classification sample lies on the other solid's boundary: coincident "
     "(or internally tangent) curved surfaces put every sample on the other solid's boundary"
 )
 KNOWN: dict = {
-    "stadium": _ARC_PCURVE,
-    "d-shape": _ARC_PCURVE,
-    "circle-two-arcs": _ARC_PCURVE,
-    "arc-annulus": _ARC_PCURVE,
-    "stadium-rotated": _ARC_PCURVE,
-    "stadium-scaled": _ARC_PCURVE,
     "pyramid-minus-cube": (
         "RuntimeError: classification sample lies on the other solid's boundary "
         "(the symmetric cube meets the pyramid faces along coincident diagonals)"

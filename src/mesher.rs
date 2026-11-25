@@ -295,7 +295,7 @@ impl<'a> MeshBuilder<'a> {
         self.curved_patch_uvs.clear();
         let curved = self.try_mesh_curved_patch(ctx, face_id)?;
         let used_standard_patch = curved.is_some();
-        let ruled = if curved.is_none() && face.sense == FaceSense::Aligned {
+        let ruled = if curved.is_none() {
             self.try_mesh_ruled(ctx, face_id)?
         } else {
             None
@@ -734,14 +734,24 @@ impl<'a> MeshBuilder<'a> {
             return Ok(None);
         }
         let n = b.len();
+        // The strip is built counter-clockwise in uv; a clockwise loop (an
+        // `AntiAligned` wall, such as a hole drawn with a backwards arc) is
+        // flipped so the caller's `AntiAligned` swap yields the outward winding.
+        let outline: Vec<(Point2, u32)> = b.iter().chain(t.iter()).copied().collect();
+        let clockwise = polygon_area_loop(&outline) < 0.0;
         let mut tris = Vec::with_capacity((n - 1) * 2);
         for i in 0..n - 1 {
             let b0 = b[i].1;
             let b1 = b[i + 1].1;
             let t0 = t[n - 1 - i].1;
             let t1 = t[n - 2 - i].1;
-            tris.push([b0, b1, t1]);
-            tris.push([b0, t1, t0]);
+            if clockwise {
+                tris.push([b0, t1, b1]);
+                tris.push([b0, t0, t1]);
+            } else {
+                tris.push([b0, b1, t1]);
+                tris.push([b0, t1, t0]);
+            }
         }
         Ok(Some(tris))
     }

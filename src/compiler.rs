@@ -207,9 +207,26 @@ fn build_extrusion_impl(
             top_verts[rec.contour][(i + 1) % n],
         );
 
-        let c3_bottom = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, 0.0));
         let c3_top = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, height));
-        let bottom_edge = ctx.add_edge(c3_bottom, v0b, v1b, t0, t1, EdgeClass::Feature);
+        let bottom_edge = if let Curve2::Arc(a) = &rec.seg {
+            // The bottom cap's chart is the mirror image of the profile, and
+            // `Curve2::Arc` cannot express a reversed parameter, so the bottom
+            // edge's own parameter is reversed instead: s = -t, a circle about
+            // -w, running v1b -> v0b. Its mirrored cap pcurve is then an
+            // ordinary arc (`mirror_v`) at the same parameter.
+            let c3 = ctx.add_curve3(Curve3::Arc(Arc3 {
+                center: origin + u * a.center.u + v * a.center.v,
+                ref_dir: u,
+                axis: -w,
+                radius: a.radius,
+                t0: -a.t1,
+                t1: -a.t0,
+            }));
+            ctx.add_edge(c3, v1b, v0b, -a.t1, -a.t0, EdgeClass::Feature)
+        } else {
+            let c3 = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, 0.0));
+            ctx.add_edge(c3, v0b, v1b, t0, t1, EdgeClass::Feature)
+        };
         let top_edge = ctx.add_edge(c3_top, v0t, v1t, t0, t1, EdgeClass::Feature);
         rec.bottom_edge = Some(bottom_edge);
         rec.top_edge = Some(top_edge);
@@ -256,12 +273,19 @@ fn build_extrusion_impl(
         top_loop_coedges.push(top_cs);
 
         // Bottom cap: reversed order, Reverse; pcurve is the profile mirrored.
+        // An arc's bottom edge is stored with a reversed parameter (see the
+        // edge construction), so its cap coedge is Forward.
         let mut bottom_cs = Vec::new();
         let start = segs.iter().position(|r| r.contour == ci).unwrap_or(0);
         for k in (0..n).rev() {
             let rec = &segs[start + k];
             let pc = ctx.add_curve2(mirror_v(&rec.seg));
-            bottom_cs.push(ctx.add_coedge(rec.bottom_edge.unwrap(), Orientation::Reverse, pc));
+            let orientation = if matches!(rec.seg, Curve2::Arc(_)) {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            bottom_cs.push(ctx.add_coedge(rec.bottom_edge.unwrap(), orientation, pc));
         }
         bottom_loop_coedges.push(bottom_cs);
 
@@ -271,20 +295,32 @@ fn build_extrusion_impl(
             let rec = &segs[idx];
             let (s0, s1) = rec.seg.domain();
             let h = height;
+            // A lateral pcurve is evaluated at the edge's own parameter `t`,
+            // and the surface's natural u is the profile parameter, so the
+            // bottom/top pcurves are the line u = t (the line (0,.)..(1,.)
+            // evaluated at t), whatever the profile's domain.
             let bottom_edge = rec.bottom_edge.unwrap();
             let top_edge = rec.top_edge.unwrap();
             let v_end = vertical_edges[ci][(k + 1) % n];
             let v_start = vertical_edges[ci][k];
 
-            let pc_bottom =
-                ctx.add_curve2(Curve2::line(Point2::new(s0, 0.0), Point2::new(s1, 0.0)));
-            let pc_top = ctx.add_curve2(Curve2::line(Point2::new(s0, h), Point2::new(s1, h)));
+            // The reversed bottom arc edge has parameter s = -t.
+            let (bottom_pc_end, bottom_orientation) = if matches!(rec.seg, Curve2::Arc(_)) {
+                (-1.0, Orientation::Reverse)
+            } else {
+                (1.0, Orientation::Forward)
+            };
+            let pc_bottom = ctx.add_curve2(Curve2::line(
+                Point2::new(0.0, 0.0),
+                Point2::new(bottom_pc_end, 0.0),
+            ));
+            let pc_top = ctx.add_curve2(Curve2::line(Point2::new(0.0, h), Point2::new(1.0, h)));
             let pc_vert_end =
                 ctx.add_curve2(Curve2::line(Point2::new(s1, 0.0), Point2::new(s1, h)));
             let pc_vert_start =
                 ctx.add_curve2(Curve2::line(Point2::new(s0, 0.0), Point2::new(s0, h)));
 
-            let cb = ctx.add_coedge(bottom_edge, Orientation::Forward, pc_bottom);
+            let cb = ctx.add_coedge(bottom_edge, bottom_orientation, pc_bottom);
             let ce = ctx.add_coedge(v_end, Orientation::Forward, pc_vert_end);
             let ct = ctx.add_coedge(top_edge, Orientation::Reverse, pc_top);
             let cs = ctx.add_coedge(v_start, Orientation::Reverse, pc_vert_start);
@@ -343,7 +379,14 @@ fn build_extrusion_impl(
             dir: w,
             height,
         }));
-        faces.push(ctx.add_face(surf, lid, Vec::new(), FaceSense::Aligned, prov));
+        // The wall's normal is `profile.dt x dir`. For an arc swept backwards
+        // (a hole's circle, drawn clockwise) `dt` is opposite to the direction
+        // of travel, so the surface normal points into the material.
+        let sense = match profile {
+            Profile2::Arc(a) if a.t1 < a.t0 => FaceSense::AntiAligned,
+            _ => FaceSense::Aligned,
+        };
+        faces.push(ctx.add_face(surf, lid, Vec::new(), sense, prov));
     }
 
     // Remove loops that are referenced by a face; the rest are the cap loops

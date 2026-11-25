@@ -933,3 +933,32 @@ Findings that change planning: (1) the spec statement that the extrusion builder
 rejects arcs is outdated — the compiler accepts them but validation fails;
 (2) coincident curved surfaces are a whole unimplemented class (cheap to hit:
 `sphere − sphere`), worth its own run; (3) most of the cone pairs work.
+
+### Step 2 — arc-profile extrusions build (done)
+
+Four defects, all in construction/validation, none in the SSI code:
+
+1. `close()` appended a zero-length line after an arc that returns to its start up
+   to roundoff (`sin 2π ≈ -2.4e-16`); the degenerate edge gave two vertex ids at
+   one point and the mesher's loop was "self-intersecting". `close()` now skips the
+   closing line when the gap is within `Tolerance` relative to the coordinates.
+2. `point_in_contour_approx` (nesting) had no closing edge, so a ray through the
+   few-ulp gap miscounted and an arc hole was classified as an outer contour. It
+   now includes the closing edge.
+3. The bottom cap's chart is the mirror of the profile; `Curve2::Arc` cannot express
+   a reversed parameter (the `t -> -t` gap in `design-decisions.md`). Instead of a
+   new curve type, an arc's *bottom edge* is stored with the reversed parameter
+   (`Arc3` about `-w`, `s = -t`, running v1→v0). The mirrored cap pcurve is then an
+   ordinary arc and the lateral pcurve the line `(0,0)→(-1,0)`. Lines and Béziers
+   are unchanged. (A first attempt, a non-mirrored `AntiAligned` bottom plane as the
+   cylinder uses, broke every planar boolean because cuboids are extrusions.)
+4. Lateral bottom/top pcurves were `line((s0,·),(s1,·))` evaluated at the edge
+   parameter `t`: right for `[0,1]` profiles, wrong for an arc's angle domain. Now
+   always `(0,·)→(1,·)` (`u = t`).
+5. A clockwise (backwards) arc wall has `profile.dt` opposite to the travel
+   direction, so its surface normal points into the material: those faces are
+   `AntiAligned`, and `try_mesh_ruled` (strip meshing) now accepts `AntiAligned`
+   faces and flips a clockwise strip.
+
+Probe cells moved: P-AR-EX build ❌ → ✅ (6 probes un-xfailed). New tests: 2 in
+`path.rs`. Counts: cargo 197 / 2 ignored (204 lib); pytest all green, 6 fewer xfail.
