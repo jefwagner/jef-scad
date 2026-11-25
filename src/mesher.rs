@@ -470,10 +470,13 @@ impl<'a> MeshBuilder<'a> {
                 vmax = vmax.max(p.v);
             }
         }
-        let uspan = (umax - umin).max(1e-12);
-        let vspan = (vmax - vmin).max(1e-12);
-        let span = uspan.max(vspan).max(crate::tolerance::MIN_SCALE);
-        let tol = 1e-7 * span;
+        // Per-axis: uv is anisotropic (extrusion walls have u in [0, 1] and v
+        // in model units), so a line is horizontal/vertical relative to the
+        // extent of its own axis.
+        let uspan = (umax - umin).max(crate::tolerance::MIN_SCALE);
+        let vspan = (vmax - vmin).max(crate::tolerance::MIN_SCALE);
+        let tol_u = 1e-7 * uspan;
+        let tol_v = 1e-7 * vspan;
 
         let mut horiz: Vec<Vec<(Point2, u32)>> = Vec::new();
         let mut vert: Vec<Vec<(Point2, u32)>> = Vec::new();
@@ -482,9 +485,9 @@ impl<'a> MeshBuilder<'a> {
             let lv_max = line.iter().map(|p| p.0.v).fold(f64::NEG_INFINITY, f64::max);
             let lu_min = line.iter().map(|p| p.0.u).fold(f64::INFINITY, f64::min);
             let lu_max = line.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
-            if lv_max - lv_min <= tol {
+            if lv_max - lv_min <= tol_v {
                 horiz.push(line);
-            } else if lu_max - lu_min <= tol {
+            } else if lu_max - lu_min <= tol_u {
                 vert.push(line);
             } else {
                 return Ok(None);
@@ -512,8 +515,8 @@ impl<'a> MeshBuilder<'a> {
             }
             Some(out)
         };
-        let row_lo = level_rows(&|v| (v - vmin).abs() <= tol);
-        let row_hi = level_rows(&|v| (v - vmax).abs() <= tol);
+        let row_lo = level_rows(&|v| (v - vmin).abs() <= tol_v);
+        let row_hi = level_rows(&|v| (v - vmax).abs() <= tol_v);
 
         let mut cols: Vec<Vec<(Point2, u32)>> = vert
             .into_iter()
@@ -523,8 +526,8 @@ impl<'a> MeshBuilder<'a> {
             })
             .collect();
         cols.sort_by(|a, b| a[0].0.u.partial_cmp(&b[0].0.u).unwrap());
-        let col_lo = cols.iter().find(|c| (c[0].0.u - umin).abs() <= tol);
-        let col_hi = cols.iter().find(|c| (c[0].0.u - umax).abs() <= tol);
+        let col_lo = cols.iter().find(|c| (c[0].0.u - umin).abs() <= tol_u);
+        let col_hi = cols.iter().find(|c| (c[0].0.u - umax).abs() <= tol_u);
         let (Some(col_lo), Some(col_hi)) = (col_lo, col_hi) else {
             return Ok(None);
         };
@@ -795,8 +798,10 @@ fn unwrap_loop_u(points: &mut [(Point2, u32)], period: f64) {
     }
 }
 
-fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps: f64) {
-    points.dedup_by(|a, b| a.1 == b.1 && a.0.distance(b.0) <= eps);
+fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps_u: f64, eps_v: f64) {
+    points.dedup_by(|a, b| {
+        a.1 == b.1 && (a.0.u - b.0.u).abs() <= eps_u && (a.0.v - b.0.v).abs() <= eps_v
+    });
     if points.len() > 1 && points.first().map(|p| p.1) == points.last().map(|p| p.1) {
         points.pop();
     }
@@ -969,15 +974,21 @@ fn normalize_face_domain(
     surface: &crate::geom::Surface,
     loops: &mut Vec<Vec<(Point2, u32)>>,
 ) -> Result<()> {
-    let scale = loops
-        .iter()
-        .flat_map(|l| l.iter())
-        .fold(crate::tolerance::MIN_SCALE, |scale, p| {
-            scale.max(p.0.u.abs()).max(p.0.v.abs())
-        });
-    let eps = 1e-11 * scale;
+    // Per-axis tolerances: uv is anisotropic, so each axis is scaled by the
+    // magnitude of its own coordinates.
+    let axis_scale = |pick: fn(&Point2) -> f64| {
+        loops
+            .iter()
+            .flat_map(|l| l.iter())
+            .fold(crate::tolerance::MIN_SCALE, |scale, p| {
+                scale.max(pick(&p.0).abs())
+            })
+    };
+    let eps_u = 1e-11 * axis_scale(|p| p.u);
+    let eps_v = 1e-11 * axis_scale(|p| p.v);
+    let eps_area = eps_u * eps_v;
     for loop_ in loops.iter_mut() {
-        dedupe_loop(loop_, eps);
+        dedupe_loop(loop_, eps_u, eps_v);
     }
 
     let period = periodic_u_period(surface);
@@ -992,7 +1003,7 @@ fn normalize_face_domain(
     }
 
     let outer_area = polygon_area_loop(&loops[0]);
-    if outer_area.abs() <= eps * eps {
+    if outer_area.abs() <= eps_area {
         return topology(format!("face {face_id:?} outer loop has zero area"));
     }
     if outer_area < 0.0 {
@@ -1002,7 +1013,7 @@ fn normalize_face_domain(
     }
     for (hole_index, loop_) in loops.iter_mut().enumerate().skip(1) {
         let area = polygon_area_loop(loop_);
-        if area.abs() <= eps * eps {
+        if area.abs() <= eps_area {
             return topology(format!("face {face_id:?} hole {hole_index} has zero area"));
         }
         if area > 0.0 {
@@ -1014,6 +1025,9 @@ fn normalize_face_domain(
     // representation. Full seam unwrapping is still follow-up work; keep the
     // strict check for non-periodic domains and validate pcurves for both.
     validate_domain_loops(loops, face_id, period.is_none())?;
+    // Validation compares uv errors of both axes against one tolerance; it only
+    // flags gross pcurve/edge disagreement, so the larger axis scale is used.
+    let scale = eps_u.max(eps_v) / 1e-11;
     validate_face_pcurves(ctx, face_id, surface, period, scale)?;
     Ok(())
 }

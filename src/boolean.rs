@@ -2786,28 +2786,35 @@ fn split_face_candidates(
 
     fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
         let mut pts: Vec<Point2> = Vec::new();
-        // Duplicate-point distance: the historical absolute 1e-12, shrunk for
-        // loops smaller than one uv unit so a few-1e-9 loop keeps its corners.
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        // Duplicate-point distance: the historical absolute 1e-12, shrunk per
+        // axis for loops smaller than one uv unit so a few-1e-9 loop keeps its
+        // corners (uv is anisotropic: each axis uses its own extent).
+        let (mut lo, mut hi) = (
+            Point2::new(f64::INFINITY, f64::INFINITY),
+            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
         for h in hes {
             for p in &h.points {
-                lo = lo.min(p.u.min(p.v));
-                hi = hi.max(p.u.max(p.v));
+                lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+                hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
             }
         }
-        let dup = 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let (dup_u, dup_v) = (axis(lo.u, hi.u), axis(lo.v, hi.v));
+        let is_dup =
+            |a: Point2, b: Point2| (a.u - b.u).abs() <= dup_u && (a.v - b.v).abs() <= dup_v;
         for h in hes {
             for &p in &h.points {
                 let keep = match pts.last() {
                     None => true,
-                    Some(q) => q.distance(p) > dup,
+                    Some(q) => !is_dup(*q, p),
                 };
                 if keep {
                     pts.push(p);
                 }
             }
         }
-        if pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= dup {
+        if pts.len() > 1 && is_dup(pts[0], *pts.last().unwrap()) {
             pts.pop();
         }
         pts

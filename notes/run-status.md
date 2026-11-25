@@ -701,3 +701,20 @@ The oracle (two solids, 450π) is unchanged.
   (center classified OnBoundary; near-corner point misclassified). End-to-end
   targets already in `tests/test_scale_robust.py`: squares at 1e5 (xfail) and
   1e-8 / 1e-9 (`pytest.raises`).
+
+### Step 2 — per-axis uv tolerance (done)
+
+- `pip2d::classify_sampled` (the root; every `point_in_face`/classification in
+  brep, boolean, raycast and mesher goes through it) now maps contours and
+  query to the unit square by the contour bbox per axis (on the fly, no copy),
+  so `eps`, `boundary_eps` and the parallel/collinear tests are dimensionless
+  fractions of each axis' own extent. Even-odd parity is affine-invariant.
+- `brep::check_winding`: eps is now `1e-9 * du * dv` (an area), via
+  `face_uv_extent`. `mesher.rs`: horizontal/vertical grid-line detection and
+  loop point dedupe/zero-area tests use per-axis tolerances. `boolean.rs`
+  `points_of`: per-axis duplicate distance. `coplanar.rs` untouched (plane-frame
+  world uv, isotropic). `mesher::validate_face_pcurves` unchanged (a gross
+  consistency check using the larger axis scale).
+- Ignored Rust tests un-ignored; both pass. The 1e5 squares xfail now XPASSes.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green, 1m33s (was 1m20s;
+  d8 + 8 labels first compile 2.9 s -> 3.2 s, ~10% from the per-call mapping).

@@ -73,6 +73,17 @@ fn sample_segment(seg: &Curve2, out: &mut Vec<Point2>) {
 }
 
 /// Classify against already-sampled contour polylines (even-odd).
+///
+/// uv spaces are anisotropic in general: a line-extrusion wall has `u` in
+/// `[0, 1]` and `v` in model units, a cylinder `u` in radians and `v` in model
+/// units. A single tolerance taken from the bounding-box diagonal is then wrong
+/// by many orders of magnitude along the short axis (everything looks
+/// "on the boundary") or the long one (a point well inside is within eps of the
+/// edge). So the contours and the query point are first mapped to the unit
+/// square by the bounding box of the contours, per axis; every tolerance below is
+/// then a dimensionless fraction of the face extent along each axis. Even-odd
+/// parity is invariant under this affine map, and a distance in the mapped
+/// space is the scaled distance `hypot(du / su, dv / sv)`.
 pub fn classify_sampled(
     point: Point2,
     contours: &[Vec<Point2>],
@@ -86,15 +97,25 @@ pub fn classify_sampled(
             hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
         }
     }
-    let ref_scale = if lo.u <= hi.u { hi.distance(lo) } else { 1.0 };
-    let eps = tol.eps_rel * ref_scale.max(tol.abs_floor);
+    if lo.u > hi.u {
+        // No points at all: nothing to be inside of.
+        return Ok(Containment::Outside);
+    }
+    let su = (hi.u - lo.u).max(crate::tolerance::MIN_SCALE);
+    let sv = (hi.v - lo.v).max(crate::tolerance::MIN_SCALE);
+    // Mapped on the fly (no copy of the contours: this is a hot path).
+    let map = |p: Point2| Point2::new((p.u - lo.u) / su, (p.v - lo.v) / sv);
+    let point = map(point);
+
+    let ref_scale = std::f64::consts::SQRT_2;
+    let eps = tol.eps_rel * ref_scale;
     let boundary_eps = eps.max(ref_scale * 1e-9);
 
     // On-boundary first.
     for c in contours {
         for i in 0..c.len() {
-            let a = c[i];
-            let b = c[(i + 1) % c.len()];
+            let a = map(c[i]);
+            let b = map(c[(i + 1) % c.len()]);
             if point_segment_distance_2d(point, a, b) <= boundary_eps {
                 return Ok(Containment::OnBoundary);
             }
@@ -103,7 +124,7 @@ pub fn classify_sampled(
 
     let scale = ref_scale.max(crate::tolerance::MIN_SCALE);
     for &dir in &RAY_DIRS {
-        if let Some(count) = count_crossings(point, dir, contours, eps, scale) {
+        if let Some(count) = count_crossings(point, dir, contours, eps, scale, &map) {
             return Ok(if count % 2 == 0 {
                 Containment::Outside
             } else {
@@ -122,13 +143,14 @@ fn count_crossings(
     contours: &[Vec<Point2>],
     eps: f64,
     scale: f64,
+    map: &dyn Fn(Point2) -> Point2,
 ) -> Option<usize> {
     let d = Point2::new(dir.0, dir.1);
     let mut count = 0usize;
     for c in contours {
         for i in 0..c.len() {
-            let a = c[i];
-            let b = c[(i + 1) % c.len()];
+            let a = map(c[i]);
+            let b = map(c[(i + 1) % c.len()]);
             let e = b - a;
             if d.cross(e).abs() <= 1e-14 * scale {
                 // Parallel to the ray: degenerate only when collinear with it.
@@ -288,13 +310,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Step 2 of the anisotropic-uv run: isotropic eps from the uv diagonal"]
     fn anisotropic_uv_very_short_v() {
         check_anisotropic(2e-9);
     }
 
     #[test]
-    #[ignore = "Step 2 of the anisotropic-uv run: isotropic eps from the uv diagonal"]
     fn anisotropic_uv_very_long_v() {
         check_anisotropic(1e8);
     }
