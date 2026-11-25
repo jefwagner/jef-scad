@@ -1137,3 +1137,28 @@ stacked cylinders, coaxial slice removed, identical spheres: 44 cells, all pass)
 End-to-end: a boss on a plate with a coaxial hole through boss and plate; a cube with a
 cylindrical boss and a label engraved into the boss top (`dice.engrave_on_face`); both
 at three scales. No new epsilons.
+
+---
+
+# Run: curved-curved booleans (2026-11-25)
+
+- **Branch:** `agent/curved-curved` (from `main` 0b644f1). **Goal:** `goal.md`.
+- **Start:** 2026-11-25T23:56:02Z. Budget: 7 steps, 16 commits, 4.5 h (ends 04:26Z).
+- **Baseline:** cargo 200 / 2 ignored (207 lib); pytest 843 collected = 822 passed / 21 xfailed.
+
+### Step 1 — failure matrix (done)
+
+`tests/test_curved_curved.py`: 34 cases (bar with a parallel cylinder, ball with a
+cylinder, cone with a cylinder, sphere with sphere; difference, plus union and
+intersection for the open ones; controls). 16 fail at unit scale. By symptom (root
+causes are refined in Steps 2-4):
+
+| Symptom | Cases |
+|---|---|
+| open result, an edge with **3 coedges** | bar-hole-off-axis-existing, bar-hole-breaking-out, bar-hole-union, ball-hole-x-offset-existing, ball-blind-hole, ball-hole-union |
+| open result, an edge with **1 coedge** | bar-hole-intersection, ball-hole-intersection, ball-hole-z-offset, cone-bore-parallel-existing, cone-bore-near-axis, spheres-5-3-on-axis (+union, intersection), spheres-5-3-diagonal |
+| mesh edge with more than two faces | ball-hole-x-centre (cylinder axis through the sphere's seam) |
+
+Passing: bar hole inside / rotated / other radius / blind (both ends) / cavity,
+ball holes along z-centre, y-offset, oblique, side clip, cone bores low / blind /
+cross / apex clip, equal spheres (axis and diagonal), generic sphere pair.
