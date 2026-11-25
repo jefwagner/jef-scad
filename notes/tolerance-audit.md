@@ -99,3 +99,26 @@ absolute. They now scale down for loops smaller than one uv unit
 the boolean still fails (two attempts used; stall rule), but a difference whose
 tool has a vertex strictly inside the minuend can no longer return the uncut
 solid silently (`ensure_not_silent_noop`).
+
+## Curved-surface scale sweep (anisotropic-uv run, Step 4; measurement only)
+
+`tests/test_scale_curved.py`: configurations that pass at unit scale in
+`test_curved.py` / `test_tier2.py`, with every length multiplied by `s`. Cell =
+ok, or the observed failure (xfail with that reason).
+
+| case (curved surface pair) | 1e-4 | 1e-3 | 1e-2 | 1 | 1e2 | 1e3 | 1e4 |
+|---|---|---|---|---|---|---|---|
+| cube − cylinder, cap flush (plane/cyl, analytic) | ok | ok | ok | ok | ok | ok | ok |
+| cube − cylinder, interior | ok | ok | ok | ok | ok | ok | ok |
+| cylinder cut in two (plane/cyl) | ok | ok | ok | ok | ok | ok | ok |
+| Steinmetz bicylinder (cyl/cyl numeric SSI) | mesh is empty | sample on boundary | sample on boundary | ok | ok | pcurve inconsistent | pcurve inconsistent |
+| truncated Steinmetz | volume 1.1% off | volume 1.1% off | volume 1.1% off | ok | open result (4 coedges) | pcurve inconsistent | pcurve inconsistent |
+| sphere ∩ sphere lens (sphere/sphere numeric SSI) | ok | triangulate | triangulate | ok | ok | ok | ok |
+
+Reading: **analytic plane-vs-cylinder booleans are fully scale-robust**; every
+failure is on the numeric SSI path (`numeric.rs`, marching step `(0.004 *
+scale).max(1e-4)`, `1e-12`..`1e-15` tests) and shows the absolute-threshold
+signature (failures that appear/disappear non-monotonically with scale, or only
+at one end). The marching-step floor of `1e-4` is a 100% step at s = 1e-4 and
+explains the small-scale cells; the large-scale pcurve errors look like an
+absolute `1e-?` check against a fixed-sample polyline.
