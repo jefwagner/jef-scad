@@ -66,7 +66,10 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
                         continue;
                     }
                     let h = ho + l * hd;
-                    if h < -1e-9 || h > e.height + 1e-9 {
+                    // Slack relative to the extrusion height (an absolute 1e-9
+                    // is half the height of a 2e-9-tall tool).
+                    let slack = 1e-9 * e.height.abs().max(crate::tolerance::MIN_SCALE);
+                    if h < -slack || h > e.height + slack {
                         continue;
                     }
                     let uv = Point2::new(s, h.clamp(0.0, e.height));

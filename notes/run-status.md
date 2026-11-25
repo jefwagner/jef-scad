@@ -718,3 +718,17 @@ The oracle (two solids, 450π) is unchanged.
 - Ignored Rust tests un-ignored; both pass. The 1e5 squares xfail now XPASSes.
 - Counts: cargo 195 / 2 ignored (202 lib); pytest all green, 1m33s (was 1m20s;
   d8 + 8 labels first compile 2.9 s -> 3.2 s, ~10% from the per-call mapping).
+
+### Step 3 — planar scale range closed (done)
+
+- Squares at 1e5 passed after Step 2. Squares failed at 1e-9..3e-8 for a second,
+  independent reason: `raycast.rs` extrusion hit slack `h < -1e-9 || h >
+  height + 1e-9` was absolute, i.e. half the height of a 2e-9-tall tool, so
+  point-in-solid on tiny tools misclassified (non-monotonic: 1e-10 and 1e-7
+  worked, 1e-8 did not). Now `1e-9 * height`.
+- Validated range, octahedron with 8 squares: **1e-10 .. 1e10** (tested 13
+  points); 8 glyph labels: **1e-8 .. 1e8** (tested 8 points; 1e-10 also passes
+  with 4e-8 relative volume drift). No xfail remains in the Python suite.
+- The "tiny scale raises" test from the previous run was replaced by passing
+  tests (the error was a symptom). The no-op guard stays, with Rust unit tests.
+- Counts: cargo 195 / 2 ignored; pytest all green (no xfails), 1m46s.
