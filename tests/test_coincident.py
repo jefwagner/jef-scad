@@ -212,14 +212,14 @@ _TOUCH_DIFF = (
     "RuntimeError: classification sample lies on the other solid's boundary (touching "
     "coplanar curved-outline faces in a difference: the sample lies on the contact face). Step 2"
 )
+_PARTIAL_CURVED = (
+    "ValueError: boolean: coplanar faces with curved outlines that overlap only partly are not "
+    "implemented (neither outline contains the other: needs curved outline algebra)"
+)
 _COQUAD = (
     "RuntimeError: classification sample lies on the other solid's boundary (the two "
     "operands share a quadric surface; every sample of the shared face is on the other "
     "boundary). Step 3"
-)
-_PARTIAL = (
-    "RuntimeError: edge has two Reverse coedges (straight outlines that overlap only "
-    "partly in a union: the coplanar-group pass does not resolve the partial overlap). Step 2"
 )
 _OPEN_COAXIAL = (
     "RuntimeError: open result: edge with 1 coedge (coaxial equal-radius cylinders with "
@@ -231,24 +231,8 @@ _TANGENT = (
     "touch along a line; no cut, samples on the contact). Step 4"
 )
 KNOWN: dict = {
-    "boss-union": _TOUCH_UNION,
-    "boss-intersection": _TOUCH_UNION,
-    "boss-difference": _TOUCH_DIFF,
-    "boss-overhanging-union": (
-        "RuntimeError: open result: edge with 1 coedge (boss base partly outside the plate "
-        "top; partial curved overlap of coplanar faces). Step 2"
-    ),
-    "boss-below-union": _TOUCH_UNION,
-    "stadium-boss-union": _TOUCH_UNION,
-    "stadium-boss-intersection": _TOUCH_UNION,
-    "stacked-equal-cylinders-union": _TOUCH_UNION,
-    "stacked-equal-cylinders-intersection": _TOUCH_UNION,
-    "stacked-equal-cylinders-difference": _TOUCH_DIFF,
-    "stacked-smaller-cylinder-union": _TOUCH_UNION,
-    "stacked-larger-cylinder-union": _TOUCH_UNION,
-    "stacked-stadiums-shifted-union": _TOUCH_UNION,
-    "stacked-stadiums-shifted-intersection": _TOUCH_UNION,
-    "round-rect-boss-union": _TOUCH_UNION,
+    "boss-overhanging-union": _PARTIAL_CURVED,
+    "stacked-stadiums-shifted-union": _PARTIAL_CURVED,
     "cylinder-identical-difference": _COQUAD,
     "cylinder-identical-union": _COQUAD,
     "cylinder-identical-intersection": _COQUAD,
@@ -268,9 +252,6 @@ KNOWN: dict = {
     "cylinder-in-cylinder-difference": _TANGENT,
     "cylinder-in-cylinder-intersection": _TANGENT,
     "cylinder-in-cylinder-union": _TANGENT,
-    "cylinders-external-union": _TANGENT,
-    "cylinder-tangent-to-box-face-difference": _TANGENT,
-    "control-cubes-partial-overlap-union": _PARTIAL,
 }
 
 

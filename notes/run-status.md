@@ -1045,3 +1045,34 @@ goal's Step 2 should treat these with the union cases. (2) External tangent
 cylinders in intersection and difference already work.
 Green controls: cubes stacked union/difference, tangent spheres union, sphere in sphere
 tangent difference, external-tangent cylinders intersection/difference.
+
+### Step 2 — coplanar faces with curved outlines (done)
+
+Rule-based resolution for a coplanar pair where either outline is curved (union,
+intersection, anti-aligned difference): `footprint_relation` classifies the pair
+(`Touch`, `BInA`, `AInB`, `Equal`, `Partial`) from boundary samples, and
+`curved_overlap_rule` turns (op, aligned, relation) into faces to skip whole and a
+`Drop`/`Keep` action for candidate regions lying on the other face (§7.1 table).
+Equal outlines of a touching union weld the rim edges (`weld_equal_rims`: merge
+vertices, re-point the wall's coedges to the other solid's edges with traces
+recomputed in the edge's own parameter). Partial curved overlap stays an error with
+its own message. The difference-aligned flush-tool rule is unchanged.
+
+Defects found on the way:
+
+1. `roots_quadratic` dropped the far root whenever `4ac << b²` — it conflated a
+   negligible `a` (parallel ray) with a negligible `c` (a ray starting *on* the
+   surface). Every point-in-solid ray from a point on an extended cylinder surface
+   missed its exit hit: wrong inside/outside (external tangent cylinders, a cylinder
+   face tangent to a box). Stable form now always returns both roots.
+2. `plane_cylinder_cuts` attached the *section's* conic parameter to an existing rim
+   edge; the conic runs about the plane normal, so a rim seen from the other side
+   (a boss below a face) got the wrong direction (`two Reverse coedges`). Now the
+   edge's own curve and parameter.
+3. A union of coplanar faces with opposite normals emitted one face with one
+   normal for both leftovers; now two faces, B's loops reversed. This also fixes
+   *straight* partial overlap (cube stacked on a shifted cube).
+Results: boss unions (circle, stadium, rounded rectangle, below, smaller/larger),
+intersections, differences, stacked equal cylinders (all ops), shifted stadium
+intersection, and `boss-on-top` of the arc matrix all pass. Open: partial curved
+overlap (`boss-overhanging-union`, `stacked-stadiums-shifted-union`).
