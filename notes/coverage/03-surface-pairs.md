@@ -55,7 +55,7 @@ Interior pockets (a closed section entirely inside one curved face):
 | S-CY-CY-P | cylinder − parallel cylinder | xfail: dangling cap arcs | ❌ |
 | S-CY-CY-X | cylinder − crossing cylinder (different radii) | `test_curved_pairs::cylinder-minus-crossing-cylinder` — passes since the arc bbox fix (`angle_in_range` for backward sweeps) and finer cap polygons; the earlier xfail was a symptom | ✅ |
 | S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
-| S-CY-CY-ST | tangent cylinders | internal: `test_coincident::cylinder-in-cylinder-*` ❌ classification sample on boundary; external union `test_coincident::cylinders-external-union` ❌ open result (edge with 1 coedge) | ❌ |
+| S-CY-CY-ST | tangent cylinders | external union/intersection/difference ✅; internal intersection ✅, difference and union ❌ (pinched, non-manifold result) | ✅/🟡 |
 | S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone` | ✅ |
 | S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone` | ✅ |
 | S-CO-CY-Z | cone − parallel-axis cylinder | `test_probes::cone-minus-cylinder-z` xfail: open result, edge with 3 coedges | ❌ |

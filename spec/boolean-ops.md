@@ -343,11 +343,48 @@ Notes:
 - An anti-aligned intersection group contributes no face. If the solids only
   touch, the whole result is empty and Phase 6 emits an empty solid set; that is
   not an error.
-- Non-planar coincident groups (identical cylinder, cone, sphere, or extrusion
-  profile/height) remain `Unsupported` in Tier 2 unless the domains are
-  identical, in which case one copy survives by the same rule.
+- Coincident groups whose outline has **curves**, or that lie on a cylinder,
+  cone or sphere, are resolved by whole-outline rules rather than outline
+  algebra (§7.6). Only a partial overlap of two coplanar curved outlines
+  remains `Unsupported`.
 - The reference cases for partial overlap are the overlapping-cube union and
   intersection in `acceptance.md` §8.
+
+### 7.6 Curved outlines and coincident quadrics
+
+Implemented for faces that are not straight-outlined planes (the straight case
+is §7.3). Each coincident pair is classified by footprint: `Touch` (no common
+area), `BInA`, `AInB`, `Equal`, or `Partial`, from samples of the boundaries
+(finely sampled along curves; the periodic images of an angular `u` are tried).
+The §7.1 table is then applied as rules on candidate regions of the split faces:
+
+| Operation | Relation | Rule |
+|---|---|---|
+| union | anti-aligned | the overlap is removed from both: `BInA` skips B's face and drops A's region under it, `AInB` the reverse, `Equal` skips both |
+| intersection | anti-aligned | both faces are skipped |
+| difference | anti-aligned | A's face is kept whole (its region on B's face is kept without classification), B's face is skipped |
+| union, intersection | aligned | the overlap is kept once: A's region on B's face is kept without classification, B's face is skipped (`AInB`: the reverse) |
+| difference | aligned | A's region on B's face is dropped, B's face is skipped (the flush-tool rule) |
+
+An `Equal` touching union first **welds** the two solids' rim edges: vertices
+are merged and the other solid's wall coedges are re-pointed to the first
+solid's edges, with traces recomputed in the edge's own parameter. Faces on the
+*same quadric* (cylinder: same axis line and radius; sphere: same centre and
+radius; cone: same apex, axis and half-angle) have no transversal intersection
+and no SSI cut; because the other operand's caps cut both faces along each
+other's boundary, a partial overlap on a quadric is resolved too (A keeps the
+overlap, B's copy is dropped). Identical operands, coaxial equal-radius
+cylinders that are longer, shorter or cover a sub-range, and end-to-end contact
+all follow.
+
+Tangent contact (a line or a point) is not a cut. A classification sample that
+lies on the other solid's boundary is replaced by another point of its region
+(off-centre points rank after centred ones), and only an unrecoverable region is
+an error. The *result* of an internally tangent cylinder in a difference or union is
+a pinched face / a solid that touches itself along a line and is not supported.
+Unsupported: a partial overlap of two coplanar faces with curved outlines
+(`boss` partly beyond the plate edge), placements through a seam or join vertex,
+and pinched results.
 
 ### 7.2 Dice flush case
 
