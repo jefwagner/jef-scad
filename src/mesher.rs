@@ -360,8 +360,26 @@ impl<'a> MeshBuilder<'a> {
             )
         {
             if let Some(&seed) = added_faces.first() {
-                let stats =
-                    delaunayize_face_uv(self.dcel.mesh_mut(), seed, &LegalizeOptions::default())?;
+                // A cylinder's `u` is an angle and its `v` a length: legalize in
+                // (radius * u, v), the arc-length chart.
+                let uv_u_scale = match surface {
+                    crate::geom::Surface::Cylinder(c) => c.radius.abs(),
+                    // A cone's circumference grows with `v`: use its mean radius.
+                    crate::geom::Surface::Cone(c) => {
+                        let (sum, n) = all_loops
+                            .iter()
+                            .flatten()
+                            .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
+                        (sum / n.max(1) as f64) * c.half_angle.tan().abs()
+                    }
+                    _ => 1.0,
+                };
+                let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
+                let opts = LegalizeOptions {
+                    uv_u_scale,
+                    ..LegalizeOptions::default()
+                };
+                let stats = delaunayize_face_uv(self.dcel.mesh_mut(), seed, &opts)?;
                 let _ = stats;
             }
             let refined_faces = self.refine_curved_faces(face_id, *surface)?;
@@ -407,6 +425,13 @@ impl<'a> MeshBuilder<'a> {
                         to_split.entry(edge).or_insert((position, uv));
                     }
                 }
+            }
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!(
+                    "REFINE {source_face:?} pass faces={} to_split={}",
+                    faces.len(),
+                    to_split.len()
+                );
             }
             if to_split.is_empty() {
                 return Ok(faces);
@@ -778,13 +803,22 @@ fn same_uv(a: Point2, b: Point2) -> bool {
     a.distance(b) <= 1e-9 * scale.max(crate::tolerance::MIN_SCALE)
 }
 
-fn uv_is_parameter_singularity(surface: &crate::geom::Surface, uv: Point2) -> bool {
+/// Whether `uv` is so close to a parameter singularity (sphere pole, cone apex)
+/// that uv bisection stops converging. `length_scale` is the model size: a cone's
+/// circle of latitude is "small" relative to it (the test used to compare a length
+/// with the absolute number 0.15, so every cone of a few thousandths was
+/// singular everywhere).
+fn uv_is_parameter_singularity(
+    surface: &crate::geom::Surface,
+    uv: Point2,
+    length_scale: f64,
+) -> bool {
     match surface {
         crate::geom::Surface::Sphere(_) => uv.v.cos().abs() <= 0.15,
         crate::geom::Surface::Cone(_) => {
             let du = surface.du(uv.u, uv.v).length();
             let dv = surface.dv(uv.u, uv.v).length();
-            du <= 0.15 * dv.max(1e-12)
+            du <= 0.15 * dv.max(1e-12) * length_scale
         }
         _ => false,
     }
@@ -1247,7 +1281,12 @@ fn edge_split_data(
     let h0_next = mesh.half_edge(h0).next;
     let uv0 = mesh.half_edge(h0).uv?;
     let uv1 = mesh.half_edge(h0_next).uv?;
-    if uv_is_parameter_singularity(&surface, uv0) || uv_is_parameter_singularity(&surface, uv1) {
+    // The mesh deflection is 1e-3 of the bbox diagonal; a diagonal of 3 is the
+    // reference (a unit cone) at which the historical absolute 0.15 was tuned.
+    let length_scale = params.linear_deflection * 1e3 / 3.0;
+    if uv_is_parameter_singularity(&surface, uv0, length_scale)
+        || uv_is_parameter_singularity(&surface, uv1, length_scale)
+    {
         // Near a pole the UV chart is singular, so use a 3D edge-length target
         // derived from the deflection instead of the recursive UV variance.
         let target = match surface {
@@ -2186,8 +2225,13 @@ mod tests {
         });
         assert!(uv_is_parameter_singularity(
             &sphere,
-            Point2::new(0.0, std::f64::consts::FRAC_PI_2)
+            Point2::new(0.0, std::f64::consts::FRAC_PI_2),
+            1.0
         ));
-        assert!(!uv_is_parameter_singularity(&sphere, Point2::new(0.0, 0.0)));
+        assert!(!uv_is_parameter_singularity(
+            &sphere,
+            Point2::new(0.0, 0.0),
+            1.0
+        ));
     }
 }

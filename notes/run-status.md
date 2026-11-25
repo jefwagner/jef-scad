@@ -878,3 +878,22 @@ Not fixed and not in the matrix: sphere(5) − sphere(3) centred at (4,0,0) (the
 passes through four seam/equator crossings of both spheres at once) stays the
 "currently failing" fixture of `tests/test_boolean_errors.py`.
 Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 4 xfail, 3m05s.
+
+### Step 6 — scale and end-to-end checks (done)
+
+- `tests/test_plane_curved.py` also runs every case at 1e-3 and 1e3 (all lengths
+  scaled, volume `s^3`), plus two end-to-end parts (a shaft with three flats, a ball
+  with a flat and a pocket). Three scaled cells remain xfail (see the test): the apex
+  line cases at 1e3 and an exact tangency at 1e-3.
+- The scaled run exposed two further unit bugs, both in the mesher, both showing as
+  *minutes* of meshing rather than failures:
+  1. Delaunay legalisation of a trimmed cylinder face used the raw uv chart (`u`
+     radians, `v` length). At 1e3 the chart is a thousand times anisotropic: skinny
+     triangles, 55 000 triangles, 57 s. It now legalises in `(radius * u, v)`
+     (`LegalizeOptions::uv_u_scale`; a cone uses its mean radius).
+  2. `uv_is_parameter_singularity` compared a cone's circle of latitude (a length)
+     with the absolute `0.15`: every cone of a few thousandths was "singular
+     everywhere", so refinement used a 3D edge target ~ the deflection and produced
+     38 000 triangles (27 s). Now relative to the model size.
+  Mesh sizes are now identical at 1e-3, 1 and 1e3 for the cylinder and cone cases.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 7 xfail, 3m26s.

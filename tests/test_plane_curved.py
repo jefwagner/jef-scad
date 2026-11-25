@@ -15,6 +15,7 @@ The tool is ``cuboid(2a, 2b, 2c)`` centred at the origin, rotated about y by
 ``theta`` (``js.Node.rotate_y``) and moved to ``center``.
 """
 
+import functools
 import math
 
 import numpy as np
@@ -73,7 +74,7 @@ def tool_indicator(tool, x, y, z):
     return (np.abs(lx) <= a) & (np.abs(py) <= b) & (np.abs(lz) <= c)
 
 
-def expected_volume(kind, tool, n=240):
+def expected_volume(kind, tool, n=160):
     (x0, x1), (y0, y1), (z0, z1) = SOLID_BOX[kind]
     xs = x0 + (np.arange(n) + 0.5) * (x1 - x0) / n
     ys = y0 + (np.arange(n) + 0.5) * (y1 - y0) / n
@@ -170,13 +171,90 @@ def test_tool_indicator_matches_node_bounds():
         assert node.mesh().volume() == pytest.approx(8 * 0.5 * 0.7 * 0.3, rel=1e-9)
 
 
-@pytest.mark.parametrize("name", params())
-def test_plane_tool_on_curved_solid(name):
+@functools.lru_cache(maxsize=None)
+def reference_volume(name):
+    kind, tool, _ = CASES[name]
+    return expected_volume(kind, tool)
+
+
+# (case, scale) -> reason, for the scaled variants that still fail.
+SCALED_KNOWN_FAILURES = {
+    ("cone-through-axis", 1e3): (
+        "open result: a plane through the cone apex (generator lines): the apex is "
+        "one DCEL node but a segment in the uv chart, so the cut and the two seams "
+        "leave it in the same uv direction and their order is ambiguous"
+    ),
+    ("cone-parallel-hyperbola", 1e3): "open result at the cone seam near the apex (same cause)",
+    ("cyl-tangent-box", 1e-3): (
+        "exact tangency: whether the contact line counts as touching or crossing "
+        "depends on roundoff, which changes with scale"
+    ),
+}
+
+
+def scaled_params():
+    out = []
+    for name in CASES:
+        for s in (1e-3, 1e3):
+            marks = []
+            if (name, s) in SCALED_KNOWN_FAILURES:
+                marks.append(
+                    pytest.mark.xfail(reason=SCALED_KNOWN_FAILURES[(name, s)], strict=False)
+                )
+            out.append(pytest.param(name, s, marks=marks, id=f"{name}-{s:g}"))
+    return out
+
+
+@pytest.mark.parametrize("name,s", scaled_params())
+def test_plane_tool_on_curved_solid_scaled(name, s):
+    """The same case with every length multiplied by ``s`` (same topology, volume
+    scaling as ``s**3``): a mixed-unit threshold shows up as a failure at one end."""
     kind, tool, solids = CASES[name]
-    result = js.difference(solid_node(kind), tool_node(tool))
-    expected = expected_volume(kind, tool)
+    result = js.difference(solid_node(kind).scale(s, s, s), tool_node(tool).scale(s, s, s))
     mesh = result.mesh()
     assert mesh.is_watertight()
     assert mesh.is_manifold()
     assert result.num_solids() == solids
+    assert mesh.volume() / s**3 == pytest.approx(reference_volume(name), rel=0.01)
+
+
+@pytest.mark.parametrize("name", params())
+def test_plane_tool_on_curved_solid(name):
+    kind, tool, solids = CASES[name]
+    result = js.difference(solid_node(kind), tool_node(tool))
+    expected = reference_volume(name)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == solids
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+
+
+def test_cylinder_with_three_flats_end_to_end():
+    """A shaft with three flats 120 degrees apart: three boxes, one difference."""
+    shaft = js.cylinder(radius=1.0, height=2.0)
+    d = 0.7
+    cutter = js.cuboid(2.0, 4.0, 4.0).translate(d, -2.0, -1.0)
+    tools = [cutter.rotate_z(math.radians(a)) for a in (0, 120, 240)]
+    result = js.difference(shaft, js.union(*tools))
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    segment = math.acos(d) - d * math.sqrt(1 - d * d)  # area of one removed segment
+    expected = (math.pi - 3 * segment) * 2.0
+    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+
+
+def test_sphere_with_a_flat_and_a_pocket_end_to_end():
+    ball = js.sphere(radius=1.0)
+    flat = js.cuboid(4.0, 4.0, 2.0).translate(-2.0, -2.0, 0.8)
+    pocket = js.cuboid(0.4, 0.4, 0.4).translate(-0.2, -0.2, -0.2).translate(0.5, 0.2, -0.3)
+    result = js.difference(ball, js.union(flat, pocket))
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    cap = math.pi * 0.2**2 * (3 - 0.2) / 3.0  # cap of height 0.2
+    expected = 4.0 / 3.0 * math.pi - cap - 0.4**3
     assert mesh.volume() == pytest.approx(expected, rel=0.01)

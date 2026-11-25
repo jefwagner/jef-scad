@@ -1522,6 +1522,7 @@ impl PyMesh {
             max_passes,
             max_flips,
             planar_only,
+            ..LegalizeOptions::default()
         };
         let stats = delaunayize_mesh(&mut self.mesh, &opts).map_err(to_pyerr)?;
         legalize_stats_dict(py, &stats)

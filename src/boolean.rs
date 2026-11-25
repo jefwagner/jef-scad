@@ -1665,8 +1665,10 @@ fn plane_cylinder_rulings(
     let d = n.dot(cyl.p0 - plane.p0);
     let r = cyl.radius;
     let gap = r * r - d * d;
-    // Tangent (or missing) planes touch along at most a line: no cut.
-    if gap <= (1e-9 * r) * (1e-9 * r) {
+    // Tangent (or missing) planes touch along at most a line: no cut. "Tangent"
+    // is relative to the radius; r*r - d*d cancels catastrophically near
+    // tangency, so compare the distance itself.
+    if r - d.abs() <= 1e-9 * r || gap <= 0.0 {
         return Ok(());
     }
     let Some(w) = cyl.axis.cross(n).normalize() else {
@@ -3259,6 +3261,9 @@ fn split_face_candidates(
         // the region unsampleable. Decided in 3D from the endpoints, because
         // the uv boundary test uses one isotropic tolerance for anisotropic uv.
         if cut_runs_along_boundary(ctx, face_id, edge) {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!("CUTSKIP {face_id:?} {edge:?} runs along boundary");
+            }
             continue;
         }
         seen.insert(edge.0);
