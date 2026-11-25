@@ -380,26 +380,42 @@ fn boolean_core(
                 if pl.normal().dot(cyl.axis).abs()
                     <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
                 {
-                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                    parallel_plane_cylinder_cuts(
+                        &mut ctx, fa, fb, &surf_a, &pl, cyl, snap, &mut cuts,
+                    )?;
                 } else {
-                    plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
+                    if !plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)? {
+                        numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                    }
                 }
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
                 if pl.normal().dot(cyl.axis).abs()
                     <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
                 {
-                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                    parallel_plane_cylinder_cuts(
+                        &mut ctx, fb, fa, &surf_b, &pl, cyl, snap, &mut cuts,
+                    )?;
                 } else {
-                    plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
+                    if !plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)? {
+                        numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                    }
                 }
             } else if let (Some(pl), Surface::Cone(cone)) = (planar_surface(&surf_a), &surf_b) {
-                plane_cone_cuts(&mut ctx, fa, fb, &pl, cone, snap, &mut cuts)?;
+                if !plane_cone_cuts(&mut ctx, fa, fb, &pl, cone, snap, &mut cuts)? {
+                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                }
             } else if let (Surface::Cone(cone), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                plane_cone_cuts(&mut ctx, fb, fa, &pl, cone, snap, &mut cuts)?;
+                if !plane_cone_cuts(&mut ctx, fb, fa, &pl, cone, snap, &mut cuts)? {
+                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
-                plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)?;
+                if !plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)? {
+                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                }
             } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                plane_sphere_cuts(&mut ctx, fb, fa, &pl, sph, snap, &mut cuts)?;
+                if !plane_sphere_cuts(&mut ctx, fb, fa, &pl, sph, snap, &mut cuts)? {
+                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                }
             } else if matches!(
                 surf_a,
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
@@ -1461,23 +1477,23 @@ fn plane_cylinder_cuts(
     cyl: &Cylinder,
     snap: f64,
     cuts: &mut Vec<CutSeg>,
-) -> Result<()> {
+) -> Result<bool> {
     let n = plane.normal();
     let denom = n.dot(cyl.axis);
     if denom.abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
         // Plane parallel to the axis: empty or one/two ruling lines.
         let dist = (n.dot(cyl.p0 - plane.p0)).abs();
         if dist > cyl.radius + snap {
-            return Ok(());
+            return Ok(true);
         }
-        return unsupported("boolean: plane-cylinder two-ruling-line case");
+        return Ok(false);
     }
     let Some(ellipse) = plane_cylinder_ellipse(plane, cyl) else {
-        return Ok(());
+        return Ok(true);
     };
     let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
     if !umin.is_finite() || umax - umin <= 1e-12 {
-        return Ok(());
+        return Ok(true);
     }
     let u0 = umin;
     let u1 = umax;
@@ -1508,13 +1524,18 @@ fn plane_cylinder_cuts(
         }
     }
     if outside {
-        return unsupported("boolean: plane-cylinder section leaves the face");
+        // The ellipse runs off the lateral face (past a cap rim): not an
+        // analytic whole-arc cut; the numeric marcher clips it to both faces.
+        return Ok(false);
     }
     let curve = SsiCurve3 {
         kind: SsiKind::Ellipse(ellipse),
         t0,
         t1,
     };
+    if !section_inside_plane_face(ctx, fp, &curve) {
+        return Ok(false);
+    }
     // A section exactly on the top/bottom rim is not a transversal cut: the
     // rim edge already exists, and the plane face only needs a coedge on it
     // (the flush-cap case). Do not duplicate the edge.
@@ -1546,13 +1567,102 @@ fn plane_cylinder_cuts(
             });
             if let Some(eid) = existing {
                 attach_ssi_pcurve(ctx, fp, eid, curve, cuts)?;
-                return Ok(());
+                return Ok(true);
             }
         }
     }
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_cyl = *ctx.surface(ctx.face(fc).surface);
     add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cyl, snap, cuts)?;
+    Ok(true)
+}
+
+/// True when every sampled point of the analytic section `curve` lies in (or on
+/// the boundary of) the planar face `fp`. The analytic plane-quadric cuts are
+/// whole arcs; they are only valid when the plane face contains them. Otherwise
+/// the section has to be clipped to the face (a tool wall smaller than the
+/// section), which the numeric marcher does.
+fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3) -> bool {
+    let surface = ctx.surface(ctx.face(fp).surface);
+    for k in 0..=32 {
+        let t = curve.t0 + (curve.t1 - curve.t0) * k as f64 / 32.0;
+        let Some(uv) = surface.project_uv(curve.eval(t)) else {
+            return false;
+        };
+        if !matches!(
+            crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance),
+            Containment::Inside | Containment::OnBoundary
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Plane parallel to the cylinder's axis. A true plane face goes through the
+/// numeric marcher (it also produces the curved arcs that meet these lines at a
+/// singular crossing, and their endpoints are snapped together there). A planar
+/// *wall* (a straight-profile extrusion, e.g. a tool side) is not supported by
+/// the marcher's face-uv grid, so its rulings are computed directly.
+#[allow(clippy::too_many_arguments)]
+fn parallel_plane_cylinder_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane_surface: &Surface,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if matches!(plane_surface, Surface::Extrusion(_)) {
+        return plane_cylinder_rulings(ctx, fp, fc, plane, cyl, snap, cuts);
+    }
+    let surf_cyl = *ctx.surface(ctx.face(fc).surface);
+    numeric_ssi_cuts(ctx, fp, fc, plane_surface, &surf_cyl, snap, cuts)
+}
+
+/// Plane parallel to a cylinder's axis: zero, one (tangent) or two straight
+/// rulings, each clipped to both face domains and added as a line cut.
+fn plane_cylinder_rulings(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let n = plane.normal();
+    let d = n.dot(cyl.p0 - plane.p0);
+    let r = cyl.radius;
+    let gap = r * r - d * d;
+    // Tangent (or missing) planes touch along at most a line: no cut.
+    if gap <= (1e-9 * r) * (1e-9 * r) {
+        return Ok(());
+    }
+    let Some(w) = cyl.axis.cross(n).normalize() else {
+        return Ok(());
+    };
+    let centre = cyl.p0 - n * d;
+    let offset = gap.sqrt();
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fc))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for sign in [-1.0, 1.0] {
+        let origin = centre + w * (sign * offset);
+        for (ta, tb) in clip_line_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
+            let p0 = origin + cyl.axis * ta;
+            let p1 = origin + cyl.axis * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fp, fc, p0, p1, snap, &tol, cuts)?;
+        }
+    }
     Ok(())
 }
 
@@ -1588,13 +1698,13 @@ fn plane_sphere_cuts(
     sphere: &crate::geom::Sphere,
     snap: f64,
     cuts: &mut Vec<CutSeg>,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(ellipse) = plane_sphere_ellipse(plane, sphere) else {
-        return Ok(());
+        return Ok(true);
     };
     let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
     if !umin.is_finite() || umax - umin <= 1e-12 {
-        return Ok(());
+        return Ok(true);
     }
     // Only wire the case where the whole circle lies in one hemisphere face.
     for k in 0..=32 {
@@ -1603,8 +1713,18 @@ fn plane_sphere_cuts(
         let v = (p - sphere.center).dot(sphere.axis) / sphere.radius;
         let v = v.clamp(-1.0, 1.0).asin();
         if v < vmin - snap || v > vmax + snap {
-            return unsupported("boolean: plane-sphere circle crosses a hemisphere boundary");
+            // The circle leaves this face (hemisphere boundary or seam): the
+            // numeric marcher clips it to both faces.
+            return Ok(false);
         }
+    }
+    let whole = SsiCurve3 {
+        kind: SsiKind::Ellipse(ellipse),
+        t0: 0.0,
+        t1: std::f64::consts::TAU,
+    };
+    if !section_inside_plane_face(ctx, fp, &whole) {
+        return Ok(false);
     }
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_sphere = *ctx.surface(ctx.face(fc).surface);
@@ -1620,7 +1740,7 @@ fn plane_sphere_cuts(
         add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_sphere, snap, cuts)?;
     }
     let _ = (umin, umax);
-    Ok(())
+    Ok(true)
 }
 
 fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
@@ -1709,13 +1829,14 @@ fn plane_cone_cuts(
     cone: &crate::geom::Cone,
     snap: f64,
     cuts: &mut Vec<CutSeg>,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(ellipse) = plane_cone_ellipse(plane, cone) else {
-        return unsupported("boolean: plane-cone section is not an ellipse on this nappe");
+        // Hyperbola / parabola / other nappe: numeric marcher.
+        return Ok(false);
     };
     let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
     if !umin.is_finite() || umax - umin <= 1e-12 {
-        return Ok(());
+        return Ok(true);
     }
     let u0 = umin;
     let u1 = umax;
@@ -1724,7 +1845,7 @@ fn plane_cone_cuts(
         cone_plane_point(plane, cone, u0),
         cone_plane_point(plane, cone, um),
     ) else {
-        return Ok(());
+        return Ok(false);
     };
     let t0 = ellipse_param(&ellipse, p0);
     let tm = ellipse_param(&ellipse, pm);
@@ -1742,7 +1863,7 @@ fn plane_cone_cuts(
         let p = ellipse.eval(t);
         let v = (p - cone.apex).dot(cone.axis);
         if v < vmin - snap || v > vmax + snap {
-            return unsupported("boolean: plane-cone section leaves the face");
+            return Ok(false);
         }
     }
     let curve = SsiCurve3 {
@@ -1750,10 +1871,13 @@ fn plane_cone_cuts(
         t0,
         t1,
     };
+    if !section_inside_plane_face(ctx, fp, &curve) {
+        return Ok(false);
+    }
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_cone = *ctx.surface(ctx.face(fc).surface);
     add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cone, snap, cuts)?;
-    Ok(())
+    Ok(true)
 }
 
 fn strict_inside_face(ctx: &Context, face: FaceId, uv: Point2) -> bool {
@@ -2647,9 +2771,16 @@ fn add_cut_segment(
     }
 
     // Reuse an existing edge with the same endpoints (flush/coincident case).
+    // The edge must also *be* this straight segment: a circular rim arc can join
+    // the same two vertices as the chord that cuts it off.
+    let chord_mid = a3.lerp(b3, 0.5);
     let existing = ctx.edges().find_map(|(id, e)| {
         let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
-        if same { Some(id) } else { None }
+        if !same {
+            return None;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+        (em.distance(chord_mid) <= snap.max(1e-9 * a3.distance(b3))).then_some(id)
     });
     if let Some(eid) = existing {
         let mut face_pcurves = Vec::new();
@@ -2897,7 +3028,24 @@ fn split_face_candidates(
                 crate::brep::point_in_face(ctx, face_id, uv, tol),
                 Containment::Inside | Containment::OnBoundary
             ) {
-                return topology("boolean: cut pcurve leaves its face uv domain");
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!(
+                        "PCDOM edge t0={} t1={} t={} pcurve={:?}",
+                        e.t0,
+                        e.t1,
+                        t,
+                        ctx.curve2(pc)
+                    );
+                }
+                return topology(format!(
+                    "boolean: cut pcurve leaves its face uv domain (cut {edge:?} on {face_id:?}, a {}, \
+                     at uv ({:.6e}, {:.6e}), sample {k}/16, cut runs {} -> {})",
+                    ctx.surface(ctx.face(face_id).surface).type_name(),
+                    uv.u,
+                    uv.v,
+                    fmt_point(ctx.curve3(e.curve).eval(e.t0)),
+                    fmt_point(ctx.curve3(e.curve).eval(e.t1))
+                ));
             }
         }
         // A straight cut that runs along one of the face's own straight
@@ -4595,6 +4743,10 @@ mod tests {
                                 + s.ref_dir * (s.radius * uv.v.cos() * uv.u.cos())
                                 + s.axis.cross(s.ref_dir) * (s.radius * uv.v.cos() * uv.u.sin())
                                 + s.axis * (s.radius * uv.v.sin())
+                        }
+                        ProjectSurface::LineWall(w) => {
+                            let q2 = w.p0 + (w.p1 - w.p0) * uv.u;
+                            w.origin + w.u_dir * q2.u + w.v_dir * q2.v + w.dir * uv.v
                         }
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");

@@ -512,6 +512,22 @@ pub enum ProjectSurface {
     Cylinder(Cylinder),
     Cone(Cone),
     Sphere(Sphere),
+    /// A straight-profile extrusion (a planar wall) in its *natural* uv: `u` is
+    /// the normalized parameter along the profile segment, `v` the height.
+    LineWall(LineWall),
+}
+
+/// Flat description of a single-segment extrusion, so that a pcurve can project
+/// onto it without the recursive `Curve2 -> Surface -> Extrusion -> Curve2`
+/// type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineWall {
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub p0: Point2,
+    pub p1: Point2,
 }
 
 impl ProjectSurface {
@@ -521,12 +537,34 @@ impl ProjectSurface {
             Surface::Cylinder(c) => Some(Self::Cylinder(*c)),
             Surface::Cone(c) => Some(Self::Cone(*c)),
             Surface::Sphere(s) => Some(Self::Sphere(*s)),
-            Surface::Extrusion(_) => None,
+            Surface::Extrusion(e) => match e.profile {
+                Profile2::Line(l) => Some(Self::LineWall(LineWall {
+                    origin: e.origin,
+                    u_dir: e.u_dir,
+                    v_dir: e.v_dir,
+                    dir: e.dir,
+                    p0: l.p0,
+                    p1: l.p1,
+                })),
+                _ => None,
+            },
         }
     }
 
     pub fn project_uv(&self, p: Point3) -> Option<Point2> {
         match self {
+            Self::LineWall(w) => {
+                let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
+                let d = w.p1 - w.p0;
+                let len2 = d.dot(d);
+                if len2 <= 0.0 {
+                    return None;
+                }
+                Some(Point2::new(
+                    (q - w.p0).dot(d) / len2,
+                    (p - w.origin).dot(w.dir),
+                ))
+            }
             Self::Plane(pl) => Some(Point2::new(
                 (p - pl.p0).dot(pl.u_dir),
                 (p - pl.p0).dot(pl.v_dir),
@@ -657,7 +695,10 @@ impl NumericPcurve2 {
         // Seam handling only applies to an angular `u`. On a plane `u` is a
         // length: subtracting 2*pi from any x above 6.28 moved the pcurve 2*pi
         // away from its 3D curve for models larger than a few units.
-        if matches!(self.surface, ProjectSurface::Plane(_)) {
+        if matches!(
+            self.surface,
+            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_)
+        ) {
             return uv;
         }
         let pi = std::f64::consts::PI;

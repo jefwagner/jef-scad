@@ -762,3 +762,39 @@ The oracle (two solids, 450π) is unchanged.
 - Bonus: `engrave_on_face` depth warning (+2 tests).
 - Final: cargo 195 / 2 ignored (202 lib); pytest 413 collected, 412 passed /
   1 xfailed; fmt/clippy clean.
+
+## Run 22 — plane-curved SSI (2026-11-25)
+
+- Start: 2026-11-25T01:23:09Z, branch `agent/plane-curved-ssi`, start commit
+  `c9be1ee`. Budget: 7 steps / 16 commits / 5 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 195 passed / 2 ignored; pytest 413 collected, 412
+  passed / 1 xfailed; fmt/clippy clean.
+
+### Step 1 — matrix (done, with the first fixes it exposed)
+
+`tests/test_plane_curved.py`: 23 box-minus-{cylinder,sphere,cone} cases with an
+indicator-integrated reference volume. First run: **20 of 23 failed**, including
+the simplest cylinder side cut and interior pockets. Root causes found, in order:
+
+1. The analytic plane-quadric cuts are whole arcs and never checked the *plane
+   face's* domain, so a bounded tool wall smaller than the section produced
+   `cut pcurve leaves its face uv domain` (interior pockets failed too).
+   Now they return `Ok(false)` (not handled) and the marcher clips the section
+   (`section_inside_plane_face`, "leaves the face", "hemisphere boundary" and
+   "not an ellipse" all fall back to `numeric_ssi_cuts`).
+2. Planar tool walls are `Extrusion` surfaces; neither pcurve projection
+   (`ProjectSurface` had no extrusion variant) nor the marcher
+   (`closest_and_normal` returned None) supported them, so the marcher found 0
+   seeds and silently produced no cut. Added `ProjectSurface::LineWall` (natural
+   uv) and plane-style normals for straight extrusions.
+3. `add_cut_segment` reused *any* existing edge joining the same two vertices,
+   including a circular rim arc for a chord: the chord got the arc's edge and a
+   line pcurve evaluated outside its domain. It now requires the midpoint to match.
+4. Plane parallel to the axis with an extrusion wall: direct rulings
+   (`plane_cylinder_rulings`); true planes keep the marcher (Steinmetz relies on it).
+
+Result: 11 of 23 pass (was 3); the rest are `xfail` with the observed error:
+`cyl-tilted/steep` (mesh is empty), sphere half/cap/pole (pcurve leaves domain),
+sphere seam-side caps (open result), sphere tilted (mesh is empty), cone
+hyperbola (triangulate), cone through axis (pcurve leaves domain), cone oblique
+and base-edge (mesh is empty). Existing suite unchanged (cargo 195, pytest green).
