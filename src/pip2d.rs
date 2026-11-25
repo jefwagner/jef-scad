@@ -250,4 +250,52 @@ mod tests {
             Containment::Outside
         );
     }
+
+    // --- anisotropic natural uv (extrusion walls: u in [0,1], v in model units)
+
+    fn rect(u0: f64, u1: f64, v0: f64, v1: f64) -> Vec<Point2> {
+        vec![
+            Point2::new(u0, v0),
+            Point2::new(u1, v0),
+            Point2::new(u1, v1),
+            Point2::new(u0, v1),
+        ]
+    }
+
+    /// Classify a handful of clearly inside / outside / on-boundary points of a
+    /// rectangle whose `v` extent is `vext` and `u` extent is 1.
+    fn check_anisotropic(vext: f64) {
+        let cs = [rect(0.0, 1.0, 0.0, vext)];
+        let t = tol();
+        let cls = |u: f64, v: f64| classify_sampled(Point2::new(u, v), &cs, &t).unwrap();
+        // Strictly inside by 10% / 25% of each extent.
+        assert_eq!(cls(0.5, 0.5 * vext), Containment::Inside, "center");
+        assert_eq!(cls(0.1, 0.1 * vext), Containment::Inside, "near corner");
+        assert_eq!(cls(0.9, 0.75 * vext), Containment::Inside, "near corner 2");
+        // Outside by 10% of each extent.
+        assert_eq!(cls(0.5, 1.1 * vext), Containment::Outside, "above");
+        assert_eq!(cls(0.5, -0.1 * vext), Containment::Outside, "below");
+        assert_eq!(cls(1.1, 0.5 * vext), Containment::Outside, "right");
+        assert_eq!(cls(-0.1, 0.5 * vext), Containment::Outside, "left");
+        // On the boundary.
+        assert_eq!(cls(0.5, 0.0), Containment::OnBoundary, "bottom edge");
+        assert_eq!(cls(1.0, 0.5 * vext), Containment::OnBoundary, "right edge");
+    }
+
+    #[test]
+    fn anisotropic_uv_unit_aspect_still_works() {
+        check_anisotropic(1.0);
+    }
+
+    #[test]
+    #[ignore = "Step 2 of the anisotropic-uv run: isotropic eps from the uv diagonal"]
+    fn anisotropic_uv_very_short_v() {
+        check_anisotropic(2e-9);
+    }
+
+    #[test]
+    #[ignore = "Step 2 of the anisotropic-uv run: isotropic eps from the uv diagonal"]
+    fn anisotropic_uv_very_long_v() {
+        check_anisotropic(1e8);
+    }
 }

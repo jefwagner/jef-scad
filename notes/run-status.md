@@ -676,3 +676,28 @@ The oracle (two solids, 450π) is unchanged.
   scale-sensitivity), run report `notes/unsupervised-2026-11-24-compile-cache.md`.
   Final: cargo 192 / 2 ignored (199 lib), pytest 337 passed / 1 xfailed, 1m20s.
   Budget: 6 of 6 steps, 7 commits of 12 (before the final docs commit), < 1 h of 4 h.
+
+## Run 21 — anisotropic uv tolerances, curved scale sweep (2026-11-25)
+
+- Start: 2026-11-25T00:18:59Z, branch `agent/anisotropic-uv`, start commit
+  `20a105d`. Budget: 6 steps / 14 commits / 5 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 192 passed / 2 ignored; pytest 337 passed / 1 xfailed
+  (squares at 1e5); fmt/clippy clean.
+
+### Step 1 — isotropic-uv sites (survey)
+
+| Site | What it does | Isotropic? | Action |
+|---|---|---|---|
+| `pip2d::classify_sampled` | `eps`, `boundary_eps = max(eps, 1e-9*diag)`, parallel/collinear tests all from the uv bbox **diagonal** | yes — the root | normalize uv per axis inside (Step 2) |
+| `brep::point_in_face` | calls `classify_sampled` | inherits | none |
+| `brep::face_uv_scale` / `check_winding` | `1e-9 * bbox diagonal` winding eps | yes | per-axis (area-based) |
+| `boolean.rs` ~12 callers of `point_in_face` / `classify_sampled` | inherit from above | inherits | none |
+| `boolean.rs::uv_area_eps`, `points_of` dup distance | area / distance floors (added last run) | `uv_area_eps` is per-axis; `points_of` mixes u and v extents | make `points_of` per-axis |
+| `mesher.rs` ~476 (`span`), 924/978 (`scale`, `1e-7`, `1e-11`) | uv-grid detection and pcurve / dedupe tolerance | partly | audit in Step 2 |
+| `coplanar.rs::scale_of` | works in plane-frame (isotropic world) uv | no | leave |
+
+- Pinned (Rust, `#[ignore]` until Step 2): `pip2d::tests::anisotropic_uv_very_short_v`
+  (v extent 2e-9, u 1) and `..._very_long_v` (v extent 1e8) — fail as predicted
+  (center classified OnBoundary; near-corner point misclassified). End-to-end
+  targets already in `tests/test_scale_robust.py`: squares at 1e5 (xfail) and
+  1e-8 / 1e-9 (`pytest.raises`).
