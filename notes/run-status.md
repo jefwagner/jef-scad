@@ -829,3 +829,29 @@ tilted/steep ("mesh is empty"), sphere half-through-centre (cut coincides with t
 equator edge), cap near the pole (triangulation), sphere tilted (empty), cone
 through-axis (pcurve domain), cone oblique and base-edge (empty). Full pytest and
 cargo green (cargo 195/2; pytest all, 2m20s).
+
+### Steps 3–4 — cylinder and cone sections (done; matrix 23 of 23)
+
+Two of my own matrix cases were wrong, not the kernel: the "tilted through centre"
+boxes were centred on the plane and so removed the whole part. Fixed in the test
+(`half_space()` helper). The real fixes:
+
+- **Cylinder** (Step 3): unchanged analytic path when the whole arc lies in both
+  faces; everything else (arc leaves the face, or the tool wall is smaller than the
+  section) now uses the exact-conic clipping. Plane parallel to the axis: rulings
+  for tool walls, marcher for true planes (Steinmetz needs it).
+- **Cone** (Step 4): the old analytic code assumed the ellipse parameter is linear
+  in `u`, true for a cylinder, not a cone (a 0.004 rad error at the seam). All
+  ellipse sections now go through the clipping; hyperbola/parabola sections go to
+  the marcher (works with planar walls now); a plane through the apex gives two
+  generator lines (`plane_cone_apex_lines`), whose apex end has an explicit uv
+  because the apex has no unique `u`.
+- Coplanar flush: a tool face lying in the plane of a sphere's equator gets a pcurve
+  on the existing boundary edges (`attach_coplanar_boundary_edges`).
+- `clip_line_to_faces` now returns the middle of the tolerance band instead of the
+  outer edge (the outer edge failed the cut's own domain check by roundoff).
+- Mesher: `snap_axis_runs` snaps constant-u / constant-v runs (1e-16 trigonometric
+  noise left ear clipping with no valid ear on a plain rectangle).
+
+All 412 previous tests green; 23/23 matrix cases pass. Debug traces added behind
+`JEF_DEBUG` (kept: `NUMSSI`, `BRANCH`, `TRIFAIL`, `EARFAIL`).

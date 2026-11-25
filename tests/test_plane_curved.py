@@ -92,6 +92,14 @@ def box(half, center, theta=0.0):
     return {"half": half, "center": center, "theta": theta}
 
 
+def half_space(point, theta=0.0, big=4.0):
+    """A big box occupying the side of the plane through ``point`` that its
+    local +z faces (after ``rotate_y(theta)``: n = (sin theta, 0, cos theta))."""
+    nx, nz = math.sin(theta), math.cos(theta)
+    h = big / 2.0
+    return box((big, big, h), (point[0] + nx * h, point[1], point[2] + nz * h), theta)
+
+
 BIG = 4.0
 TILT = math.radians(30.0)
 STEEP = math.radians(60.0)
@@ -104,8 +112,8 @@ CASES = {
     "cyl-side-segment-y": ("cyl", box((BIG, BIG / 2, 2.0), (0, 0.4 + BIG / 2, 1.0)), 1),
     "cyl-through-slab": ("cyl", box((BIG, 0.3, 2.0), (0, 0, 1.0)), 2),
     "cyl-cap-corner": ("cyl", box((BIG / 2, BIG, 0.5), (0.3 + BIG / 2, 0, 2.0)), 1),
-    "cyl-tilted-through-center": ("cyl", box((BIG, BIG, BIG / 2), (0, 0, 1.0), TILT), 1),
-    "cyl-steep-crosses-caps": ("cyl", box((BIG, BIG, BIG / 2), (0, 0, 1.0), STEEP), 1),
+    "cyl-tilted-through-center": ("cyl", half_space((0, 0, 1.0), TILT), 1),
+    "cyl-steep-crosses-caps": ("cyl", half_space((0, 0, 1.0), STEEP), 1),
     "cyl-tangent-box": ("cyl", box((BIG / 2, BIG, 2.0), (1.0 + BIG / 2, 0, 1.0)), 1),
     "cyl-interior-pocket": ("cyl", box((0.3, 0.3, 0.3), (0.2, 0.1, 1.0)), 1),
     # ---- sphere (r=1)
@@ -115,29 +123,20 @@ CASES = {
     "sph-cap-seam-side": ("sph", box((BIG / 2, BIG, BIG), (0.5 + BIG / 2, 0, 0)), 1),
     "sph-cap-far-side": ("sph", box((BIG / 2, BIG, BIG), (-0.5 - BIG / 2, 0, 0)), 1),
     "sph-box-corner": ("sph", box((1.0, 1.0, 1.0), (1.3, 1.3, 1.3)), 1),
-    "sph-tilted-through-center": ("sph", box((BIG, BIG, BIG / 2), (0, 0, 0), TILT), 1),
+    "sph-tilted-through-center": ("sph", half_space((0, 0, 0), TILT), 1),
     "sph-interior-pocket": ("sph", box((0.2, 0.2, 0.2), (0.1, 0.1, 0.1)), 1),
     # ---- cone (base radius 1 at z=0, apex at z=2)
     "cone-perpendicular": ("cone", box((BIG, BIG, BIG / 2), (0, 0, 1.0 + BIG / 2)), 1),
     "cone-parallel-hyperbola": ("cone", box((BIG / 2, BIG, BIG), (0.3 + BIG / 2, 0, 1.0)), 1),
     "cone-through-axis": ("cone", box((BIG / 2, BIG, BIG), (BIG / 2, 0, 1.0)), 1),
-    "cone-oblique-ellipse": ("cone", box((BIG, BIG, BIG / 2), (0, 0, 0.9), math.radians(12)), 1),
-    "cone-through-base-edge": ("cone", box((BIG, BIG, BIG / 2), (0, 0, 0.3), STEEP), 1),
+    "cone-oblique-ellipse": ("cone", half_space((0, 0, 0.9), math.radians(12)), 1),
+    "cone-through-base-edge": ("cone", half_space((0, 0, 0.3), STEEP), 1),
     "cone-near-apex-cap": ("cone", box((BIG, BIG, BIG / 2), (0, 0, 1.8 + BIG / 2)), 1),
     "cone-interior-pocket": ("cone", box((0.15, 0.15, 0.15), (0.1, 0.0, 0.6)), 1),
 }
 
 # case name -> reason (the observed error).
-KNOWN_FAILURES: dict = {
-    "cyl-tilted-through-center": "mesh is empty",
-    "cyl-steep-crosses-caps": "mesh is empty",
-    "sph-half-through-center": "open result (unmatched edge)",
-    "sph-cap-near-pole": "failed to triangulate face with holes",
-    "sph-tilted-through-center": "mesh is empty",
-    "cone-through-axis": "boolean: cut pcurve leaves its face uv domain",
-    "cone-oblique-ellipse": "mesh is empty",
-    "cone-through-base-edge": "mesh is empty",
-}
+KNOWN_FAILURES: dict = {}
 
 
 def params():

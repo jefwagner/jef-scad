@@ -736,17 +736,6 @@ impl<'a> MeshBuilder<'a> {
                 out.push(item);
             }
         }
-        if std::env::var("JEF_DEBUG").is_ok() {
-            eprintln!(
-                "LOOPPTS first {:?} last3 {:?}",
-                out.first().map(|p| (p.0.u, p.0.v, p.1)),
-                out.iter()
-                    .rev()
-                    .take(3)
-                    .map(|p| (p.0.u, p.0.v, p.1))
-                    .collect::<Vec<_>>()
-            );
-        }
         if out.len() > 1
             && out.first().map(|p| p.1) == out.last().map(|p| p.1)
             && same_uv(out[0].0, out[out.len() - 1].0)
@@ -827,6 +816,24 @@ fn unwrap_loop_u(points: &mut [(Point2, u32)], period: f64) {
             u += period * ratio.round();
         }
         points[i].0.u = u;
+    }
+}
+
+/// Consecutive points that differ by less than the tolerance in `u` (or `v`) lie
+/// on a constant-`u` (constant-`v`) line: a latitude circle or a meridian
+/// evaluated through trigonometry carries 1e-16 noise, which makes a straight
+/// run of the polygon a sequence of microscopic reflex and convex corners that
+/// ear clipping cannot work with. Snap each point to its predecessor's value.
+fn snap_axis_runs(points: &mut [(Point2, u32)], eps_u: f64, eps_v: f64) {
+    for i in 1..points.len() {
+        let prev = points[i - 1].0;
+        let cur = &mut points[i].0;
+        if (cur.u - prev.u).abs() <= eps_u {
+            cur.u = prev.u;
+        }
+        if (cur.v - prev.v).abs() <= eps_v {
+            cur.v = prev.v;
+        }
     }
 }
 
@@ -1026,28 +1033,10 @@ fn normalize_face_domain(
     let eps_area = eps_u * eps_v;
     for loop_ in loops.iter_mut() {
         dedupe_loop(loop_, eps_u, eps_v);
+        snap_axis_runs(loop_, eps_u, eps_v);
     }
 
     let period = periodic_u_period(surface);
-    if std::env::var("JEF_DEBUG").is_ok() && period.is_some() {
-        let l = &loops[0];
-        eprintln!(
-            "NORMDOM {face_id:?} loops={} n={} first={:?} mid={:?} last={:?}",
-            loops.len(),
-            l.len(),
-            l.iter().take(3).map(|p| (p.0.u, p.0.v)).collect::<Vec<_>>(),
-            l.iter()
-                .skip(l.len() / 2)
-                .take(2)
-                .map(|p| (p.0.u, p.0.v))
-                .collect::<Vec<_>>(),
-            l.iter()
-                .rev()
-                .take(2)
-                .map(|p| (p.0.u, p.0.v))
-                .collect::<Vec<_>>()
-        );
-    }
     if let Some(period) = period {
         // Unwrapping a multi-loop periodic chart can change the hole winding
         // relative to the outer loop. Keep the legacy pcurve branch for those
@@ -1386,9 +1375,16 @@ fn triangulate_with_holes(
                 continue;
             }
             let mut attempt_used = used_diagonals.clone();
-            if let Ok(tris) = ear_clip(&poly, &mut attempt_used) {
-                *used_diagonals = attempt_used;
-                return Ok(tris);
+            match ear_clip(&poly, &mut attempt_used) {
+                Ok(tris) => {
+                    *used_diagonals = attempt_used;
+                    return Ok(tris);
+                }
+                Err(e) => {
+                    if std::env::var("JEF_DEBUG").is_ok() {
+                        eprintln!("EARFAIL n={} {e}", poly.len());
+                    }
+                }
             }
         }
     }
