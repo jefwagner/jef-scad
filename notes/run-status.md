@@ -1127,3 +1127,13 @@ intersect`): a cap face whose hole touches its outer loop at one point is a pinc
 face, and the difference solid touches itself along the contact line.
 Counts: cargo 200 / 2 ignored (207 lib); pytest 701 collected, 0 failures, 13 xfail,
 398 s (+20% from the 256-sample ray-hit polygons).
+
+### Step 5 — scale and end-to-end (done)
+
+`tests/test_coincident.py` runs every case at 1, 1e-3, 1e3 (138 cells; no
+scale-dependent failure: the 4 xfail cases fail at every scale for their own reason);
+`tests/test_scale_curved.py` gained four coincident cases over 1e-6 … 1e6 (boss union,
+stacked cylinders, coaxial slice removed, identical spheres: 44 cells, all pass).
+End-to-end: a boss on a plate with a coaxial hole through boss and plate; a cube with a
+cylindrical boss and a label engraved into the boss top (`dice.engrave_on_face`); both
+at three scales. No new epsilons.

@@ -237,19 +237,28 @@ KNOWN: dict = {
 }
 
 
+SCALES = (1.0, 1e-3, 1e3)
+
+
 def _params():
     out = []
     for name in CASES:
-        marks = []
-        if name in KNOWN:
-            marks.append(pytest.mark.xfail(reason=KNOWN[name], strict=False))
-        out.append(pytest.param(name, marks=marks, id=name))
+        for s in SCALES:
+            marks = []
+            reason = KNOWN.get(name) or KNOWN_SCALED.get((name, s))
+            if reason:
+                marks.append(pytest.mark.xfail(reason=reason, strict=False))
+            out.append(pytest.param(name, s, marks=marks, id=name if s == 1.0 else f"{name}-{s:g}"))
     return out
 
 
-@pytest.mark.parametrize("name", _params())
-def test_coincident(name):
-    node, volume, solids = CASES[name](1.0)
+# (case, scale) -> reason, for scaled variants that fail although the unit-scale case passes.
+KNOWN_SCALED: dict = {}
+
+
+@pytest.mark.parametrize("name,s", _params())
+def test_coincident(name, s):
+    node, volume, solids = CASES[name](s)
     if solids == 0:
         assert node.num_solids() == 0
         with pytest.raises(RuntimeError):
@@ -259,4 +268,52 @@ def test_coincident(name):
     assert mesh.is_watertight()
     assert mesh.is_manifold()
     assert node.num_solids() == solids
-    assert mesh.volume() == pytest.approx(volume, rel=0.01)
+    assert mesh.volume() / s**3 == pytest.approx(volume, rel=0.01)
+
+
+# --------------------------------------------------------- end to end
+
+FONT = "tests/data/DejaVuSans.ttf"
+
+
+@pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
+def test_plate_with_boss_and_a_hole_through_both(s):
+    """A boss on a plate, then a coaxial hole through the boss and the plate."""
+    plate_ = sc(plate(), s)
+    boss = sc(cyl(0.5, 1.0, 1.6, (0.3, 0.2)), s)
+    hole = sc(cyl(0.2, -0.5, 2.1, (0.3, 0.2)), s)
+    result = js.difference(js.union(plate_, boss), hole)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    expected = 16 + PI * 0.25 * 0.6 - PI * 0.04 * 1.6
+    assert mesh.volume() / s**3 == pytest.approx(expected, rel=0.01)
+
+
+@pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
+def test_boss_on_a_boss_and_a_label_on_the_top(s):
+    """A cube with a cylindrical boss; a label engraved into the boss top."""
+    from jefscad import dice
+
+    body = sc(js.cuboid(4.0, 4.0, 2.0).translate(-2.0, -2.0, 0.0), s)
+    boss = sc(cyl(1.0, 2.0, 2.8, (0.0, 0.0)), s)
+    node = js.union(body, boss)
+    top = next(
+        f
+        for f in node.faces()
+        if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (0.0, 0.0, 1.0)))
+        and abs(f["center"][2] - 2.8 * s) < 1e-6 * s
+    )
+    label = js.font_text(FONT, "A", target_size=1.0 * s, margin=0.1)
+    depth = 0.2 * s
+    result = dice.engrave_on_face(node, top, label, depth=depth)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    base = 4.0 * 4.0 * 2.0 + PI * 0.8
+    assert (node.mesh().volume() - mesh.volume()) / s**3 == pytest.approx(
+        label.area() / s**2 * 0.2, rel=0.03
+    )
+    assert node.mesh().volume() / s**3 == pytest.approx(base, rel=0.01)

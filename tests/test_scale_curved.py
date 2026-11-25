@@ -113,7 +113,41 @@ def plate_with_slot(s):
     return js.difference(plate, slot), 12.0 - STADIUM_AREA * 1.0, 1
 
 
+def _cylinder(r, z0, z1, c=(0.0, 0.0), s=1.0):
+    return js.cylinder(radius=r * s, height=(z1 - z0) * s).translate(c[0] * s, c[1] * s, z0 * s)
+
+
+def boss_union(s):
+    plate = js.cuboid(4.0 * s, 4.0 * s, 1.0 * s).translate(-2.0 * s, -2.0 * s, 0.0)
+    boss = _cylinder(0.5, 1.0, 1.6, (0.3, 0.2), s)
+    return js.union(plate, boss), 16.0 + math.pi * 0.25 * 0.6, 1
+
+
+def stacked_cylinders_union(s):
+    return (
+        js.union(_cylinder(1.0, 0.0, 2.0, s=s), _cylinder(1.0, 2.0, 4.0, s=s)),
+        4.0 * math.pi,
+        1,
+    )
+
+
+def cylinder_minus_coaxial_slice(s):
+    return (
+        js.difference(_cylinder(1.0, 0.0, 2.0, s=s), _cylinder(1.0, 0.5, 1.5, s=s)),
+        math.pi,
+        2,
+    )
+
+
+def identical_spheres_union(s):
+    return js.union(js.sphere(s), js.sphere(s)), 4.0 / 3.0 * math.pi, 1
+
+
 CASES = {
+    "boss-union": boss_union,
+    "stacked-cylinders-union": stacked_cylinders_union,
+    "cylinder-minus-coaxial-slice": cylinder_minus_coaxial_slice,
+    "identical-spheres-union": identical_spheres_union,
     "stadium-end-cut": stadium_end_cut,
     "stadium-slab-through": stadium_slab_through,
     "plate-with-slot": plate_with_slot,
