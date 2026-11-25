@@ -2080,13 +2080,20 @@ fn find_numeric_seeds(
         return Vec::new();
     }
     let n: usize = 24;
+    // Sample positions are offset from the face's own rectangle, so the grid does
+    // not line up with the natural round fractions of the domain: a section circle
+    // at v = 60 degrees passed *exactly* through grid row 16 of 24 once, and the
+    // "touching, skip" rule then dropped every sign change across it.
+    let uv_at = |i: usize, j: usize| {
+        Point2::new(
+            umin + (umax - umin) * (i as f64 + 0.3141) / (n as f64 + 0.6283),
+            vmin + (vmax - vmin) * (j as f64 + 0.2718) / (n as f64 + 0.5436),
+        )
+    };
     let mut grid: Vec<Vec<Option<(f64, Point3)>>> = vec![vec![None; n + 1]; n + 1];
     for j in 0..=n {
         for i in 0..=n {
-            let uv = Point2::new(
-                umin + (umax - umin) * i as f64 / n as f64,
-                vmin + (vmax - vmin) * j as f64 / n as f64,
-            );
+            let uv = uv_at(i, j);
             if !strict_inside_face(ctx, fa, uv) {
                 continue;
             }
@@ -2122,14 +2129,8 @@ fn find_numeric_seeds(
                 if d0.abs() <= snap || d1.abs() <= snap || (d0 > 0.0) == (d1 > 0.0) {
                     continue;
                 }
-                let uv0 = Point2::new(
-                    umin + (umax - umin) * i as f64 / n as f64,
-                    vmin + (vmax - vmin) * j as f64 / n as f64,
-                );
-                let uv1 = Point2::new(
-                    umin + (umax - umin) * (i + di) as f64 / n as f64,
-                    vmin + (vmax - vmin) * (j + dj) as f64 / n as f64,
-                );
+                let uv0 = uv_at(i, j);
+                let uv1 = uv_at(i + di, j + dj);
                 let mut lo = 0.0;
                 let mut hi = 1.0;
                 let mut flo = d0;

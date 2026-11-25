@@ -855,3 +855,26 @@ boxes were centred on the plane and so removed the whole part. Fixed in the test
 
 All 412 previous tests green; 23/23 matrix cases pass. Debug traces added behind
 `JEF_DEBUG` (kept: `NUMSSI`, `BRANCH`, `TRIFAIL`, `EARFAIL`).
+
+### Step 5 — curved–curved leftovers (time-boxed; done)
+
+`tests/test_curved_pairs.py`: 7 generic-position cases with indicator-integrated
+volumes. 4 pass: sphere ∩ coaxial cylinder, sphere minus an offset through-hole,
+sphere minus a sphere in generic position, the sphere lens. Fixed on the way: the
+numeric seed grid was aligned with the domain's natural fractions, so a section
+circle at v = 60° passed *exactly* through grid row 16 of 24 and the "touching,
+skip" rule dropped every sign change across it (`find_numeric_seeds` now samples at
+offset positions). Three remain `xfail` (two attempts each, stall rule):
+
+- cylinder minus a parallel cylinder (open result; after the tool's lateral arcs
+  and the cap-plane arcs are added, the cap face's loop walks two arcs twice —
+  dangling arcs, an edge with the wrong endpoint pair was reused);
+- cylinder minus a crossing cylinder (a pcurve starts at v = 0 where its 3D curve is
+  at the tool's tangent height);
+- sphere minus a crossing cylinder (an edge with 3 coedges at the crossing of the
+  sections).
+
+Not fixed and not in the matrix: sphere(5) − sphere(3) centred at (4,0,0) (the section
+passes through four seam/equator crossings of both spheres at once) stays the
+"currently failing" fixture of `tests/test_boolean_errors.py`.
+Counts: cargo 195 / 2 ignored (202 lib); pytest all green + 4 xfail, 3m05s.
