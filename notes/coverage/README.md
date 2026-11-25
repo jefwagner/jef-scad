@@ -48,7 +48,6 @@ generate the status column from a test run so it cannot go stale.
    no ellipsoid, elliptic cylinder or elliptic cone exists.
 4. No revolve, no torus, no arc/elliptic-arc profiles in booleans (01, 03).
 5. Extrusion × extrusion with curved profiles (03, S-EX-EX).
-6. Coincident curved surfaces (05, X-COCY): identical or coaxial equal-radius
-   cylinders/spheres/cones all fail; tangent cylinders fail.
-7. Touching union of curved-outline coplanar faces (05, X-COPL-C: a boss on a
-   plate) is unimplemented.
+6. Partial overlap of two coplanar faces with curved outlines (05, X-COPL-C: a
+   boss over the plate edge) needs curved outline algebra.
+7. Pinched results of internally tangent cylinders (03, S-CY-CY-ST).

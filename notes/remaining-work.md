@@ -2,8 +2,8 @@
 
 Status: active roadmap  
 Last updated: 2026-11-25  
-Baseline: `cargo test` 199 passed / 2 ignored (206 with `--features
-extension-module --lib`); `pytest` 665 collected = 643 passed / 22 xfailed, ~5m25s.
+Baseline: `cargo test` 200 passed / 2 ignored (207 with `--features
+extension-module --lib`); `pytest` 843 collected = 822 passed / 21 xfailed, ~6m55s.
 
 See `notes/coverage/` for the feature/surface/intersection coverage matrices
 (what exists, what is tested, what is missing).
@@ -190,8 +190,14 @@ Capture this as an SSI support matrix:
       — 2026-11-25. Biggest probe findings: coincident curved surfaces fail
       (identical sphere/cylinder/cone), tangent cylinders fail, cone–cylinder
       parallel axes (3 coedges).
-- [ ] Coincident curved surfaces and touching coplanar faces with curved outlines
-      (union/intersection, difference of identical or coaxial equal-radius solids).
+- [x] Coincident faces — done 2026-11-25 (`agent/coincident-faces`): touching and
+      contained coplanar faces with curved outlines (boss on a plate, stacked
+      cylinders), coincident quadrics (identical, coaxial equal-radius), tangent
+      contact, the straight partial-overlap union; spec §7.6. Open: partial overlap
+      of two *curved* coplanar outlines (boss over the plate edge), pinched results
+      of internally tangent cylinders (difference, union).
+- [ ] Partial overlap of coplanar faces with curved outlines (needs curved outline
+      algebra and cuts where the outlines cross).
 - [ ] Add numeric fallback for plane–cone non-ellipse sections.
 - [ ] Define and test coincident curved-face semantics.
 - [ ] Expand degeneracy coverage: tangency, poles, seams, multiple branches.

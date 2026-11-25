@@ -1346,10 +1346,9 @@ pub fn roots_quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
     if a == 0.0 {
         return if b == 0.0 { Vec::new() } else { vec![-c / b] };
     }
-    if b != 0.0 && (4.0 * a * c).abs() <= 1e-14 * b * b {
-        // a is negligible next to b^2 / (4c): the finite root is -c / b.
-        return vec![-c / b];
-    }
+    // (When 4ac is negligible next to b^2 the stable form below still returns
+    // both roots, -b/a and -c/b. Either a or c may be the small one: a ray that
+    // starts on the surface has c = 0 and still has its far root -b/a.)
     let disc = b * b - 4.0 * a * c;
     let disc_tol = 1e-14 * mag;
     if disc < -disc_tol {
@@ -1645,5 +1644,19 @@ mod tests {
         }
         assert!((at(pi * 0.9).u - pi * 0.9).abs() < 1e-12);
         assert!((at(-pi * 0.9).u + pi * 0.9).abs() < 1e-12);
+    }
+
+    #[test]
+    fn quadratic_with_zero_constant_term_keeps_both_roots() {
+        // a ray starting on the surface: c = 0, roots 0 and -b/a
+        let mut r = roots_quadratic(0.5, -1.155, 0.0);
+        r.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        assert_eq!(r.len(), 2);
+        assert!(r[0].abs() < 1e-15 && (r[1] - 2.31).abs() < 1e-12, "{r:?}");
+        // and with a tiny negative c from roundoff
+        let mut r = roots_quadratic(0.5, -1.155, -1e-17);
+        r.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        assert_eq!(r.len(), 2);
+        assert!((r[1] - 2.31).abs() < 1e-12, "{r:?}");
     }
 }

@@ -1015,3 +1015,125 @@ pass without new epsilons (the scale-dependent issues found earlier were mixed u
 in the same defects listed under Step 3).
 Counts: cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed
 (~5m25s; +155 tests, +2 min from the matrices, a quarter of it the finer cap polygons).
+
+---
+
+# Run: coincident faces (2026-11-25)
+
+- **Branch:** `agent/coincident-faces` (from `main` a990636). **Goal:** `goal.md`.
+- **Start:** 2026-11-25T22:35:53Z. Budget: 6 steps, 14 commits, 4 h (ends 02:35Z).
+- **Baseline:** cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed.
+
+### Step 1 — failure matrix (done)
+
+`tests/test_coincident.py`: 41 cases (the coincident/tangent probes of `test_probes.py`
+moved here). 34 fail today, grouped by root cause:
+
+| Root cause | Error | Cases |
+|---|---|---|
+| A. touching coplanar faces, curved outline, union/intersection | `coincident faces in union/intersection are not implemented` | boss-union, boss-intersection, boss-below-union, stadium-boss-{union,intersection}, stacked-equal-cylinders-{union,intersection}, stacked-smaller/larger-cylinder-union, stacked-stadiums-shifted-{union,intersection}, round-rect-boss-union (12) |
+| B. touching curved-outline faces in a **difference** | `classification sample lies on the other solid's boundary` | boss-difference, stacked-equal-cylinders-difference (2) |
+| C. coincident quadric surface | `classification sample lies on the other solid's boundary` | identical cylinder/sphere/cone × 3 ops (9), cylinder minus longer/middle/lower-half/lower-overshoot (4), cylinder minus half of itself (1) |
+| D. coaxial equal-radius cylinders, overlapping ranges | `open result: edge ... 1 coedges` | overlapping-cylinders-{union,intersection} (2) |
+| E. tangent contact line | classification error (internal); open result (external union, box face) | cylinder-in-cylinder × 3, cylinders-external-union, cylinder-tangent-to-box-face-difference (5) |
+| F. **straight** outlines overlapping only partly (union) | `edge ... has two Reverse coedges` | control-cubes-partial-overlap-union (1) |
+| G. boss partly beyond the plate edge | open result | boss-overhanging-union (1) |
+
+Surprises: (1) causes B and F show that even *straight* partial coplanar overlap in a
+union is unresolved, and a touching **difference** with a curved outline fails; the
+goal's Step 2 should treat these with the union cases. (2) External tangent
+cylinders in intersection and difference already work.
+Green controls: cubes stacked union/difference, tangent spheres union, sphere in sphere
+tangent difference, external-tangent cylinders intersection/difference.
+
+### Step 2 — coplanar faces with curved outlines (done)
+
+Rule-based resolution for a coplanar pair where either outline is curved (union,
+intersection, anti-aligned difference): `footprint_relation` classifies the pair
+(`Touch`, `BInA`, `AInB`, `Equal`, `Partial`) from boundary samples, and
+`curved_overlap_rule` turns (op, aligned, relation) into faces to skip whole and a
+`Drop`/`Keep` action for candidate regions lying on the other face (§7.1 table).
+Equal outlines of a touching union weld the rim edges (`weld_equal_rims`: merge
+vertices, re-point the wall's coedges to the other solid's edges with traces
+recomputed in the edge's own parameter). Partial curved overlap stays an error with
+its own message. The difference-aligned flush-tool rule is unchanged.
+
+Defects found on the way:
+
+1. `roots_quadratic` dropped the far root whenever `4ac << b²` — it conflated a
+   negligible `a` (parallel ray) with a negligible `c` (a ray starting *on* the
+   surface). Every point-in-solid ray from a point on an extended cylinder surface
+   missed its exit hit: wrong inside/outside (external tangent cylinders, a cylinder
+   face tangent to a box). Stable form now always returns both roots.
+2. `plane_cylinder_cuts` attached the *section's* conic parameter to an existing rim
+   edge; the conic runs about the plane normal, so a rim seen from the other side
+   (a boss below a face) got the wrong direction (`two Reverse coedges`). Now the
+   edge's own curve and parameter.
+3. A union of coplanar faces with opposite normals emitted one face with one
+   normal for both leftovers; now two faces, B's loops reversed. This also fixes
+   *straight* partial overlap (cube stacked on a shifted cube).
+Results: boss unions (circle, stadium, rounded rectangle, below, smaller/larger),
+intersections, differences, stacked equal cylinders (all ops), shifted stadium
+intersection, and `boss-on-top` of the arc matrix all pass. Open: partial curved
+overlap (`boss-overhanging-union`, `stacked-stadiums-shifted-union`).
+
+### Step 3 — coincident quadric surfaces (done)
+
+Faces on the same quadric (`same_quadric`: cylinder = same axis line and radius, sphere,
+cone) get no SSI cut (the numeric marcher had nothing to march) and are resolved as a
+coincident pair with the same rule table as coplanar faces (`curved_overlap_rule`).
+Because the other operand's caps cut both faces along each other's boundary, a partial
+overlap on a quadric (`PartialSplit`) resolves too (A keeps the overlap, B's copy
+drops): overlapping coaxial cylinders in union and intersection. Identical sphere,
+cylinder and cone, and longer/shorter/sub-range coaxial cylinders in every operation
+pass.
+
+Defects found on the way:
+
+1. `split_edges` did not snap a new split vertex onto an existing vertex unless a
+   straight coplanar group was present: a seam crossing the other operand's rim
+   created a second vertex at the same point, so the cut (using the first vertex)
+   dangled and the wall was never split (2 candidates became 1). Always snapped now.
+2. An SSI section coinciding with an *existing* edge made a second edge between the
+   same vertices (a boundary of the other operand's cap): `existing_edge_for_curve` /
+   `attach_existing_edge` reuse it; a face that already bounds the curve with an
+   edge of its own keeps that one. `attach_coplanar_boundary_edges` likewise skips a
+   twin.
+3. Ray hits on a curved rim: the cap is a polygon, the wall a rectangle, so a ray
+   through the rim was a hit on one face and not the other (parity error, exposed by
+   axis sample points where the ray slope is exactly 1). `face_contains_uv` for curved
+   outlines now uses 256 samples and a band of the sagitta (1e-4), so both faces see
+   the hit and the caller retries another direction.
+4. Cone apex has no uv: the footprint test treats it as boundary.
+Counts: cargo 200 / 2 ignored (207 lib); pytest 698 collected, 0 failures, 15 xfail.
+Remaining in the matrix: `boss-overhanging-union`, `stacked-stadiums-shifted-union`
+(partial curved plane overlap, no cuts where the outlines cross), tangent
+cylinders (Step 4).
+
+### Step 4 — tangent contact (done)
+
+A classification sample can lie *exactly* on the other solid's boundary when the contact
+is tangent: the centre of a cap through which an internally tangent cylinder's rim
+passes, or the middle of a wall half that contains the tangent line. Region samples
+now have fallbacks (`sample_region_candidates`: centred points ranked by clearance,
+then quarter points); an `OnBoundary` verdict retries them before the error.
+Results: internal tangent cylinders in **intersection** (and the configuration moved
+off the seam: with the tangent line on both seams the coincident vertical edges give
+an edge with 4 coedges, a degenerate placement, not covered); external tangent
+cylinders, a cylinder tangent to a box face (all three operations), a sphere resting on
+a cylinder cap (point contact) pass.
+Not representable: internal tangent **difference** and **union** (`face loops 0 and 1
+intersect`): a cap face whose hole touches its outer loop at one point is a pinched
+face, and the difference solid touches itself along the contact line.
+Counts: cargo 200 / 2 ignored (207 lib); pytest 701 collected, 0 failures, 13 xfail,
+398 s (+20% from the 256-sample ray-hit polygons).
+
+### Step 5 — scale and end-to-end (done)
+
+`tests/test_coincident.py` runs every case at 1, 1e-3, 1e3 (138 cells; no
+scale-dependent failure: the 4 xfail cases fail at every scale for their own reason);
+`tests/test_scale_curved.py` gained four coincident cases over 1e-6 … 1e6 (boss union,
+stacked cylinders, coaxial slice removed, identical spheres: 44 cells, all pass).
+End-to-end: a boss on a plate with a coaxial hole through boss and plate; a cube with a
+cylindrical boss and a label engraved into the boss top (`dice.engrave_on_face`); both
+at three scales. No new epsilons.

@@ -163,6 +163,16 @@ Found by the scaled matrix (`tests/test_plane_curved.py`); each fixed, none an e
 | `path.rs::close` / `point_in_contour_approx` | a closing line of a few ulps after `sin 2π`; nesting ray test without the closing edge | skip within `Tolerance`; closing edge in the test |
 | `boolean.rs::split_edges` | reused any edge with the same two vertices for a straight piece | must be a line |
 
+## Coincident-faces run (2026-11-25)
+
+| Where | Bug | Fix |
+|---|---|---|
+| `geom.rs::roots_quadratic` | `4ac <= 1e-14 b^2` was read as "a is negligible" and the far root dropped; but a ray starting *on* a surface has c = 0 and a finite far root: wrong inside/outside for points on an extended cylinder | always the stable two-root form |
+| `boolean.rs` edge-face splits | no vertex snapping unless a straight coplanar group existed: a seam crossing the other operand's rim made a second vertex | always `snap` |
+| `raycast.rs::face_contains_uv` | curved outline = polygon (chords inside the curve by the sagitta): a ray through the rim hit one face and missed the adjacent one | 256 samples and a band of 1e-4 for curved outlines (retry on the double hit) |
+| `brep.rs::face_uv_contours` | 16 samples per pcurve | 64 for curved pcurves |
+| sample choice | a region's centre can lie on the other boundary (tangent contact) | ranked fallback samples |
+
 Still absolute: `mesher.rs::validate_domain_loops` zero-length test `1e-12`
 (`d-hole-at-edge` at 1e-3).
 

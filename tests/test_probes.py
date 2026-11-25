@@ -256,60 +256,12 @@ PROBES = {
     "sphere-in-sphere-internal-tangent": lambda: _pair(
         "difference", sphere(2.0), sphere(1.0, (1.0, 0.0, 0.0))
     ),
-    "cylinder-in-cylinder-internal-tangent": lambda: _pair(
-        "difference", cylinder_z(2.0, 0.0, 2.0), cylinder_z(1.0, -0.5, 2.5, (1.0, 0.0))
-    ),
     "spheres-external-tangent-union": lambda: (
         js.union(sphere(1.0)[0], sphere(1.0, (2.0, 0.0, 0.0))[0]),
         2 * 4.0 / 3.0 * PI,
         2,
     ),
-    "cylinders-external-tangent-union": lambda: (
-        js.union(cylinder_z(1.0, 0.0, 2.0)[0], cylinder_z(1.0, 0.0, 2.0, (2.0, 0.0))[0]),
-        2 * 2.0 * PI,
-        2,
-    ),
-    # ---- coincident curved surfaces (X-COCY)
-    "cylinder-minus-identical": lambda: (
-        js.difference(cylinder_z(1.0, 0.0, 2.0)[0], cylinder_z(1.0, 0.0, 2.0)[0]),
-        0.0,
-        0,
-    ),
-    "cylinder-minus-same-radius-longer": lambda: (
-        js.difference(cylinder_z(1.0, 0.0, 2.0)[0], cylinder_z(1.0, -1.0, 3.0)[0]),
-        0.0,
-        0,
-    ),
-    "cylinder-minus-same-radius-middle": lambda: (
-        js.difference(cylinder_z(1.0, 0.0, 2.0)[0], cylinder_z(1.0, 0.5, 1.5)[0]),
-        PI,
-        2,
-    ),
-    "cylinders-stacked-union": lambda: (
-        js.union(cylinder_z(1.0, 0.0, 2.0)[0], cylinder_z(1.0, 2.0, 4.0)[0]),
-        4.0 * PI,
-        1,
-    ),
-    "sphere-minus-identical": lambda: (
-        js.difference(sphere(1.0)[0], sphere(1.0)[0]),
-        0.0,
-        0,
-    ),
-    "sphere-union-identical": lambda: (
-        js.union(sphere(1.0)[0], sphere(1.0)[0]),
-        4.0 / 3.0 * PI,
-        1,
-    ),
-    "sphere-intersect-identical": lambda: (
-        js.intersection(sphere(1.0)[0], sphere(1.0)[0]),
-        4.0 / 3.0 * PI,
-        1,
-    ),
-    "cone-minus-identical": lambda: (
-        js.difference(cone_z(1.0, 2.0)[0], cone_z(1.0, 2.0)[0]),
-        0.0,
-        0,
-    ),
+    # coincident curved surfaces moved to test_coincident.py
     # ---- hull transforms
     "hull-nonuniform-scale": lambda: (
         js.convex_hull([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]).scale(2, 1, 3),
@@ -342,22 +294,6 @@ KNOWN: dict = {
         "RuntimeError: open result: edge has 3 coedges (cone seam meets the crossing "
         "section: same defect as sphere-minus-crossing-cylinder)"
     ),
-    "cylinder-in-cylinder-internal-tangent": _CLASSIFY,
-    "cylinders-external-tangent-union": (
-        "RuntimeError: open result: edge has 1 coedge (tangent contact line is "
-        "a seam-aligned degenerate section)"
-    ),
-    "cylinder-minus-identical": _CLASSIFY,
-    "cylinder-minus-same-radius-longer": _CLASSIFY,
-    "cylinder-minus-same-radius-middle": _CLASSIFY,
-    "cylinders-stacked-union": (
-        "ValueError: boolean: coincident faces in union/intersection are not implemented "
-        "(equal circular caps; the coplanar-group pass handles straight outlines only)"
-    ),
-    "sphere-minus-identical": _CLASSIFY,
-    "sphere-union-identical": _CLASSIFY,
-    "sphere-intersect-identical": _CLASSIFY,
-    "cone-minus-identical": _CLASSIFY,
 }
 
 

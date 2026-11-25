@@ -1091,6 +1091,12 @@ pub fn add_single_solid(ctx: &mut Context, faces: Vec<FaceId>, source_csg_id: u6
 
 /// Sample a face's loops (outer first, then holes) into uv polylines.
 pub fn face_uv_contours(ctx: &Context, face_id: FaceId) -> Vec<Vec<Point2>> {
+    face_uv_contours_n(ctx, face_id, 64)
+}
+
+/// `face_uv_contours` with `curved_n` samples per curved pcurve (lines and
+/// Béziers always 16).
+pub fn face_uv_contours_n(ctx: &Context, face_id: FaceId, curved_n: usize) -> Vec<Vec<Point2>> {
     let face = ctx.face(face_id);
     let mut out = Vec::new();
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
@@ -1105,7 +1111,7 @@ pub fn face_uv_contours(ctx: &Context, face_id: FaceId) -> Vec<Vec<Point2>> {
             // pcurves get a finer polygon.
             let n = match curve {
                 Curve2::Line(_) | Curve2::Quad(_) | Curve2::Cubic(_) => 16,
-                Curve2::Arc(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => 64,
+                Curve2::Arc(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => curved_n,
             };
             for i in 0..n {
                 let f = i as f64 / n as f64;

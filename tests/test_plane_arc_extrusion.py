@@ -302,15 +302,7 @@ TOOL_NAMES = [
     "slot-turned-25-degrees",
     "stadium-intersect-plate",
 ]
-_COINCIDENT_CURVED = (
-    "ValueError: boolean: coincident faces in union/intersection are not implemented: the "
-    "boss base is coplanar with the plate top and its outline is curved; the coplanar-group "
-    "pass (spec 7.3) handles straight outlines only (same cause as probe cylinders-stacked-union)"
-)
 TOOL_KNOWN_FAILURES: dict = {
-    ("boss-on-top", 1.0): _COINCIDENT_CURVED,
-    ("boss-on-top", 1e-3): _COINCIDENT_CURVED,
-    ("boss-on-top", 1e3): _COINCIDENT_CURVED,
     ("d-hole-at-edge", 1e-3): (
         "RuntimeError: face loop has a zero-length edge: the tool's chord wall is flush with "
         "the plate side and its arc ends lie on the plate edge; a sliver cut arc survives the "
