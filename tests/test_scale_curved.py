@@ -7,8 +7,9 @@ a volume within the curved-mesh tolerance of the analytic value times ``s**3``,
 and agree with the unit-scale mesh volume (meshing deflection is relative to the
 bounding box, so the volume ratio is scale-free).
 
-A failing cell is marked ``xfail`` with the observed error; the table is in
-``notes/tolerance-audit.md``.
+A failing cell would be marked ``xfail`` with the observed error (see
+``KNOWN_FAILURES``); the sweep history is in ``notes/tolerance-audit.md``.
+Scales 0.1 and 4 sit around the former ``max(1.0)`` / 2*pi thresholds.
 """
 
 import math
@@ -17,7 +18,7 @@ import pytest
 
 import jefscad as js
 
-SCALES = (1e-4, 1e-3, 1e-2, 1.0, 1e2, 1e3, 1e4)
+SCALES = (1e-6, 1e-4, 1e-3, 1e-2, 0.1, 1.0, 4.0, 1e2, 1e3, 1e4, 1e6)
 
 
 def cube_minus_cylinder_top(s):
@@ -76,27 +77,12 @@ CASES = {
 }
 
 # (case, scale) -> xfail reason; filled from the sweep.
-_PCURVE = "coedge pcurve is inconsistent with its 3D curve (numeric SSI curve at scale >= 1e3)"
-_BOUNDARY = "classification sample lies on the other solid's boundary"
-_VOLUME = "wrong result: volume 1.1% off (coarse numeric SSI polyline)"
-_TRI = "failed to triangulate face with holes"
-_OPEN = "open result: edge has 4 coedges"
-_EMPTY = "mesh is empty"
-
+# (case, scale) -> xfail reason for the cells that still fail (1e+-6 extremes).
 KNOWN_FAILURES: dict = {
-    ("steinmetz", 1e-4): _EMPTY,
-    ("steinmetz", 1e-3): _BOUNDARY,
-    ("steinmetz", 1e-2): _BOUNDARY,
-    ("steinmetz", 1e3): _PCURVE,
-    ("steinmetz", 1e4): _PCURVE,
-    ("steinmetz-trunc", 1e-4): _VOLUME,
-    ("steinmetz-trunc", 1e-3): _VOLUME,
-    ("steinmetz-trunc", 1e-2): _VOLUME,
-    ("steinmetz-trunc", 1e2): _OPEN,
-    ("steinmetz-trunc", 1e3): _PCURVE,
-    ("steinmetz-trunc", 1e4): _PCURVE,
-    ("sphere-lens", 1e-3): _TRI,
-    ("sphere-lens", 1e-2): _TRI,
+    ("cube-cyl-inside", 1e6): "open result (extrusion wall edge, 2e7-sized cube) at 1e6",
+    ("cyl-cut-in-two", 1e6): "open result (plane face edge) at 1e6",
+    ("steinmetz", 1e-6): "classification sample lies on the other solid's boundary",
+    ("steinmetz-trunc", 1e-6): "open result (cylinder wall edge) at 1e-6",
 }
 
 

@@ -957,7 +957,8 @@ impl Context {
                 if err > 1e-7 * r {
                     return topology(format!(
                         "coedge {ci:?} pcurve is inconsistent with its 3D curve \
-                         (face {face_id:?}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                         (face {face_id:?} on a {}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                        surface.type_name(),
                         1e-7 * r
                     ));
                 }

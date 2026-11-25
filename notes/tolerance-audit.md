@@ -100,25 +100,36 @@ the boolean still fails (two attempts used; stall rule), but a difference whose
 tool has a vertex strictly inside the minuend can no longer return the uncut
 solid silently (`ensure_not_silent_noop`).
 
-## Curved-surface scale sweep (anisotropic-uv run, Step 4; measurement only)
+## Curved-surface scale sweep (anisotropic-uv run, Steps 4-5)
 
-`tests/test_scale_curved.py`: configurations that pass at unit scale in
-`test_curved.py` / `test_tier2.py`, with every length multiplied by `s`. Cell =
-ok, or the observed failure (xfail with that reason).
+`tests/test_scale_curved.py`: six curved configurations that pass at unit scale in
+`test_curved.py` / `test_tier2.py` (cube minus cylinder flush / interior,
+cylinder cut in two, Steinmetz bicylinder, truncated Steinmetz, sphere lens),
+every length multiplied by `s`, at 1e-6 .. 1e6.
 
-| case (curved surface pair) | 1e-4 | 1e-3 | 1e-2 | 1 | 1e2 | 1e3 | 1e4 |
-|---|---|---|---|---|---|---|---|
-| cube − cylinder, cap flush (plane/cyl, analytic) | ok | ok | ok | ok | ok | ok | ok |
-| cube − cylinder, interior | ok | ok | ok | ok | ok | ok | ok |
-| cylinder cut in two (plane/cyl) | ok | ok | ok | ok | ok | ok | ok |
-| Steinmetz bicylinder (cyl/cyl numeric SSI) | mesh is empty | sample on boundary | sample on boundary | ok | ok | pcurve inconsistent | pcurve inconsistent |
-| truncated Steinmetz | volume 1.1% off | volume 1.1% off | volume 1.1% off | ok | open result (4 coedges) | pcurve inconsistent | pcurve inconsistent |
-| sphere ∩ sphere lens (sphere/sphere numeric SSI) | ok | triangulate | triangulate | ok | ok | ok | ok |
+**Step 4 (before any kernel change), 1e-4 .. 1e4:** plane/cylinder cases all ok;
+Steinmetz failed at 1e-4..1e-2 (mesh empty / sample on boundary) and 1e3..1e4
+(pcurve inconsistent); truncated Steinmetz failed at 1e-4..1e-2 (volume 1.1% off)
+and 1e2..1e4; sphere lens failed at 1e-3, 1e-2 (triangulate).
 
-Reading: **analytic plane-vs-cylinder booleans are fully scale-robust**; every
-failure is on the numeric SSI path (`numeric.rs`, marching step `(0.004 *
-scale).max(1e-4)`, `1e-12`..`1e-15` tests) and shows the absolute-threshold
-signature (failures that appear/disappear non-monotonically with scale, or only
-at one end). The marching-step floor of `1e-4` is a 100% step at s = 1e-4 and
-explains the small-scale cells; the large-scale pcurve errors look like an
-absolute `1e-?` check against a fixed-sample polyline.
+**Step 5 fixes (every one was a units/absolute-threshold bug, not an epsilon):**
+
+| Where | Bug | Fix |
+|---|---|---|
+| `numeric.rs::march_branch`, `march_to_singular`: `singular_stop`, `adapt_threshold`, `singular_tol` | compared the **dimensionless** `|n_a x n_b|` with `1e-6 * length_scale` etc.; singular crossings were undetectable for small models and "near singular" always for large ones | dimensionless constants (`1e-6`, `0.05`, `0.01`) |
+| `numeric.rs` `p.length().max(1.0)` (7 places), steps `(0.01*scale).max(1e-4)` | length scale floored at 1 (a model 1e-3 across was marched with 10x-radius steps) | new `feature_scale(a, b, p)` = max(\|p\|, surface radii / height / cone slant), floor `MIN_SCALE`; no step floor |
+| `boolean.rs` two marching sites `diagonal().max(1.0)`, `(0.004*scale).max(1e-4)` | same | `MIN_SCALE`, no step floor |
+| `boolean.rs` radius / span / uv-extent floors `.max(1.0)` (8 sites) | unit-assuming | `MIN_SCALE` |
+| `geom.rs::NumericPcurve2::eval` | applied the angular seam logic (`u > 2*pi - 1e-6 -> u -= 2*pi`) to **plane** pcurves, where `u` is a length: any x above 6.28 was moved 2*pi away from its 3D curve | planes return the projected uv untouched |
+| `boolean.rs::numeric_u_shift` | returned `TAU` for any face whose `u > pi/2`, including planes | only for cylinder / cone / sphere |
+
+**After:** all 66 cells at 1e-6, 1e-4 .. 1e4 (and 0.1, 4) pass except four extreme
+cells that remain `xfail` (not investigated further): `cube-cyl-inside` and
+`cyl-cut-in-two` at 1e6 (`open result`; analytic plane/cylinder path, an
+absolute threshold remains below `geom.rs` / `mesher.rs` or in the plane-cylinder
+code), `steinmetz` and `steinmetz-trunc` at 1e-6.
+
+Still absolute (not reached by any sweep case): `geom.rs` polynomial
+normalisations `.max(1.0)` (`solve_quadratic/cubic`), `raycast.rs` cone/cylinder
+quadratics (`1e-14 * aa.max(1.0)`), `linalg.rs`, `quality.rs`, and
+`geom.rs` finite-difference steps `1e-6 * (t1 - t0).max(1.0)`.

@@ -654,6 +654,12 @@ impl NumericPcurve2 {
         let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
             return Point2::new(f64::NAN, f64::NAN);
         };
+        // Seam handling only applies to an angular `u`. On a plane `u` is a
+        // length: subtracting 2*pi from any x above 6.28 moved the pcurve 2*pi
+        // away from its 3D curve for models larger than a few units.
+        if matches!(self.surface, ProjectSurface::Plane(_)) {
+            return uv;
+        }
         let pi = std::f64::consts::PI;
         let tau = std::f64::consts::TAU;
         if self.u_shift > 0.0 {

@@ -144,7 +144,7 @@ impl NumericCurve {
         // The cached nodes are on both surfaces, but a chord point between them
         // is not. Correct locally so eval(t) is on the exact intersection and
         // its pcurve projection round-trips.
-        let scale = q.length().max(1.0);
+        let scale = feature_scale(&self.surface_a, &self.surface_b, q);
         let tol = Tolerance::default();
         let eps = tol.eps_rel * scale * 1e-3;
         let _ = correct(&self.surface_a, &self.surface_b, &mut q, eps, &tol);
@@ -166,6 +166,26 @@ impl NumericCurve {
 
 /// Signed distance from `p` to a supported surface, using the same normal
 /// convention as the marcher. `None` is a clean unsupported surface.
+/// Length scale for the tolerances and step of a surface-surface march: the
+/// larger of the point's distance from the origin and the surfaces' own size
+/// (cylinder/sphere radius, cone slant distance to the apex, extrusion height).
+/// It replaces `p.length().max(1.0)`: that floor of 1 meant a model a few
+/// thousandths across was marched with steps 10x its radius, and nothing in the
+/// surfaces told the marcher how big they were when they sit near the origin.
+pub fn feature_scale(a: &Surface, b: &Surface, p: Point3) -> f64 {
+    let size = |s: &Surface| match s {
+        Surface::Plane(_) => 0.0,
+        Surface::Extrusion(e) => e.height.abs(),
+        Surface::Cylinder(c) => c.radius.abs(),
+        Surface::Cone(c) => (p - c.apex).length(),
+        Surface::Sphere(sp) => sp.radius.abs(),
+    };
+    p.length()
+        .max(size(a))
+        .max(size(b))
+        .max(crate::tolerance::MIN_SCALE)
+}
+
 pub fn signed_distance(surface: &Surface, p: Point3) -> Option<f64> {
     closest_and_normal(surface, p).map(|(_, d)| d)
 }
@@ -182,7 +202,7 @@ pub fn correct_point(
     p: Point3,
     tol: &Tolerance,
 ) -> Result<Point3> {
-    let scale = p.length().max(1.0);
+    let scale = feature_scale(&surface_a, &surface_b, p);
     let eps = tol.eps_rel * scale;
     let mut q = p;
     correct(&surface_a, &surface_b, &mut q, eps, tol)?;
@@ -206,10 +226,11 @@ pub fn march_to_singular(
     max_steps: usize,
     tol: &Tolerance,
 ) -> Result<SingularTrace> {
-    let scale = seed.length().max(1.0);
+    let scale = feature_scale(&surface_a, &surface_b, seed);
     let step = if step > 0.0 { step } else { 0.05 * scale };
     let eps = tol.eps_rel * scale * 1e-3;
-    let singular_tol = (0.01 * scale).max(1e-6);
+    // `cross` is |n_a x n_b| of unit normals: dimensionless, so is its tolerance.
+    let singular_tol = 0.01;
     let mut p = seed;
     correct(&surface_a, &surface_b, &mut p, eps, tol)?;
     let mut nodes = vec![NumericNode { t: 0.0, point: p }];
@@ -274,7 +295,7 @@ pub fn continue_from(
     let dir = tangent
         .normalize()
         .ok_or_else(|| JefscadError::Degenerate("branch continuation: zero tangent".into()))?;
-    let scale = p.length().max(1.0);
+    let scale = feature_scale(&surface_a, &surface_b, p);
     let eps = tol.eps_rel * scale * 1e-3;
     let mut q = p + dir * delta;
     correct(&surface_a, &surface_b, &mut q, eps, tol)?;
@@ -293,11 +314,11 @@ pub fn march(
     max_steps: usize,
     tol: &Tolerance,
 ) -> Result<NumericCurve> {
-    let scale = seed.length().max(1.0);
+    let scale = feature_scale(&surface_a, &surface_b, seed);
     // The node spacing is canonical, not caller-chosen: the same seed/surfaces
     // must produce the same cached curve regardless of the requested step.
     let _requested_step = step;
-    let step = (0.01 * scale).max(1e-4);
+    let step = 0.01 * scale;
     let eps = tol.eps_rel * scale * 1e-3;
     let (na, ra) = closest_and_normal(&surface_a, seed).ok_or(JefscadError::Unsupported(
         "numeric SSI: unsupported surface A".into(),
@@ -390,9 +411,9 @@ where
     FB: Fn(Point3) -> bool,
 {
     let inside = |p: Point3| inside_a(p) && inside_b(p);
-    let scale = seed.length().max(1.0);
+    let scale = feature_scale(&surface_a, &surface_b, seed);
     let _requested_step = step;
-    let step = (0.01 * scale).max(1e-4);
+    let step = 0.01 * scale;
     let eps = tol.eps_rel * scale * 1e-3;
     let mut p = seed;
     correct(&surface_a, &surface_b, &mut p, eps, tol)?;
@@ -528,11 +549,14 @@ where
     FB: Fn(Point3) -> bool,
 {
     let inside = |p: Point3| inside_a(p) && inside_b(p);
-    let scale = seed.length().max(1.0);
-    let step = (0.01 * scale).max(1e-4);
+    let scale = feature_scale(&surface_a, &surface_b, seed);
+    let step = 0.01 * scale;
     let eps = tol.eps_rel * scale * 1e-3;
-    let singular_stop = 1e-6 * scale;
-    let adapt_threshold = 0.05 * scale;
+    // Compared with |n_a x n_b| (unit normals): dimensionless thresholds. They
+    // used to be multiplied by the length scale, which made singular crossings
+    // undetectable for small models and everything "near singular" for large ones.
+    let singular_stop = 1e-6;
+    let adapt_threshold = 0.05;
     let min_step = 1e-9 * scale;
 
     let mut p = seed;

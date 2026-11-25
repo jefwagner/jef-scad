@@ -732,3 +732,18 @@ The oracle (two solids, 450π) is unchanged.
 - The "tiny scale raises" test from the previous run was replaced by passing
   tests (the error was a symptom). The no-op guard stays, with Rust unit tests.
 - Counts: cargo 195 / 2 ignored; pytest all green (no xfails), 1m46s.
+
+### Steps 4–5 — curved scale sweep and fixes (done)
+
+- Step 4 (measure only, commit `8cdb9c2`): 6 curved cases x 7 scales; plane/
+  cylinder analytic fully robust, numeric SSI (cyl/cyl, sphere/sphere) broken at
+  both ends.
+- Step 5 root causes (all units/absolute bugs; see the table in
+  `notes/tolerance-audit.md`): dimensionless `|n_a x n_b|` compared with a
+  length-scaled threshold (`numeric.rs`); length scale floored at 1 with a
+  `1e-4` step floor; **plane pcurves given angular seam logic** in
+  `NumericPcurve2::eval` and `numeric_u_shift` (2*pi error for models larger than
+  ~4 units). Result: all curved cells pass from 1e-4 to 1e4, plus 0.1 and 4;
+  four cells at 1e-6/1e6 stay xfail.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green incl. 66 curved
+  cells (4 xfail), 2m19s total.
