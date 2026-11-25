@@ -409,12 +409,12 @@ fn boolean_core(
                     numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                 }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
-                if !plane_sphere_cuts(&mut ctx, fa, fb, &pl, sph, snap, &mut cuts)? {
-                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
                 }
             } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                if !plane_sphere_cuts(&mut ctx, fb, fa, &pl, sph, snap, &mut cuts)? {
-                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
                 }
             } else if matches!(
                 surf_a,
@@ -782,11 +782,16 @@ fn split_edges(
         let e = *ctx.edge(eid);
         let mut ts: Vec<f64> = ts.clone();
         let span = (e.t1 - e.t0).abs().max(1e-12);
-        ts.retain(|t| *t > e.t0 + 1e-9 * span && *t < e.t1 - 1e-9 * span);
+        // The edge's parameter may run backwards (t1 < t0, e.g. a meridian arc).
+        let (lo, hi) = (e.t0.min(e.t1), e.t0.max(e.t1));
+        ts.retain(|t| *t > lo + 1e-9 * span && *t < hi - 1e-9 * span);
         ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         ts.dedup_by(|a, b| (*a - *b).abs() <= tol.eps_rel * span.max(crate::tolerance::MIN_SCALE));
         if ts.is_empty() {
             continue;
+        }
+        if e.t1 < e.t0 {
+            ts.reverse();
         }
         let curve = ctx.curve3(e.curve).clone();
         let split_points: Vec<Point3> = ts.iter().map(|t| curve.eval(*t)).collect();
@@ -1666,6 +1671,143 @@ fn plane_cylinder_rulings(
     Ok(())
 }
 
+/// Sub-arcs `(t0, t1)` of the closed conic `ellipse` (parameter range one full
+/// turn, an interval may extend past `2*pi`) whose points lie in both faces.
+/// A section lying entirely in both faces is returned as two half arcs so that
+/// no edge is a closed loop. Boundaries are found by bisection.
+fn clip_ellipse_to_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    ellipse: &Ellipse3,
+    tol: &Tolerance,
+) -> Vec<(f64, f64)> {
+    let tau = std::f64::consts::TAU;
+    // A point's verdict has a tolerance band around each face boundary
+    // (`OnBoundary`). The crossing with the boundary is the midpoint between the
+    // two band edges: where the point stops being strictly inside, and where it
+    // stops being inside-or-on-the-boundary. A band edge alone sits up to 1e-9 of
+    // the face size from the boundary and the edge's endpoints would then not
+    // match the boundary vertices.
+    let verdict = |t: f64, strict: bool| {
+        let p = ellipse.eval(t);
+        [fa, fb].into_iter().all(|f| {
+            let surface = ctx.surface(ctx.face(f).surface);
+            let Some(uv) = project_to_surface(surface, p) else {
+                return false;
+            };
+            // `u` of an angular surface is defined modulo 2*pi and projected
+            // into [0, 2*pi): a point just under 2*pi is also just beside u = 0.
+            // Test the periodic images so the tolerance band is symmetric
+            // around a seam boundary.
+            let images: &[f64] = if matches!(
+                surface,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+            ) {
+                &[0.0, -tau, tau]
+            } else {
+                &[0.0]
+            };
+            images.iter().any(|shift| {
+                let c = crate::brep::point_in_face(ctx, f, Point2::new(uv.u + shift, uv.v), tol);
+                if strict {
+                    c == Containment::Inside
+                } else {
+                    c != Containment::Outside
+                }
+            })
+        })
+    };
+    const N: usize = 720;
+    let states: Vec<bool> = (0..N)
+        .map(|i| verdict(tau * i as f64 / N as f64, true))
+        .collect();
+    if states.iter().all(|&b| b) {
+        return vec![(0.0, std::f64::consts::PI), (std::f64::consts::PI, tau)];
+    }
+    if states.iter().all(|&b| !b) {
+        return Vec::new();
+    }
+    // Crossing between sample i and i+1: bisect each band edge, take the middle.
+    let boundary = |i: usize| {
+        let step = tau / N as f64;
+        let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
+            let s = verdict(lo, strict);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if verdict(mid, strict) == s {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let t_i = step * i as f64;
+        let strict_root = bisect(true, t_i, t_i + step);
+        // The tolerance band may already contain the sample before/after the
+        // strict flip, so search the band edge in a wider bracket.
+        let (lo, hi) = (t_i - step, t_i + 2.0 * step);
+        let loose_root = if verdict(lo, false) != verdict(hi, false) {
+            bisect(false, lo, hi)
+        } else {
+            strict_root
+        };
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "CLIPB fa={fa:?} fb={fb:?} i={i} strict={strict_root:.12} loose={loose_root:.12}"
+            );
+        }
+        0.5 * (strict_root + loose_root)
+    };
+    // Start at a sample that is outside so intervals never wrap.
+    let first_out = states.iter().position(|&b| !b).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut start: Option<f64> = None;
+    for k in 0..N {
+        let i = (first_out + k) % N;
+        let j = (i + 1) % N;
+        let base = if i < first_out { tau } else { 0.0 };
+        if states[i] != states[j] {
+            let b = boundary(i) + base;
+            if states[j] {
+                start = Some(b);
+            } else if let Some(s) = start.take() {
+                out.push((s, b));
+            }
+        }
+    }
+    out
+}
+
+/// Plane sections that the whole-arc analytic cuts cannot take (the section
+/// leaves a face): clip the exact conic to both face domains and add each
+/// sub-arc as an analytic cut.
+fn plane_ellipse_clipped_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    ellipse: &Ellipse3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let tol = ctx.tolerance;
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_curved = *ctx.surface(ctx.face(fc).surface);
+    for (t0, t1) in clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol) {
+        if t1 - t0 <= 1e-12 {
+            continue;
+        }
+        let curve = SsiCurve3 {
+            kind: SsiKind::Ellipse(*ellipse),
+            t0,
+            t1,
+        };
+        add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_curved, snap, cuts)?;
+    }
+    Ok(())
+}
+
 fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
     let n = plane.normal();
     let d = n.dot(plane.p0);
@@ -1688,59 +1830,6 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
         a: radius,
         b: radius,
     })
-}
-
-fn plane_sphere_cuts(
-    ctx: &mut Context,
-    fp: FaceId,
-    fc: FaceId,
-    plane: &Plane,
-    sphere: &crate::geom::Sphere,
-    snap: f64,
-    cuts: &mut Vec<CutSeg>,
-) -> Result<bool> {
-    let Some(ellipse) = plane_sphere_ellipse(plane, sphere) else {
-        return Ok(true);
-    };
-    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
-    if !umin.is_finite() || umax - umin <= 1e-12 {
-        return Ok(true);
-    }
-    // Only wire the case where the whole circle lies in one hemisphere face.
-    for k in 0..=32 {
-        let t = std::f64::consts::TAU * k as f64 / 32.0;
-        let p = ellipse.eval(t);
-        let v = (p - sphere.center).dot(sphere.axis) / sphere.radius;
-        let v = v.clamp(-1.0, 1.0).asin();
-        if v < vmin - snap || v > vmax + snap {
-            // The circle leaves this face (hemisphere boundary or seam): the
-            // numeric marcher clips it to both faces.
-            return Ok(false);
-        }
-    }
-    let whole = SsiCurve3 {
-        kind: SsiKind::Ellipse(ellipse),
-        t0: 0.0,
-        t1: std::f64::consts::TAU,
-    };
-    if !section_inside_plane_face(ctx, fp, &whole) {
-        return Ok(false);
-    }
-    let surf_plane = *ctx.surface(ctx.face(fp).surface);
-    let surf_sphere = *ctx.surface(ctx.face(fc).surface);
-    for (t0, t1) in [
-        (0.0, std::f64::consts::PI),
-        (std::f64::consts::PI, std::f64::consts::TAU),
-    ] {
-        let curve = SsiCurve3 {
-            kind: SsiKind::Ellipse(ellipse),
-            t0,
-            t1,
-        };
-        add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_sphere, snap, cuts)?;
-    }
-    let _ = (umin, umax);
-    Ok(true)
 }
 
 fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
@@ -2734,6 +2823,28 @@ fn split_face_boundary_at_many(
                 }
             }
         }
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!("BSPLIT face {face:?} point {p:?} best {best:?}");
+            if best.is_none() {
+                for lid in
+                    std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter())
+                {
+                    for &cid in &ctx.loop_(*lid).coedges {
+                        let edge = ctx.coedge(cid).edge;
+                        let e = *ctx.edge(edge);
+                        let (t, d) = ctx.curve3(e.curve).closest_point(p);
+                        eprintln!(
+                            "   edge {edge:?} v0 {:?} v1 {:?} t0 {} t1 {} closest t {t} d {d} kind {:?}",
+                            ctx.vertex(e.v0).point,
+                            ctx.vertex(e.v1).point,
+                            e.t0,
+                            e.t1,
+                            std::mem::discriminant(ctx.curve3(e.curve))
+                        );
+                    }
+                }
+            }
+        }
         if let Some((edge, t, _)) = best {
             let e = *ctx.edge(edge);
             let span = (e.t1 - e.t0).abs().max(1e-12);
@@ -3030,11 +3141,15 @@ fn split_face_candidates(
             ) {
                 if std::env::var("JEF_DEBUG").is_ok() {
                     eprintln!(
-                        "PCDOM edge t0={} t1={} t={} pcurve={:?}",
+                        "PCDOM edge t0={} t1={} t={} pcurve={:?}\n   contours={:?}",
                         e.t0,
                         e.t1,
                         t,
-                        ctx.curve2(pc)
+                        ctx.curve2(pc),
+                        crate::brep::face_uv_contours(ctx, face_id)
+                            .iter()
+                            .map(|c| c.iter().step_by(6).map(|p| (p.u, p.v)).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
                     );
                 }
                 return topology(format!(

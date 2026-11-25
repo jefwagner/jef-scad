@@ -726,13 +726,31 @@ impl<'a> MeshBuilder<'a> {
         for &cid in &ctx.loop_(lid).coedges {
             let list = self.coedge_points(ctx, cid);
             for (i, item) in list.into_iter().enumerate() {
-                if i == 0 && out.last().map(|l| l.1) == Some(item.1) {
+                if i == 0
+                    && out
+                        .last()
+                        .is_some_and(|l| l.1 == item.1 && same_uv(l.0, item.0))
+                {
                     continue;
                 }
                 out.push(item);
             }
         }
-        if out.len() > 1 && out.first().map(|p| p.1) == out.last().map(|p| p.1) {
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "LOOPPTS first {:?} last3 {:?}",
+                out.first().map(|p| (p.0.u, p.0.v, p.1)),
+                out.iter()
+                    .rev()
+                    .take(3)
+                    .map(|p| (p.0.u, p.0.v, p.1))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if out.len() > 1
+            && out.first().map(|p| p.1) == out.last().map(|p| p.1)
+            && same_uv(out[0].0, out[out.len() - 1].0)
+        {
             out.pop();
         }
         out
@@ -761,6 +779,14 @@ impl<'a> MeshBuilder<'a> {
     fn finish_with_diagnostics(self) -> (Mesh, Vec<FaceMeshDiagnostics>) {
         (self.dcel.finish(), self.diagnostics)
     }
+}
+
+/// Two uv points that are the same point of the chart. A shared vertex can have
+/// *different* uv on its two sides (a sphere pole or cone apex: one 3D point, a
+/// whole row of uv), and then both points belong in the polygon.
+fn same_uv(a: Point2, b: Point2) -> bool {
+    let scale = a.u.abs().max(a.v.abs()).max(b.u.abs()).max(b.v.abs());
+    a.distance(b) <= 1e-9 * scale.max(crate::tolerance::MIN_SCALE)
 }
 
 fn uv_is_parameter_singularity(surface: &crate::geom::Surface, uv: Point2) -> bool {
@@ -793,7 +819,13 @@ fn unwrap_loop_u(points: &mut [(Point2, u32)], period: f64) {
     for i in 1..points.len() {
         let previous = points[i - 1].0.u;
         let mut u = points[i].0.u;
-        u += period * ((previous - u) / period).round();
+        let ratio = (previous - u) / period;
+        // A jump of exactly half a period is a pole traversal (the pole is one
+        // point whose `u` is arbitrary): it is not a seam crossing, so keep the
+        // value as is instead of letting `round` pick +1 period.
+        if (ratio.abs() - 0.5).abs() > 1e-9 {
+            u += period * ratio.round();
+        }
         points[i].0.u = u;
     }
 }
@@ -802,7 +834,12 @@ fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps_u: f64, eps_v: f64) {
     points.dedup_by(|a, b| {
         a.1 == b.1 && (a.0.u - b.0.u).abs() <= eps_u && (a.0.v - b.0.v).abs() <= eps_v
     });
-    if points.len() > 1 && points.first().map(|p| p.1) == points.last().map(|p| p.1) {
+    // The closing duplicate of the start vertex goes, unless it is the *other*
+    // uv image of a pole / apex (same vertex, different uv): then it is a corner.
+    if points.len() > 1
+        && points.first().map(|p| p.1) == points.last().map(|p| p.1)
+        && same_uv(points[0].0, points[points.len() - 1].0)
+    {
         points.pop();
     }
 }
@@ -992,6 +1029,25 @@ fn normalize_face_domain(
     }
 
     let period = periodic_u_period(surface);
+    if std::env::var("JEF_DEBUG").is_ok() && period.is_some() {
+        let l = &loops[0];
+        eprintln!(
+            "NORMDOM {face_id:?} loops={} n={} first={:?} mid={:?} last={:?}",
+            loops.len(),
+            l.len(),
+            l.iter().take(3).map(|p| (p.0.u, p.0.v)).collect::<Vec<_>>(),
+            l.iter()
+                .skip(l.len() / 2)
+                .take(2)
+                .map(|p| (p.0.u, p.0.v))
+                .collect::<Vec<_>>(),
+            l.iter()
+                .rev()
+                .take(2)
+                .map(|p| (p.0.u, p.0.v))
+                .collect::<Vec<_>>()
+        );
+    }
     if let Some(period) = period {
         // Unwrapping a multi-loop periodic chart can change the hole winding
         // relative to the outer loop. Keep the legacy pcurve branch for those
@@ -1336,6 +1392,18 @@ fn triangulate_with_holes(
             }
         }
     }
+    if std::env::var("JEF_DEBUG").is_ok() {
+        for (i, l) in loops.iter().enumerate() {
+            eprintln!(
+                "TRIFAIL loop {i} ({} pts): {:?}",
+                l.len(),
+                l.iter()
+                    .step_by(1)
+                    .map(|p| (p.0.u, p.0.v, p.1))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
     degenerate("failed to triangulate face with holes")
 }
 
@@ -1554,6 +1622,11 @@ fn ear_clip(
             tris.push([poly[idx[0]].1, poly[idx[1]].1, poly[idx[2]].1]);
         }
     }
+    // A triangle that repeats a vertex id (the two uv images of a pole, one 3D
+    // point) is degenerate in 3D. Its other two sides fold onto one mesh edge
+    // that the neighbouring triangles already share, so dropping it keeps the
+    // mesh closed.
+    tris.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
     Ok(tris)
 }
 

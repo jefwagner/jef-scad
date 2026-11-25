@@ -611,9 +611,24 @@ pub struct SsiPcurve2 {
 
 impl SsiPcurve2 {
     pub fn eval(&self, t: f64) -> Point2 {
-        self.surface
-            .project_uv(self.curve.eval(t))
-            .unwrap_or(Point2::new(f64::NAN, f64::NAN))
+        let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
+            return Point2::new(f64::NAN, f64::NAN);
+        };
+        // An angular `u` is only defined modulo 2*pi; `project_uv` returns it in
+        // [0, 2*pi). Keep it continuous along the arc, referenced to the arc's
+        // midpoint, so an arc that ends on the seam of a face spanning
+        // [pi, 2*pi] ends at 2*pi (not 0).
+        if matches!(
+            self.surface,
+            ProjectSurface::Cylinder(_) | ProjectSurface::Cone(_) | ProjectSurface::Sphere(_)
+        ) {
+            let tm = 0.5 * (self.curve.t0 + self.curve.t1);
+            if let Some(mid) = self.surface.project_uv(self.curve.eval(tm)) {
+                let tau = std::f64::consts::TAU;
+                uv.u += tau * ((mid.u - uv.u) / tau).round();
+            }
+        }
+        uv
     }
 
     pub fn dt(&self, t: f64) -> Point2 {
@@ -915,7 +930,8 @@ fn closest_point_2d(curve: &Curve2, p: Point2) -> (f64, f64) {
             let mut best = None;
             for k in -2..=2 {
                 let t = ang + k as f64 * std::f64::consts::TAU;
-                if t >= t0 && t <= t1 {
+                // The sweep may run backwards (t1 < t0).
+                if t >= t0.min(t1) && t <= t0.max(t1) {
                     best = Some(t);
                     break;
                 }
@@ -981,7 +997,8 @@ fn closest_point_3d(curve: &Curve3, p: Point3) -> (f64, f64) {
             let mut best = None;
             for k in -2..=2 {
                 let t = ang + k as f64 * std::f64::consts::TAU;
-                if t >= t0 && t <= t1 {
+                // The sweep may run backwards (t1 < t0).
+                if t >= t0.min(t1) && t <= t0.max(t1) {
                     best = Some(t);
                     break;
                 }

@@ -798,3 +798,34 @@ Result: 11 of 23 pass (was 3); the rest are `xfail` with the observed error:
 sphere seam-side caps (open result), sphere tilted (mesh is empty), cone
 hyperbola (triangulate), cone through axis (pcurve leaves domain), cone oblique
 and base-edge (mesh is empty). Existing suite unchanged (cargo 195, pytest green).
+
+### Step 2 — sphere sections (done; found and fixed 6 more bugs)
+
+Exact conic clipping (`clip_ellipse_to_faces` + `plane_ellipse_clipped_cuts`): the
+analytic circle is cut into arcs that lie strictly inside both faces; each boundary
+is the midpoint of the two tolerance-band edges (strict inside / not outside), found
+by bisection, with periodic images of `u` so the band is symmetric at a seam. All
+plane-sphere sections go through it (the old whole-circle code assigned both
+half-circles to one sphere face, wrong for the four-face sphere). Bugs it exposed:
+
+1. `SsiPcurve2::eval` projected `u` into [0, 2π): an arc ending on the seam of a
+   face spanning [π, 2π] came out at 0. Now continuous along the arc (referenced
+   to its midpoint).
+2. `Curve::closest_point` for an `Arc` with a backwards sweep (t1 < t0, the
+   meridians) returned an endpoint, so cut vertices never split them.
+3. `split_edges` discarded split parameters on a reversed edge (`retain` assumed
+   t0 < t1).
+4. `mesher::unwrap_loop_u` resolved the half-period jump at a pole by `round` to
+   +2π; a half-period jump is a pole traversal and must be left alone.
+5. `mesher::loop_points` and `dedupe_loop` treated two uv images of one pole
+   vertex as a duplicate and dropped one, leaving a chord instead of the pole
+   segment; and the triangles that repeat a vertex id are now dropped.
+6. Test input of `test_boolean_errors` that exercised "open result" now succeeds
+   or fails differently; replaced with sphere − translated smaller sphere and the
+   tool-union case with 8 over-deep tools.
+
+Matrix: 17 of 23 pass (was 3 at the start of the run). Remaining xfail: cylinder
+tilted/steep ("mesh is empty"), sphere half-through-centre (cut coincides with the
+equator edge), cap near the pole (triangulation), sphere tilted (empty), cone
+through-axis (pcurve domain), cone oblique and base-edge (empty). Full pytest and
+cargo green (cargo 195/2; pytest all, 2m20s).
