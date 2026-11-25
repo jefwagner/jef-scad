@@ -1002,3 +1002,16 @@ test). Cases that start exactly at a profile join or a seam vertex (a tool face
 through the join of line and arc, or through a hole's seam vertex) are degenerate
 and were moved off the vertex; they are not covered.
 Counts: cargo 199 / 2 ignored; pytest all green + 11 xfail.
+
+### Steps 4 and 5 — end-to-end examples and scale checks (done)
+
+`tests/test_plane_arc_extrusion.py` (all × {1, 1e-3, 1e3}): a plate with a rounded-end
+slot (through, blind, flush top, turned 25°), a D-shaped hole (through, at the plate
+edge), a rounded-rectangle pocket and boss, a boss overlapping the plate, an
+intersection, and a label engraved into the flat face of a D solid with
+`dice.engrave_on_face`. `tests/test_scale_curved.py` gained three arc cases
+(stadium end cut, stadium slab-through, plate with slot) over 1e-6 … 1e6: all 33 cells
+pass without new epsilons (the scale-dependent issues found earlier were mixed units
+in the same defects listed under Step 3).
+Counts: cargo 199 / 2 ignored (206 lib); pytest 665 collected = 643 passed / 22 xfailed
+(~5m25s; +155 tests, +2 min from the matrices, a quarter of it the finer cap polygons).

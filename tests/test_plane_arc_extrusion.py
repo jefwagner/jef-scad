@@ -61,6 +61,26 @@ def ring_path(outer=2.0, inner=1.0):
     )
 
 
+def rounded_rect_path(w=1.6, h=1.0, r=0.3):
+    """A w x h rectangle with corner radius r, lower left corner at the origin."""
+    return (
+        js.Path2D()
+        .start_contour(r, 0)
+        .line_to(w - r, 0)
+        .arc_to(w - r, r, r, -PI / 2, 0)
+        .line_to(w, h - r)
+        .arc_to(w - r, h - r, r, 0, PI / 2)
+        .line_to(r, h)
+        .arc_to(r, h - r, r, PI / 2, PI)
+        .line_to(0, r)
+        .arc_to(r, r, r, PI, 3 * PI / 2)
+        .close()
+        .finish()
+    )
+
+
+RR_AREA = 1.6 * 1.0 - (4 - PI) * 0.3 * 0.3
+
 L, R, H = 2.0, 0.5, 1.0  # stadium: straight length, end radius, height
 
 
@@ -199,8 +219,11 @@ def tool_case(name, s):
 
     plate = sc(js.cuboid(*PLATE).translate(-1.0, -1.5, 0.0))
 
-    def tool(path, z0, z1, dx=0.0):
-        return sc(js.extrude(path, z1 - z0).translate(dx, 0.0, z0))
+    def tool(path, z0, z1, dx=0.0, turn=0.0, dy=0.0):
+        node = js.extrude(path, z1 - z0)
+        if turn:
+            node = node.rotate_z(turn)
+        return sc(node.translate(dx, dy, z0))
 
     stad = stadium_path(L, R)
     return {
@@ -241,6 +264,21 @@ def tool_case(name, s):
             PLATE_VOLUME + STAD_AREA * 0.6,
             1,
         ),
+        "roundrect-pocket": (
+            js.difference(plate, tool(rounded_rect_path(), 0.4, 1.5, dx=0.2, dy=-0.5)),
+            PLATE_VOLUME - RR_AREA * 0.6,
+            1,
+        ),
+        "roundrect-boss-overlapping": (
+            js.union(plate, tool(rounded_rect_path(), 0.6, 1.6, dx=0.2, dy=-0.5)),
+            PLATE_VOLUME + RR_AREA * 0.6,
+            1,
+        ),
+        "slot-turned-25-degrees": (
+            js.difference(plate, tool(stad, -0.5, 1.5, turn=math.radians(25))),
+            PLATE_VOLUME - STAD_AREA * 1.0,
+            1,
+        ),
         "stadium-intersect-plate": (
             js.intersection(sc(js.cuboid(*PLATE).translate(-0.2, -1.5, 0.0)), tool(stad, 0.2, 0.8)),
             # plate x in [-0.2, 3.8]: the stadium without the end cap beyond x < -0.2
@@ -259,6 +297,9 @@ TOOL_NAMES = [
     "d-hole-at-edge",
     "boss-on-top",
     "boss-overlapping",
+    "roundrect-pocket",
+    "roundrect-boss-overlapping",
+    "slot-turned-25-degrees",
     "stadium-intersect-plate",
 ]
 _COINCIDENT_CURVED = (
