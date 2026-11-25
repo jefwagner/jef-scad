@@ -676,3 +676,89 @@ The oracle (two solids, 450π) is unchanged.
   scale-sensitivity), run report `notes/unsupervised-2026-11-24-compile-cache.md`.
   Final: cargo 192 / 2 ignored (199 lib), pytest 337 passed / 1 xfailed, 1m20s.
   Budget: 6 of 6 steps, 7 commits of 12 (before the final docs commit), < 1 h of 4 h.
+
+## Run 21 — anisotropic uv tolerances, curved scale sweep (2026-11-25)
+
+- Start: 2026-11-25T00:18:59Z, branch `agent/anisotropic-uv`, start commit
+  `20a105d`. Budget: 6 steps / 14 commits / 5 h (Pro plan; no spend tracking).
+- Baseline: `cargo test` 192 passed / 2 ignored; pytest 337 passed / 1 xfailed
+  (squares at 1e5); fmt/clippy clean.
+
+### Step 1 — isotropic-uv sites (survey)
+
+| Site | What it does | Isotropic? | Action |
+|---|---|---|---|
+| `pip2d::classify_sampled` | `eps`, `boundary_eps = max(eps, 1e-9*diag)`, parallel/collinear tests all from the uv bbox **diagonal** | yes — the root | normalize uv per axis inside (Step 2) |
+| `brep::point_in_face` | calls `classify_sampled` | inherits | none |
+| `brep::face_uv_scale` / `check_winding` | `1e-9 * bbox diagonal` winding eps | yes | per-axis (area-based) |
+| `boolean.rs` ~12 callers of `point_in_face` / `classify_sampled` | inherit from above | inherits | none |
+| `boolean.rs::uv_area_eps`, `points_of` dup distance | area / distance floors (added last run) | `uv_area_eps` is per-axis; `points_of` mixes u and v extents | make `points_of` per-axis |
+| `mesher.rs` ~476 (`span`), 924/978 (`scale`, `1e-7`, `1e-11`) | uv-grid detection and pcurve / dedupe tolerance | partly | audit in Step 2 |
+| `coplanar.rs::scale_of` | works in plane-frame (isotropic world) uv | no | leave |
+
+- Pinned (Rust, `#[ignore]` until Step 2): `pip2d::tests::anisotropic_uv_very_short_v`
+  (v extent 2e-9, u 1) and `..._very_long_v` (v extent 1e8) — fail as predicted
+  (center classified OnBoundary; near-corner point misclassified). End-to-end
+  targets already in `tests/test_scale_robust.py`: squares at 1e5 (xfail) and
+  1e-8 / 1e-9 (`pytest.raises`).
+
+### Step 2 — per-axis uv tolerance (done)
+
+- `pip2d::classify_sampled` (the root; every `point_in_face`/classification in
+  brep, boolean, raycast and mesher goes through it) now maps contours and
+  query to the unit square by the contour bbox per axis (on the fly, no copy),
+  so `eps`, `boundary_eps` and the parallel/collinear tests are dimensionless
+  fractions of each axis' own extent. Even-odd parity is affine-invariant.
+- `brep::check_winding`: eps is now `1e-9 * du * dv` (an area), via
+  `face_uv_extent`. `mesher.rs`: horizontal/vertical grid-line detection and
+  loop point dedupe/zero-area tests use per-axis tolerances. `boolean.rs`
+  `points_of`: per-axis duplicate distance. `coplanar.rs` untouched (plane-frame
+  world uv, isotropic). `mesher::validate_face_pcurves` unchanged (a gross
+  consistency check using the larger axis scale).
+- Ignored Rust tests un-ignored; both pass. The 1e5 squares xfail now XPASSes.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green, 1m33s (was 1m20s;
+  d8 + 8 labels first compile 2.9 s -> 3.2 s, ~10% from the per-call mapping).
+
+### Step 3 — planar scale range closed (done)
+
+- Squares at 1e5 passed after Step 2. Squares failed at 1e-9..3e-8 for a second,
+  independent reason: `raycast.rs` extrusion hit slack `h < -1e-9 || h >
+  height + 1e-9` was absolute, i.e. half the height of a 2e-9-tall tool, so
+  point-in-solid on tiny tools misclassified (non-monotonic: 1e-10 and 1e-7
+  worked, 1e-8 did not). Now `1e-9 * height`.
+- Validated range, octahedron with 8 squares: **1e-10 .. 1e10** (tested 13
+  points); 8 glyph labels: **1e-8 .. 1e8** (tested 8 points; 1e-10 also passes
+  with 4e-8 relative volume drift). No xfail remains in the Python suite.
+- The "tiny scale raises" test from the previous run was replaced by passing
+  tests (the error was a symptom). The no-op guard stays, with Rust unit tests.
+- Counts: cargo 195 / 2 ignored; pytest all green (no xfails), 1m46s.
+
+### Steps 4–5 — curved scale sweep and fixes (done)
+
+- Step 4 (measure only, commit `8cdb9c2`): 6 curved cases x 7 scales; plane/
+  cylinder analytic fully robust, numeric SSI (cyl/cyl, sphere/sphere) broken at
+  both ends.
+- Step 5 root causes (all units/absolute bugs; see the table in
+  `notes/tolerance-audit.md`): dimensionless `|n_a x n_b|` compared with a
+  length-scaled threshold (`numeric.rs`); length scale floored at 1 with a
+  `1e-4` step floor; **plane pcurves given angular seam logic** in
+  `NumericPcurve2::eval` and `numeric_u_shift` (2*pi error for models larger than
+  ~4 units). Result: all curved cells pass from 1e-4 to 1e4, plus 0.1 and 4;
+  four cells at 1e-6/1e6 stay xfail.
+- Counts: cargo 195 / 2 ignored (202 lib); pytest all green incl. 66 curved
+  cells (4 xfail), 2m19s total.
+- Step 5 addendum: two more units bugs found by extending the sweep to 1e-6 and
+  1e6: `geom.rs::roots_quadratic` (mixed-unit coefficient normalisation; broke
+  plane/cylinder booleans at 1e6) and `find_numeric_seeds` (3D snap/dedupe from
+  angular uv extents; broke Steinmetz at 1e-6). Only truncated Steinmetz at 1e-6
+  remains xfail. Counts: cargo 195 / 2 ignored (202 lib); pytest green (1 xfail
+  in the curved sweep), 2m20s.
+
+### Step 6 + bonus (done)
+
+- Docs: `spec/boolean-ops.md` §11.1 (per-axis rule, dimensionless thresholds,
+  validated ranges), `notes/remaining-work.md`, `notes/tolerance-audit.md`,
+  report `notes/unsupervised-2026-11-25-anisotropic-uv.md`, AGENTS.md status.
+- Bonus: `engrave_on_face` depth warning (+2 tests).
+- Final: cargo 195 / 2 ignored (202 lib); pytest 413 collected, 412 passed /
+  1 xfailed; fmt/clippy clean.

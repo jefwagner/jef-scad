@@ -323,6 +323,9 @@ def engrave_on_face(
 ) -> Node:
     """Engrave ``path`` into one face of ``node`` and return the result."""
     frame = _coerce_frame(face, up, rotate)
+    # Compiled node results are cached, so reading the faces here for the
+    # thickness check does not cost a second compile.
+    _warn_if_too_deep(node.faces(), frame, depth)
     # A tiny positive overcut keeps the tool caps off the die face. This is
     # still visually flush, but avoids the coplanar multi-solid case for text
     # with several disconnected glyphs.

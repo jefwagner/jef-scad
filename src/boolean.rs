@@ -377,13 +377,17 @@ fn boolean_core(
             } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
                 plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
             } else if let (Some(pl), Surface::Cylinder(cyl)) = (planar_surface(&surf_a), &surf_b) {
-                if pl.normal().dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(1.0) {
+                if pl.normal().dot(cyl.axis).abs()
+                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
+                {
                     numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
                 } else {
                     plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)?;
                 }
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                if pl.normal().dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(1.0) {
+                if pl.normal().dot(cyl.axis).abs()
+                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
+                {
                     numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                 } else {
                     plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)?;
@@ -764,7 +768,7 @@ fn split_edges(
         let span = (e.t1 - e.t0).abs().max(1e-12);
         ts.retain(|t| *t > e.t0 + 1e-9 * span && *t < e.t1 - 1e-9 * span);
         ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        ts.dedup_by(|a, b| (*a - *b).abs() <= tol.eps_rel * span.max(1.0));
+        ts.dedup_by(|a, b| (*a - *b).abs() <= tol.eps_rel * span.max(crate::tolerance::MIN_SCALE));
         if ts.is_empty() {
             continue;
         }
@@ -1200,7 +1204,7 @@ fn plane_plane_line(a: &Plane, b: &Plane, tol: &Tolerance) -> Option<(Point3, Po
     let nb = b.normal();
     let dir = na.cross(nb);
     let scale = na.length() * nb.length();
-    if dir.length() <= 1e-10 * scale.max(1.0) {
+    if dir.length() <= 1e-10 * scale.max(crate::tolerance::MIN_SCALE) {
         return None;
     }
     let dir = dir.normalize()?;
@@ -1290,7 +1294,7 @@ fn clip_line_to_faces(
 fn plane_cylinder_ellipse(plane: &Plane, cyl: &Cylinder) -> Option<Ellipse3> {
     let n = plane.normal();
     let denom = n.dot(cyl.axis);
-    let scale = cyl.radius.max(1.0);
+    let scale = cyl.radius.max(crate::tolerance::MIN_SCALE);
     if denom.abs() <= 1e-12 * scale {
         return None;
     }
@@ -1460,7 +1464,7 @@ fn plane_cylinder_cuts(
 ) -> Result<()> {
     let n = plane.normal();
     let denom = n.dot(cyl.axis);
-    if denom.abs() <= 1e-12 * cyl.radius.max(1.0) {
+    if denom.abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
         // Plane parallel to the axis: empty or one/two ruling lines.
         let dist = (n.dot(cyl.p0 - plane.p0)).abs();
         if dist > cyl.radius + snap {
@@ -1524,7 +1528,7 @@ fn plane_cylinder_cuts(
         vlo = vlo.min(v);
         vhi = vhi.max(v);
     }
-    let on_rim = vhi - vlo <= 1e-7 * (vmax - vmin).max(1.0)
+    let on_rim = vhi - vlo <= 1e-7 * (vmax - vmin).max(crate::tolerance::MIN_SCALE)
         && (((vlo - vmin).abs() <= snap) || ((vhi - vmax).abs() <= snap));
     if on_rim {
         let va = snap_vertex(ctx, p0, snap);
@@ -1556,7 +1560,7 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
     let n = plane.normal();
     let d = n.dot(plane.p0);
     let signed = d - n.dot(sphere.center);
-    if signed.abs() >= sphere.radius - 1e-12 * sphere.radius.max(1.0) {
+    if signed.abs() >= sphere.radius - 1e-12 * sphere.radius.max(crate::tolerance::MIN_SCALE) {
         return None;
     }
     let radius = (sphere.radius * sphere.radius - signed * signed)
@@ -1787,7 +1791,16 @@ fn find_numeric_seeds(
             }
         }
     }
-    let snap = 1e-9 * (umax - umin).max(vmax - vmin).max(1.0);
+    // Both are 3D distances (a signed distance and a seed spacing), so they come
+    // from the face's 3D size. They used to come from the uv extents, where `u`
+    // is an angle: 1e-6 * 2*pi exceeded a 1e-6-radius model and every seed after
+    // the first was discarded as a duplicate.
+    let length = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let snap = 1e-9 * length;
     let mut out: Vec<(Point3, Point3)> = Vec::new();
     for j in 0..=n {
         for i in 0..=n {
@@ -1857,10 +1870,7 @@ fn find_numeric_seeds(
                 let Some(dir) = dir.normalize() else {
                     continue;
                 };
-                if !out
-                    .iter()
-                    .any(|(p, _)| p.distance(seed) <= 1e-6 * (umax - umin).max(1.0))
-                {
+                if !out.iter().any(|(p, _)| p.distance(seed) <= 1e-6 * length) {
                     out.push((seed, dir));
                 }
             }
@@ -1880,6 +1890,16 @@ fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -
 }
 
 fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
+    // Only angular `u` (cylinder, cone, sphere) is periodic. On a plane or an
+    // extrusion `u` is a length (or a normalized parameter): shifting it by 2*pi
+    // moves the pcurve 2*pi away from its 3D curve, and made models larger than
+    // ~1.6 units fail ("pcurve is inconsistent", error exactly 6.283).
+    if !matches!(
+        ctx.surface(ctx.face(face).surface),
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+    ) {
+        return 0.0;
+    }
     let (umin, _, _, _) = face_uv_range(ctx, face);
     if umin > std::f64::consts::FRAC_PI_2 {
         std::f64::consts::TAU
@@ -2063,6 +2083,9 @@ fn numeric_ssi_cuts(
     cuts: &mut Vec<CutSeg>,
 ) -> Result<()> {
     let seeds = find_numeric_seeds(ctx, fa, fb, surf_a, surf_b);
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!("NUMSSI {fa:?} {fb:?} seeds={}", seeds.len());
+    }
     if seeds.is_empty() {
         return Ok(());
     }
@@ -2070,8 +2093,8 @@ fn numeric_ssi_cuts(
         .face_bbox(fa)
         .union(&ctx.face_bbox(fb))
         .diagonal()
-        .max(1.0);
-    let step = (0.004 * scale).max(1e-4);
+        .max(crate::tolerance::MIN_SCALE);
+    let step = 0.004 * scale;
     let mut covered: Vec<Point3> = Vec::new();
     let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
     let mut march_failed = false;
@@ -2132,8 +2155,8 @@ fn numeric_branch_cuts(
         .face_bbox(fa)
         .union(&ctx.face_bbox(fb))
         .diagonal()
-        .max(1.0);
-    let step = (0.004 * scale).max(1e-4);
+        .max(crate::tolerance::MIN_SCALE);
+    let step = 0.004 * scale;
     let covered_tol = 0.03 * scale;
     let cluster_tol = 0.03 * scale;
     let mut covered: Vec<Point3> = Vec::new();
@@ -2172,6 +2195,16 @@ fn numeric_branch_cuts(
                 inside_a,
                 inside_b,
             );
+            if std::env::var("JEF_DEBUG").is_ok() {
+                match &trace {
+                    Ok(t) => eprintln!(
+                        "BRANCH k={k} stop={:?} nodes={}",
+                        t.stop,
+                        t.curve.nodes.len()
+                    ),
+                    Err(e) => eprintln!("BRANCH k={k} err={e}"),
+                }
+            }
             let Ok(trace) = trace else {
                 continue;
             };
@@ -2786,28 +2819,35 @@ fn split_face_candidates(
 
     fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
         let mut pts: Vec<Point2> = Vec::new();
-        // Duplicate-point distance: the historical absolute 1e-12, shrunk for
-        // loops smaller than one uv unit so a few-1e-9 loop keeps its corners.
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        // Duplicate-point distance: the historical absolute 1e-12, shrunk per
+        // axis for loops smaller than one uv unit so a few-1e-9 loop keeps its
+        // corners (uv is anisotropic: each axis uses its own extent).
+        let (mut lo, mut hi) = (
+            Point2::new(f64::INFINITY, f64::INFINITY),
+            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
         for h in hes {
             for p in &h.points {
-                lo = lo.min(p.u.min(p.v));
-                hi = hi.max(p.u.max(p.v));
+                lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+                hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
             }
         }
-        let dup = 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let (dup_u, dup_v) = (axis(lo.u, hi.u), axis(lo.v, hi.v));
+        let is_dup =
+            |a: Point2, b: Point2| (a.u - b.u).abs() <= dup_u && (a.v - b.v).abs() <= dup_v;
         for h in hes {
             for &p in &h.points {
                 let keep = match pts.last() {
                     None => true,
-                    Some(q) => q.distance(p) > dup,
+                    Some(q) => !is_dup(*q, p),
                 };
                 if keep {
                     pts.push(p);
                 }
             }
         }
-        if pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= dup {
+        if pts.len() > 1 && is_dup(pts[0], *pts.last().unwrap()) {
             pts.pop();
         }
         pts

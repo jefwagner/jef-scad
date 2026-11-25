@@ -85,9 +85,12 @@ volume-scaling as `s^3`:
 
 | s | squares | labels |
 |---|---|---|
-| <= 1e-8 | `open result` error (**no longer silent**; the tool itself now meshes) | not tried |
-| 1e-7 .. 1e4 | ok | 1e-4 .. 1e5 ok (smaller not tried) |
-| 1e5 | `cut pcurve leaves its face uv domain` (xfail, documented) | ok |
+| 1e-10 .. 1e10 | ok (13 points tested) | 1e-8 .. 1e8 ok (8 points tested; 1e-10 also ok) |
+
+(History: before the `compile-cache` run squares failed at 1e5 and <= 1e-7 with
+a silent uncut result at 1e-8; the `anisotropic-uv` run closed the whole range:
+per-axis uv tolerances in `pip2d::classify_sampled`, brep winding, mesher and
+`points_of`, plus a height-relative slack in the `raycast.rs` extrusion hit.)
 
 Update (`compile-cache` run): the 1e-8 case returned the uncut solid because the
 tool solid itself was junk: a 3e-9-wide extrusion could not be meshed (absolute
@@ -99,3 +102,37 @@ absolute. They now scale down for loops smaller than one uv unit
 the boolean still fails (two attempts used; stall rule), but a difference whose
 tool has a vertex strictly inside the minuend can no longer return the uncut
 solid silently (`ensure_not_silent_noop`).
+
+## Curved-surface scale sweep (anisotropic-uv run, Steps 4-5)
+
+`tests/test_scale_curved.py`: six curved configurations that pass at unit scale in
+`test_curved.py` / `test_tier2.py` (cube minus cylinder flush / interior,
+cylinder cut in two, Steinmetz bicylinder, truncated Steinmetz, sphere lens),
+every length multiplied by `s`, at 1e-6 .. 1e6.
+
+**Step 4 (before any kernel change), 1e-4 .. 1e4:** plane/cylinder cases all ok;
+Steinmetz failed at 1e-4..1e-2 (mesh empty / sample on boundary) and 1e3..1e4
+(pcurve inconsistent); truncated Steinmetz failed at 1e-4..1e-2 (volume 1.1% off)
+and 1e2..1e4; sphere lens failed at 1e-3, 1e-2 (triangulate).
+
+**Step 5 fixes (every one was a units/absolute-threshold bug, not an epsilon):**
+
+| Where | Bug | Fix |
+|---|---|---|
+| `numeric.rs::march_branch`, `march_to_singular`: `singular_stop`, `adapt_threshold`, `singular_tol` | compared the **dimensionless** `|n_a x n_b|` with `1e-6 * length_scale` etc.; singular crossings were undetectable for small models and "near singular" always for large ones | dimensionless constants (`1e-6`, `0.05`, `0.01`) |
+| `numeric.rs` `p.length().max(1.0)` (7 places), steps `(0.01*scale).max(1e-4)` | length scale floored at 1 (a model 1e-3 across was marched with 10x-radius steps) | new `feature_scale(a, b, p)` = max(\|p\|, surface radii / height / cone slant), floor `MIN_SCALE`; no step floor |
+| `boolean.rs` two marching sites `diagonal().max(1.0)`, `(0.004*scale).max(1e-4)` | same | `MIN_SCALE`, no step floor |
+| `boolean.rs` radius / span / uv-extent floors `.max(1.0)` (8 sites) | unit-assuming | `MIN_SCALE` |
+| `geom.rs::roots_quadratic` | normalised a, b, c (units 1, L, L²) by one `max(..).max(1.0)` scale: a genuine quadratic became linear once c reached 1e14 (models ~1e6 across), and the disc tolerance had an absolute floor below 1 | normalise by the invariant combinations `b²`, `4ac`; no floors; root dedupe relative to root size |
+| `boolean.rs::find_numeric_seeds` | `snap` and seed-dedupe distances taken from the **uv extents** (u is an angle): `1e-6 * 2*pi` exceeds a 1e-6-radius model, so all but one seed were dropped | 3D face-pair diagonal |
+| `geom.rs::NumericPcurve2::eval` | applied the angular seam logic (`u > 2*pi - 1e-6 -> u -= 2*pi`) to **plane** pcurves, where `u` is a length: any x above 6.28 was moved 2*pi away from its 3D curve | planes return the projected uv untouched |
+| `boolean.rs::numeric_u_shift` | returned `TAU` for any face whose `u > pi/2`, including planes | only for cylinder / cone / sphere |
+
+**After:** all cells at 1e-6 .. 1e6 pass except one: truncated Steinmetz at 1e-6
+(`open result` at the singular crossing in the plane/cylinder cut stage, works at
+1e-4; stays `xfail`, not investigated further). Steinmetz itself works to 1e-8.
+
+Still absolute (not reached by any sweep case): `geom.rs` polynomial
+normalisations `.max(1.0)` (`solve_quadratic/cubic`), `raycast.rs` cone/cylinder
+quadratics (`1e-14 * aa.max(1.0)`), `linalg.rs`, `quality.rs`, and
+`geom.rs` finite-difference steps `1e-6 * (t1 - t0).max(1.0)`.

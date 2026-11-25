@@ -2,8 +2,8 @@
 
 Status: active roadmap  
 Last updated: 2026-11-24  
-Baseline: `cargo test` 192 passed / 2 ignored (199 with `--features
-extension-module --lib`); `pytest` 337 passed / 1 xfailed (squares at 1e5).
+Baseline: `cargo test` 195 passed / 2 ignored (202 with `--features
+extension-module --lib`); `pytest` 412 passed / 1 xfailed (truncated Steinmetz at 1e-6), ~2m20s.
 
 This file is the single running inventory of work not yet finished. Update it
 when an item lands: tick the item, move it to the completed section, and record
@@ -178,13 +178,14 @@ Capture this as an SSI support matrix:
       bbox-connected group partitioning, richer boolean errors, shape-aware text
       fit and `EngravingWarning`. See that note's "Resolution" and
       `notes/tolerance-audit.md`.
-- [ ] Finish the tolerance audit on the curved-SSI path (`numeric.rs` `.max(1.0)`
-      floors, marching step `(0.004*scale).max(1e-4)`, `1e-12`..`1e-15`
-      degeneracy tests); the list is in `notes/tolerance-audit.md`.
-- [ ] Squares at 1e5 (`cut pcurve leaves its face uv domain`; anisotropic
-      natural-uv tolerances: one isotropic eps for `u` in [0,1] and `v` in model
-      units) and below ~1e-7 (now an `open result` error, not silent; see
-      `notes/tolerance-audit.md`). Squares work 1e-7 .. 1e4.
+- [x] Curved-SSI scale audit — done 2026-11-25 (`agent/anisotropic-uv`): six
+      curved configurations pass from 1e-6 to 1e6 (`tests/test_scale_curved.py`),
+      after fixing mixed-unit thresholds in `numeric.rs`, `geom.rs`
+      (`roots_quadratic`, `NumericPcurve2`) and `boolean.rs`. One xfail cell:
+      truncated Steinmetz at 1e-6. Remaining absolute thresholds not reached by
+      any case are listed in `notes/tolerance-audit.md`.
+- [x] Squares/labels scale range — done 2026-11-25: per-axis uv tolerances in
+      `pip2d::classify_sampled`; squares 1e-10 .. 1e10, labels 1e-8 .. 1e8.
 - [x] Silent no-op difference — now an error (`ensure_not_silent_noop`,
       2026-11-24 `compile-cache`).
 - [x] Flush (zero-overcut) tool caps — fixed 2026-11-24 (`compile-cache`):

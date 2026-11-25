@@ -112,3 +112,23 @@ def test_curved_parts_skip_the_thickness_check():
     top = next(f for f in cyl.faces() if f["surface"] == "plane" and f["normal"][2] > 0.9)
     frame = dice.face_frame(top)
     assert dice._ray_depth(cyl.faces(), frame) is None
+
+
+def test_engrave_on_face_depth_past_the_opposite_side_warns():
+    node = octahedron()
+    path = js.font_text(FONT, "A", target_size=0.3, margin=0.1)
+    with pytest.warns(dice.EngravingWarning, match="exceeds the part thickness"):
+        try:
+            dice.engrave_on_face(node, node.faces()[0], path, depth=1.3)
+        except RuntimeError:
+            # Cutting through may also fail in the boolean; the warning is the
+            # point of this test.
+            pass
+
+
+def test_engrave_on_face_shallow_depth_does_not_warn():
+    node = octahedron()
+    path = js.font_text(FONT, "A", target_size=0.3, margin=0.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", dice.EngravingWarning)
+        dice.engrave_on_face(node, node.faces()[0], path, depth=0.05)

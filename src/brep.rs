@@ -881,8 +881,11 @@ impl Context {
                 Some(f) => self.face(f),
                 None => continue,
             };
-            let scale = self.face_uv_scale(self.face_of_loop(li).unwrap());
-            let eps = 1e-9 * scale.max(crate::tolerance::MIN_SCALE);
+            // `area` is a uv area, so its tolerance is a fraction of the face's
+            // uv bounding-box *area* (per-axis extents; uv is anisotropic).
+            let (su, sv) = self.face_uv_extent(self.face_of_loop(li).unwrap());
+            let eps =
+                1e-9 * su.max(crate::tolerance::MIN_SCALE) * sv.max(crate::tolerance::MIN_SCALE);
             // Boundary orientation is consistent with the outward normal:
             // Aligned faces have CCW outers, AntiAligned faces CW outers.
             let sign = match face.sense {
@@ -905,7 +908,8 @@ impl Context {
         Ok(())
     }
 
-    fn face_uv_scale(&self, f: FaceId) -> f64 {
+    /// Per-axis extents `(du, dv)` of the face's uv bounding box.
+    fn face_uv_extent(&self, f: FaceId) -> (f64, f64) {
         let face = self.face(f);
         let mut lo = Point2::new(f64::INFINITY, f64::INFINITY);
         let mut hi = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -922,7 +926,7 @@ impl Context {
                 }
             }
         }
-        hi.distance(lo)
+        (hi.u - lo.u, hi.v - lo.v)
     }
 
     fn check_curve_consistency(
@@ -953,7 +957,8 @@ impl Context {
                 if err > 1e-7 * r {
                     return topology(format!(
                         "coedge {ci:?} pcurve is inconsistent with its 3D curve \
-                         (face {face_id:?}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                         (face {face_id:?} on a {}, t={t:.6}, error {err:.3e}, tolerance {:.3e})",
+                        surface.type_name(),
                         1e-7 * r
                     ));
                 }

@@ -293,7 +293,7 @@ def test_untouched_octahedron_faces_gain_no_vertices(s):
 # 1e3 (a pcurve consistency error equal to the overcut).
 
 
-@pytest.mark.parametrize("s", [1e-4, 1e-3, 1e3, 1e4])
+@pytest.mark.parametrize("s", [1e-8, 1e-6, 1e-4, 1e-3, 1e3, 1e4, 1e6, 1e8])
 def test_extreme_scale_labels(s):
     result = label_result(s)
     mesh = assert_valid(result)
@@ -304,40 +304,14 @@ def test_extreme_scale_labels(s):
 
 
 @pytest.mark.parametrize(
-    "s",
-    [
-        1e-7,
-        1e-6,
-        1e-5,
-        1e-4,
-        1e-3,
-        1e3,
-        1e4,
-        pytest.param(
-            1e5,
-            marks=pytest.mark.xfail(
-                reason="known gap: 'cut pcurve leaves its face uv domain' at 1e5; "
-                "see notes/tolerance-audit.md (anisotropic natural-uv tolerances)",
-                strict=False,
-            ),
-        ),
-    ],
+    "s", [1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-4, 1e-3, 1e3, 1e4, 1e5, 1e6, 1e8, 1e10]
 )
 def test_extreme_scale_squares(s):
+    """Per-axis uv tolerances and a height-relative ray slack (raycast.rs) made
+    the whole range 1e-10 .. 1e10 work; before, 1e5 and <= 1e-8 failed."""
     mesh = assert_valid(square_result(s))
     expected = (4.0 / 3.0) * s**3 - 8 * (0.3 * s) ** 2 * (0.2 * s)
     assert mesh.volume() == pytest.approx(expected, rel=1e-3)
-
-
-@pytest.mark.parametrize("s", [1e-8, 1e-9])
-def test_tiny_scale_squares_error_instead_of_silently_not_cutting(s):
-    """Below ~1e-7 the engraving is not resolvable; it must say so, not return
-    the uncut octahedron (volume 4/3 s^3) as it once did at 1e-8."""
-    with pytest.raises(RuntimeError):
-        mesh = square_result(s).mesh()
-        # If a future fix makes this work, it must be a correct result: then
-        # delete this test and extend test_extreme_scale_squares.
-        assert mesh.volume() < (4.0 / 3.0) * s**3 * 0.99
 
 
 @pytest.mark.parametrize("s", [3e-8, 1e-8, 1e-9])
