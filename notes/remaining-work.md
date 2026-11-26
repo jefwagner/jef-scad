@@ -269,7 +269,13 @@ surface end-to-end (mesh/raycast/PIS) before adding its boolean cases.
 
 ---
 
-## 6. STEP export
+## 6. STEP export — first slice DONE 2026-11-26 (`agent/step-export`)
+
+`Node.export_step` writes AP242 B-reps with exact surfaces (see `spec/meshing-export.md` §6.4,
+`notes/step-validation.md`). Open: STEP import; an exact form for numeric intersection curves (they
+give a named error today: a B-spline interpolation would be an approximation); a read by a real CAD
+kernel (the in-repo reader is the only check; the OCP gate could not run here); `Mesh` export.
+The original scope notes follow.
 
 Out of scope in the original run; now a planned feature.
 

@@ -38,6 +38,7 @@ pub mod raycast;
 pub mod refine;
 pub mod revolve;
 pub mod solver;
+pub mod step;
 pub mod tolerance;
 pub mod transform;
 

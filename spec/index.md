@@ -23,7 +23,8 @@ An analytic boundary-representation (b-rep) solid-modeling kernel:
   into one cuboid face.
 
 The design is deliberately **STEP-mappable** (surface taxonomy in
-`geometry.md`), but STEP export/import is out of scope for this run.
+`geometry.md`); **STEP export** (`Node.export_step`, AP242) is implemented
+(`meshing-export.md` §6.4). STEP import is out of scope.
 
 ## Normative language
 

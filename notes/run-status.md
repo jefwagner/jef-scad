@@ -1600,3 +1600,46 @@ tolerance, named errors).
 - Pattern of 12 engraved cubes on a circle: 0.12 s by b-rep transform, 0.67 s engraving each in place.
 - Final counts: cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures, 35 xfailed,
   8 xpassed, 46 skipped (oracle cannot take the map / named-error cells).
+
+---
+
+# Run 2026-11-26 (3) — STEP export (`agent/step-export`)
+
+- **Start:** 2026-11-26T15:30:12Z. Budget 6 steps / 14 commits / 3 h.
+- **Baseline (main `1648b3c`):** cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures,
+  35 xfailed, 46 skipped.
+
+### Step 1 — reader and probes (done)
+
+- `tests/step_reader.py`: a Part-21 parser (header, data section, complex entities, typed values) and an AP242 B-rep
+  checker: references resolve, units, closed loops (with orientation flags), closed shells (each edge used twice,
+  once per direction), edge samples and vertices on their curve and both faces' surfaces, the outward-normal check
+  per face (the outer loop's vector area against the average of the surface normals times `same_sense`),
+  planar volume by the divergence theorem, and agreement with the kernel (face count, per-kind counts, solid count,
+  bounding box). Geometry evaluated: points, lines, circles, ellipses, B-splines (de Boor), planes, cylinders,
+  cones, spheres, tori, linear extrusions of conics/B-splines.
+- `tests/test_step_export.py`: the reader accepts a hand-written AP242 unit cube and rejects an open shell, a
+  vertex off its surface and a dangling reference; the probe corpus (22 parts: every primitive, extruded
+  line/arc/ellipse/Bezier outlines, a glyph, revolves incl. torus and partial sweeps, bore, sphere minus box,
+  two solids, a void, the engraved die, mirrored, stretched, rotated boolean), the named-error case (Steinmetz),
+  and the header test are xfail until Step 3.
+- Independent gate: `cadquery-ocp` installs in a throwaway venv but cannot import (no `libGL.so.1`, no root, no
+  apt lists); installing another package (`gmsh`) to get an OpenCascade reader was refused by the permission
+  classifier and was not pursued. So the OCP gate is unavailable here; the manual FreeCAD procedure goes in
+  `notes/step-validation.md`.
+
+### Steps 2-5 — writer, topology, colors, units, validation (done)
+
+- `src/step.rs`: the writer (allocator, `step_real` with a `.` or exponent, header, AP242 product structure,
+  units and uncertainty, geometry, topology, styled items) and `Node.export_step(path, units="mm", name=None)`.
+  Mapping in `spec/meshing-export.md` §6.4. `same_sense` is computed per face from the STEP surface's natural
+  normal against the outward normal at a boundary point; degenerate pole/apex edges are not written; a pole
+  cap is a `VERTEX_LOOP`; inner shells are written inside out with bounds `.F.` and `ORIENTED_CLOSED_SHELL(.F.)`.
+- Everything in the corpus (28 parts x scales 1, 1e-3, 1e3) passed the reader at the first or second try; the
+  failures on the way were test-building mistakes (an engraving of three faces hits an old kernel limitation,
+  two path constructions), and the reader's own bugs (a void shell's argument position, a simple versus complex
+  B-spline form, the vertex-on-surface check, bound orientation `.F.`).
+- Findings: no exporter bug showed up in the in-repo reader; the real risk is conventions a real CAD kernel is
+  stricter about (see `notes/step-validation.md`), which could not be tested here.
+- Final counts: cargo test 218 passed / 2 ignored; pytest 2279 collected, 0 failures, 35 xfailed, 8 xpassed,
+  46 skipped; fmt and clippy clean.
