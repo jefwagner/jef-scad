@@ -25,21 +25,12 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 | Solid | translate/rotate | uniform scale | non-uniform scale | shear | reflect |
 |---|---|---|---|---|---|
 | cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ❌ "reflected transforms" |
-| extrusion / glyph | ✅ | ✅ | ❌ "non-uniform scale of an extrusion" | ❌ | ❌ |
-| cylinder, cone, sphere | ✅ | ✅ | ❌ "non-uniform scale of a curved primitive" | ❌ | ❌ |
+| extrusion / glyph | ✅ | ✅ | ✅ profile mapped by the 2x2 part (ellipse walls) `test_non_uniform_scale` | ❌ named "oblique" | ❌ named "reflect" |
+| cylinder | ✅ | ✅ | ✅ elliptic extrusion (xy-uniform stays a cylinder) | ❌ | ❌ |
+| cone, sphere | ✅ | ✅ | ❌ named errors ("cone", "sphere"); xy-uniform cone ✅ | ❌ | ❌ |
 | pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
-Probes: `tests/test_non_uniform_scale.py` (2026-11-26): the extrusion and cylinder
-cells are ❌ with the error texts above; sphere, cone and an oblique scale will get
-named errors.
-
-Consequence: **no elliptic cylinder, elliptic cone or ellipsoid can be built.**
-Spec 3.6 intends elliptic cylinders to be `Extrusion` of an ellipse and the
-elliptic cone/ellipsoid to need NURBS (Tier 3). Closing this means either
-elliptical-arc segments (01) or a generalized quadric surface.
-
-## Surface types that exist as code
-
-`Surface` enum (`src/geom.rs`): `Plane`, `Extrusion`, `Cylinder`, `Cone`,
-`Sphere`. Missing relative to the spec taxonomy: `Torus`, `Revolution`,
-NURBS fallback, ellipsoid.
+Closed 2026-11-26 (`tests/test_non_uniform_scale.py`): extrusions and cylinders
+scale non-uniformly through elliptical-arc profile segments; sphere (ellipsoid),
+cone (elliptic cone), oblique and reflected maps give named errors. An elliptic cone
+or ellipsoid still needs a new surface kind or NURBS.

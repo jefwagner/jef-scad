@@ -1391,3 +1391,8 @@ cut by a slab, stacked equal ovals, an oval boss on a plate: 33 cells). End-to-e
 engraved in the block's side; a convex-hull die body with an oval boss unioned onto its top
 face. No scale-dependent failure: nothing needed an epsilon.
 Counts: cargo 201 / 2 ignored; pytest 1175 collected, 0 failures, 28 xfail, 113 s.
+
+### Step 7 — docs, report, push (done)
+
+Spec (geometry §3.6/transform table, python-api, boolean-ops §3.2), coverage matrices,
+remaining-work, AGENTS.md counts and the run report updated.
