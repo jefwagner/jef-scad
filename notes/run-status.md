@@ -1250,3 +1250,15 @@ The old failing fixture of `tests/test_boolean_errors.py` now passes, so those t
 the current failing inputs (a tangent bore through a sphere's equator; a bore through
 the cone's apex).
 Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 20 xfail, 478 s.
+
+### Step 5 — scale and end-to-end (done)
+
+`tests/test_curved_curved.py` runs every case at 1, 1e-3, 1e3 (114 cells + 6 end-to-end);
+`tests/test_scale_curved.py` gained two cases over 1e-6 … 1e6 (bar with an off-axis bore,
+sphere(5) − sphere(3) symmetric: 22 cells). End-to-end: a ball drilled through off-centre
+with a flat cut; a round bar with a flat milled on one side, an off-axis bore and a label
+engraved into the flat. Four cone cells failed at 1e3 only:
+`sample_region_candidates` ranked region samples by the Euclidean uv distance from the
+contours, but on a cone `u` is an angle and `v` a length, so at 1e3 it preferred a point
+at the apex tip (outside the face domain by a hair). The clearance is now measured in the
+uv box scaled to a unit square (a mixed-unit bug, no new epsilon).

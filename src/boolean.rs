@@ -5296,6 +5296,13 @@ fn sample_region_candidates(outer: &[Point2], holes: &[Vec<Point2>]) -> Vec<Poin
     let contours: Vec<Vec<Point2>> = std::iter::once(outer.to_vec())
         .chain(holes.iter().cloned())
         .collect();
+    let (mut u_lo, mut u_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in outer {
+        u_lo = u_lo.min(p.u);
+        u_hi = u_hi.max(p.u);
+    }
+    let u_extent = (u_hi - u_lo).max(crate::tolerance::MIN_SCALE);
+    let v_extent = (vs[vs.len() - 1] - vs[0]).max(crate::tolerance::MIN_SCALE);
     let mut found: Vec<(f64, Point2)> = Vec::new();
     for w in vs.windows(2) {
         let v = 0.5 * (w[0] + w[1]);
@@ -5327,12 +5334,17 @@ fn sample_region_candidates(outer: &[Point2], holes: &[Vec<Point2>]) -> Vec<Poin
                     // Prefer the sample farthest from every contour. Thin lobes
                     // otherwise put the scanline midpoint right on a corner, where
                     // PIS can misclassify a point that is actually interior.
+                    // Distances in the uv box scaled to a unit square: u is an angle
+                    // and v a length on an angular surface, so a raw Euclidean
+                    // distance favours whichever axis has the smaller unit.
                     let mut clearance = f64::INFINITY;
+                    let norm = |q: Point2| Point2::new(q.u / u_extent, q.v / v_extent);
                     for contour in &contours {
                         for i in 0..contour.len() {
                             let a = contour[i];
                             let b = contour[(i + 1) % contour.len()];
-                            clearance = clearance.min(point_segment_distance(p, a, b));
+                            clearance =
+                                clearance.min(point_segment_distance(norm(p), norm(a), norm(b)));
                         }
                     }
                     // Off-centre points rank below every centred one.

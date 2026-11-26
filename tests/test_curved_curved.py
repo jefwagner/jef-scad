@@ -9,6 +9,7 @@ entries in ``KNOWN`` with the observed error; ``notes/run-status.md`` groups the
 by root cause.
 """
 
+import functools
 import math
 
 import numpy as np
@@ -199,23 +200,96 @@ KNOWN: dict = {
 }
 
 
+SCALES = (1.0, 1e-3, 1e3)
+# (case, scale) -> reason, for scaled variants that fail although the unit-scale case passes.
+KNOWN_SCALED: dict = {}
+
+
+@functools.lru_cache(maxsize=None)
+def reference_volume(name):
+    op, a, b, _ = CASES[name]()
+    return integrate(op, a, b, n=220)
+
+
 def _params():
     out = []
     for name in CASES:
-        marks = []
-        if name in KNOWN:
-            marks.append(pytest.mark.xfail(reason=KNOWN[name], strict=False))
-        out.append(pytest.param(name, marks=marks, id=name))
+        for s in SCALES:
+            marks = []
+            reason = KNOWN.get(name) or KNOWN_SCALED.get((name, s))
+            if reason:
+                marks.append(pytest.mark.xfail(reason=reason, strict=False))
+            out.append(pytest.param(name, s, marks=marks, id=name if s == 1.0 else f"{name}-{s:g}"))
     return out
 
 
-@pytest.mark.parametrize("name", _params())
-def test_curved_curved(name):
+@pytest.mark.parametrize("name,s", _params())
+def test_curved_curved(name, s):
     op, a, b, solids = CASES[name]()
-    node = getattr(js, op)(a[0], b[0])
-    expected = integrate(op, a, b, n=220)
+    node = getattr(js, op)(a[0].scale(s, s, s), b[0].scale(s, s, s))
     mesh = node.mesh()
     assert mesh.is_watertight()
     assert mesh.is_manifold()
     assert node.num_solids() == solids
-    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+    assert mesh.volume() / s**3 == pytest.approx(reference_volume(name), rel=0.01)
+
+
+# --------------------------------------------------------- end to end
+
+FONT = "tests/data/DejaVuSans.ttf"
+
+
+@pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
+def test_ball_with_a_drilled_hole_and_a_flat(s):
+    """A ball drilled through off-centre, with a flat cut on top."""
+    ball, ball_ind, ball_box = sphere(1.0)
+    hole, hole_ind, hole_box = cylinder_x(0.3, -2.0, 2.0, (0.2, 0.35))
+    flat = js.cuboid(4.0, 4.0, 2.0).translate(-2.0, -2.0, 0.8)
+
+    def flat_ind(x, y, z):
+        return z >= 0.8
+
+    result = js.difference(
+        js.difference(ball.scale(s, s, s), hole.scale(s, s, s)), flat.scale(s, s, s)
+    )
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    n = 200
+    (x0, x1), (y0, y1), (z0, z1) = ball_box
+    xs, ys, zs = (lo + (np.arange(n) + 0.5) * (hi - lo) / n for lo, hi in ball_box)
+    X, Y = np.meshgrid(xs, ys, indexing="ij")
+    count = 0
+    for z in zs:
+        Z = np.full_like(X, z)
+        count += int((ball_ind(X, Y, Z) & ~hole_ind(X, Y, Z) & ~flat_ind(X, Y, Z)).sum())
+    expected = count * (x1 - x0) * (y1 - y0) * (z1 - z0) / n**3
+    assert mesh.volume() / s**3 == pytest.approx(expected, rel=0.01)
+
+
+@pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
+def test_round_bar_with_an_off_axis_bore_and_a_label_on_a_flat(s):
+    """A bar with a flat milled on one side, an off-axis bore, and a label engraved
+    into the flat."""
+    from jefscad import dice
+
+    bar_node, _, _ = bar()
+    flat_cut = js.cuboid(2.0, 4.0, 4.0).translate(0.7, -2.0, -1.0)  # leaves a flat at x = 0.7
+    bore = cylinder_z(0.15, -1.0, 3.0, (-0.3, 0.1))[0]
+    part = js.difference(
+        js.difference(bar_node.scale(s, s, s), flat_cut.scale(s, s, s)), bore.scale(s, s, s)
+    )
+    flat = next(
+        f
+        for f in part.faces()
+        if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (1.0, 0.0, 0.0)))
+    )
+    label = js.font_text(FONT, "A", target_size=0.5 * s, margin=0.1)
+    depth = 0.05 * s
+    result = dice.engrave_on_face(part, flat, label, depth=depth)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert (part.mesh().volume() - mesh.volume()) == pytest.approx(label.area() * depth, rel=0.03)
