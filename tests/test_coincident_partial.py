@@ -278,3 +278,60 @@ def test_partial_sweeps_cut_flush_with_an_end_cap(shape, cutter, s, request):
     assert mesh.is_manifold()
     fraction = {"x>0": 0.5, "y>0": 0.25}[cutter]
     assert mesh.volume() / s**3 == pytest.approx(full * fraction, rel=0.02)
+
+
+# ------------------------------------------------------------------ end to end
+
+FONT = "tests/data/DejaVuSans.ttf"
+
+
+@pytest.mark.parametrize("s", (1.0, 1e-3, 1e3))
+def test_stepped_bracket_with_a_flush_slot_and_an_overhanging_boss(s):
+    """Two boxes forming a step, a slot cut flush with the step's side, a round boss
+    standing on the lower level and overhanging its edge."""
+    _S[0] = s
+    try:
+        base = box(0, 4, 0, 2, 0, 1)
+        step = box(0, 2, 0, 2, 1, 2)
+        slot = box(-1, 3, 0.5, 1.5, 1.5, 3)  # flush with neither wall: crosses the step
+        flush = box(-1, 3, -1, 0.5, 1.5, 3)  # flush with the y = 0 wall of base and step
+        boss = cyl(0.5, 1, 1.6, 3.8, 1.0)  # overhangs the x = 4 edge
+        part = js.union(js.union(base, step), boss)
+        part = js.difference(js.difference(part, slot), flush)
+    finally:
+        _S[0] = 1.0
+    mesh = part.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert part.num_solids() == 1
+    # base 8 + step 4 - slot 2 * 1 * 0.5 - flush 2 * 0.5 * 0.5 + boss (a full cylinder)
+    expected = 8 + 4 - 1.0 - 0.5 + PI * 0.25 * 0.6
+    assert mesh.volume() / s**3 == pytest.approx(expected, rel=0.01)
+
+
+@pytest.mark.parametrize("s", (1.0, 1e-3, 1e3))
+def test_label_engraved_on_a_stepped_body(s):
+    """A label engraved into the lower level of a step (the face next to a riser that
+    is flush with the body's side)."""
+    from jefscad import dice
+
+    _S[0] = s
+    try:
+        body = js.union(box(0, 4, 0, 4, 0, 2), box(0, 4, 0, 2, 2, 3))
+    finally:
+        _S[0] = 1.0
+    top = next(
+        f
+        for f in body.faces()
+        if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (0.0, 0.0, 1.0)))
+        and abs(f["center"][2] - 2.0 * s) < 1e-6 * s
+    )
+    label = js.font_text(FONT, "A", target_size=0.9 * s, margin=0.1)
+    result = dice.engrave_on_face(body, top, label, depth=0.2 * s)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert (body.mesh().volume() - mesh.volume()) / s**3 == pytest.approx(
+        label.area() / s**2 * 0.2, rel=0.03
+    )
