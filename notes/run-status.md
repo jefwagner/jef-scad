@@ -1359,3 +1359,24 @@ tangent to the ellipse's end fails (roundoff-dependent, same family as the circu
 tangent box): xfail at all three scales. The reference volume of the rotated case needed
 a finer integral (520^2 x 48 cells; at 170^3 it was 1.2% off, not the kernel).
 Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 5 — elliptical wall against other surfaces; coincident cases (done)
+
+`tests/test_ellipse_pairs.py`: 12 integrated-volume cases and 3 unsupported-pair cases.
+- **Parallel conic walls** (circular or elliptical, a cylinder or an extrusion; at least one an
+  extrusion) meet in rulings: `parallel_wall_rulings` finds the crossings of the two base
+  conics on the first (sign changes of the second's implicit function, bisected) and adds
+  one clipped line cut per crossing. Oval minus a parallel cylinder, minus a crossing/offset/
+  rotated oval, a small oval on a large one, all pass.
+- **Equal walls** (`same_conic_wall`: same axis line, same semi-axes up to ordering and sign,
+  any parameterisation) are the same surface: no cut, coincident-pair rules. Stacked equal
+  ovals (union, intersection, difference), identical ovals, an oval minus a coaxial slice or
+  its lower half pass (also for the circular arc extrusion walls).
+- The rim of a tool's cap that is *exactly* the section with a wall (clip finds no
+  interval) is that existing edge: `rim_edges_on_ellipse` attaches the pieces that run
+  along the wall face (a wall half does not take the other half's rim).
+- Unsupported, with `unsupported surface pair`: an elliptical wall against a sphere, a cone, a
+  cylinder with a crossing axis.
+Edge helpers generalised: `edge_ssi_curve` (arc, line or exact conic) feeds
+`edge_trace_on_surface`; `weld_equal_rims` already worked on any rim.
+Counts: cargo 201 / 2 ignored; pytest all green.
