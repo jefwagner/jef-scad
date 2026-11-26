@@ -35,3 +35,8 @@ Notes:
 Questions to settle: is a line-profile extrusion a `Plane` or a wall? (Today a
 distinct `Surface::Extrusion` with `planar_surface()` adapting it to a plane
 for SSI, with natural-uv "LineWall" projection.)
+
+
+## Revolution column (probe 2026-11-26)
+
+Profile → revolved surface: line ∥ axis → cylinder, ⟂ axis → plane, oblique → cone; arc centred on axis → sphere, off axis → torus; Bézier / elliptical arc → named error. All ❌ before Step 2 (`tests/test_revolve.py`).

@@ -34,3 +34,8 @@ Closed 2026-11-26 (`tests/test_non_uniform_scale.py`): extrusions and cylinders
 scale non-uniformly through elliptical-arc profile segments; sphere (ellipsoid),
 cone (elliptic cone), oblique and reflected maps give named errors. An elliptic cone
 or ellipsoid still needs a new surface kind or NURBS.
+
+
+## Revolve (probe 2026-11-26)
+
+`js.revolve` absent: line/sphere profiles (Step 2), torus (Step 3) — `tests/test_revolve.py`.

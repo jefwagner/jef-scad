@@ -1396,3 +1396,15 @@ Counts: cargo 201 / 2 ignored; pytest 1175 collected, 0 failures, 28 xfail, 113 
 
 Spec (geometry §3.6/transform table, python-api, boolean-ops §3.2), coverage matrices,
 remaining-work, AGENTS.md counts and the run report updated.
+
+## Run: revolve and torus (2026-11-26)
+
+Start 2026-11-26T02:52:16Z. Budget 7 steps / 18 commits / 5 h. Baseline on main
+(29e859b): cargo test 201 passed / 2 ignored; pytest 1175 collected, 28 xfail.
+
+### Step 1 — probes (done)
+
+`tests/test_revolve.py`: 21 build cases and 4 must-error cases. Observed today:
+`AttributeError: module 'jefscad' has no attribute 'revolve'` for all (root cause
+1: no binding/node/compiler path). Torus cases (7) additionally need the Torus
+surface (Step 3); line/sphere cases (14) and the four error cases are Step 2.

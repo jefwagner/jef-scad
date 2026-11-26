@@ -75,3 +75,8 @@ Interior pockets (a closed section entirely inside one curved face):
 ## Missing surface types (rows/columns to add later)
 
 Torus, Revolution, ellipsoid, elliptic cone, NURBS fallback. See 02.
+
+
+## Torus rows (probe 2026-11-26)
+
+plane–torus (⟂ axis, containing axis), coaxial revolved pairs: ❌ not started (Steps 4–5).
