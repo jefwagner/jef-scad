@@ -418,6 +418,7 @@ impl<'a> MeshBuilder<'a> {
                     crate::geom::Surface::Cylinder(_)
                         | crate::geom::Surface::Cone(_)
                         | crate::geom::Surface::Sphere(_)
+                        | crate::geom::Surface::Torus(_)
                 ))
         {
             if let Some(&seed) = added_faces.first() {
@@ -439,6 +440,7 @@ impl<'a> MeshBuilder<'a> {
                             .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
                         (sum / n.max(1) as f64) * c.half_angle.tan().abs()
                     }
+                    crate::geom::Surface::Torus(t) => t.major_radius,
                     _ => 1.0,
                 };
                 let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
@@ -536,6 +538,7 @@ impl<'a> MeshBuilder<'a> {
             crate::geom::Surface::Cylinder(_)
                 | crate::geom::Surface::Cone(_)
                 | crate::geom::Surface::Sphere(_)
+                | crate::geom::Surface::Torus(_)
         ) {
             return Ok(None);
         }

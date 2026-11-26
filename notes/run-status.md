@@ -1424,3 +1424,16 @@ profile crossing the axis, holes/several contours, non-uniform scale (message na
 ellipsoid/elliptic torus).
 Observed: a revolved cone cut by a box corner at (0.2, 0.1, 0.4) fails with "open
 boundary" for `js.cone` too (pre-existing, not revolve-specific); the tests use another cutter.
+
+### Step 3 — Torus surface (done)
+
+`Surface::Torus` (`geom.rs`: eval/du/dv/normal/project_uv/domain; u = angle about the axis, v =
+angle about the tube from the outward radial), `roots_quartic` (critical-point bracketing +
+bisection), `ray_torus` (quartic in lengths scaled by R), point-in-solid, numeric closest
+point, mesher patch grid (added to the standard curved patch and legalisation lists).
+`ProjectSurface::from_surface(Torus)` is None for now (Step 4). Revolve compiles an arc whose
+centre is off the axis (and whose circle clears the axis) to Torus faces, same chart as the
+sphere (v = arc parameter). Concave arcs (grooves) work (clockwise arc, outward normal flips
+to AntiAligned automatically). Horn/spindle arcs: named error.
+Volumes within 1% at scales 1e-6..1e6 for torus, half torus, grooved disc, filleted puck.
+Counts: cargo 205 passed / 2 ignored; pytest test_revolve all pass.

@@ -14,12 +14,13 @@ use crate::brep::{
 };
 use crate::compiler::uniform_frame;
 use crate::error::{Result, invalid, unsupported};
-use crate::geom::{Arc2, Arc3, Cone, Curve2, Curve3, Cylinder, Sphere, Surface};
+use crate::geom::{Arc2, Arc3, Cone, Curve2, Curve3, Cylinder, Sphere, Surface, Torus};
 use crate::linalg::{Mat4, Point2, Point3};
 use crate::path::PathData;
 
 #[derive(Clone, Copy, Debug)]
 struct ArcP {
+    cx: f64,
     cz: f64,
     radius: f64,
     t0: f64,
@@ -41,6 +42,7 @@ enum Kind {
     Cylinder,
     Cone { za: f64, sgn: f64, half: f64 },
     Sphere,
+    Torus,
 }
 
 fn cos_sin(theta: f64) -> (f64, f64) {
@@ -63,8 +65,12 @@ fn normalize_arc(t0: f64, t1: f64) -> (f64, f64) {
 }
 
 fn segment_surface_type(seg: &Seg) -> Kind {
-    if seg.arc.is_some() {
-        return Kind::Sphere;
+    if let Some(a) = seg.arc {
+        return if a.cx == 0.0 {
+            Kind::Sphere
+        } else {
+            Kind::Torus
+        };
     }
     let (r0, z0) = seg.p0;
     let (r1, z1) = seg.p1;
@@ -184,17 +190,18 @@ pub fn build_revolve(
             Curve2::Arc(a) => {
                 let (t0, t1) = normalize_arc(a.t0, a.t1);
                 let (cx, cz, rad) = (a.center.u * s, a.center.v * s, a.radius * s);
-                if cx.abs() > 1e-10 * rad {
+                let cx = if cx.abs() <= 1e-10 * rad { 0.0 } else { cx };
+                if cx != 0.0 && cx <= rad * (1.0 + 1e-9) {
                     return unsupported(
-                        "revolving a circular arc centred off the axis (a torus) is not \
-                         supported yet",
+                        "a revolved arc whose circle reaches the axis (a horn or spindle torus) \
+                         is not supported",
                     );
                 }
-                let cx = 0.0;
                 segs.push(Seg {
                     p0: (cx + rad * t0.cos(), cz + rad * t0.sin()),
                     p1: (cx + rad * t1.cos(), cz + rad * t1.sin()),
                     arc: Some(ArcP {
+                        cx,
                         cz,
                         radius: rad,
                         t0,
@@ -253,8 +260,10 @@ pub fn build_revolve(
     let mut split: Vec<Seg> = Vec::new();
     for g in segs {
         match g.arc {
-            Some(a) if (a.t0 < 0.0 && a.t1 > 0.0) || (a.t0 > 0.0 && a.t1 < 0.0) => {
-                let mid = (a.radius, a.cz);
+            Some(a)
+                if a.cx == 0.0 && ((a.t0 < 0.0 && a.t1 > 0.0) || (a.t0 > 0.0 && a.t1 < 0.0)) =>
+            {
+                let mid = (a.cx + a.radius, a.cz);
                 split.push(Seg {
                     p0: g.p0,
                     p1: mid,
@@ -279,7 +288,7 @@ pub fn build_revolve(
         .map(|g| match g.arc {
             None => Curve2::line(Point2::new(g.p0.0, g.p0.1), Point2::new(g.p1.0, g.p1.1)),
             Some(a) => Curve2::Arc(Arc2 {
-                center: Point2::new(0.0, a.cz),
+                center: Point2::new(a.cx, a.cz),
                 radius: a.radius,
                 t0: a.t0,
                 t1: a.t1,
@@ -383,7 +392,7 @@ pub fn build_revolve(
                     let rd = b.e_r(th);
                     (
                         Curve3::Arc(Arc3 {
-                            center: origin + w * a.cz,
+                            center: origin + w * a.cz + rd * a.cx,
                             ref_dir: rd,
                             axis: rd.cross(w),
                             radius: a.radius,
@@ -547,6 +556,25 @@ pub fn build_revolve(
                             (-dir * tm.sin(), dir * tm.cos()),
                         )
                     }
+                    Kind::Torus => {
+                        let a = g.arc.unwrap();
+                        let tm = 0.5 * (a.t0 + a.t1);
+                        let dir = if a.t1 > a.t0 { 1.0 } else { -1.0 };
+                        Lateral::new(
+                            Surface::Torus(Torus {
+                                center: origin + w * a.cz,
+                                axis: w,
+                                ref_dir: u,
+                                major_radius: a.cx,
+                                minor_radius: a.radius,
+                            }),
+                            Chart { a: 1.0, b: 0.0 },
+                            a.t0,
+                            a.t1,
+                            tm,
+                            (-dir * tm.sin(), dir * tm.cos()),
+                        )
+                    }
                     Kind::Axis | Kind::Plane => unreachable!(),
                 };
                 let surf_id = b.ctx.add_surface(surf);
@@ -678,7 +706,7 @@ pub fn build_revolve(
                         Point2::new(g.p1.0, g.p1.1),
                     )),
                     Some(a) => b.ctx.add_curve2(Curve2::Arc(Arc2 {
-                        center: Point2::new(0.0, a.cz),
+                        center: Point2::new(a.cx, a.cz),
                         radius: a.radius,
                         t0: a.t0,
                         t1: a.t1,
@@ -702,4 +730,108 @@ pub fn build_revolve(
     }
 
     Ok(add_single_solid(b.ctx, faces, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pip2d::Containment;
+    use crate::pis::classify_set;
+    use crate::tolerance::Tolerance;
+
+    fn torus_set(ctx: &mut Context) -> SolidSetId {
+        let path = PathData::new()
+            .start_contour(4.0, 0.0)
+            .unwrap()
+            .arc_to(3.0, 0.0, 1.0, 0.0, PI)
+            .unwrap()
+            .arc_to(3.0, 0.0, 1.0, PI, TAU)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_revolve(ctx, &path, TAU, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        set
+    }
+
+    #[test]
+    fn torus_point_in_solid() {
+        let mut ctx = Context::new(Tolerance::default());
+        let set = torus_set(&mut ctx);
+        let tol = ctx.tolerance;
+        let at = |x, y, z| classify_set(Point3::new(x, y, z), &ctx, set, &tol).unwrap();
+        assert_eq!(at(3.0, 0.0, 0.0), Containment::Inside);
+        assert_eq!(at(0.0, -3.2, 0.5), Containment::Inside);
+        assert_eq!(at(0.0, 0.0, 0.0), Containment::Outside);
+        assert_eq!(at(3.0, 0.0, 1.5), Containment::Outside);
+        assert_eq!(at(5.0, 0.0, 0.0), Containment::Outside);
+    }
+
+    #[test]
+    fn torus_surface_round_trips_uv() {
+        let t = Surface::Torus(Torus {
+            center: Point3::new(1.0, 2.0, 3.0),
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            major_radius: 3.0,
+            minor_radius: 1.0,
+        });
+        for &(u, v) in &[(0.3, 0.2), (2.0, 4.0), (5.5, 3.0)] {
+            let p = t.eval(u, v);
+            let uv = t.project_uv(p).unwrap();
+            assert!((uv.u - u).abs() < 1e-12 && (uv.v - v).abs() < 1e-12);
+            // The normal points away from the tube centre.
+            let ring = t.eval(u, 0.0) - Point3::new(0.0, 0.0, 0.0);
+            let _ = ring;
+            let n = t.normal(u, v).unwrap();
+            let centre = Point3::new(1.0, 2.0, 3.0)
+                + (t.eval(u, 0.0) - Point3::new(1.0, 2.0, 3.0))
+                    .normalize()
+                    .unwrap()
+                    * 3.0;
+            assert!(n.dot(p - centre) > 0.0);
+        }
+    }
+
+    #[test]
+    fn quartic_roots() {
+        // (t+3)(t+1)(t-2)(t-5) = t^4 - 3t^3 - 15t^2 + 19t + 30
+        let mut r = crate::geom::roots_quartic(1.0, -3.0, -15.0, 19.0, 30.0);
+        r.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(r.len(), 4);
+        for (got, want) in r.iter().zip([-3.0, -1.0, 2.0, 5.0]) {
+            assert!((got - want).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn revolved_rectangle_has_cylinder_cone_plane_faces() {
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(2.0, 0.0)
+            .unwrap()
+            .line_to(1.0, 3.0)
+            .unwrap()
+            .line_to(0.0, 3.0)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let set = build_revolve(&mut ctx, &path, TAU, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mut names: Vec<_> = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .map(|f| ctx.surface(ctx.face(f).surface).type_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["cone", "cone", "plane", "plane"]);
+    }
 }

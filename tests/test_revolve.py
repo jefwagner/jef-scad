@@ -123,6 +123,63 @@ CASES = {
     "torus-scaled": (lambda: js.revolve(circle(3.0)).scale(0.5), 6 * PI * PI / 8, 1),
 }
 
+def filleted_puck():
+    return (
+        js.Path2D()
+        .start_contour(0, 0)
+        .line_to(2, 0)
+        .line_to(2, 0.6)
+        .arc_to(1.6, 0.6, 0.4, 0, PI / 2)
+        .line_to(0, 1.0)
+        .close()
+        .finish()
+    )
+
+
+def grooved_disc():
+    return (
+        js.Path2D()
+        .start_contour(0, 0)
+        .line_to(2, 0)
+        .line_to(2, 0.2)
+        .arc_to(2, 0.5, 0.3, 3 * PI / 2, PI / 2)
+        .line_to(2, 1.0)
+        .line_to(0, 1.0)
+        .close()
+        .finish()
+    )
+
+
+_FILLET = TAU * (
+    0.4**2 * (1.6 + 0.2) - (PI * 0.4**2 / 4) * (1.6 + 4 * 0.4 / (3 * PI))
+)
+_GROOVE = TAU * (PI * 0.3**2 / 2) * (2 - 4 * 0.3 / (3 * PI))
+
+CASES.update(
+    {
+        "filleted-puck": (
+            lambda: js.revolve(filleted_puck()),
+            PI * 4 * 1.0 - _FILLET,
+            1,
+        ),
+        "filleted-puck-270": (
+            lambda: js.revolve(filleted_puck(), 1.5 * PI),
+            0.75 * (PI * 4 * 1.0 - _FILLET),
+            1,
+        ),
+        "grooved-disc": (
+            lambda: js.revolve(grooved_disc()),
+            PI * 4 * 1.0 - _GROOVE,
+            1,
+        ),
+        "grooved-disc-120": (
+            lambda: js.revolve(grooved_disc(), TAU / 3),
+            (PI * 4 * 1.0 - _GROOVE) / 3,
+            1,
+        ),
+    }
+)
+
 MUST_ERROR = {
     "bezier-profile": (
         lambda: js.revolve(
@@ -150,6 +207,10 @@ MUST_ERROR = {
         lambda: js.revolve(poly((-1, 0), (1, 0), (1, 1), (-1, 1))),
         "axis",
     ),
+    "horn-torus": (
+        lambda: js.revolve(circle(1.0)),
+        "torus",
+    ),
     "non-uniform-scale": (
         lambda: js.revolve(poly((0, 0), (1, 0), (1, 2), (0, 2))).scale(2, 1, 1),
         "non-uniform",
@@ -158,7 +219,7 @@ MUST_ERROR = {
 
 # Cases that fail today, with the step that fixes them (removed as steps land).
 _TORUS = {"torus", "torus-180", "torus-90", "half-torus", "stadium-ring", "torus-rotated", "torus-scaled"}
-PENDING = {n: "Step 3: Torus surface" for n in _TORUS}
+PENDING = {}
 
 
 def _params(table):
@@ -252,3 +313,15 @@ def test_hollowed_revolved_cylinder(s):
     bore = js.cylinder(0.4, 3.0).translate(0, 0, -0.5).scale(s)
     result = js.difference(outer, bore)
     assert _vol(result) == pytest.approx(PI * (1 - 0.16) * 2.0 * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", (1e-6, 1e-3, 1e3, 1e6))
+@pytest.mark.parametrize("name", ["torus", "half-torus", "grooved-disc", "filleted-puck-270"])
+def test_revolved_torus_family_at_scale(name, s):
+    build, volume, solids = CASES[name]
+    node = build().scale(s)
+    mesh = node.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert node.num_solids() == solids
+    assert mesh.volume() == pytest.approx(volume * s**3, rel=0.01)

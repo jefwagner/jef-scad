@@ -1503,6 +1503,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             }
             Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
         }
+        Surface::Torus(_) => surface.project_uv(p),
     }
 }
 
@@ -5359,6 +5360,7 @@ fn surface_label(ctx: &Context, f: FaceId) -> String {
         Surface::Cylinder(_) => "cylinder".to_string(),
         Surface::Cone(_) => "cone".to_string(),
         Surface::Sphere(_) => "sphere".to_string(),
+        Surface::Torus(_) => "torus".to_string(),
     }
 }
 
