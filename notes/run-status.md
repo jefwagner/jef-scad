@@ -1549,3 +1549,54 @@ intersection: the rim arc is one edge, its middle on the plate's boundary), the 
 case at 1e-3, sphere/torus sweeps cut by a plane through the axis.
 Final counts: cargo test 205 passed / 2 ignored; pytest 1860 collected, 0 failures, 35 xfailed,
 8 xpassed (non-strict xfails), 1 skipped.
+
+---
+
+# Run 2026-11-26 (2) — b-rep transform of boolean results (`agent/boolean-transform`)
+
+- **Start:** 2026-11-26T14:41:55Z. Budget 6 steps / 14 commits / 3 h.
+- **Baseline (main `e63f1b7`):** cargo test 205 passed / 2 ignored; pytest 1860 collected,
+  0 failures, 35 xfailed.
+
+### Step 1 — probes and the rule table (done)
+
+`tests/test_boolean_transform.py`: 11 parts (L shape, box minus box, three boxes, cylinder bore,
+sphere minus box, box inside a ball (ball faces all removed), revolve with a cut, stadium with a hole,
+Steinmetz bicylinder, select_largest, select_closest) x 11 maps (translate, rotate z, oblique, rotate +
+translate, uniform scale, scale x, z, xyz, rotate then scale x, mirror x, mirror + rotate), each checked
+against |det M| x the part's volume, the mapped bounding box, watertight/manifold, solid and face count; and
+against the part built at its place directly where the primitives accept the map (skipped otherwise). Also
+a transformed boolean as an operand, a chain of transforms, colors, repr/str. At baseline every cell fails
+with `transform of a boolean result is not implemented` (xfail, `KNOWN`).
+
+Primitives today: every reflection errors (`reflected transforms are not supported before Tier 3`,
+`a reflected (mirrored) extrusion ...`, and a sphere under `scale(-1, 1, 1)` is called non-uniform);
+only a double reflection (a rotation by pi) works. The b-rep transform will make a mirror a similarity for
+sphere/cone/torus/planes/cylinder; for primitives a mirror is `R · (primitive built at R·M)` with the
+world reflection `R` (Step 4).
+
+`spec/geometry.md` section 5 is rewritten as the rule table (surface, curve, pcurve remap, sense,
+tolerance, named errors).
+
+### Steps 2-5 — rule table, b-rep transform, non-uniform and mirror, scale and patterns (done)
+
+- `geom.rs`: `AffineInfo`, `UvRemap`, `sense_flips`, `Surface::transformed(_in)`, `Curve3::transformed`,
+  `Ellipse3`/`SsiCurve3`/`NumericCurve::transformed`, `Curve2::transformed`, `Profile2::mapped`,
+  `AxisFrame`; unit tests pointwise against `M S(u, v)` for every kind and a set of maps, the sense rule
+  checked against the normals.
+- `src/transform.rs`: `Context::transform_set`; the Boolean and Select arms of `compile_node_uncached` compile
+  in the identity frame (shared by all placements) and map a clone; primitives under a reflection are the world
+  mirror applied to the primitive built at `R * xform`.
+- Surprises: a Plane's frame is orthonormal so its uv remap carries the (shear) scale; seam coedges of
+  closed profiles needed `u` continuity for wall pcurves (`SsiPcurve2`, `NumericPcurve2` on `ArcWall` /
+  `EllipseWall`); a `NumericPcurve2`'s `u_shift` is a property of the face's side of the chart and follows a
+  reversal of `u`; the closest-point correction of a numeric curve is only good to ~1e-5 on an elliptic wall,
+  so that combination is refused.
+- Results: 11 parts x 11 maps, all exact or a named error: rigid, uniform, mirror and axis-aligned non-uniform
+  maps for planar/cylinder/extrusion/revolve parts; named errors for a sphere left in the result, a shear of a
+  circle's frame (rotation then scale), a stretched Steinmetz curve. Cases the b-rep route does that the
+  leaf route cannot: `scale(intersection(sphere, box inside))`. Cases the leaf route does that the b-rep
+  route cannot: rotation followed by a non-uniform scale of circles/cylinders (the parameter shift).
+- Pattern of 12 engraved cubes on a circle: 0.12 s by b-rep transform, 0.67 s engraving each in place.
+- Final counts: cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures, 35 xfailed,
+  8 xpassed, 46 skipped (oracle cannot take the map / named-error cells).

@@ -39,6 +39,7 @@ pub mod refine;
 pub mod revolve;
 pub mod solver;
 pub mod tolerance;
+pub mod transform;
 
 #[cfg(feature = "extension-module")]
 pub mod py;

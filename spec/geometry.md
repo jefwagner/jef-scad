@@ -212,17 +212,57 @@ For a plane, constructing a pcurve from a 3D edge is a projection:
 
 ## 5. Transforms and surface substitution
 
-A `Transform` node accumulates a `Mat4` and applies it when compiling a
-primitive. The compiler MUST preserve analytic types where the design allows:
+A `Transform` node accumulates a `Mat4`. The matrix reaches a primitive as the
+compile-time `xform` (the builders apply it once) and reaches a **boolean or select
+result** as a *b-rep transform*: the operands are compiled in their own frame (so one
+compiled result is shared by every placement), then the compiled b-rep is mapped by `M`.
+The rules live in one place, `geom.rs`:
 
-| Input | Rigid + uniform scale | Non-uniform scale |
+- `Surface::transformed(&self, M) -> Result<(Surface, UvRemap)>`; the new surface `S'`
+  satisfies `S'(remap(u, v)) = M · S(u, v)`. `UvRemap` is a per-axis scale/offset (and a
+  sign for a reversed direction) of the natural uv: a plane's `u`, `v` and a cylinder's
+  height are lengths and scale with the map, an angle does not.
+- `Curve3::transformed(&self, M)` for every variant; the edge parameter range never
+  changes. A circular arc under a non-conformal map becomes an exact `Ssi` ellipse.
+- `Curve2::remapped(&self, &UvRemap)` for every variant (an arc under an unequal axis
+  scale becomes an ellipse).
+- Face senses flip when `det M < 0` (the surface normal maps to `det(M) M^-T n`);
+  tolerances that are lengths scale with the map; topology, colors and provenance are
+  untouched.
+
+An unrepresentable surface gives `Unsupported("non-uniform scale of <kind>")` naming the
+kind, only if such a face remains in the result (a face the boolean removed does not
+count). Every `match` over surfaces and curves is exhaustive: no variant passes through
+unchanged. An affine image of a rational NURBS surface is a rational NURBS surface with
+the same weights, so a NURBS fallback (Tier 3) makes every row below exact; the signature
+of `Surface::transformed` leaves room for it.
+
+| Input | Rigid + uniform scale (and mirror: a similarity) | Non-uniform scale |
 |---|---|---|
 | Plane, line, bezier, extrusion | transform control points/basis | same (still analytic) |
 | Arc | remains arc, radius scaled | an arc under a linear map of the profile plane is an **elliptical arc** (`Curve2::Ellipse`, below); a conformal map keeps a circle |
-| Cylinder | axis/ref/radius transformed | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
-| Cone | axis/ref/angle transformed | the same scale in x and y keeps an exact cone (radius `s r`, height `sz h`); otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
+| Cylinder | axis/ref/radius transformed, height scaled | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
+| Cone | axis/ref/half-angle/apex | the same scale in x and y keeps an exact cone; otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
 | Sphere | center/radius transformed | **unsupported** (an ellipsoid; NURBS fallback, Tier 3), named in the error |
-| Revolved solid | rigid/uniform only | **Unsupported** (an ellipsoid or an elliptic torus), named in the error; NURBS fallback (Tier 3) |
+| Torus | center/axis/radii transformed | **unsupported**, named in the error (NURBS fallback, Tier 3) |
+| Revolved solid | its faces are the cylinder/cone/sphere/torus/plane rows | the rows of its faces |
+
+A reflection (`det < 0`) is a similarity when it is an isometry, so every analytic row
+holds with the sense flipped and every loop reversed; an extrusion's frame becomes
+left-handed. The primitive builders take rotations, translations and scales only: a
+reflected primitive is the world mirror applied (as a b-rep transform) to the primitive built
+at `R * xform`.
+
+**What the rules keep and what they cannot.** The edge parameter never changes, so a
+circular arc maps to an arc (equal radial scales) or to an exact ellipse *with the same
+parameter* only when the images of its `ref_dir` and `perp` stay orthogonal (a map diagonal
+in the frame of the arc). A rotation followed by an unequal scale makes them oblique; the
+exact image is an ellipse whose principal axes are not the arc's, which would need a
+parameter shift, and is a named error (`Curve3`, `Profile2::mapped`, `AxisFrame`). A
+cylinder stretched unequally across its axis becomes an `Extrusion` of an ellipse over the
+height range its faces use; a numeric curved-curved intersection curve that ends up on an
+elliptic wall is refused (its closest-point correction is only good to about 1e-5). The
+sense of a face flips exactly when `det(M) * det(R) < 0`, `R` being the uv remap.
 
 **Extrusions under a linear map.** An extrusion (a profile, a height) accepts any
 transform whose linear part maps the extrusion direction to a vector *perpendicular* to
@@ -231,8 +271,9 @@ rotation times any linear map of the profile plane times a scale along the extru
 direction): the profile is mapped by the 2x2 part (lines and Béziers by control point; a
 circle or ellipse to an ellipse, brought to principal axes through its conjugate
 semi-diameters), the height scales by the length of the image of `z`. A map that makes the
-extrusion oblique (a shear mixing the extrusion direction with the profile plane) and a
-reflection (negative determinant) return `Unsupported` naming the reason.
+extrusion oblique (a shear mixing the extrusion direction with the profile plane) returns
+`Unsupported` naming the reason; a reflection is exact (the frame becomes left-handed, the
+face senses flip and the loops reverse, see above).
 
 **Elliptical arc segment.** `Ellipse2 { center, rx, ry, rot, t0, t1 }`,
 `center + R(rot) (rx cos t, ry sin t)` over the eccentric anomaly `t` (a sweep with

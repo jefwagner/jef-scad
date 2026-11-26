@@ -116,7 +116,8 @@ MUST_ERROR = {
         lambda: js.cylinder(1.0, 2.0).rotate_x(0.3).scale(1, 2, 1),
         "oblique",
     ),
-    "reflected-extrusion": (lambda: js.extrude(stadium(), 1.0).scale(-1, 1, 1), "reflect"),
+    # (a reflection is a world mirror applied as a b-rep transform since 2026-11-26;
+    # tests/test_boolean_transform.py covers it)
 }
 
 CONTROLS = {
