@@ -1323,3 +1323,20 @@ trimmed elliptic walls uses the mean radius for the chart scale.
 clockwise elliptical hole, moved and rotated, uniformly scaled; path area and repr round
 trip; bad arcs) and a Rust test (area, bbox, numerical area integral, conjugate form).
 Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 3 — non-uniform scale of extrusions and cylinders (done)
+
+`build_extrusion_affine`: a transform whose images of x, y are both perpendicular to the
+image of z (any linear map of the profile plane, composed with a scale along the
+extrusion direction, in any rotated frame) maps the profile by the 2x2 part
+(`PathData::linear_mapped`: lines and Béziers by control point, a circle or an
+ellipse to an ellipse through `Ellipse2::from_conjugate`, a conformal map keeps a
+circle) and the height by `|M z|`. A cylinder whose scale differs between x and y is
+the extrusion of an ellipse; a scale that is the *same* along x and y (`similar_frame`)
+keeps an exact `Cylinder` / `Cone` with the scaled radius and height (the cone's half
+angle is now computed from the scaled radius and height: it used the unscaled ones,
+invisible while the scale was uniform). Named errors: sphere ("makes an ellipsoid"), cone
+("elliptic cone"), an oblique extrusion ("a shear of an extrusion"), a reflected extrusion
+(a mirrored extrusion built an invalid solid before; the determinant sign is checked now).
+All 17 probe cases and the 4 error cases pass; controls added for the xy-uniform cylinder
+and cone. Counts: cargo 201 / 2 ignored; pytest all green.

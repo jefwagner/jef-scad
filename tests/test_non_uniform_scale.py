@@ -129,36 +129,13 @@ CONTROLS = {
     "cylinder-uniform": (lambda: js.cylinder(1.0, 2.0).scale(2, 2, 2), PI * 16.0, 1),
     "prism-uniform": (lambda: js.extrude(square(), 1.0).scale(2, 2, 2), 4.0 * 8.0, 1),
     "sphere-uniform": (lambda: js.sphere(1.0).scale(2, 2, 2), 4.0 / 3.0 * PI * 8.0, 1),
+    # a scale that is the same along both profile axes keeps the cylinder / cone exact
+    "cylinder-xy-uniform-z-different": (lambda: js.cylinder(1.0, 2.0).scale(2, 2, 3), PI * 4.0 * 6.0, 1),
+    "cone-xy-uniform-z-different": (lambda: js.cone(1.0, 2.0).scale(2, 2, 3), PI * 4.0 * 6.0 / 3.0, 1),
 }
 
-_EXTRUSION = "ValueError: non-uniform scale of an extrusion is not supported before Tier 3. Step 3"
-_CURVED = "ValueError: non-uniform scale of a curved primitive is not supported before Tier 3. Step 3"
-_SHEAR = "ValueError: sheared cuboid transform (a rotation before the scale breaks the orthogonal frame). Step 3"
-KNOWN: dict = {
-    "square-prism-2-1-3": _EXTRUSION,
-    "square-prism-1-2-1": _EXTRUSION,
-    "stadium-2-1-1": _EXTRUSION,
-    "stadium-1-3-2": _EXTRUSION,
-    "rounded-rect-2-1-1": _EXTRUSION,
-    "rounded-rect-1-2-3": _EXTRUSION,
-    "stadium-rotated-then-scaled": _EXTRUSION,
-    "prism-translated-then-scaled": _EXTRUSION,
-    "glyph-scaled": _EXTRUSION,
-    "cylinder-2-1-1": _CURVED,
-    "cylinder-1-3-1": _CURVED,
-    "cylinder-1-1-2": _CURVED,
-    "cylinder-2-3-4": _CURVED,
-    "cylinder-scaled-then-rotated-z": _CURVED,
-    "cylinder-scaled-then-rotated-x": _CURVED,
-    "cylinder-lying-along-y-scaled-along-y": _CURVED,
-    "cylinder-rotated-z-then-scaled": _SHEAR,
-}
-KNOWN_ERRORS: dict = {
-    "sphere-scaled": "the message says 'a curved primitive', not 'sphere'. Step 3",
-    "cone-scaled": "the message says 'a curved primitive', not 'cone'. Step 3",
-    "oblique-scale-of-a-tilted-cylinder": "the message is 'sheared cuboid transform'. Step 3",
-    "reflected-extrusion": "an asymmetric reflected extrusion fails validation (edge endpoints). Step 3",
-}
+KNOWN: dict = {}
+KNOWN_ERRORS: dict = {}
 
 
 def _params(table, known=KNOWN):

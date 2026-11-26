@@ -49,11 +49,17 @@ pub fn build_extrusion(
     if !(height > 0.0) {
         return invalid("extrusion height must be positive");
     }
+    let (ax, ay, az) = (
+        xform.transform_vector(Point3::new(1.0, 0.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 1.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 0.0, 1.0)),
+    );
+    if ax.cross(ay).dot(az) < 0.0 {
+        return unsupported("a reflected (mirrored) extrusion is not supported");
+    }
     let scale = match xform.uniform_scale() {
         Some(s) if s > 0.0 => s,
-        _ => {
-            return unsupported("non-uniform scale of an extrusion is not supported before Tier 3");
-        }
+        _ => return build_extrusion_affine(ctx, path, height, xform),
     };
     let u = xform
         .transform_vector(Point3::new(1.0, 0.0, 0.0))
@@ -71,6 +77,41 @@ pub fn build_extrusion(
     let scaled = scaled.finish()?;
     let origin = xform.transform_point(Point3::ZERO);
     build_extrusion_impl(ctx, &scaled, origin, u, v, w, height * scale, 0)
+}
+
+/// An extrusion under any transform whose linear part keeps the extrusion direction
+/// perpendicular to the profile plane (a rotation times a scale along the profile's
+/// own axes, or any linear map of the profile plane combined with a scale along the
+/// extrusion direction). The profile is mapped by the 2x2 part (a circle becomes an
+/// ellipse), the height scales by the length of the image of `z`.
+fn build_extrusion_affine(
+    ctx: &mut Context,
+    path: &PathData,
+    height: f64,
+    xform: Mat4,
+) -> Result<SolidSetId> {
+    let degenerate = || crate::error::JefscadError::InvalidInput("degenerate transform".into());
+    let cx = xform.transform_vector(Point3::new(1.0, 0.0, 0.0));
+    let cy = xform.transform_vector(Point3::new(0.0, 1.0, 0.0));
+    let cz = xform.transform_vector(Point3::new(0.0, 0.0, 1.0));
+    let (lx, lz) = (cx.length(), cz.length());
+    if !(lx > 0.0 && lz > 0.0 && cy.length() > 0.0) {
+        return Err(degenerate());
+    }
+    let eps = 1e-9;
+    if cz.dot(cx).abs() > eps * lz * lx || cz.dot(cy).abs() > eps * lz * cy.length() {
+        return unsupported(
+            "this transform makes the extrusion oblique (its direction is no longer \
+             perpendicular to the profile plane): a shear of an extrusion is not supported",
+        );
+    }
+    let w = cz / lz;
+    let u = cx / lx;
+    let v = w.cross(u);
+    let map = [[lx, cy.dot(u)], [0.0, cy.dot(v)]];
+    let mapped = path.linear_mapped(map)?.finish()?;
+    let origin = xform.transform_point(Point3::ZERO);
+    build_extrusion_impl(ctx, &mapped, origin, u, v, w, height * lz, 0)
 }
 
 /// Classify the vertical edge at profile vertex `i` from the tangents of the
@@ -657,9 +698,25 @@ pub fn build_cylinder_exact(
     if !(radius > 0.0 && height > 0.0) {
         return invalid("cylinder radius and height must be positive");
     }
-    let (u, v, w, s) = uniform_frame(&xform)?;
-    let r = radius * s;
-    let h = height * s;
+    let Some((u, v, w, sxy, sz)) = similar_frame(&xform) else {
+        // A scale that is not the same along both profile axes: the cylinder is the
+        // extrusion of an ellipse.
+        let circle = crate::path::PathData::new()
+            .start_contour(radius, 0.0)?
+            .arc_to(0.0, 0.0, radius, 0.0, std::f64::consts::PI)?
+            .arc_to(
+                0.0,
+                0.0,
+                radius,
+                std::f64::consts::PI,
+                std::f64::consts::TAU,
+            )?
+            .close()?
+            .finish()?;
+        return build_extrusion_affine(ctx, &circle, height, xform);
+    };
+    let r = radius * sxy;
+    let h = height * sz;
     let origin = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
         source_csg_id: 0,
@@ -827,9 +884,14 @@ pub fn build_cone_exact(
     if !(radius > 0.0 && height > 0.0) {
         return invalid("cone radius and height must be positive");
     }
-    let (u, v, w, s) = uniform_frame(&xform)?;
-    let r = radius * s;
-    let h = height * s;
+    let Some((u, v, w, sxy, sz)) = similar_frame(&xform) else {
+        return unsupported(
+            "non-uniform scale of a cone in its base plane makes an elliptic cone, which is \
+             not supported (a scale along the axis, or the same in x and y, is)",
+        );
+    };
+    let r = radius * sxy;
+    let h = height * sz;
     let origin = xform.transform_point(Point3::ZERO);
     let apex = origin + w * h;
     let axis = -w;
@@ -842,7 +904,7 @@ pub fn build_cone_exact(
         apex,
         axis,
         ref_dir: u,
-        half_angle: (radius / height).atan(),
+        half_angle: (r / h).atan(),
     }));
     // Base frame: u = radial x, v = -radial y; normal is -w (outward).
     let base_plane = ctx.add_surface(Surface::plane(origin, u, -v));
@@ -943,7 +1005,11 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
     if !(radius > 0.0) {
         return invalid("sphere radius must be positive");
     }
-    let (u, _v, w, s) = uniform_frame(&xform)?;
+    let (u, _v, w, s) = uniform_frame(&xform).map_err(|_| {
+        crate::error::JefscadError::Unsupported(
+            "non-uniform scale of a sphere makes an ellipsoid, which is not supported".into(),
+        )
+    })?;
     let r = radius * s;
     let center = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
@@ -1116,6 +1182,15 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
 }
 
 /// Orthonormal frame plus uniform scale of a rigid + uniform-scale transform.
+/// The frame of a transform that is a rotation times a scale which is the same along
+/// both profile axes (`sxy`) and arbitrary along the axis (`sz`): a cylinder or cone
+/// stays a cylinder or cone. `None` for anything else (including a shear or a
+/// reflection, which the callers report themselves).
+fn similar_frame(xform: &Mat4) -> Option<(Point3, Point3, Point3, f64, f64)> {
+    let (u, v, w, la, lb, lc) = orthogonal_frame(xform).ok()?;
+    ((la - lb).abs() <= 1e-9 * la).then_some((u, v, w, la, lc))
+}
+
 fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
     let (u, v, w, su, sv, sw) = orthogonal_frame(xform)?;
     let s = su;

@@ -320,6 +320,29 @@ impl PathData {
         next
     }
 
+    /// The path under the linear map `l` (row-major 2x2, positive determinant): lines
+    /// and Béziers map their control points, a circle or an ellipse becomes an
+    /// ellipse (or a circle again when the map is conformal). The contour winding is
+    /// kept, so the map must not reflect.
+    pub fn linear_mapped(&self, l: [[f64; 2]; 2]) -> Result<Self> {
+        let det = l[0][0] * l[1][1] - l[0][1] * l[1][0];
+        if !(det > 0.0) {
+            return unsupported(
+                "a reflected (negative-determinant) map of a profile is not supported",
+            );
+        }
+        let mut next = self.clone();
+        for c in &mut next.contours {
+            c.start = apply2(l, c.start);
+            let mut out = Vec::with_capacity(c.segments.len());
+            for seg in &c.segments {
+                out.push(map_curve_linear(seg, l)?);
+            }
+            c.segments = out;
+        }
+        Ok(next)
+    }
+
     pub fn translated(&self, du: f64, dv: f64) -> Self {
         let mut next = self.clone();
         for c in &mut next.contours {
@@ -610,6 +633,67 @@ fn reverse_curve(c: &Curve2) -> Curve2 {
         Curve2::Ssi(s) => Curve2::Ssi(s.reversed()),
         Curve2::Numeric(n) => Curve2::Numeric(n.reversed()),
     }
+}
+
+fn apply2(l: [[f64; 2]; 2], p: Point2) -> Point2 {
+    Point2::new(l[0][0] * p.u + l[0][1] * p.v, l[1][0] * p.u + l[1][1] * p.v)
+}
+
+/// A conic `c + a cos t + b sin t` under `l`, as an ellipse (a circle when conformal).
+fn map_conic(
+    l: [[f64; 2]; 2],
+    c: Point2,
+    a: Point2,
+    b: Point2,
+    t0: f64,
+    t1: f64,
+) -> Result<Curve2> {
+    let (c2, a2, b2) = (apply2(l, c), apply2(l, a), apply2(l, b));
+    let Some(e) = crate::geom::Ellipse2::from_conjugate(c2, a2, b2, t0, t1) else {
+        return unsupported("a degenerate (rank-deficient) map of a profile is not supported");
+    };
+    if (e.rx - e.ry).abs() <= 1e-12 * e.rx.max(e.ry) {
+        // a circle: `center + r (cos(t + rot), sin(t + rot))`
+        return Ok(Curve2::Arc(crate::geom::Arc2 {
+            center: e.center,
+            radius: e.rx,
+            t0: e.t0 + e.rot,
+            t1: e.t1 + e.rot,
+        }));
+    }
+    Ok(Curve2::Ellipse(e))
+}
+
+fn map_curve_linear(c: &Curve2, l: [[f64; 2]; 2]) -> Result<Curve2> {
+    Ok(match c.clone() {
+        Curve2::Line(ln) => Curve2::line(apply2(l, ln.p0), apply2(l, ln.p1)),
+        Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
+            p0: apply2(l, q.p0),
+            p1: apply2(l, q.p1),
+            p2: apply2(l, q.p2),
+        }),
+        Curve2::Cubic(cu) => Curve2::Cubic(crate::geom::CubicBezier2 {
+            p0: apply2(l, cu.p0),
+            p1: apply2(l, cu.p1),
+            p2: apply2(l, cu.p2),
+            p3: apply2(l, cu.p3),
+        }),
+        Curve2::Arc(a) => map_conic(
+            l,
+            a.center,
+            Point2::new(a.radius, 0.0),
+            Point2::new(0.0, a.radius),
+            a.t0,
+            a.t1,
+        )?,
+        Curve2::Ellipse(e) => {
+            let (ex, ey) = e.axes();
+            map_conic(l, e.center, ex * e.rx, ey * e.ry, e.t0, e.t1)?
+        }
+        Curve2::Ssi(_) | Curve2::Numeric(_) => {
+            return unsupported("a numeric curve cannot be a profile segment");
+        }
+    })
 }
 
 fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
