@@ -1111,7 +1111,9 @@ pub fn face_uv_contours_n(ctx: &Context, face_id: FaceId, curved_n: usize) -> Ve
             // pcurves get a finer polygon.
             let n = match curve {
                 Curve2::Line(_) | Curve2::Quad(_) | Curve2::Cubic(_) => 16,
-                Curve2::Arc(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => curved_n,
+                Curve2::Arc(_) | Curve2::Ellipse(_) | Curve2::Ssi(_) | Curve2::Numeric(_) => {
+                    curved_n
+                }
             };
             for i in 0..n {
                 let f = i as f64 / n as f64;

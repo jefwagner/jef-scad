@@ -284,6 +284,16 @@ fn fmt_path_expr(arena: &AuthoringArena, id: usize) -> String {
                     fmt_f64(arc.t0),
                     fmt_f64(arc.t1)
                 )),
+                crate::geom::Curve2::Ellipse(e) => out.push_str(&format!(
+                    ".ellipse_arc_to({}, {}, {}, {}, {}, {}, {})",
+                    fmt_f64(e.center.u),
+                    fmt_f64(e.center.v),
+                    fmt_f64(e.rx),
+                    fmt_f64(e.ry),
+                    fmt_f64(e.rot),
+                    fmt_f64(e.t0),
+                    fmt_f64(e.t1)
+                )),
                 crate::geom::Curve2::Quad(quad) => out.push_str(&format!(
                     ".quad_to({}, {}, {}, {})",
                     fmt_f64(quad.p1.u),
@@ -1029,6 +1039,25 @@ impl PyPath2D {
         Ok(Self::from_data(data))
     }
 
+    #[pyo3(signature = (cx, cy, rx, ry, rotation, start_rad, end_rad))]
+    #[allow(clippy::too_many_arguments)]
+    fn ellipse_arc_to(
+        &self,
+        cx: f64,
+        cy: f64,
+        rx: f64,
+        ry: f64,
+        rotation: f64,
+        start_rad: f64,
+        end_rad: f64,
+    ) -> PyResult<Self> {
+        let data = with_path(self.id, |p| {
+            p.ellipse_arc_to(cx, cy, rx, ry, rotation, start_rad, end_rad)
+        })
+        .map_err(to_pyerr_path)?;
+        Ok(Self::from_data(data))
+    }
+
     #[pyo3(signature = (cx, cy, r, start_rad, end_rad))]
     fn arc_to(&self, cx: f64, cy: f64, r: f64, start_rad: f64, end_rad: f64) -> PyResult<Self> {
         let data = with_path(self.id, |p| p.arc_to(cx, cy, r, start_rad, end_rad))
@@ -1109,6 +1138,15 @@ impl PyPath2D {
                         sd.set_item("radius", a.radius)?;
                         sd.set_item("t0", a.t0)?;
                         sd.set_item("t1", a.t1)?;
+                    }
+                    crate::geom::Curve2::Ellipse(e) => {
+                        sd.set_item("type", "ellipse")?;
+                        sd.set_item("center", (e.center.u, e.center.v))?;
+                        sd.set_item("rx", e.rx)?;
+                        sd.set_item("ry", e.ry)?;
+                        sd.set_item("rotation", e.rot)?;
+                        sd.set_item("t0", e.t0)?;
+                        sd.set_item("t1", e.t1)?;
                     }
                     crate::geom::Curve2::Quad(q) => {
                         sd.set_item("type", "quad")?;

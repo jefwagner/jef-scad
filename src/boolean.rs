@@ -1279,6 +1279,7 @@ fn build_plane_extrusion_cut(
             )
         }
         Curve2::Arc(_) => unsupported("boolean: arc profile in plane-extrusion SSI"),
+        Curve2::Ellipse(_) => unsupported("boolean: elliptical profile in plane-extrusion SSI"),
         Curve2::Ssi(_) => unsupported("boolean: SSI pcurve used as an extrusion profile"),
         Curve2::Numeric(_) => unsupported("boolean: numeric pcurve used as an extrusion profile"),
     }

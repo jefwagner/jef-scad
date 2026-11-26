@@ -1303,3 +1303,23 @@ an oblique scale (a tilted cylinder scaled along y) says "sheared cuboid transfo
 and a reflected asymmetric extrusion builds a solid that fails validation
 (`edge endpoints do not match its vertices`) while a symmetric reflected square
 silently works. A scale of a boolean *result* is a separate existing limitation.
+
+### Step 2 — elliptical-arc profile segment (done)
+
+Representation choice: a new `Ellipse2 { center, rx, ry, rot, t0, t1 }` with
+`Curve2::Ellipse` / `Profile2::Ellipse` (eccentric-anomaly parameter, `t1 < t0` sweeps
+clockwise), rather than generalising `Arc2` (15 construction sites and every user of
+`.radius` would have changed). The 3D side needs no new curve: the cap edges are
+`Curve3::Ssi` ellipses (`Ellipse3` has the same eccentric-anomaly parameter, `ref_dir`
+= the lifted `rx` axis, `normal` = the extrusion direction), and the bottom edge is the
+reversed-parameter ellipse about `-w`, exactly as for the circular arc (the shared helper
+`reversed_bottom_curve`; `mirror_v` of an ellipse is the ellipse with `rot -> -rot`,
+`t -> -t`). `Ellipse2::from_conjugate` normalises any conjugate pair of semi-diameters
+into axes (needed by the scale step). New: `Path2D.ellipse_arc_to(cx, cy, rx, ry,
+rotation, start, end)` (+ repr, introspection), area, bbox, closest point, nesting.
+The wall of a clockwise ellipse is `AntiAligned` like the arc's. Mesh refinement of
+trimmed elliptic walls uses the mean radius for the chart scale.
+`tests/test_ellipse_extrusion.py` (7 builds: full, rotated, off-centre, half, ring with a
+clockwise elliptical hole, moved and rotated, uniformly scaled; path area and repr round
+trip; bad arcs) and a Rust test (area, bbox, numerical area integral, conjugate form).
+Counts: cargo 201 / 2 ignored; pytest all green.

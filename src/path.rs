@@ -171,6 +171,59 @@ impl PathData {
         Ok(next)
     }
 
+    /// Append an elliptical arc: `center + R(rotation) (rx cos t, ry sin t)` for
+    /// `t` from `start` to `end` (eccentric anomaly, radians; counter-clockwise when
+    /// `end > start`, clockwise otherwise). `rotation` turns the `rx` semi-axis away
+    /// from +u. The current point must already equal the arc start.
+    pub fn ellipse_arc_to(
+        &self,
+        cx: f64,
+        cy: f64,
+        rx: f64,
+        ry: f64,
+        rotation: f64,
+        start: f64,
+        end: f64,
+    ) -> Result<Self> {
+        if !(rx > 0.0 && ry > 0.0) {
+            return invalid("ellipse radii must be positive");
+        }
+        let tau = std::f64::consts::TAU;
+        let sweep = (end - start).rem_euclid(tau);
+        let sweep = if sweep == 0.0 && end > start {
+            tau
+        } else {
+            sweep
+        };
+        if !(sweep > 0.0 && sweep <= tau) {
+            return invalid("elliptical arc sweep must be in (0, 2π] radians");
+        }
+        let ellipse = crate::geom::Ellipse2 {
+            center: Point2::new(cx, cy),
+            rx,
+            ry,
+            rot: rotation,
+            t0: start,
+            t1: if sweep == tau { start + tau } else { end },
+        };
+        let arc_start = Curve2::Ellipse(ellipse).eval(start);
+        let tol = Tolerance::default();
+        let scale = rx
+            .max(ry)
+            .max(arc_start.u.abs())
+            .max(arc_start.v.abs())
+            .max(crate::tolerance::MIN_SCALE);
+        let (next, ()) = self.with_open_contour_mut(|c| {
+            let from = c.current_point();
+            if !tol.close(from.u, arc_start.u, scale) || !tol.close(from.v, arc_start.v, scale) {
+                return invalid("arc start does not match current point");
+            }
+            c.append(Curve2::Ellipse(ellipse));
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
     /// Close the open contour with a straight segment if needed.
     pub fn close(&self) -> Result<Self> {
         let (next, ()) = self.with_open_contour_mut(|c| {
@@ -538,6 +591,11 @@ fn reverse_curve(c: &Curve2) -> Curve2 {
             t0: a.t1,
             t1: a.t0,
         }),
+        Curve2::Ellipse(e) => Curve2::Ellipse(crate::geom::Ellipse2 {
+            t0: e.t1,
+            t1: e.t0,
+            ..e
+        }),
         Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
             p0: q.p2,
             p1: q.p1,
@@ -562,6 +620,12 @@ fn scale_curve(c: &Curve2, s: f64) -> Curve2 {
             radius: a.radius * s,
             t0: a.t0,
             t1: a.t1,
+        }),
+        Curve2::Ellipse(e) => Curve2::Ellipse(crate::geom::Ellipse2 {
+            center: e.center * s,
+            rx: e.rx * s,
+            ry: e.ry * s,
+            ..e
         }),
         Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
             p0: q.p0 * s,
@@ -588,6 +652,10 @@ fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
             radius: a.radius,
             t0: a.t0,
             t1: a.t1,
+        }),
+        Curve2::Ellipse(e) => Curve2::Ellipse(crate::geom::Ellipse2 {
+            center: e.center + d,
+            ..e
         }),
         Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
             p0: q.p0 + d,
