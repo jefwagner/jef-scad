@@ -187,7 +187,6 @@ _TANGENT_SEAM = (
     "meridian (one point of contact between the section and a face boundary): several nodes "
     "coincide (Step 4)"
 )
-_ONE = "RuntimeError: open result: an edge has 1 coedge (a cut or boundary piece is missing)"
 _APEX = (
     "RuntimeError: open result: the tool's surface passes through or within a few percent of "
     "the cone's apex; a wall piece around the apex is classified wrongly (apex is a singular uv point)"
@@ -197,10 +196,6 @@ KNOWN: dict = {
     "ball-hole-z-tangent-to-seam": _TANGENT_SEAM,
     "cone-bore-through-apex": _APEX,
     "cone-bore-beside-apex": _APEX,
-    "spheres-5-3-on-axis": _ONE,
-    "spheres-5-3-on-axis-union": _ONE,
-    "spheres-5-3-on-axis-intersection": _ONE,
-    "spheres-5-3-diagonal": _ONE,
 }
 
 

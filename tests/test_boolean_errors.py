@@ -5,6 +5,8 @@ succeed, the test is skipped (the diagnostics are still covered by the other
 case); it must never be silently weakened to pass.
 """
 
+import math
+
 import pytest
 
 import jefscad as js
@@ -19,8 +21,13 @@ def failure(build):
 
 
 def test_open_result_names_edge_location_and_faces():
+    # A cylinder whose rim is tangent to the sphere's equator: the section touches a face
+    # boundary at one point (a known unsupported configuration).
     message = failure(
-        lambda: js.difference(js.sphere(radius=5), js.sphere(radius=3).translate(4, 0, 0))
+        lambda: js.difference(
+            js.sphere(radius=1),
+            js.cylinder(radius=0.3, height=4).rotate_y(math.pi / 2).translate(-2, 0.2, 0.3),
+        )
     )
     assert message.startswith("open result: edge ")
     assert "the edge runs from (" in message
@@ -28,26 +35,25 @@ def test_open_result_names_edge_location_and_faces():
     assert "Common causes" in message
 
 
+def _cone_and_apex_bore():
+    """A bore whose surface passes through the cone's apex (a known unsupported case)."""
+    cone = js.cone(radius=1, height=2)
+    bore = js.cylinder(radius=0.1, height=4).translate(0.1, 0.0, -1.0)
+    return cone, bore
+
+
 def test_classification_failure_names_operation_and_operands():
-    message = failure(
-        lambda: js.difference(
-            js.cylinder(radius=5, height=10),
-            js.cylinder(radius=5, height=10).translate(0, 0, 5),
-        )
-    )
+    cone, bore = _cone_and_apex_bore()
+    message = failure(lambda: js.difference(cone, bore))
     assert "[while computing Difference" in message
     # Operand extents locate the offending tool in model coordinates.
-    assert "operand A (1 solid(s)) spans (-5.000000e0, -5.000000e0, 0.000000e0)" in message
-    assert "operand B (1 solid(s)) spans (-5.000000e0, -5.000000e0, 5.000000e0)" in message
+    assert "operand A (1 solid(s)) spans (-1.000000e0, -1.000000e0, 0.000000e0)" in message
+    assert "operand B (1 solid(s)) spans (0.000000e0, -1.000000e-1, -1.000000e0)" in message
 
 
 def test_uv_domain_failure_has_operand_context():
-    message = failure(
-        lambda: js.union(
-            js.cylinder(radius=5, height=10),
-            js.cylinder(radius=5, height=10).translate(10, 0, 0),
-        )
-    )
+    cone, bore = _cone_and_apex_bore()
+    message = failure(lambda: js.union(cone, bore))
     assert "[while computing Union" in message
     assert "operand B" in message
 

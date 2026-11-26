@@ -1220,3 +1220,33 @@ Cone bores now pass at any offset except when the tool's surface passes through 
 about 2% of the cone's height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`,
 xfail: the apex is a singular uv point).
 Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 26 xfail, 468 s.
+
+### Step 4 — symmetric alignments (done)
+
+`sphere(5) − sphere(3)@(4,0,0)` (the old "currently failing" input), the diagonal variant,
+and the union/intersection of the on-axis pair all pass. Three pieces, all structural:
+
+1. **Two spheres meet in a circle**: `sphere_sphere_circle` (the plane perpendicular to
+   the line of centres) replaces the numeric marcher for sphere pairs; the circle is
+   clipped to both faces like the plane sections.
+2. **Exact boundary parameters**: the on-axis circle passes through a pole of the small
+   sphere (a corner of its u-half faces) and through the big sphere's seam; a crossing
+   found on the polygon of the face was 0.147 short of the pole.
+   `sphere_boundary_params` gives the exact parameters where the circle crosses a sphere's
+   equator and seam plane, and `clip_ellipse_to_faces_with` moves a polygon crossing
+   to the nearest one (quarter radian).
+3. **Pole rows in the arrangement**: a cut that ends at a sphere's pole needs the pole row
+   (the degenerate top/bottom edge of a u-half face) as boundary of the planar
+   arrangement. `split_face_candidates` now keeps one DCEL node per (vertex, uv) at a pole
+   and adds virtual segments between the nodes of a pole row (skipped when the loops are
+   emitted); the pcurve of a section ending at a pole takes its `u` from the way the curve
+   arrives (`SsiPcurve2::eval`), and its end tangent is taken inside the curve
+   (`SsiPcurve2::dt`). `Dcel` takes `dir_b` as the ray *leaving* `b`, while the face
+   splitter passes the forward tangent (the ray arriving): harmless where the rays'
+   order is immaterial, wrong at a pole; correcting it everywhere breaks two tests
+   (`cylinder_cut_in_two`, `steinmetz_truncated`), so it is corrected only at pole nodes
+   (a note for a later run).
+The old failing fixture of `tests/test_boolean_errors.py` now passes, so those tests use
+the current failing inputs (a tangent bore through a sphere's equator; a bore through
+the cone's apex).
+Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 20 xfail, 478 s.
