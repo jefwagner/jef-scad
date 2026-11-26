@@ -37,9 +37,9 @@ ray-surface intersection, point-in-solid, and DCEL cycle enumeration are built
 and tested standalone before being assembled.
 
 **Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
-viewer/color/diagnostics tracks, and scale-robust planar booleans, arc profiles, coincident faces, curved–curved pairs and non-uniform scale of extrusions/cylinders (see
-`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 201
-passed / 2 ignored and `pytest` 1175 passed / 28 xfailed (~113 s). `notes/remaining-work.md`
+viewer/color/diagnostics tracks, and scale-robust planar booleans, arc profiles, coincident faces, curved–curved pairs non-uniform scale of extrusions/cylinders, revolve and the torus (see
+`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 205
+passed / 2 ignored and `pytest` 1333 collected, 0 failures, 28 xfailed (~2 min). `notes/remaining-work.md`
 is the roadmap; no `goal.md` exists between runs.
 
 ## System layout

@@ -11,8 +11,8 @@
 | cylinder | `cylinder(r, h)` | Cylinder (2 half-faces), 2 Plane caps | arc (rims, 2 half arcs each), line (seam) | `test_curved::test_cylinder_volume` |
 | cone | `cone(r, h)` | Cone (2 half-faces), 1 Plane cap; apex point | arc, line (seam), apex vertex | `test_curved::test_cone_volume` |
 | sphere | `sphere(r)` | Sphere as 4 faces (u-halves × hemispheres) | arc (equator, meridian halves), poles degenerate | `test_curved::test_sphere_volume`, `test_tier2::test_sphere_volume_exact_radius` |
-| solid of revolution | — | `Revolution` (spec §3.7) | — | ⬜ not implemented |
-| torus | — | spec §3.5 | — | ⬜ not implemented |
+| solid of revolution | `revolve(path, angle)` | Cylinder / Plane / Cone / Sphere / Torus per profile segment, full or partial sweep | arc (rims, seams, caps), line | `test_revolve` |
+| torus | `revolve` of an off-axis circle | Torus (4 faces for a full ring of two arcs) | arc | `test_revolve::test_revolve[torus*]` |
 | font glyph / text | `font_glyph`, `font_text` | → paths → extrusion | quad, cubic | `test_font*.py` |
 
 Not primitives but present: `union`, `intersection`, `difference`, `select_*`.
@@ -38,4 +38,4 @@ or ellipsoid still needs a new surface kind or NURBS.
 
 ## Revolve (probe 2026-11-26)
 
-`js.revolve` absent: line/sphere profiles (Step 2), torus (Step 3) — `tests/test_revolve.py`.
+`js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error.

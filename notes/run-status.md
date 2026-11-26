@@ -1489,3 +1489,9 @@ unioned on top. Problems found on the way and fixed:
   ring 2e4 across kept the 2.4e-12 gap between the two ends of its circle as a sliver edge and
   its annulus lost its hole (open result at scale 1000 only); it is now 1e-12 of the loop's
   extent.
+
+### Step 7 — docs, report, push (done)
+
+Spec (geometry §3.5/§3.7/transform table, python-api, boolean-ops §3.2), coverage matrices,
+remaining-work, AGENTS.md and the run report `notes/unsupervised-2026-11-26-revolve-torus.md`.
+Final counts: cargo test 205 passed / 2 ignored; pytest 1333 collected, 0 failures, 28 xfailed.

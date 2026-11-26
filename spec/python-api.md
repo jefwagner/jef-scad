@@ -21,7 +21,10 @@ js.sphere(r) -> Node                   # centered at the origin
 js.cylinder(r, h) -> Node              # base at the origin, axis +z, to (0,0,h)
 js.cone(r, h) -> Node                  # base at z=0, apex at (0,0,h), axis +z
 js.extrude(path, height) -> Node       # profile in xy, extrudes +z
-js.revolve(path, angle_rad=math.tau) -> Node  # profile in xz (r,z), revolves about z
+js.revolve(path, angle_rad=math.tau) -> Node  # profile drawn as (x, y) = (r, z), revolves about z
+# revolve: one closed contour with r >= 0 made of lines and circular arcs (a profile that
+# crosses the axis, has holes, or has Bezier/elliptical segments raises ValueError naming it).
+# angle_rad < tau adds two planar end caps. Non-uniform scale raises ValueError.
 js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
 # Convention: linear dimensions run 0 -> L; circular dimensions are centred on
 # the axis. So extrusions put the path base at z=0 and grow to z=h, while

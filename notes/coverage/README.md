@@ -47,7 +47,7 @@ generate the status column from a test run so it cannot go stale.
 2. Plane through a cone apex at large scale; cone seam (03, S-PL-CO).
 3. Non-uniform scale of a sphere or cone (02): named errors, so no ellipsoid or
    elliptic cone exists (extrusions and cylinders are done 2026-11-26).
-4. No revolve, no torus (01, 03); elliptical walls against sphere/cone/crossing cylinder.
+4. Revolve of Bézier / elliptical profiles (general `Revolution` surface), tilted planes against a torus, non-coaxial torus pairs, partial-sweep end caps flush with a cutter that also crosses the interior (a planar limitation, 03); elliptical walls against sphere/cone/crossing cylinder.
 5. Extrusion × extrusion with curved profiles (03, S-EX-EX).
 6. Partial overlap of two coplanar faces with curved outlines (05, X-COPL-C: a
    boss over the plate edge) needs curved outline algebra.

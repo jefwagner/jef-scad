@@ -23,7 +23,9 @@ Current status:
 | P-CB-EX | cubic Bézier → extrude | ✅ | ✅ vs plane | `test_boolean_glyph::test_glyph_engraving` |
 | P-AR-EX | circular arc → extrude | ✅ stadium, D, circle from two arcs, arc annulus (clockwise hole arcs), rotated, uniformly scaled | ✅ vs planes (S-PL-EXA); arc wall × curved surface unsupported | `test_probes::test_arc_profile_extrusion_builds[...]` (6), `path.rs` unit tests (closing arcs, roundoff nesting). Spec §3.2 "builder rejects arcs" was out of date |
 | P-EL-EX | elliptical arc → extrude | ✅ `Path2D.ellipse_arc_to`; full ellipse, half, ring with a clockwise elliptical hole, rotated, scaled | ✅ vs planes (`test_plane_ellipse_extrusion`); ellipse walls with parallel conic walls (rulings), equal walls (stacked/identical); ❌ against sphere, cone, crossing cylinder (clear error) | `test_ellipse_extrusion`, `test_plane_ellipse_extrusion`, `test_ellipse_pairs` (✅ ×3 scales) |
-| P-*-RV | any segment → revolve | ⬜ no `revolve` API, no `Revolution` surface | ⬜ | spec §3.7 only |
+| P-LN-RV | line → revolve | ✅ cylinder / plane / cone by direction (`js.revolve`) | ✅ planes, coaxial pairs | `test_revolve` |
+| P-AR-RV | circular arc → revolve | ✅ centred on the axis → sphere (split at the equator); off the axis → torus (convex and concave) | ✅ planes ⟂ / through the axis; coaxial pairs; tilted planes ❌ named error | `test_revolve` |
+| P-BZ-RV / P-EL-RV | Bézier / elliptical arc → revolve | ❌ named error (general `Revolution` surface not built) | — | `test_revolve::test_revolve_unsupported_names_the_missing_piece` |
 
 Notes:
 - Cylinder/cone/sphere primitives are built directly (`build_cylinder_exact`,
