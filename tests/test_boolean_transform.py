@@ -1,0 +1,312 @@
+"""Transforms of boolean and select results.
+
+A part is a function ``f(t)`` that builds it from primitives placed with ``t`` (a node
+transform). ``f(identity)`` is the part in its own frame; ``place(f(identity))`` is the
+b-rep transform of the compiled result (the feature under test); ``f(place)`` is the same
+part built at its place directly (the oracle, when the primitives allow that map).
+Volumes scale by |det M| for any affine map; bounding boxes follow the mapped vertices.
+Failing cells are xfail with the observed error (``KNOWN``); ``notes/run-status.md`` groups
+them.
+"""
+
+import math
+
+import pytest
+
+import jefscad as js
+from jefscad import dice
+
+PI = math.pi
+FONT = "tests/data/DejaVuSans.ttf"
+
+
+def ident(n):
+    return n
+
+
+def square(h=1.0):
+    return js.Path2D().start_contour(-h, -h).line_to(h, -h).line_to(h, h).line_to(-h, h).close().finish()
+
+
+def stadium(length=2.0, r=0.5):
+    return (
+        js.Path2D()
+        .start_contour(0, -r)
+        .line_to(length, -r)
+        .arc_to(length, 0, r, -PI / 2, PI / 2)
+        .line_to(0, r)
+        .arc_to(0, 0, r, PI / 2, 3 * PI / 2)
+        .close()
+        .finish()
+    )
+
+
+def rect_profile(r0, r1, z0, z1):
+    return (
+        js.Path2D().start_contour(r0, z0).line_to(r1, z0).line_to(r1, z1).line_to(r0, z1).close().finish()
+    )
+
+
+def box(t, x0, x1, y0, y1, z0, z1):
+    return t(js.cuboid(x1 - x0, y1 - y0, z1 - z0).translate(x0, y0, z0))
+
+
+# ------------------------------------------------------------------- the parts
+
+
+def lshape(t):
+    return js.union(box(t, 0, 2, 0, 1, 0, 1), box(t, 0, 1, 0, 2, 0, 1))
+
+
+def box_minus_box(t):
+    return js.difference(box(t, 0, 3, 0, 3, 0, 3), box(t, 1, 2, 1, 2, -1, 4))
+
+
+def three_boxes(t):
+    return js.union(js.union(box(t, 0, 3, 0, 1, 0, 1), box(t, 0, 2, 0, 1, 1, 2)), box(t, 0, 1, 0, 1, 2, 3))
+
+
+def cylinder_bore(t):
+    return js.difference(
+        t(js.cylinder(radius=2.0, height=3.0)), t(js.cylinder(radius=0.5, height=5.0).translate(0, 0, -1))
+    )
+
+
+def sphere_minus_box(t):
+    return js.difference(t(js.sphere(1.0)), box(t, 0, 2, 0, 2, 0, 2))
+
+
+def box_inside_a_ball(t):
+    """The ball's faces are all removed: only the box (planes) is left."""
+    return js.intersection(t(js.sphere(2.0)), box(t, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5))
+
+
+def revolve_with_a_cut(t):
+    return js.difference(t(js.revolve(rect_profile(1.0, 2.0, 0.0, 1.0))), box(t, 0, 5, -5, 5, -1, 3))
+
+
+def stadium_with_a_hole(t):
+    return js.difference(
+        t(js.extrude(stadium(), 1.0).translate(0, 0, 0)),
+        t(js.cylinder(radius=0.25, height=3.0).translate(0.7, 0.0, -1.0)),
+    )
+
+
+def steinmetz(t):
+    a = t(js.cylinder(radius=1.0, height=4.0).translate(0, 0, -2))
+    b = t(js.cylinder(radius=1.0, height=4.0).translate(0, 0, -2).rotate_x(PI / 2))
+    return js.intersection(a, b)
+
+
+def select_largest_of_two(t):
+    return js.select_largest(js.union(box(t, 0, 2, 0, 2, 0, 2), box(t, 5, 6, 0, 1, 0, 1)))
+
+
+def select_closest_of_two(t):
+    return js.select_closest_to(js.union(box(t, 0, 2, 0, 2, 0, 2), box(t, 5, 6, 0, 1, 0, 1)), (5.5, 0.5, 0.5))
+
+
+PARTS = {
+    "lshape": lshape,
+    "box-minus-box": box_minus_box,
+    "three-boxes": three_boxes,
+    "cylinder-bore": cylinder_bore,
+    "sphere-minus-box": sphere_minus_box,
+    "box-inside-a-ball": box_inside_a_ball,
+    "revolve-with-a-cut": revolve_with_a_cut,
+    "stadium-with-a-hole": stadium_with_a_hole,
+    "steinmetz": steinmetz,
+    "select-largest": select_largest_of_two,
+    "select-closest": select_closest_of_two,
+}
+
+# ------------------------------------------------------------------ the maps
+# name -> (function applying the map to a node, 4x3 matrix rows for mapping points)
+
+
+def _mat(*ops):
+    """Matrix (list of rows) of a chain of ops applied in order, as node methods do."""
+    m = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0]]
+
+    def mul(a, b):  # a . b for 3x4 affine (implicit last row)
+        out = []
+        for i in range(3):
+            row = []
+            for j in range(4):
+                v = sum(a[i][k] * b[k][j] for k in range(3))
+                if j == 3:
+                    v += a[i][3]
+                row.append(v)
+            out.append(row)
+        return out
+
+    for kind, *args in ops:
+        if kind == "translate":
+            o = [[1.0, 0, 0, args[0]], [0, 1.0, 0, args[1]], [0, 0, 1.0, args[2]]]
+        elif kind == "scale":
+            o = [[args[0], 0, 0, 0], [0, args[1], 0, 0], [0, 0, args[2], 0]]
+        elif kind in ("rotate_x", "rotate_y", "rotate_z"):
+            c, s = math.cos(args[0]), math.sin(args[0])
+            o = {
+                "rotate_x": [[1.0, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0]],
+                "rotate_y": [[c, 0, s, 0], [0, 1.0, 0, 0], [-s, 0, c, 0]],
+                "rotate_z": [[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1.0, 0]],
+            }[kind]
+        elif kind == "rotate":
+            (ax, ay, az), ang = args
+            n = math.sqrt(ax * ax + ay * ay + az * az)
+            x, y, z = ax / n, ay / n, az / n
+            c, s = math.cos(ang), math.sin(ang)
+            C = 1 - c
+            o = [
+                [c + x * x * C, x * y * C - z * s, x * z * C + y * s, 0],
+                [y * x * C + z * s, c + y * y * C, y * z * C - x * s, 0],
+                [z * x * C - y * s, z * y * C + x * s, c + z * z * C, 0],
+            ]
+        else:
+            raise ValueError(kind)
+        m = mul(o, m)
+    return m
+
+
+def _apply(node, ops):
+    for kind, *args in ops:
+        node = getattr(node, kind)(*args)
+    return node
+
+
+MAPS = {
+    "translate": [("translate", 1.0, -2.0, 3.0)],
+    "rotate-z": [("rotate_z", 0.7)],
+    "rotate-oblique": [("rotate", (1.0, 2.0, 3.0), 0.9)],
+    "rotate-translate": [("rotate_x", 0.4), ("translate", 2.0, 0.0, 1.0)],
+    "uniform-scale": [("scale", 2.0, 2.0, 2.0)],
+    "scale-x": [("scale", 2.0, 1.0, 1.0)],
+    "scale-z": [("scale", 1.0, 1.0, 3.0)],
+    "scale-xyz": [("scale", 2.0, 3.0, 1.0)],
+    "rotate-then-scale-x": [("rotate_z", 0.5), ("scale", 2.0, 1.0, 1.0)],
+    "mirror-x": [("scale", -1.0, 1.0, 1.0)],
+    "mirror-rotate": [("scale", 1.0, -1.0, 1.0), ("rotate_z", 0.6)],
+}
+
+
+def _det(m):
+    a = m
+    return (
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    )
+
+
+def _bbox_of_mapped(mesh, m):
+    pts = [
+        tuple(sum(m[i][k] * p[k] for k in range(3)) + m[i][3] for i in range(3)) for p in mesh.vertices
+    ]
+    lo = tuple(min(p[i] for p in pts) for i in range(3))
+    hi = tuple(max(p[i] for p in pts) for i in range(3))
+    return lo, hi
+
+
+_NOTIMPL = (
+    "transform of a boolean/select result is not implemented: the b-rep transform "
+    "(Context::transform_set) lands in Step 3"
+)
+KNOWN: dict = {(part, mp): _NOTIMPL for part in PARTS for mp in MAPS}
+
+
+def _params():
+    out = []
+    for part in PARTS:
+        for mp in MAPS:
+            marks = []
+            reason = KNOWN.get((part, mp))
+            if reason:
+                marks.append(pytest.mark.xfail(reason=reason, strict=False))
+            out.append(pytest.param(part, mp, marks=marks, id=f"{part}-{mp}"))
+    return out
+
+
+@pytest.mark.parametrize("part,mp", _params())
+def test_transform_of_a_boolean_result(part, mp):
+    ops = MAPS[mp]
+    m = _mat(*ops)
+    base = PARTS[part](ident)
+    base_mesh = base.mesh()
+    placed = _apply(base, ops)
+    mesh = placed.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert placed.num_solids() == base.num_solids()
+    assert mesh.volume() == pytest.approx(abs(_det(m)) * base_mesh.volume(), rel=0.01)
+    lo, hi = _bbox_of_mapped(base_mesh, m)
+    got_lo, got_hi = mesh.bounds()
+    diag = math.dist(lo, hi)
+    for a, b in zip(lo + hi, got_lo + got_hi):
+        assert abs(a - b) <= 0.02 * diag
+    assert len(placed.faces()) == len(base.faces())
+
+
+def _oracle(part, ops):
+    """The part built at its place directly, or None when the primitives cannot take the map."""
+    try:
+        node = PARTS[part](lambda n: _apply(n, ops))
+        node.mesh()
+        return node
+    except (ValueError, RuntimeError):
+        return None
+
+
+@pytest.mark.parametrize("part,mp", _params())
+def test_matches_the_part_built_in_place(part, mp):
+    ops = MAPS[mp]
+    direct = _oracle(part, ops)
+    if direct is None:
+        pytest.skip("the primitives cannot take this map")
+    placed = _apply(PARTS[part](ident), ops)
+    a, b = direct.mesh(), placed.mesh()
+    assert b.is_watertight() and b.is_manifold()
+    assert b.volume() == pytest.approx(a.volume(), rel=0.01)
+    (alo, ahi), (blo, bhi) = a.bounds(), b.bounds()
+    diag = math.dist(alo, ahi)
+    for x, y in zip(alo + ahi, blo + bhi):
+        assert abs(x - y) <= 0.02 * diag
+    assert len(placed.faces()) == len(direct.faces())
+    assert placed.num_solids() == direct.num_solids()
+
+
+_XFAIL = pytest.mark.xfail(reason=_NOTIMPL, strict=False)
+
+
+@_XFAIL
+def test_a_transformed_boolean_is_an_operand_of_a_boolean():
+    part = lshape(ident).translate(0.5, 0.0, 0.0)
+    cutter = js.cuboid(1.0, 3.0, 3.0).translate(1.0, -0.5, -1.0)
+    node = js.difference(part, cutter)
+    mesh = node.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    # the L spans x in [0.5, 2.5]; the cutter removes x in [1, 2] (area 1.5, height 1)
+    assert mesh.volume() == pytest.approx(1.5, rel=0.01)
+
+
+@_XFAIL
+def test_transform_of_a_transform_of_a_boolean():
+    base = box_minus_box(ident)
+    chained = base.rotate_z(0.3).translate(1.0, 2.0, 3.0).scale(2.0)
+    assert chained.mesh().volume() == pytest.approx(8.0 * base.mesh().volume(), rel=0.01)
+
+
+@_XFAIL
+def test_color_survives_a_transform_of_a_boolean():
+    node = box_minus_box(ident).color(js.Color.from_hex("#ff0000")).translate(1.0, 0.0, 0.0)
+    colors = node.mesh().face_colors
+    assert colors is not None and len(colors) > 0
+
+
+@_XFAIL
+def test_repr_and_str_of_a_transformed_boolean():
+    node = js.union(js.cuboid(1, 1, 1), js.cuboid(1, 1, 1).translate(1, 0, 0)).rotate_z(0.5)
+    expr = repr(node)
+    assert expr.startswith("union(") and ".rotate_z(" in expr
+    assert eval(expr, vars(js)).mesh().volume() == pytest.approx(2.0, rel=0.01)
+    assert "rotate_z" in str(node)

@@ -1549,3 +1549,31 @@ intersection: the rim arc is one edge, its middle on the plate's boundary), the 
 case at 1e-3, sphere/torus sweeps cut by a plane through the axis.
 Final counts: cargo test 205 passed / 2 ignored; pytest 1860 collected, 0 failures, 35 xfailed,
 8 xpassed (non-strict xfails), 1 skipped.
+
+---
+
+# Run 2026-11-26 (2) — b-rep transform of boolean results (`agent/boolean-transform`)
+
+- **Start:** 2026-11-26T14:41:55Z. Budget 6 steps / 14 commits / 3 h.
+- **Baseline (main `e63f1b7`):** cargo test 205 passed / 2 ignored; pytest 1860 collected,
+  0 failures, 35 xfailed.
+
+### Step 1 — probes and the rule table (done)
+
+`tests/test_boolean_transform.py`: 11 parts (L shape, box minus box, three boxes, cylinder bore,
+sphere minus box, box inside a ball (ball faces all removed), revolve with a cut, stadium with a hole,
+Steinmetz bicylinder, select_largest, select_closest) x 11 maps (translate, rotate z, oblique, rotate +
+translate, uniform scale, scale x, z, xyz, rotate then scale x, mirror x, mirror + rotate), each checked
+against |det M| x the part's volume, the mapped bounding box, watertight/manifold, solid and face count; and
+against the part built at its place directly where the primitives accept the map (skipped otherwise). Also
+a transformed boolean as an operand, a chain of transforms, colors, repr/str. At baseline every cell fails
+with `transform of a boolean result is not implemented` (xfail, `KNOWN`).
+
+Primitives today: every reflection errors (`reflected transforms are not supported before Tier 3`,
+`a reflected (mirrored) extrusion ...`, and a sphere under `scale(-1, 1, 1)` is called non-uniform);
+only a double reflection (a rotation by pi) works. The b-rep transform will make a mirror a similarity for
+sphere/cone/torus/planes/cylinder; for primitives a mirror is `R · (primitive built at R·M)` with the
+world reflection `R` (Step 4).
+
+`spec/geometry.md` section 5 is rewritten as the rule table (surface, curve, pcurve remap, sense,
+tolerance, named errors).
