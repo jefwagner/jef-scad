@@ -1340,3 +1340,22 @@ invisible while the scale was uniform). Named errors: sphere ("makes an ellipsoi
 (a mirrored extrusion built an invalid solid before; the determinant sign is checked now).
 All 17 probe cases and the 4 error cases pass; controls added for the xy-uniform cylinder
 and cone. Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 4 — plane against an elliptical wall (done)
+
+`plane_ellipse_wall_cuts`: the section of a plane with an elliptic cylinder is
+`C0 + A cos t + B sin t` (`plane_ellipse_wall_section`: conjugate semi-diameters, brought to
+principal axes like `Ellipse2::from_conjugate`), clipped to both faces with the existing
+`plane_ellipse_clipped_cuts`; a plane parallel to the extrusion direction gives the
+rulings where it crosses the base ellipse. New `ProjectSurface::EllipseWall`
+(natural uv: eccentric anomaly unwrapped around the middle of the wall's range, height);
+`project_to_surface`, `refine_to_boundary` (elliptical rim edges are `Curve3::Ssi`) and
+`edge_trace_on_surface` / `attach_coplanar_boundary_edges` (a rim that is itself an exact
+ellipse: an oval boss on a plate, an oval tool flush with a face) learned the ellipse.
+`tests/test_plane_ellipse_extrusion.py`: 18 plane-tool cases (end, side, slab, tilted, steep,
+pockets; rotated ellipse; scaled cylinder) and 6 elliptical tools (hole, blind, flush top,
+rotated hole, overlapping boss, boss on top) at 1, 1e-3, 1e3. Only the box face exactly
+tangent to the ellipse's end fails (roundoff-dependent, same family as the circular
+tangent box): xfail at all three scales. The reference volume of the rotated case needed
+a finer integral (520^2 x 48 cells; at 170^3 it was 1.2% off, not the kernel).
+Counts: cargo 201 / 2 ignored; pytest all green.

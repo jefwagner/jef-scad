@@ -620,6 +620,20 @@ pub enum ProjectSurface {
     /// An arc-profile extrusion (part of a cylinder) in its natural uv: `u` is
     /// the profile's arc angle, `v` the height.
     ArcWall(ArcWall),
+    /// An elliptical-arc extrusion wall in its natural uv: `u` the eccentric
+    /// anomaly, `v` the height.
+    EllipseWall(EllipseWall),
+}
+
+/// Flat description of an elliptical-arc extrusion wall (see [`ArcWall`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EllipseWall {
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub ellipse: Ellipse2,
+    pub u_ref: f64,
 }
 
 /// Flat description of a circular-arc extrusion wall. `u_ref` is the middle of
@@ -687,6 +701,14 @@ impl ProjectSurface {
                     radius: a.radius,
                     u_ref: 0.5 * (a.t0 + a.t1),
                 })),
+                Profile2::Ellipse(ell) => Some(Self::EllipseWall(EllipseWall {
+                    origin: e.origin,
+                    u_dir: e.u_dir,
+                    v_dir: e.v_dir,
+                    dir: e.dir,
+                    ellipse: ell,
+                    u_ref: 0.5 * (ell.t0 + ell.t1),
+                })),
                 _ => None,
             },
         }
@@ -694,6 +716,19 @@ impl ProjectSurface {
 
     pub fn project_uv(&self, p: Point3) -> Option<Point2> {
         match self {
+            Self::EllipseWall(w) => {
+                let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
+                let rel = q - w.ellipse.center;
+                let (ex, ey) = w.ellipse.axes();
+                let (a, b) = (rel.dot(ex) / w.ellipse.rx, rel.dot(ey) / w.ellipse.ry);
+                if a == 0.0 && b == 0.0 {
+                    return None;
+                }
+                let tau = std::f64::consts::TAU;
+                let th = b.atan2(a);
+                let th = th + tau * ((w.u_ref - th) / tau).round();
+                Some(Point2::new(th, (p - w.origin).dot(w.dir)))
+            }
             Self::ArcWall(w) => {
                 let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
                 let rel = q - w.center;
@@ -891,7 +926,10 @@ impl NumericPcurve2 {
         // away from its 3D curve for models larger than a few units.
         if matches!(
             self.surface,
-            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_) | ProjectSurface::ArcWall(_)
+            ProjectSurface::Plane(_)
+                | ProjectSurface::LineWall(_)
+                | ProjectSurface::ArcWall(_)
+                | ProjectSurface::EllipseWall(_)
         ) {
             return uv;
         }

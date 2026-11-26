@@ -1087,6 +1087,9 @@ fn plane_extrusion_cuts(
     if matches!(ext.profile, Profile2::Arc(_)) {
         return plane_arc_wall_cuts(ctx, fp, fe, plane, ext, snap, cuts);
     }
+    if let Profile2::Ellipse(e) = ext.profile {
+        return plane_ellipse_wall_cuts(ctx, fp, fe, plane, ext, &e, snap, cuts);
+    }
     let n = plane.normal();
     let c = n.dot(ext.dir);
     if c.abs() <= 1e-12 {
@@ -1186,6 +1189,101 @@ fn plane_arc_wall_cuts(
         return Ok(());
     };
     plane_ellipse_clipped_cuts(ctx, fp, fe, &ellipse, snap, cuts)
+}
+
+/// The section of a plane with an elliptic cylinder (the wall of an elliptical
+/// profile): `C0 + A cos t + B sin t` with conjugate semi-diameters, returned in
+/// principal-axis form. `None` when the plane contains the extrusion direction.
+fn plane_ellipse_wall_section(
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    e: &crate::geom::Ellipse2,
+) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let c = n.dot(ext.dir);
+    if c.abs() <= 1e-12 {
+        return None;
+    }
+    let (ex, ey) = e.axes();
+    let c3 = ext.point2(e.center);
+    let a3 = (ext.u_dir * ex.u + ext.v_dir * ex.v) * e.rx;
+    let b3 = (ext.u_dir * ey.u + ext.v_dir * ey.v) * e.ry;
+    let d = n.dot(plane.p0);
+    let c0 = c3 + ext.dir * ((d - n.dot(c3)) / c);
+    let a = a3 - ext.dir * (n.dot(a3) / c);
+    let b = b3 - ext.dir * (n.dot(b3) / c);
+    let phi = 0.5 * (-2.0 * a.dot(b)).atan2(b.dot(b) - a.dot(a));
+    let (sp, cp) = phi.sin_cos();
+    let a2 = a * cp + b * sp;
+    let b2 = a * (-sp) + b * cp;
+    let ref_dir = a2.normalize()?;
+    // `Ellipse3`'s second axis is `normal x ref_dir`: point the normal so it agrees
+    // with `b2`.
+    let normal = if n.cross(ref_dir).dot(b2) >= 0.0 {
+        n
+    } else {
+        -n
+    };
+    Some(Ellipse3 {
+        center: c0,
+        normal,
+        ref_dir,
+        a: a2.length(),
+        b: b2.length(),
+    })
+}
+
+/// A plane against an elliptical-arc wall: the section is an ellipse (or two rulings
+/// for a plane parallel to the extrusion direction), clipped to both faces like the
+/// plane-cylinder section; the wall is projected in its natural uv.
+#[allow(clippy::too_many_arguments)]
+fn plane_ellipse_wall_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    e: &crate::geom::Ellipse2,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if let Some(ellipse) = plane_ellipse_wall_section(plane, ext, e) {
+        return plane_ellipse_clipped_cuts(ctx, fp, fe, &ellipse, snap, cuts);
+    }
+    // Parallel to the extrusion direction: up to two ruling lines where the plane
+    // crosses the base ellipse.
+    let n = plane.normal();
+    let (ex, ey) = e.axes();
+    let c3 = ext.point2(e.center);
+    let a3 = (ext.u_dir * ex.u + ext.v_dir * ex.v) * e.rx;
+    let b3 = (ext.u_dir * ey.u + ext.v_dir * ey.v) * e.ry;
+    let (pa, pb) = (n.dot(a3), n.dot(b3));
+    let dd = n.dot(plane.p0) - n.dot(c3);
+    let r = pa.hypot(pb);
+    let scale = e.rx.max(e.ry);
+    if r <= 1e-12 * scale || (dd.abs() - r).abs() <= 1e-9 * scale || dd.abs() > r {
+        return Ok(());
+    }
+    let phi = pb.atan2(pa);
+    let delta = (dd / r).acos();
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fe))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for t in [phi + delta, phi - delta] {
+        let origin = c3 + a3 * t.cos() + b3 * t.sin();
+        for (ta, tb) in clip_line_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
+            let p0 = origin + ext.dir * ta;
+            let p1 = origin + ext.dir * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fp, fe, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
 }
 
 fn build_plane_extrusion_cut(
@@ -1355,7 +1453,7 @@ fn add_curve_cut(
 fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
     match surface {
         Surface::Plane(pl) => Some(project_to_plane(pl, p)),
-        Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_)) => {
+        Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_) | Profile2::Ellipse(_)) => {
             ProjectSurface::from_surface(surface)?.project_uv(p)
         }
         Surface::Extrusion(e) => {
@@ -2202,7 +2300,7 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
             for &cid in &ctx.loop_(*lid).coedges {
                 let e = ctx.edge(ctx.coedge(cid).edge);
                 let curve = ctx.curve3(e.curve);
-                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_)) {
+                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_)) {
                     continue;
                 }
                 let (s, d) = curve.closest_point(p);
@@ -2354,6 +2452,20 @@ fn attach_coplanar_boundary_edges(
                 }))
             }
             Curve3::Line(_) => pcurve_for_edge_on_face(ctx, eid, fp)?,
+            // a rim that is itself an exact ellipse (an elliptical profile's cap edge)
+            Curve3::Ssi(c) if matches!(c.kind, SsiKind::Ellipse(_)) => {
+                let Some(proj) = ProjectSurface::from_surface(surf_plane) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+                    surface: proj,
+                    curve: SsiCurve3 {
+                        kind: c.kind,
+                        t0: e.t0,
+                        t1: e.t1,
+                    },
+                }))
+            }
             _ => continue,
         };
         cuts.push(CutSeg {
@@ -4611,6 +4723,8 @@ fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Optio
             b: a.radius,
         }),
         Curve3::Line(l) => SsiKind::Line(*l),
+        // a rim that is itself an exact conic (an elliptical profile's cap edge)
+        Curve3::Ssi(c) => c.kind,
         _ => return None,
     };
     let proj = ProjectSurface::from_surface(surface)?;
@@ -6029,6 +6143,13 @@ mod tests {
                         ProjectSurface::LineWall(w) => {
                             let q2 = w.p0 + (w.p1 - w.p0) * uv.u;
                             w.origin + w.u_dir * q2.u + w.v_dir * q2.v + w.dir * uv.v
+                        }
+                        ProjectSurface::EllipseWall(w) => {
+                            let (ex, ey) = w.ellipse.axes();
+                            let p2 = w.ellipse.center
+                                + ex * (w.ellipse.rx * uv.u.cos())
+                                + ey * (w.ellipse.ry * uv.u.sin());
+                            w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
                         }
                         ProjectSurface::ArcWall(w) => {
                             let c = w.cylinder();
