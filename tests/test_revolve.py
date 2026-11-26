@@ -656,3 +656,36 @@ def test_knob_with_a_flat_tab_on_top(s):
     result = js.union(knob, tab)
     assert _vol(result) == pytest.approx((888 * PI + 16 * 2) * s**3, rel=0.01)
     assert result.num_solids() == 1
+
+
+@pytest.mark.parametrize("fraction", [0.3, 0.6, 0.75, 0.9, 1.0, 1.3, 1.6, 1.7, 1.83, 1.95])
+@pytest.mark.parametrize("what", ["torus", "frustum"])
+def test_partial_sweep_volumes_do_not_depend_on_the_angle(what, fraction):
+    """The two rims of a torus or frustum face have different radii: their edges must still be
+    sampled with the same number of segments, or the face is not meshed as a grid and the
+    volume is silently wrong (a torus swept 0.6 pi came out at half its volume)."""
+    angle = fraction * PI
+    if what == "torus":
+        node = js.revolve(circle(3.0), angle)
+        full = 2 * PI * PI * 3.0
+    else:
+        node = js.revolve(poly((1, 0), (3, 0), (2, 2), (1, 2)), angle)
+        full = _frustum_ring_volume()
+    mesh = node.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() == pytest.approx(full * fraction / 2.0, rel=0.02)
+
+
+def _frustum_ring_volume():
+    """Revolve of the quadrilateral (1,0), (3,0), (2,2), (1,2): by Pappus."""
+    area = 0.5 * abs(1 * 0 + 3 * 2 + 2 * 2 + 1 * 0 - (0 * 3 + 0 * 2 + 2 * 1 + 2 * 1))
+    cx = (
+        sum(
+            (x0 + x1) * (x0 * y1 - x1 * y0)
+            for (x0, y0), (x1, y1) in zip(
+                [(1, 0), (3, 0), (2, 2), (1, 2)], [(3, 0), (2, 2), (1, 2), (1, 0)]
+            )
+        )
+        / (6.0 * area)
+    )
+    return 2 * PI * cx * area

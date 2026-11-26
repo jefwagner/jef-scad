@@ -253,16 +253,7 @@ _SWEEPS = {
 @pytest.mark.parametrize("cutter", ["x>0", "y>0"])
 @pytest.mark.parametrize("shape", sorted(_SWEEPS))
 @pytest.mark.parametrize("s", (1.0, 1e3))
-def test_partial_sweeps_cut_flush_with_an_end_cap(shape, cutter, s, request):
-    if shape in ("sphere", "torus"):
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="a plane through the axis that also holds a span boundary or the axis "
-                "edge of a partial sphere/torus sweep leaves an open result (Step 4 stall: the "
-                "cut meridian does not meet the pole/seam edges that already exist)",
-                strict=False,
-            )
-        )
+def test_partial_sweeps_cut_flush_with_an_end_cap(shape, cutter, s):
     profile, full = _SWEEPS[shape]
     part = js.revolve(profile(), 1.5 * PI).scale(s, s, s)
     _S[0] = s
@@ -432,5 +423,12 @@ def test_sweeps_cut_through_the_axis_at_other_angles(shape, cutter, sweep, reque
     except (ValueError, RuntimeError, AssertionError) as e:
         if "no effect" in str(e):
             pytest.skip(str(e))
-        request.applymarker(pytest.mark.xfail(reason=_SWEEP_NOTE, strict=False))
+        if shape in ("cone", "sphere") and cutter == "x<0" and sweep == 1.83:
+            reason = (
+                "two wedges that touch along the axis: a non-manifold edge with four coedges "
+                "(the b-rep has no solid pair touching along a line that shares an edge)"
+            )
+        else:
+            reason = _SWEEP_NOTE
+        request.applymarker(pytest.mark.xfail(reason=reason, strict=False))
         raise

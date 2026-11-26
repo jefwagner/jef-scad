@@ -248,7 +248,12 @@ impl<'a> MeshBuilder<'a> {
             .filter(|(id, _)| wanted.contains(id))
             .map(|(id, e)| (id, e.curve, e.t0, e.t1, e.v0, e.v1, e.class))
             .collect();
-        for (eid, curve_id, t0, t1, v0, v1, class) in edges {
+        // The parameters of every edge first. Coaxial circular arcs over the same angular range (the
+        // two rims of a torus or cone face) must share their number of segments: a structured
+        // patch needs the same count on both rows, and the bisection above would give the larger
+        // circle more segments than the smaller one.
+        let mut sampled: Vec<Vec<f64>> = Vec::with_capacity(edges.len());
+        for &(_, curve_id, t0, t1, _, _, _) in &edges {
             let curve = ctx.curve3(curve_id);
             let mut ts = Vec::new();
             let mut depth = 0;
@@ -256,6 +261,58 @@ impl<'a> MeshBuilder<'a> {
             if ts.is_empty() {
                 ts = vec![t0, t1];
             }
+            sampled.push(ts);
+        }
+        let arc_key = |i: usize| -> Option<(Point3, Point3, f64, f64)> {
+            let (_, curve_id, t0, t1, ..) = edges[i];
+            match ctx.curve3(curve_id) {
+                crate::geom::Curve3::Arc(a) => {
+                    let axis = a.axis.normalize()?;
+                    // the axis line is identified by its direction and the foot of the origin on it
+                    let foot = a.center - axis * a.center.dot(axis);
+                    // a direction and its opposite are the same axis line
+                    let (axis, t0, t1) = (axis, t0, t1);
+                    Some((axis, foot, t0, t1))
+                }
+                _ => None,
+            }
+        };
+        let keys: Vec<Option<(Point3, Point3, f64, f64)>> = (0..edges.len()).map(arc_key).collect();
+        let arcs: Vec<usize> = (0..edges.len()).filter(|&i| keys[i].is_some()).collect();
+        let mut best: Vec<usize> = vec![0; edges.len()];
+        for &i in &arcs {
+            let Some((ai, fi, a0, a1)) = keys[i] else {
+                continue;
+            };
+            let mut n = sampled[i].len();
+            for &j in &arcs {
+                let Some((aj, fj, b0, b1)) = keys[j] else {
+                    continue;
+                };
+                let tol = 1e-9 * (1.0 + fi.length());
+                if (ai.cross(aj)).length() <= 1e-9
+                    && fi.distance(fj) <= tol
+                    && (a0 - b0).abs() <= 1e-9
+                    && (a1 - b1).abs() <= 1e-9
+                {
+                    n = n.max(sampled[j].len());
+                }
+            }
+            best[i] = n;
+        }
+        for (i, ts) in sampled.iter_mut().enumerate() {
+            let n = best[i];
+            if n > ts.len() {
+                let (_, _, t0, t1, ..) = edges[i];
+                *ts = (0..n)
+                    .map(|k| t0 + (t1 - t0) * k as f64 / (n - 1) as f64)
+                    .collect();
+            }
+        }
+        for (i, &(eid, curve_id, t0, t1, v0, v1, class)) in edges.iter().enumerate() {
+            let curve = ctx.curve3(curve_id);
+            let ts = std::mem::take(&mut sampled[i]);
+            let _ = (t0, t1);
             let mut samples = Vec::with_capacity(ts.len());
             for (i, &t) in ts.iter().enumerate() {
                 let vid = if i == 0 {
@@ -668,6 +725,13 @@ impl<'a> MeshBuilder<'a> {
                 return true;
             }
             if row.len() != n_u + 1 {
+                if std::env::var("JEF_DEBUG_MESH").is_ok() {
+                    eprintln!(
+                        "PATCH rows differ: row {} points, grid {}",
+                        row.len(),
+                        n_u + 1
+                    );
+                }
                 return false;
             }
             for (i, p) in row.iter().enumerate() {
