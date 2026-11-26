@@ -1523,3 +1523,29 @@ below); the controls (cube corner/edge overlaps, stacked cubes) pass.
 | L-slab-flush-both-walls (touching slab) | open result, 6 coedges | touching only; difference of touching solids (kept as an xfail) |
 
 Scaled-only baseline failure: `disc-on-plate-edge-aligned` a−b at 1e-3.
+
+### Steps 2-5 — fixes, curved outlines, partial sweeps, scales, examples (done)
+
+Fixes in `src/boolean.rs`:
+- cut lines are split at the boundary vertices of either face on their line (`vertices_on_line`),
+  so a cut that runs partly along a face's own boundary (the L's inner wall) no longer doubles
+  the boundary edge;
+- a coplanar pair whose remainder lies inside the other solid (`remainder_inside_other`), a face
+  flush with several faces of the other operand, and every curved coplanar pair that overlaps
+  only partly are resolved per cell with the §7.1 table (`partial_cell_rule`, spec §7);
+- coincident corner vertices of such pairs are welded and duplicate straight edges merged
+  (`weld_coincident_vertices`, `weld_duplicate_edges`), cut/coedge pcurves recomputed;
+- `split_edges`: a piece that reuses an existing edge now keeps that edge's direction (it was
+  always Forward) and gets a pcurve that traces it (it got the parent's, which only worked while
+  the polygon was doubled); seam coedges keep their side of the angular chart;
+- `pcurve_for_edge_on_face` uses the whole line's domain, consistent with the edge's `t`.
+Rejected: giving sphere cuts exact boundary parameters in `plane_ellipse_clipped_cuts` (broke the
+sphere box cuts in `test_revolve`); reverted.
+
+Results: planar matrix (all ops, 1e-6..1e6) and curved matrix (1e-3..1e3) pass except the three
+documented groups; the revolve xfail `test_partial_tube_cut_flush_with_a_cap_plane` and the L-shaped
+flush case pass; cone sweeps pass. Stalls: disc with its centre on the plate's wall (a-b,
+intersection: the rim arc is one edge, its middle on the plate's boundary), the disc/plate-edge
+case at 1e-3, sphere/torus sweeps cut by a plane through the axis.
+Final counts: cargo test 205 passed / 2 ignored; pytest 1860 collected, 0 failures, 35 xfailed,
+8 xpassed (non-strict xfails), 1 skipped.

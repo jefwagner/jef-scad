@@ -85,3 +85,23 @@ General `Revolution`, ellipsoid, elliptic cone, NURBS fallback. See 02.
 | S-PL-TO-A | plane containing the axis – torus | 2 circles of the minor radius | ✅ ×3 scales | `test_torus_halved…`, `test_grooved_disc_halved` |
 | S-PL-TO-O | other planes – torus | spiric / Villarceau | ❌ named `unsupported surface pair` | `test_tilted_plane_through_a_torus…` |
 | S-REV-REV | coaxial cylinder / cone / sphere / torus pairs | circles from the meridian crossings (`coaxial_revolved_circles`) | ✅ ×3 scales (10 pairs, inclusion–exclusion) ❌ through a profile vertex (xfail) | `test_revolve::test_coaxial_pairs_obey_inclusion_exclusion` |
+
+
+## Coplanar partial overlap (2026-11-26, `agent/coincident-partial`)
+
+`tests/test_coincident_partial.py`: 27 pairs x union / a-b / b-a / intersection (inclusion-exclusion
+volumes), planar pairs at 1e-6..1e6, curved at 1e-3..1e3, plus partial-sweep flush cuts and two
+end-to-end parts.
+
+| id | configuration | status |
+|---|---|---|
+| S-CP-L | L / T shape against a flush half-space or box (inner wall, outer wall, top, two walls) | ✅ all ops, 5 scales |
+| S-CP-NOTCH | corner notch / slot flush with one or two faces | ✅ |
+| S-CP-STEP | steps, stairs, chained unions, overhanging front | ✅ |
+| S-CP-POCKET | block over a pocket rim, block flush in a pocket | ✅ |
+| S-CP-TOUCH | slab touching an L along two walls (difference) | ✅ |
+| S-CP-CURVED | disc / stadium / boss over a plate edge (aligned and stacked) | ✅ except below |
+| S-CP-CURVED-C | disc whose centre is on the plate's wall (a-b, intersection) | ❌ open result (rim arc has no midpoint split) xfail |
+| S-CP-CURVED-S | disc over the plate edge at 1e-3 (a-b, intersection) | ❌ xfail (absolute tolerance, to be audited) |
+| S-CP-SWEEP | tube / cone sweep (270°) cut flush with an end cap or through the axis | ✅ ×3 scales (volumes) |
+| S-CP-SWEEP-SP | sphere / torus sweep cut by a plane through the axis | ❌ xfail (open result at the pole / span-boundary meridian) |

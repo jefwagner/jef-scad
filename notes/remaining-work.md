@@ -198,8 +198,13 @@ Capture this as an SSI support matrix:
       contact, the straight partial-overlap union; spec §7.6. Open: partial overlap
       of two *curved* coplanar outlines (boss over the plate edge), pinched results
       of internally tangent cylinders (difference, union).
-- [ ] Partial overlap of coplanar faces with curved outlines (needs curved outline
-      algebra and cuts where the outlines cross).
+- [x] Partial overlap of coplanar faces — done 2026-11-26 (`agent/coincident-partial`):
+      flush/partial overlaps of straight outlines (L/T shapes minus flush cutters, steps,
+      pockets, chained unions) and of curved outlines (boss, stadium, disc over a plate edge)
+      by a per-cell §7.1 rule, vertex/edge welding of shared corners, cut lines split at
+      boundary vertices; the partial-tube flush xfail is fixed. Open: a disc whose centre is on
+      the plate's wall (a-b, intersection), the disc/plate-edge case at 1e-3, sphere/torus
+      sweeps cut by a plane through the axis (`tests/test_coincident_partial.py`).
 - [ ] Add numeric fallback for plane–cone non-ellipse sections.
 - [ ] Define and test coincident curved-face semantics.
 - [ ] Expand degeneracy coverage: tangency, poles, seams, multiple branches.
@@ -333,7 +338,7 @@ export entry points). Maintain doc comments and stubs incrementally before then.
   not an epsilon). Remaining items are listed under track 4 above.
 - **Open:** transform of a boolean or select result is still explicitly
   unsupported.
-- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; partial-sweep caps flush with a cutter that also crosses the interior (an L-shaped box minus a half-space flush with its inner wall fails the same way).
+- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; sphere/torus partial sweeps cut by a plane through the axis (the tube/cone cases and L-shaped flush cuts are fixed 2026-11-26).
 - **Open:** no generated Python type stubs yet.
 
 ## Completed / historical
