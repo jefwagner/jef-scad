@@ -272,9 +272,9 @@ fn ray_cone(
     let dc = d.dot(c);
     let da = d.dot(a);
     let a2 = aa - ac * ac - k2 * ac * ac;
-    if a2.abs() < 1e-14 * aa.max(1.0) {
-        return;
-    }
+    // A ray parallel to a generator (a 45-degree cone meets the diagonal test rays of
+    // the point-in-solid pass exactly so) makes the quadratic linear, not empty.
+    let a2 = if a2.abs() <= 1e-12 * aa { 0.0 } else { a2 };
     let b2 = 2.0 * (da - dc * ac - k2 * dc * ac);
     let c2 = d.dot(d) - dc * dc - k2 * dc * dc;
     for t in crate::geom::roots_quadratic(a2, b2, c2) {

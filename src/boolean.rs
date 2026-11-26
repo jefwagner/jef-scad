@@ -464,6 +464,13 @@ fn boolean_core(
                 && ca.axis.cross(cb.axis).length() <= 1e-9
             {
                 parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
+            } else if let Some(circles) = coaxial_revolved_circles(&surf_a, &surf_b, snap) {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!("COAXIAL {fa:?} {fb:?} circles={circles:?}");
+                }
+                for circle in circles {
+                    sphere_sphere_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                }
             } else if matches!(
                 surf_a,
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
@@ -2334,7 +2341,7 @@ fn clip_ellipse_to_faces_with(
             // around a seam boundary.
             let images: &[f64] = if matches!(
                 surface,
-                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
             ) {
                 &[0.0, -tau, tau]
             } else {
@@ -2720,6 +2727,175 @@ fn plane_cone_apex_lines(
     Ok(true)
 }
 
+/// Axis line (point, unit direction) of a surface of revolution, `None` for a sphere
+/// (every line through its centre) and for non-revolved surfaces.
+fn revolution_axis(s: &Surface) -> Option<(Point3, Option<Point3>, Point3)> {
+    match s {
+        Surface::Cylinder(c) => Some((c.p0, Some(c.axis), c.ref_dir)),
+        Surface::Cone(c) => Some((c.apex, Some(c.axis), c.ref_dir)),
+        Surface::Torus(t) => Some((t.center, Some(t.axis), t.ref_dir)),
+        Surface::Sphere(sp) => Some((sp.center, None, sp.ref_dir)),
+        _ => None,
+    }
+}
+
+/// The meridian of a coaxial surface of revolution in the (r, z) half-plane.
+enum Meridian {
+    /// `r = alpha * z + beta`
+    Line { alpha: f64, beta: f64 },
+    /// `(r - cr)^2 + (z - cz)^2 = rho^2`
+    Circle { cr: f64, cz: f64, rho: f64 },
+}
+
+/// Two coaxial surfaces of revolution (cylinder, cone, sphere centred on the axis, torus)
+/// meet in circles about the axis: the crossings of their meridians in the (r, z)
+/// half-plane. `None` when the pair is not such a pair (not coaxial, or another surface
+/// kind, or two spheres, which have their own path); `Some(empty)` when the meridians do
+/// not cross (or only touch).
+fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<Ellipse3>> {
+    let (pa, axa, refa) = revolution_axis(a)?;
+    let (pb, axb, refb) = revolution_axis(b)?;
+    let (origin, w, ref_hint) = match (axa, axb) {
+        (Some(w), Some(wb)) => {
+            if w.cross(wb).length() > 1e-9 {
+                return None;
+            }
+            (pa, w, refa)
+        }
+        (Some(w), None) => (pa, w, refa),
+        (None, Some(w)) => (pb, w, refb),
+        (None, None) => return None,
+    };
+    // The circles' zero direction: the reference of the surface that owns the axis,
+    // made perpendicular to it (a sphere's own reference may lie along the axis).
+    let ref_dir = (ref_hint - w * ref_hint.dot(w)).normalize().or_else(|| {
+        let probe = if w.x.abs() < 0.9 {
+            Point3::new(1.0, 0.0, 0.0)
+        } else {
+            Point3::new(0.0, 1.0, 0.0)
+        };
+        (probe - w * probe.dot(w)).normalize()
+    })?;
+    let on_axis = |p: Point3| (p - origin).cross(w).length() <= 10.0 * snap;
+    if !on_axis(pa) || !on_axis(pb) {
+        return None;
+    }
+    let meridian = |s: &Surface| -> Option<Meridian> {
+        Some(match s {
+            Surface::Cylinder(c) => Meridian::Line {
+                alpha: 0.0,
+                beta: c.radius,
+            },
+            Surface::Cone(c) => {
+                let k = c.half_angle.tan() * c.axis.dot(w).signum();
+                let za = (c.apex - origin).dot(w);
+                Meridian::Line {
+                    alpha: k,
+                    beta: -k * za,
+                }
+            }
+            Surface::Sphere(sp) => Meridian::Circle {
+                cr: 0.0,
+                cz: (sp.center - origin).dot(w),
+                rho: sp.radius,
+            },
+            Surface::Torus(t) => Meridian::Circle {
+                cr: t.major_radius,
+                cz: (t.center - origin).dot(w),
+                rho: t.minor_radius,
+            },
+            _ => return None,
+        })
+    };
+    let (ma, mb) = (meridian(a)?, meridian(b)?);
+    let scale = [a, b]
+        .iter()
+        .map(|s| match s {
+            Surface::Cylinder(c) => c.radius,
+            Surface::Sphere(sp) => sp.radius,
+            Surface::Torus(t) => t.major_radius + t.minor_radius,
+            _ => 0.0,
+        })
+        .fold(snap * 1e3, f64::max);
+    let eps = 1e-9 * scale;
+    let line_circle = |alpha: f64, beta: f64, cr: f64, cz: f64, rho: f64| -> Vec<(f64, f64)> {
+        let q = beta - cr;
+        let roots = crate::geom::roots_quadratic(
+            alpha * alpha + 1.0,
+            2.0 * (alpha * q - cz),
+            q * q + cz * cz - rho * rho,
+        );
+        roots.into_iter().map(|z| (alpha * z + beta, z)).collect()
+    };
+    let points: Vec<(f64, f64)> = match (&ma, &mb) {
+        (
+            Meridian::Line {
+                alpha: a1,
+                beta: b1,
+            },
+            Meridian::Line {
+                alpha: a2,
+                beta: b2,
+            },
+        ) => {
+            if (a1 - a2).abs() <= 1e-12 {
+                Vec::new()
+            } else {
+                let z = (b2 - b1) / (a1 - a2);
+                vec![(a1 * z + b1, z)]
+            }
+        }
+        (Meridian::Line { alpha, beta }, Meridian::Circle { cr, cz, rho })
+        | (Meridian::Circle { cr, cz, rho }, Meridian::Line { alpha, beta }) => {
+            line_circle(*alpha, *beta, *cr, *cz, *rho)
+        }
+        (
+            Meridian::Circle {
+                cr: r1,
+                cz: z1,
+                rho: p1,
+            },
+            Meridian::Circle {
+                cr: r2,
+                cz: z2,
+                rho: p2,
+            },
+        ) => {
+            let (dr, dz) = (r2 - r1, z2 - z1);
+            let d = dr.hypot(dz);
+            if d <= eps {
+                Vec::new()
+            } else {
+                let x = (d * d + p1 * p1 - p2 * p2) / (2.0 * d);
+                let h2 = p1 * p1 - x * x;
+                if h2 <= (1e-9 * p1.max(*p2)).powi(2) {
+                    Vec::new()
+                } else {
+                    let h = h2.sqrt();
+                    let (ex, ez) = (dr / d, dz / d);
+                    vec![
+                        (r1 + x * ex - h * ez, z1 + x * ez + h * ex),
+                        (r1 + x * ex + h * ez, z1 + x * ez - h * ex),
+                    ]
+                }
+            }
+        }
+    };
+    Some(
+        points
+            .into_iter()
+            .filter(|&(r, _)| r > eps)
+            .map(|(r, z)| Ellipse3 {
+                center: origin + w * z,
+                normal: w,
+                ref_dir,
+                a: r,
+                b: r,
+            })
+            .collect(),
+    )
+}
+
 /// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
 /// gives up to two concentric circles, a plane containing the axis two circles of the
 /// minor radius. Any other plane gives a spiric or Villarceau section, which is not
@@ -2999,7 +3175,7 @@ fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
     // ~1.6 units fail ("pcurve is inconsistent", error exactly 6.283).
     if !matches!(
         ctx.surface(ctx.face(face).surface),
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
     ) {
         return 0.0;
     }
@@ -4789,7 +4965,7 @@ fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) 
     let surf = ctx.surface(ctx.face(other).surface);
     let angular = matches!(
         surf,
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
     );
     let tau = std::f64::consts::TAU;
     let shifts: &[f64] = if angular { &[0.0, -tau, tau] } else { &[0.0] };

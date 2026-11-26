@@ -193,7 +193,6 @@ _APEX = (
     "the cone's apex; a wall piece around the apex is classified wrongly (apex is a singular uv point)"
 )
 KNOWN: dict = {
-    "ball-hole-x-tangent-to-equator": _TANGENT_SEAM,
     "ball-hole-z-tangent-to-seam": _TANGENT_SEAM,
     "cone-bore-through-apex": _APEX,
     "cone-bore-beside-apex": _APEX,

@@ -459,3 +459,136 @@ def test_cutter_touching_both_caps_changes_nothing(s):
     assert _vol(js.difference(tube, cutter)) == pytest.approx(
         _vol(_partial_tube(1.5 * PI).scale(s)), rel=1e-6
     )
+
+
+# ------------------------------------------------------ coaxial revolved pairs
+
+
+def rev_rect(r0, r1, z0, z1, a=TAU):
+    return js.revolve(poly((r0, z0), (r1, z0), (r1, z1), (r0, z1)), a)
+
+
+def groove_ring():
+    """A torus tool (centre radius 2, tube radius 0.3) at height 0.5."""
+    return js.revolve(circle(2.0, 0.3)).translate(0, 0, 0.5)
+
+
+def torus_volume(big, small):
+    return 2 * PI * PI * big * small * small
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_washer_minus_a_torus_groove(s):
+    """A torus whose tube straddles the washer's outer wall: the cut ring is a circle pair."""
+    washer = rev_rect(1.0, 2.0, 0.0, 1.0).scale(s)
+    tool = js.revolve(circle(2.0, 0.3)).translate(0, 0, 0.5).scale(s)
+    result = js.difference(washer, tool)
+    inside = _vol(js.intersection(washer, tool))
+    assert 0.3 * torus_volume(2.0, 0.3) * s**3 < inside < 0.7 * torus_volume(2.0, 0.3) * s**3
+    assert _vol(result) == pytest.approx(3 * PI * s**3 - inside, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_sphere_inside_a_revolved_cylinder_pocket(s):
+    """A sphere bite out of a cylinder: coaxial sphere and cylinder, one circle."""
+    cyl = js.revolve(_rect_profile()).scale(s)
+    ball = js.revolve(half_disc(0.0, 1.5)).translate(0, 0, 2.0).scale(s)
+    result = js.difference(cyl, ball)
+    # cylinder radius 1, height 2; ball radius 1.5 centred on its top face. The ball
+    # swallows the whole cross-section above z = 2 - d0 (d0 = sqrt(1.25)) and a shrinking
+    # disc below it.
+    d0 = math.sqrt(1.5**2 - 1.0)
+    cut = PI * (d0 + (2.25 * 1.5 - 1.5**3 / 3) - (2.25 * d0 - d0**3 / 3))
+    assert _vol(result) == pytest.approx((2 * PI - cut) * s**3, rel=0.01)
+    assert result.num_solids() == 1
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_stacked_rings_union_is_a_tube(s):
+    a = rev_rect(1.0, 2.0, 0.0, 1.0).scale(s)
+    b = rev_rect(1.0, 2.0, 1.0, 2.0).scale(s)
+    result = js.union(a, b)
+    assert _vol(result) == pytest.approx(6 * PI * s**3, rel=0.01)
+    assert result.num_solids() == 1
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_cone_cut_by_a_coaxial_cylinder(s):
+    cone = js.revolve(poly((0, 0), (2, 0), (0, 2))).scale(s)
+    bore = js.revolve(poly((0, -1), (0.5, -1), (0.5, 3), (0, 3))).scale(s)
+    result = js.difference(cone, bore)
+    expected = PI * 4 * 2 / 3 - (PI * 0.25 * 1.5 + PI * 0.25 * 0.5 / 3)
+    assert _vol(result) == pytest.approx(expected * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_torus_with_a_coaxial_cylinder_through_its_hole(s):
+    ring = js.revolve(circle(3.0)).scale(s)
+    rod = js.revolve(poly((0, -2), (2.5, -2), (2.5, 2), (0, 2))).scale(s)
+    result = js.union(ring, rod)
+    # the rod's wall r = 2.5 cuts the tube (centre radius 3, tube 1): overlap is a lens
+    assert _vol(result) > _vol(ring) and _vol(result) > _vol(rod)
+    assert result.num_solids() == 1
+
+
+def _solid(name):
+    if name == "ring3":
+        return js.revolve(circle(3.0))
+    if name == "ring3.5":
+        return js.revolve(circle(3.5))
+    if name == "ring-high":
+        return js.revolve(circle(3.0)).translate(0, 0, 0.8)
+    if name == "ball":
+        return js.revolve(half_disc(0.0, 3.5))
+    if name == "ball-small":
+        return js.revolve(half_disc(0.0, 2.5)).translate(0, 0, 0.5)
+    if name == "cone-up":
+        return js.revolve(poly((0, -1), (4, -1), (0, 3)))
+    if name == "cone-down":
+        return js.revolve(poly((0, 2.05), (4, 2.05), (0, -1.95)))
+    if name == "drum":
+        return js.revolve(poly((0, -0.5), (3.2, -0.5), (3.2, 0.7), (0, 0.7)))
+    raise KeyError(name)
+
+
+COAXIAL_PAIRS = [
+    ("ring3", "ring3.5"),
+    ("ring3", "ring-high"),
+    ("ring3", "ball"),
+    ("ring3", "ball-small"),
+    ("ring3", "cone-up"),
+    ("ring3", "cone-down"),
+    ("ring3", "drum"),
+    ("ball", "cone-up"),
+    ("ball-small", "drum"),
+    ("cone-up", "cone-down"),
+]
+
+
+@pytest.mark.parametrize("s", (1.0, 1e-3, 1e3))
+@pytest.mark.parametrize("pair", COAXIAL_PAIRS, ids=lambda p: "-".join(p))
+def test_coaxial_pairs_obey_inclusion_exclusion(pair, s):
+    a = _solid(pair[0]).scale(s)
+    b = _solid(pair[1]).scale(s)
+    va, vb = _vol(a), _vol(b)
+    union = _vol(js.union(a, b))
+    inter = _vol(js.intersection(a, b))
+    diff = _vol(js.difference(a, b))
+    tol = 0.012 * (va + vb)
+    assert union + inter == pytest.approx(va + vb, abs=tol)
+    assert diff == pytest.approx(va - inter, abs=tol)
+    assert 0.0 < inter < min(va, vb) * 1.0001
+
+
+@pytest.mark.xfail(
+    reason="a cone whose meridian passes exactly through a torus profile vertex (here the "
+    "equator circle r = 2): the cut circle is an existing seam-like edge shared by two torus "
+    "faces; see run-status Step 5",
+    strict=False,
+)
+def test_cone_through_a_torus_equator_circle():
+    ring = js.revolve(circle(3.0))
+    cone = js.revolve(poly((0, 2), (4, 2), (0, -2)))
+    union = _vol(js.union(ring, cone))
+    inter = _vol(js.intersection(ring, cone))
+    assert union + inter == pytest.approx(_vol(ring) + _vol(cone), rel=0.012)

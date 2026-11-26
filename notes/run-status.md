@@ -1452,3 +1452,22 @@ Two pre-existing bugs found and fixed on the way:
   edge parameter flipped both; with chords from vertex to vertex on an `AntiAligned` cap
   (cylinder minus a half-space through its axis) the arrangement closed no region. Rays are
   now correct and an `AntiAligned` face's cycles are reversed to its clockwise convention.
+
+### Step 5 — coaxial revolved surfaces (done)
+
+`coaxial_revolved_circles`: cylinder, cone, sphere (centre on the axis) and torus meet a
+coaxial partner in circles; their meridians in the (r, z) half-plane are lines or circles and
+the crossings (line/line, line/circle, circle/circle; tangent contacts skipped) give the
+circles, clipped to both faces with `sphere_sphere_cuts` (now used for all of them) and
+dispatched before the numeric fallback. `same_quadric` knows tori. Found and fixed:
+`ray_cone` returned no hits for a ray parallel to a generator, and the diagonal rays of the
+point-in-solid pass are exactly at 45 degrees to the axis, so every 45-degree cone (such as
+`js.cone(2, 2)`) misclassified about a fifth of its points; the quadratic is now solved as a
+linear equation there. `tests/test_revolve.py`: ten coaxial pairs obey union + intersection =
+sum and difference = a - intersection at three scales; washer minus a torus groove, a sphere
+bite from a cylinder, stacked rings, cone minus a bore.
+Open (xfail / noted): a cone meridian passing exactly through a torus profile vertex (the
+equator circle) leaves an open result; partial-sweep caps flush with a cutter that also
+crosses the interior (an L-shaped box minus a half-space flush with its inner wall fails the
+same way without any revolve); a sphere tangent to a cylinder at one point reports a pcurve
+inconsistency with tolerance 1e-37 (also for `js.sphere`/`js.cylinder`).
