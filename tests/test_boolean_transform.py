@@ -389,3 +389,132 @@ def test_the_boolean_removed_the_surface_that_cannot_be_scaled():
 def test_an_unsupported_stretch_names_the_surface_that_is_left():
     with pytest.raises(ValueError, match="sphere"):
         sphere_minus_box(ident).scale(2.0, 1.0, 1.0).mesh()
+
+
+# ----------------------------------------------------- scale sweep, patterns, end to end
+
+PLANAR_SCALES = (1e-6, 1e-3, 1.0, 1e3, 1e6)
+CURVED_SCALES = (1e-3, 1.0, 1e3)
+
+
+@pytest.mark.parametrize("s", PLANAR_SCALES)
+@pytest.mark.parametrize("part", ["lshape", "box-minus-box", "three-boxes"])
+def test_scaled_planar_booleans_at_every_scale(part, s):
+    node = PARTS[part](ident)
+    volume = node.mesh().volume()
+    placed = node.scale(s).translate(s, -2.0 * s, 3.0 * s)
+    mesh = placed.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() / s**3 == pytest.approx(volume, rel=1e-6)
+    assert placed.num_solids() == node.num_solids()
+
+
+@pytest.mark.parametrize("s", CURVED_SCALES)
+@pytest.mark.parametrize(
+    "part", ["cylinder-bore", "stadium-with-a-hole", "revolve-with-a-cut", "steinmetz"]
+)
+def test_scaled_curved_booleans_at_every_scale(part, s):
+    node = PARTS[part](ident)
+    volume = node.mesh().volume()
+    placed = node.rotate_z(0.4).scale(s).translate(s, -2.0 * s, 3.0 * s)
+    mesh = placed.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() / s**3 == pytest.approx(volume, rel=0.01)
+
+
+@pytest.mark.parametrize("s", CURVED_SCALES)
+def test_stretched_cylinder_bore_at_every_scale(s):
+    node = cylinder_bore(ident)
+    volume = node.mesh().volume()
+    placed = node.scale(2.0 * s, 3.0 * s, s)
+    mesh = placed.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() / s**3 == pytest.approx(6.0 * volume, rel=0.01)
+
+
+def _engraved_cube():
+    body = js.cuboid(4.0, 4.0, 2.0).translate(-2.0, -2.0, 0.0)
+    top = next(
+        f for f in body.faces() if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (0.0, 0.0, 1.0)))
+    )
+    label = js.font_text(FONT, "A", target_size=1.5, margin=0.1)
+    return dice.engrave_on_face(body, top, label, depth=0.3)
+
+
+def test_a_pattern_of_an_engraved_part_is_one_compile_and_cheap_transforms():
+    """12 placements of an engraved cube on a circle: the same volume as engraving each in
+    place, in a fraction of the time (the engraving boolean is compiled once)."""
+    import time
+
+    def ring(place):
+        out = place(0)
+        for k in range(1, 12):
+            out = js.union(out, place(k))
+        return out
+
+    base = _engraved_cube()
+    one = base.mesh().volume()
+
+    def placed(k):
+        a = 2 * PI * k / 12
+        return base.rotate_z(a).translate(10 * math.cos(a), 10 * math.sin(a), 0.0)
+
+    t0 = time.perf_counter()
+    pattern = ring(placed)
+    mesh = pattern.mesh()
+    t_transform = time.perf_counter() - t0
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert pattern.num_solids() == 12
+    assert mesh.volume() == pytest.approx(12 * one, rel=1e-6)
+
+    def engraved_in_place(k):
+        a = 2 * PI * k / 12
+        body = (
+            js.cuboid(4.0, 4.0, 2.0)
+            .translate(-2.0, -2.0, 0.0)
+            .rotate_z(a)
+            .translate(10 * math.cos(a), 10 * math.sin(a), 0.0)
+        )
+        top = next(f for f in body.faces() if abs(f["normal"][2] - 1.0) < 1e-9)
+        label = js.font_text(FONT, "A", target_size=1.5, margin=0.1)
+        return dice.engrave_on_face(body, top, label, depth=0.3)
+
+    t0 = time.perf_counter()
+    direct = ring(engraved_in_place)
+    dmesh = direct.mesh()
+    t_direct = time.perf_counter() - t0
+    assert dmesh.volume() == pytest.approx(mesh.volume(), rel=1e-6)
+    print(f"pattern of 12: b-rep transform {t_transform:.3f}s, engraved in place {t_direct:.3f}s")
+    assert t_transform < t_direct
+
+
+@pytest.mark.parametrize("dz,dx", [(1.0, 0.0), (0.0, 2.0)])
+def test_a_transformed_boolean_unioned_with_another_placement_of_itself(dz, dx):
+    """Stacked (coplanar top/bottom faces) and end to end (an arm's end touching a wall)."""
+    part = lshape(ident)
+    one = part.mesh().volume()
+    both = js.union(part, part.translate(dx, 0.0, dz))
+    mesh = both.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() == pytest.approx(2.0 * one, rel=1e-6)
+    assert both.num_solids() == 1
+
+
+def test_a_bracket_stretched_mirrored_and_placed_twice():
+    base = box_minus_box(ident)  # a 3x3x3 block with a square hole through it
+    arm = js.union(base.scale(1.0, 1.0, 0.5), js.cuboid(0.8, 0.8, 2.0).translate(0.1, 0.1, 1.5))
+    left = arm.scale(2.0, 1.0, 1.0)
+    right = arm.scale(-2.0, 1.0, 1.0).translate(20.0, 0.0, 0.0)
+    both = js.union(left, right)
+    mesh = both.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert both.num_solids() == 2
+    assert mesh.volume() == pytest.approx(2.0 * 2.0 * arm.mesh().volume(), rel=1e-6)
+
+
+def test_a_selection_placed_and_combined():
+    chosen = select_largest_of_two(ident).rotate_z(0.5).translate(3.0, 0.0, 0.0)
+    cut = js.cuboid(1.0, 1.0, 5.0).translate(3.0, 0.0, -1.0)
+    result = js.difference(chosen, cut)
+    assert result.mesh().is_watertight()
+    assert result.mesh().volume() < chosen.mesh().volume()
