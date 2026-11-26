@@ -174,11 +174,15 @@ KNOWN: dict = {
 }
 
 
+SCALES_PLANAR = (1.0, 1e-3, 1e3, 1e-6, 1e6)
+_CURVED = ("disc", "boss", "stadium")
+
+
 def _params():
     out = []
     for name in PAIRS:
         for op in ("union", "a-b", "b-a", "intersection"):
-            for s in SCALES:
+            for s in SCALES if name.startswith(_CURVED) else SCALES_PLANAR:
                 marks = []
                 reason = KNOWN.get((name, op)) or KNOWN.get((name, op, s))
                 if reason:
@@ -220,11 +224,6 @@ def test_partial_overlap(name, op, s):
 # -------------------------------------------------- partial-sweep revolve cases
 
 
-@pytest.mark.xfail(
-    reason="a cutter face coplanar with part of a partial-sweep end cap and crossing the "
-    "interior elsewhere: open result (Step 4)",
-    strict=False,
-)
 @pytest.mark.parametrize("name", ["x>0", "y>0", "x<0"])
 @pytest.mark.parametrize("s", SCALES)
 def test_partial_tube_flush_with_an_end_cap(name, s):
@@ -240,4 +239,42 @@ def test_partial_tube_flush_with_an_end_cap(name, s):
     mesh = node.mesh()
     assert mesh.is_watertight()
     assert mesh.is_manifold()
-    assert mesh.volume() > 0.0
+    remaining = {"x>0": 1.5 * PI, "y>0": 0.75 * PI, "x<0": 0.75 * PI}[name]
+    assert mesh.volume() / s**3 == pytest.approx(remaining, rel=0.01)
+
+
+# ----------------------------------------- other partial sweeps cut flush with a cap
+
+from test_revolve import circle, half_disc, poly  # noqa: E402
+
+_SWEEPS = {
+    # name: (profile builder, volume of the full revolution)
+    "sphere": (lambda: half_disc(), 4.0 / 3.0 * PI),
+    "cone": (lambda: poly((0, 0), (1, 0), (0, 2)), 2.0 * PI / 3.0),
+    "torus": (lambda: circle(3.0), 2 * PI * PI * 3.0),
+}
+
+
+@pytest.mark.parametrize("cutter", ["x>0", "y>0"])
+@pytest.mark.parametrize("shape", sorted(_SWEEPS))
+@pytest.mark.parametrize("s", (1.0, 1e3))
+def test_partial_sweeps_cut_flush_with_an_end_cap(shape, cutter, s, request):
+    if shape in ("sphere", "torus"):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="a plane through the axis that also holds a span boundary or the axis "
+                "edge of a partial sphere/torus sweep leaves an open result (Step 4 stall: the "
+                "cut meridian does not meet the pole/seam edges that already exist)",
+                strict=False,
+            )
+        )
+    profile, full = _SWEEPS[shape]
+    part = js.revolve(profile(), 1.5 * PI).scale(s, s, s)
+    _S[0] = s
+    cut = {"x>0": box(0, 10, -5, 5, -5, 5), "y>0": box(-5, 5, 0, 10, -5, 5)}[cutter]
+    _S[0] = 1.0
+    mesh = js.difference(part, cut).mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    fraction = {"x>0": 0.5, "y>0": 0.25}[cutter]
+    assert mesh.volume() / s**3 == pytest.approx(full * fraction, rel=0.02)
