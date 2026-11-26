@@ -393,3 +393,69 @@ def test_tilted_plane_through_a_torus_is_a_named_error(s):
     with pytest.raises((RuntimeError, ValueError)) as exc:
         js.difference(ring, tilted).mesh()
     assert "unsupported" in str(exc.value).lower()
+
+
+# ---------------------------------------------------- partial sweeps and cuts
+
+
+def _partial_tube(a):
+    return js.revolve(poly((1, 0), (2, 0), (2, 1), (1, 1)), a)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_partial_torus_cut_by_a_perpendicular_plane(s):
+    part = js.revolve(circle(3.0), 1.5 * PI).scale(s)
+    top = js.cuboid(10.0, 10.0, 5.0).translate(-5.0, -5.0, 0.5).scale(s)
+    result = js.difference(part, top)
+    assert _vol(result) == pytest.approx(0.75 * torus_below(0.5) * s**3, rel=0.012)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_partial_tube_cut_by_an_axis_plane_off_the_caps(s):
+    tube = _partial_tube(1.5 * PI).scale(s)
+    cutter = js.cuboid(10.0, 10.0, 10.0).translate(0.3, -5.0, -5.0).scale(s)
+    result = js.difference(tube, cutter)
+    full = _vol(js.revolve(poly((1, 0), (2, 0), (2, 1), (1, 1))).scale(s))
+    # x < 0.3 of the 270-degree tube: everything in quadrants II and III plus a sliver of I
+    assert 0.5 * full < _vol(result) < 0.75 * full
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_full_tube_halved_through_its_seam_plane(s):
+    """The plane y = 0 holds the tube's seam edges (cylinder, plane, cylinder)."""
+    tube = _partial_tube(TAU).scale(s)
+    cutter = js.cuboid(10.0, 10.0, 10.0).translate(-5.0, 0.0, -5.0).scale(s)
+    assert _vol(js.difference(tube, cutter)) == pytest.approx(1.5 * PI * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_cylinder_halved_through_its_axis(s):
+    cyl = js.revolve(_rect_profile()).scale(s)
+    cutter = js.cuboid(10.0, 10.0, 10.0).translate(-5.0, 0.0, -5.0).scale(s)
+    assert _vol(js.difference(cyl, cutter)) == pytest.approx(PI * s**3, rel=0.01)
+
+
+@pytest.mark.xfail(
+    reason="a cutter face coplanar with part of a partial-sweep end cap and crossing the "
+    "interior elsewhere: pre-existing planar limitation (an L-shaped box minus a "
+    "half-space flush with its inner wall fails the same way); see run-status Step 4",
+    strict=False,
+)
+@pytest.mark.parametrize("name", ["x>0", "y>0", "x<0"])
+def test_partial_tube_cut_flush_with_a_cap_plane(name):
+    tube = _partial_tube(1.5 * PI)
+    boxes = {
+        "x>0": js.cuboid(10.0, 10.0, 10.0).translate(0.0, -5.0, -5.0),
+        "y>0": js.cuboid(10.0, 10.0, 10.0).translate(-5.0, 0.0, -5.0),
+        "x<0": js.cuboid(10.0, 10.0, 10.0).translate(-10.0, -5.0, -5.0),
+    }
+    assert _vol(js.difference(tube, boxes[name])) > 0.0
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_cutter_touching_both_caps_changes_nothing(s):
+    tube = _partial_tube(1.5 * PI).scale(s)
+    cutter = js.cuboid(5.0, 5.0, 3.0).translate(0.0, -5.0, -1.0).scale(s)
+    assert _vol(js.difference(tube, cutter)) == pytest.approx(
+        _vol(_partial_tube(1.5 * PI).scale(s)), rel=1e-6
+    )

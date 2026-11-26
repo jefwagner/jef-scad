@@ -77,6 +77,11 @@ Interior pockets (a closed section entirely inside one curved face):
 Torus, Revolution, ellipsoid, elliptic cone, NURBS fallback. See 02.
 
 
-## Torus rows (probe 2026-11-26)
+## Torus rows (2026-11-26)
 
-plane–torus (⟂ axis, containing axis), coaxial revolved pairs: ❌ not started (Steps 4–5).
+| id | pair | section | status | tests |
+|---|---|---|---|---|
+| S-PL-TO-P | plane ⟂ axis – torus | 0–2 concentric circles (`plane_torus_circles`) | ✅ ×3 scales | `test_revolve` (torus cut by a perpendicular plane, slab, block with a ring groove) |
+| S-PL-TO-A | plane containing the axis – torus | 2 circles of the minor radius | ✅ ×3 scales | `test_torus_halved…`, `test_grooved_disc_halved` |
+| S-PL-TO-O | other planes – torus | spiric / Villarceau | ❌ named `unsupported surface pair` | `test_tilted_plane_through_a_torus…` |
+| S-TO-TO | coaxial revolved pairs | circles from 1D profile intersections | ❌ Step 5 | |
