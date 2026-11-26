@@ -331,10 +331,16 @@ fn boolean_core(
     let a_edges = ctx.edges_of_set(a);
     let b_edges = ctx.edges_of_set(b);
     let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
-    for (edge, t, _p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
+    for (edge, t, p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT A edge {edge:?} t={t} p={p:?}");
+        }
         splits.entry(edge).or_default().push(t);
     }
-    for (edge, t, _p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
+    for (edge, t, p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT B edge {edge:?} t={t} p={p:?}");
+        }
         splits.entry(edge).or_default().push(t);
     }
     // Snapping is only needed when a coplanar group will be resolved: it welds
@@ -344,6 +350,20 @@ fn boolean_core(
     let _ = planar_groups;
     split_edges(&mut ctx, &splits, snap, &tol)?;
     ctx.rebuild_indices();
+    if std::env::var("JEF_DEBUG_EDGES").is_ok() {
+        for (id, e) in ctx.edges() {
+            eprintln!(
+                "EDGE {id:?} v={:?}->{:?} t=[{},{}] {} p0={:?} p1={:?}",
+                e.v0,
+                e.v1,
+                e.t0,
+                e.t1,
+                ctx.curve3(e.curve).type_name(),
+                ctx.curve3(e.curve).eval(e.t0),
+                ctx.curve3(e.curve).eval(e.t1)
+            );
+        }
+    }
     // 2. Surface-surface intersection clipped to both face domains.
     let mut cuts: Vec<CutSeg> = Vec::new();
     for &fa in &a_faces {
@@ -676,7 +696,14 @@ fn boolean_core(
             continue;
         }
         if !(face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb))
-            && footprint_relation(&ctx, fa, fb) == Footprints::Partial
+            && match footprint_relation(&ctx, fa, fb) {
+                Footprints::Partial => true,
+                Footprints::Touch => false,
+                // one outline inside the other: the faces are resolved whole, unless a face
+                // also crosses the other solid's interior outside the overlap (a cutter
+                // flush with a sweep's end cap that cuts through the rest of it)
+                _ => remainder_inside_other(&ctx, fa, fb, &cuts, a, b, &tol)?,
+            }
         {
             // Two coplanar faces, at least one with a curved outline, that overlap only
             // partly: each is cut along the other solid's walls, so every cell lies wholly
@@ -1156,12 +1183,28 @@ fn edge_face_intersections(
                 }
                 _ => {
                     const N: usize = 64;
-                    let mut prev_t = e.t0;
-                    let mut prev = f(e.t0);
+                    let vals: Vec<f64> = (0..=N)
+                        .map(|i| f(e.t0 + (e.t1 - e.t0) * i as f64 / N as f64))
+                        .collect();
                     for i in 1..=N {
-                        let t = e.t0 + (e.t1 - e.t0) * i as f64 / N as f64;
-                        let val = f(t);
-                        if prev * val < 0.0 {
+                        let (prev, val) = (vals[i - 1], vals[i]);
+                        let (prev_t, t) = (
+                            e.t0 + (e.t1 - e.t0) * (i - 1) as f64 / N as f64,
+                            e.t0 + (e.t1 - e.t0) * i as f64 / N as f64,
+                        );
+                        if val == 0.0 {
+                            // a crossing exactly at a sample (a circle through a plane at its
+                            // middle sample): count it once, at the first zero of a run, when
+                            // the signs on the two sides differ (a touch or an edge lying in
+                            // the plane is not a crossing)
+                            if i < N && prev != 0.0 {
+                                let before = prev;
+                                let after = vals[i + 1..].iter().copied().find(|v| *v != 0.0);
+                                if after.is_some_and(|a| a * before < 0.0) {
+                                    ts.push(t);
+                                }
+                            }
+                        } else if prev != 0.0 && prev * val < 0.0 {
                             let mut lo = prev_t;
                             let mut hi = t;
                             let flo = prev;
@@ -1176,8 +1219,6 @@ fn edge_face_intersections(
                             }
                             ts.push(0.5 * (lo + hi));
                         }
-                        prev_t = t;
-                        prev = val;
                     }
                 }
             }
@@ -2904,10 +2945,14 @@ fn plane_ellipse_clipped_cuts(
         if t1 - t0 <= 1e-12 {
             continue;
         }
-        let (t0, t1) = (
+        let (mut t0, mut t1) = (
             refine_to_boundary(ctx, ellipse, t0, [fp, fc]),
             refine_to_boundary(ctx, ellipse, t1, [fp, fc]),
         );
+        if let Surface::Sphere(sph) = &surf_curved {
+            t0 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t0);
+            t1 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t1);
+        }
         let curve = SsiCurve3 {
             kind: SsiKind::Ellipse(*ellipse),
             t0,
@@ -2922,6 +2967,47 @@ fn plane_ellipse_clipped_cuts(
     }
     attach_coplanar_boundary_edges(ctx, fp, fc, &surf_plane, snap, cuts)?;
     Ok(())
+}
+
+/// A section of a sphere that passes through a pole ends at the pole, but the clip finds its
+/// end on a polygon of the face, where the pole is one point of a whole edge: a few clip steps
+/// short of it. If the circle passes through a pole that is a vertex of the face and the end
+/// is within a clip step or two of it, the end is the pole.
+fn snap_to_sphere_pole(
+    ctx: &Context,
+    face: FaceId,
+    sphere: &crate::geom::Sphere,
+    ellipse: &Ellipse3,
+    t: f64,
+) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let second = ellipse.normal.cross(ellipse.ref_dir);
+    for sign in [1.0, -1.0] {
+        let pole = sphere.center + sphere.axis * (sphere.radius * sign);
+        let q = pole - ellipse.center;
+        let t_pole = (q.dot(second) / ellipse.b).atan2(q.dot(ellipse.ref_dir) / ellipse.a);
+        if ellipse.eval(t_pole).distance(pole) > 1e-9 * sphere.radius {
+            continue;
+        }
+        let tp = t_pole + tau * ((t - t_pole) / tau).round();
+        if (tp - t).abs() > 0.15 {
+            continue;
+        }
+        let f = ctx.face(face);
+        let has_vertex = std::iter::once(f.outer)
+            .chain(f.inners.iter().copied())
+            .flat_map(|l| ctx.loop_(l).coedges.clone())
+            .any(|c| {
+                let e = ctx.edge(ctx.coedge(c).edge);
+                [e.v0, e.v1]
+                    .iter()
+                    .any(|&v| ctx.vertex(v).point.distance(pole) <= 1e-6 * sphere.radius)
+            });
+        if has_vertex {
+            return tp;
+        }
+    }
+    t
 }
 
 /// Edges of the face `f` that lie on the conic `ellipse` (the rim of a cap that the
@@ -3095,7 +3181,17 @@ fn plane_cone_apex_lines(
     let phi = np.atan2(nr);
     let delta = c.acos();
     let tol = ctx.tolerance;
+    // The generators the plane contains are two lines; only those inside the face's angular
+    // range belong to it (near the apex the uv chart collapses, so a generator outside the
+    // range still looks inside there). `u` is taken on the branch the face lives on.
+    let (u_lo, u_hi, _, _) = face_uv_range(ctx, fc);
+    let tau = std::f64::consts::TAU;
+    let slack = 1e-7;
     for u in [phi + delta, phi - delta] {
+        let branch = (-2..=2)
+            .map(|k| u + tau * k as f64)
+            .find(|&v| v >= u_lo - slack && v <= u_hi + slack);
+        let Some(u) = branch else { continue };
         let w = cone.axis + (cone.ref_dir * u.cos() + perp * u.sin()) * k;
         let Some(dir) = w.normalize() else {
             continue;
@@ -4394,14 +4490,24 @@ fn add_cut_segment_uv(
     // The edge must also *be* this straight segment: a circular rim arc can join
     // the same two vertices as the chord that cuts it off.
     let chord_mid = a3.lerp(b3, 0.5);
-    let existing = ctx.edges().find_map(|(id, e)| {
+    let matches = |id: EdgeId| {
+        let e = ctx.edge(id);
         let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
         if !same {
-            return None;
+            return false;
         }
         let em = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
-        (em.distance(chord_mid) <= snap.max(1e-9 * a3.distance(b3))).then_some(id)
-    });
+        em.distance(chord_mid) <= snap.max(1e-9 * a3.distance(b3))
+    };
+    // Several unused edges can join the same two vertices along the same segment (leftovers
+    // of a builder, an axis edge made once per sweep step): prefer the one a face of either
+    // operand actually uses, or the cut ends up on an edge no face has.
+    let existing = ctx
+        .edges()
+        .map(|(id, _)| id)
+        .filter(|&id| matches(id))
+        .find(|&id| face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+        .or_else(|| ctx.edges().map(|(id, _)| id).find(|&id| matches(id)));
     if let Some(eid) = existing {
         let mut face_pcurves = Vec::new();
         for f in [fa, fb] {
@@ -4439,6 +4545,9 @@ fn add_cut_segment_uv(
     let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::line(a3, b3), 0.0, 1.0);
     let c3 = ctx.add_curve3(Curve3::line(a3, b3));
     let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0, class);
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!("NEWCUT edge {edge:?} {va:?}->{vb:?} faces {fa:?} {fb:?}");
+    }
     let pca = ctx.add_curve2(Curve2::line(uva0, uva1));
     let pcb = ctx.add_curve2(Curve2::line(uvb0, uvb1));
     let _ = tol;

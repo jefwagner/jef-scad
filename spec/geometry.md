@@ -253,16 +253,26 @@ left-handed. The primitive builders take rotations, translations and scales only
 reflected primitive is the world mirror applied (as a b-rep transform) to the primitive built
 at `R * xform`.
 
-**What the rules keep and what they cannot.** The edge parameter never changes, so a
-circular arc maps to an arc (equal radial scales) or to an exact ellipse *with the same
-parameter* only when the images of its `ref_dir` and `perp` stay orthogonal (a map diagonal
-in the frame of the arc). A rotation followed by an unequal scale makes them oblique; the
-exact image is an ellipse whose principal axes are not the arc's, which would need a
-parameter shift, and is a named error (`Curve3`, `Profile2::mapped`, `AxisFrame`). A
-cylinder stretched unequally across its axis becomes an `Extrusion` of an ellipse over the
-height range its faces use; a numeric curved-curved intersection curve that ends up on an
-elliptic wall is refused (its closest-point correction is only good to about 1e-5). The
-sense of a face flips exactly when `det(M) * det(R) < 0`, `R` being the uv remap.
+**What the rules keep and what they cannot.** The edge parameter is preserved except for one
+case. The images of a circle's `ref_dir` and `perp` are *conjugate* semi-diameters `A`, `B` of the
+image conic `c + A cos t + B sin t`; when they are orthogonal (a map diagonal in the circle's frame,
+a similarity) they are the principal axes and the parameter is unchanged. A rotation followed by an
+unequal scale makes them oblique; the principal-axis form `c + A' cos tau + B' sin tau` then has
+`tau = t + shift` with `A' = A cos(-shift) + B sin(-shift)`, `B' = -A sin(-shift) + B cos(-shift)`,
+`A' . B' = 0` (`principal_axes3` / `principal_axes2`, the same shift as `Ellipse2::from_conjugate`).
+`Curve3::transformed_shifted` returns the shift, the edges on that curve get `t0 += shift`,
+`t1 += shift`, and every coedge pcurve follows by `c'(t + shift) = R(c(t))`: a `Line2` is re-phased
+(extrapolated, it is affine in `t`), an `Arc2`/`Ellipse2` becomes an `Ellipse2` in its principal form
+(`rot` carries the rotation), a projected pcurve is rebuilt from the shifted 3D curve; a Bezier or
+numeric pcurve cannot shift (they only sit on edges whose shift is 0). The surfaces shift their natural
+`u` the same way (`UvRemap::e`): an extrusion wall's profile (`Profile2::mapped`), a cylinder stretched
+into an elliptic `Extrusion` whose profile range is `[shift, 2 pi + shift]`. What still has no exact
+form: a cylinder whose axis is sheared against its cross-section, a cone, sphere or torus that is not a
+similarity, a curved-curved (numeric) intersection curve ending up on an elliptic wall (its
+closest-point correction is only good to about 1e-5), a conic pcurve under a uv map that reverses its
+orientation. A cylinder stretched unequally across its axis becomes an `Extrusion` of an ellipse over
+the height range its faces use. The sense of a face flips exactly when `det(M) * det(R) < 0`, `R` being
+the uv remap.
 
 **Extrusions under a linear map.** An extrusion (a profile, a height) accepts any
 transform whose linear part maps the extrusion direction to a vector *perpendicular* to

@@ -102,24 +102,28 @@ impl Context {
                 }
             }
         }
-        let mut curves: HashMap<usize, crate::geom::Curve3> = HashMap::new();
+        // each curve maps to a curve and a shift of its parameter (0 unless a conic's axes
+        // turn oblique): the edges on it and the pcurves of their coedges move by the shift
+        let mut curves: HashMap<usize, (crate::geom::Curve3, f64)> = HashMap::new();
         for &eid in &edges {
             let cid = self.edge(eid).curve;
             if let std::collections::hash_map::Entry::Vacant(slot) = curves.entry(cid.0) {
-                slot.insert(self.curve3(cid).transformed(m)?);
+                slot.insert(self.curve3(cid).transformed_shifted(m)?);
             }
         }
         // pcurves, one per (pcurve, surface) pair
-        let mut pcurves: HashMap<(usize, usize), crate::geom::Curve2> = HashMap::new();
+        let mut pcurves: HashMap<(usize, usize, u64), crate::geom::Curve2> = HashMap::new();
         for &(f, lid) in &loops {
             let sid = self.face(f).surface;
             let (_, remap, new_surface) = &surfaces[&sid.0];
             for &cid in &self.loop_(lid).coedges {
-                let pid = self.coedge(cid).pcurve;
+                let ce = self.coedge(cid);
+                let pid = ce.pcurve;
+                let shift = curves[&self.edge(ce.edge).curve.0].1;
                 if let std::collections::hash_map::Entry::Vacant(slot) =
-                    pcurves.entry((pid.0, sid.0))
+                    pcurves.entry((pid.0, sid.0, shift.to_bits()))
                 {
-                    slot.insert(self.curve2(pid).transformed(m, remap, new_surface)?);
+                    slot.insert(self.curve2(pid).transformed(m, remap, new_surface, shift)?);
                 }
             }
         }
@@ -130,8 +134,11 @@ impl Context {
             surface_ids.insert(*key, self.add_surface(*new));
         }
         let mut curve_ids = HashMap::new();
-        for (key, c) in curves {
-            curve_ids.insert(key, self.add_curve3(c));
+        let mut shifts: HashMap<usize, f64> = HashMap::new();
+        for (key, (c, shift)) in curves {
+            let id = self.add_curve3(c);
+            shifts.insert(id.0, shift);
+            curve_ids.insert(key, (id, shift));
         }
         let mut pcurve_ids = HashMap::new();
         for (key, c) in pcurves {
@@ -146,13 +153,19 @@ impl Context {
                     self.vertex_mut(v).point = m.transform_point(p);
                 }
             }
-            self.edge_mut(eid).curve = curve_ids[&e.curve.0];
+            let (cid, shift) = curve_ids[&e.curve.0];
+            let edge = self.edge_mut(eid);
+            edge.curve = cid;
+            edge.t0 += shift;
+            edge.t1 += shift;
         }
         for &(f, lid) in &loops {
             let sid = self.face(f).surface;
             for cid in self.loop_(lid).coedges.clone() {
-                let pid = self.coedge(cid).pcurve;
-                self.coedge_mut(cid).pcurve = pcurve_ids[&(pid.0, sid.0)];
+                let ce = *self.coedge(cid);
+                // (the edge's curve id is already the new one: look the shift up by the new id)
+                let shift = shifts[&self.edge(ce.edge).curve.0];
+                self.coedge_mut(cid).pcurve = pcurve_ids[&(ce.pcurve.0, sid.0, shift.to_bits())];
             }
             if info.reflects() {
                 let lp = self.loop_mut(lid);

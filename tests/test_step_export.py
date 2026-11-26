@@ -247,7 +247,31 @@ def grooved_disc():
     return js.difference(disc, groove)
 
 
+def _rotated_stretched_bore():
+    part = js.difference(js.cylinder(radius=2.0, height=3.0), js.cylinder(radius=0.5, height=5.0).translate(0, 0, -1))
+    return part.rotate_z(0.5).scale(2.0, 1.0, 1.0)
+
+
+def _half_disc_notch():
+    plate = js.cuboid(4, 4, 1).translate(-2, -2, 0)
+    disc = js.cylinder(radius=0.5, height=1.0).translate(2, 0, 0)
+    return js.difference(plate, disc)
+
+
+def _sphere_sweep_cut_through_the_axis():
+    half = js.Path2D().start_contour(0, -1).arc_to(0, 0, 1.0, -PI / 2, PI / 2).close().finish()
+    return js.difference(js.revolve(half, 1.5 * PI), js.cuboid(10, 10, 10).translate(0, -5, -5))
+
+
+def _torus_sweep_cut_through_the_axis():
+    return js.difference(js.revolve(circle(3.0), 1.83 * PI), js.cuboid(10, 10, 10).translate(-5, 0, -5))
+
+
 CORPUS = {
+    "rotated-stretched-bore": _rotated_stretched_bore,
+    "half-disc-notch": _half_disc_notch,
+    "sphere-sweep-cut-through-the-axis": _sphere_sweep_cut_through_the_axis,
+    "torus-sweep-cut-through-the-axis": _torus_sweep_cut_through_the_axis,
     "cone-frustum": lambda: js.difference(
         js.cone(radius=2.0, height=3.0), js.cuboid(6, 6, 2).translate(-3, -3, -0.5)
     ),
