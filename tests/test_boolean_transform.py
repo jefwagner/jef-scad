@@ -518,3 +518,52 @@ def test_a_selection_placed_and_combined():
     result = js.difference(chosen, cut)
     assert result.mesh().is_watertight()
     assert result.mesh().volume() < chosen.mesh().volume()
+
+
+# --------------------------------------- a rotation followed by a non-uniform scale
+
+# (the conic parameter shift): the images of a circle's `ref_dir` and `perp` are oblique, so
+# the exact image is an ellipse whose principal axes are not the circle's; Step 2 of the
+# gap close-out run makes these exact.
+_ROTATE_SCALE = {
+    "rz05-sx2": [("rotate_z", 0.5), ("scale", 2.0, 1.0, 1.0)],
+    "rz07-sy3": [("rotate_z", 0.7), ("scale", 1.0, 3.0, 1.0)],
+    "rz03-s231": [("rotate_z", 0.3), ("scale", 2.0, 3.0, 1.0)],
+    "rz05-sx2-mirror": [("rotate_z", 0.5), ("scale", -2.0, 1.0, 1.0)],
+}
+_SHIFT_NOTE = "a rotation then a non-uniform scale needs the conic parameter shift (gap close-out Step 2)"
+
+
+@pytest.mark.xfail(reason=_SHIFT_NOTE, strict=False)
+@pytest.mark.parametrize("s", (1e-3, 1.0, 1e3))
+@pytest.mark.parametrize("name", sorted(_ROTATE_SCALE))
+@pytest.mark.parametrize("part", ["cylinder-bore", "stadium-with-a-hole", "revolve-with-a-cut"])
+def test_rotate_then_stretch_a_boolean_result(part, name, s):
+    ops = _ROTATE_SCALE[name] + [("scale", s, s, s)]
+    m = _mat(*ops)
+    base = PARTS[part](ident)
+    volume = base.mesh().volume()
+    placed = _apply(base, ops)
+    mesh = placed.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()
+    assert mesh.volume() == pytest.approx(abs(_det(m)) * volume, rel=0.01)
+    lo, hi = _bbox_of_mapped(base.mesh(), m)
+    got_lo, got_hi = mesh.bounds()
+    diag = math.dist(lo, hi)
+    for a, b in zip(lo + hi, got_lo + got_hi):
+        assert abs(a - b) <= 0.02 * diag
+    assert len(placed.faces()) == len(base.faces())
+    direct = _oracle(part, ops)
+    if direct is not None:
+        assert mesh.volume() == pytest.approx(direct.mesh().volume(), rel=0.01)
+        assert len(placed.faces()) == len(direct.faces())
+
+
+@pytest.mark.xfail(reason=_SHIFT_NOTE, strict=False)
+def test_a_rotated_stretched_arc_extrusion_and_cylinder_alone_are_exact_ellipses():
+    cyl = js.difference(js.cylinder(radius=1.0, height=2.0), js.cuboid(3, 3, 1).translate(-1.5, -1.5, 0.5))
+    placed = cyl.rotate_z(0.5).scale(2.0, 1.0, 1.0)
+    assert placed.mesh().volume() == pytest.approx(2.0 * cyl.mesh().volume(), rel=0.01)
+    prism = js.difference(js.extrude(stadium(), 1.0), js.cuboid(1, 1, 3).translate(0.5, -1, -1))
+    placed = prism.rotate_z(0.5).scale(1.0, 3.0, 1.0)
+    assert placed.mesh().volume() == pytest.approx(3.0 * prism.mesh().volume(), rel=0.01)

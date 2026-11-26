@@ -1643,3 +1643,32 @@ tolerance, named errors).
   stricter about (see `notes/step-validation.md`), which could not be tested here.
 - Final counts: cargo test 218 passed / 2 ignored; pytest 2279 collected, 0 failures, 35 xfailed, 8 xpassed,
   46 skipped; fmt and clippy clean.
+
+---
+
+# Run 2026-11-26 (4) — gap close-out (`agent/gap-closeout`)
+
+- **Start:** 2026-11-26T16:52:43Z. Budget 6 steps / 14 commits / 3 h.
+- **Baseline (main `abfabec`):** cargo test 218 passed / 2 ignored; pytest 2279 collected, 0 failures,
+  35 xfailed, 8 xpassed, 46 skipped.
+
+### Step 1 — probes and diagnosis
+
+New tests: `test_rotate_then_stretch_a_boolean_result` (3 parts x 4 rotate-then-scale maps x 3 scales, xfail:
+needs the conic parameter shift), `test_a_boss_centred_on_the_plate_edge` (3 pairs x 4 ops x 3 scales),
+`test_sweeps_cut_through_the_axis_at_other_angles` (tube/cone/sphere/torus x 4 cutters x 4 sweeps).
+
+Diagnosis:
+- **Item 2, the disc centred on the wall.** `edge_face_intersections` looked for a sign change of the
+  signed distance between consecutive samples (`prev * val < 0`). A half circle crossing a plane exactly at
+  its middle sample (the disc's centre on the plane) has `val == 0` there, so neither side changes sign and
+  the rim arc was never split at the wall; the plate's top got no cut. Fix: count a zero sample as a crossing
+  once, when the nearest non-zero samples on its two sides differ in sign (a touch, or an edge lying in the
+  plane, is not a crossing — the first version of the fix pushed every sample of an edge lying in the plane and
+  produced a silently wrong torus sweep). Same root cause for the 1e-3 plate-edge failures. All eight
+  `KNOWN` cells now pass.
+- **Item 3, sweeps through the axis:** matrix at other angles shows the failures are not limited to sphere and
+  torus: the cone fails too (cone x>0 at pi, x<0 at pi / 1.5 pi / 1.83 pi); the tube passes everywhere.
+  Cone `x<0`: `plane_cone_apex_lines` creates a cut for the generator at `u = 3 pi / 2`, outside the face's
+  `u` range `[0, pi]` (the clipping near the apex collapses the uv chart, so a spurious short interval counts
+  as inside): "cut pcurve leaves its face uv domain". Sphere/torus: see the Step 4 notes.

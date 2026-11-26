@@ -331,10 +331,16 @@ fn boolean_core(
     let a_edges = ctx.edges_of_set(a);
     let b_edges = ctx.edges_of_set(b);
     let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
-    for (edge, t, _p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
+    for (edge, t, p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT A edge {edge:?} t={t} p={p:?}");
+        }
         splits.entry(edge).or_default().push(t);
     }
-    for (edge, t, _p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
+    for (edge, t, p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT B edge {edge:?} t={t} p={p:?}");
+        }
         splits.entry(edge).or_default().push(t);
     }
     // Snapping is only needed when a coplanar group will be resolved: it welds
@@ -1156,12 +1162,28 @@ fn edge_face_intersections(
                 }
                 _ => {
                     const N: usize = 64;
-                    let mut prev_t = e.t0;
-                    let mut prev = f(e.t0);
+                    let vals: Vec<f64> = (0..=N)
+                        .map(|i| f(e.t0 + (e.t1 - e.t0) * i as f64 / N as f64))
+                        .collect();
                     for i in 1..=N {
-                        let t = e.t0 + (e.t1 - e.t0) * i as f64 / N as f64;
-                        let val = f(t);
-                        if prev * val < 0.0 {
+                        let (prev, val) = (vals[i - 1], vals[i]);
+                        let (prev_t, t) = (
+                            e.t0 + (e.t1 - e.t0) * (i - 1) as f64 / N as f64,
+                            e.t0 + (e.t1 - e.t0) * i as f64 / N as f64,
+                        );
+                        if val == 0.0 {
+                            // a crossing exactly at a sample (a circle through a plane at its
+                            // middle sample): count it once, at the first zero of a run, when
+                            // the signs on the two sides differ (a touch or an edge lying in
+                            // the plane is not a crossing)
+                            if i < N && prev != 0.0 {
+                                let before = prev;
+                                let after = vals[i + 1..].iter().copied().find(|v| *v != 0.0);
+                                if after.is_some_and(|a| a * before < 0.0) {
+                                    ts.push(t);
+                                }
+                            }
+                        } else if prev != 0.0 && prev * val < 0.0 {
                             let mut lo = prev_t;
                             let mut hi = t;
                             let flo = prev;
@@ -1176,8 +1198,6 @@ fn edge_face_intersections(
                             }
                             ts.push(0.5 * (lo + hi));
                         }
-                        prev_t = t;
-                        prev = val;
                     }
                 }
             }
