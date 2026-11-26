@@ -1,6 +1,6 @@
 # Run report: revolve and torus (2026-11-26)
 
-Branch `agent/revolve-torus`. Budget 7 steps / 18 commits / 5 h; used 7 steps, 10 commits
+Branch `agent/revolve-torus`. Budget 7 steps / 18 commits / 5 h; used 7 steps, 10 commits (with this report)
 (including the goal), about 1 h of wall-clock.
 
 ## What changed
