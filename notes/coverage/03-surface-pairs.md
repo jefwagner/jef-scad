@@ -105,3 +105,13 @@ end-to-end parts.
 | S-CP-CURVED-S | disc over the plate edge at 1e-3 (a-b, intersection) | ❌ xfail (absolute tolerance, to be audited) |
 | S-CP-SWEEP | tube / cone sweep (270°) cut flush with an end cap or through the axis | ✅ ×3 scales (volumes) |
 | S-CP-SWEEP-SP | sphere / torus sweep cut by a plane through the axis | ❌ xfail (open result at the pole / span-boundary meridian) |
+
+
+## Gap close-out (2026-11-26, `agent/gap-closeout`)
+
+| id | configuration | status |
+|---|---|---|
+| S-CP-CURVED-C | a disc / boss whose centre is on the plate's wall (aligned, stacked, corner) | ✅ ×3 scales (a crossing exactly at an edge sample was missed) |
+| S-CP-SWEEP | tube, cone, sphere, torus partial sweeps (0.5 pi .. 1.83 pi) cut by half-spaces `x>0 y>0 x<0 y<0` through the axis (`test_sweeps_cut_through_the_axis_at_other_angles`) | ✅ 62 of 64; ❌ cone and sphere at 1.83 pi with `x<0` (two wedges that touch along the axis: a non-manifold edge, xfail) |
+| S-REV-MESH | torus / frustum partial sweeps meshed at every angle | ✅ (`test_partial_sweep_volumes_do_not_depend_on_the_angle`; the rims' sample counts were unequal) |
+| S-XF-ROT-SCALE | rotation then non-uniform scale of circles, cylinders, arc extrusions, revolves on boolean results (`test_rotate_then_stretch_a_boolean_result`, mirrored too) | ✅ (one cell at scale 1000 xfail: the mesher's loop check) |

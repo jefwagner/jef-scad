@@ -343,11 +343,11 @@ export entry points). Maintain doc comments and stubs incrementally before then.
   now works (the dominant cause was a plane-frame vs natural-uv units mismatch,
   not an epsilon). Remaining items are listed under track 4 above.
 - **Done 2026-11-26:** transform of a boolean or select result (`agent/boolean-transform`): the
-  rule table in `geom.rs` + `Context::transform_set`; reflections of primitives too. Open: a
-  rotation followed by a non-uniform scale on circles/cylinders (needs a parameter shift on
-  conics: named error today), ellipsoid / elliptic cone / torus under non-uniform scale (NURBS
-  fallback, Tier 3), a curved-curved intersection curve on an elliptic wall.
-- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; sphere/torus partial sweeps cut by a plane through the axis (the tube/cone cases and L-shaped flush cuts are fixed 2026-11-26).
+  rule table in `geom.rs` + `Context::transform_set`; reflections of primitives too; the conic
+  parameter shift for a rotation followed by a non-uniform scale (`agent/gap-closeout`). Open:
+  ellipsoid / elliptic cone / torus under non-uniform scale (NURBS fallback, Tier 3), a
+  curved-curved intersection curve on an elliptic wall, a sheared cylinder axis.
+- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; two wedges of a sweep that touch along the axis (cone / sphere at 1.83 pi cut by `x<0`: a non-manifold edge); the disc-on-wall, sphere/torus sweep and cone cases are fixed 2026-11-26.
 - **Open:** no generated Python type stubs yet.
 
 ## Completed / historical

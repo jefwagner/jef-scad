@@ -38,8 +38,8 @@ and tested standalone before being assembled.
 
 **Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
 viewer/color/diagnostics tracks, and scale-robust planar booleans, arc profiles, coincident faces, curved–curved pairs non-uniform scale of extrusions/cylinders, revolve, the torus, coplanar partial overlaps, b-rep transforms of boolean results and STEP export (see
-`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 218
-passed / 2 ignored and `pytest` 2279 collected, 0 failures, 35 xfailed, 46 skipped (~5 min). `notes/remaining-work.md`
+`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 222
+passed / 2 ignored and `pytest` 2448 collected, 0 failures, 22 xfailed, 42 skipped (~5 min). `notes/remaining-work.md`
 is the roadmap; no `goal.md` exists between runs.
 
 ## System layout

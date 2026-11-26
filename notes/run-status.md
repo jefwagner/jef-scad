@@ -1672,3 +1672,35 @@ Diagnosis:
   Cone `x<0`: `plane_cone_apex_lines` creates a cut for the generator at `u = 3 pi / 2`, outside the face's
   `u` range `[0, pi]` (the clipping near the apex collapses the uv chart, so a spurious short interval counts
   as inside): "cut pcurve leaves its face uv domain". Sphere/torus: see the Step 4 notes.
+
+### Steps 2-5 — conic shift, disc on the wall, sweeps (done)
+
+- **Item 1, conic parameter shift (Step 2).** `principal_axes3/2`; `Ellipse3`, `SsiCurve3`, `Curve3::transformed_shifted`
+  return the shift of the edge parameter; `Profile2::mapped`, the cylinder rule (elliptic `Extrusion` with profile
+  range `[shift, 2 pi + shift]`) and `UvRemap::e` carry it to surfaces; `Curve2::transformed(.., shift)` re-phases
+  lines, arcs and ellipses and rebuilds projected pcurves; `transform_set` moves the edges' `t0`, `t1` and keys the
+  pcurves by shift. Results: the four `rotate-then-scale-x` cells (cylinder bore, stadium with a hole, revolve) and the
+  direct tests, with a mirror, at 3 scales are exact; the Steinmetz curve stays a named error. One cell
+  (revolve-with-a-cut, rz 0.5, scale 1000 exactly; 999 and 1001 pass) fails in the mesher's loop self-intersection check.
+- **Item 2, the disc on the wall (Step 3):** a zero sample of `edge_face_intersections` (see the diagnosis above).
+  Fixed in one function; also fixed the 1e-3 variants (no absolute tolerance was involved).
+- **Item 3, sweeps through the axis (Step 4).** The 80-cell matrix at other angles found three independent causes besides
+  the pole: (a) `AInB` / `BInA` curved pairs skipped the larger face whole, losing the part of a cutter face that crosses the
+  rest of the solid (cap flush with the cutter plane; the earlier "cut meridian does not meet the edges" was this) — now
+  `remainder_inside_other` sends such pairs to the cell rule; (b) a cone cut by a plane through its axis created a
+  spurious short cut for a generator outside the face's angular range (the uv chart collapses at the apex): generators are
+  filtered by the face's `u` range and given the branch the face lives on; (c) a sphere section through a pole ended a
+  few clip steps short of it: `snap_to_sphere_pole` (only when the pole is a vertex of the face); and a cut on an existing
+  segment now prefers the edge a face of either operand uses (a revolve leaves unused duplicates of the axis edge).
+  Exact sphere break parameters (the stalled attempt of the previous run) were not needed.
+- **A silent wrong volume found on the way (pre-existing):** a torus (and a frustum) swept by an angle in (pi/2, pi) or
+  (3 pi/2, 2 pi) meshed with a volume off by up to 50% while watertight and manifold. The two rims have different radii,
+  `sample_curve` gives the larger circle more segments, `try_mesh_curved_patch` needs equal counts on both rows and fell
+  back to the generic path (60k triangles, wrong). `sample_edges` now gives coaxial arcs over the same range the same count.
+  Test: `test_partial_sweep_volumes_do_not_depend_on_the_angle` (10 angles, torus and frustum).
+- Step 5: the STEP corpus gained four parts (rotated-stretched bore, half-disc notch, sphere and torus sweeps cut through the
+  axis) and passes the reader at 3 scales.
+- Stall: cone and sphere at 1.83 pi cut by `x<0` leave two wedges that touch along the axis; the axis edge then has four
+  coedges (non-manifold), xfail with that reason.
+- Final counts: cargo test 222 passed / 2 ignored; pytest 2448 collected, 0 failures, 22 xfailed (35 at the baseline), 8 xpassed,
+  42 skipped; fmt and clippy clean.

@@ -392,6 +392,10 @@ Notes:
 - Coincident groups whose outline has **curves**, or that lie on a cylinder,
   cone or sphere, are resolved by whole-outline rules rather than outline
   algebra (§7.6).
+- **Crossings at a sample.** An edge-face crossing is a sign change of the signed distance to the
+  face's plane; a circle that crosses a plane exactly at its middle sample (a disc centred on a wall)
+  has a zero there and no sign change, so the zero counts once, when the nearest non-zero samples on
+  its two sides differ (a touch, or an edge lying in the plane, is not a crossing).
 - **Cell rule.** The outline algebra treats each member face as wholly outside
   the other solid wherever it leaves the other face's outline. That fails when
   the face crosses the other solid's interior elsewhere (an L-shaped solid minus
@@ -405,7 +409,10 @@ Notes:
   B's dropped; the other combinations drop both); a cell off it is classified
   against the other solid like any other cell. Coincident corners of the two
   operands are welded to one vertex and duplicate straight edges between them to
-  one edge, so the faces of both operands share the edges along the outline.
+  one edge, so the faces of both operands share the edges along the outline. The same rule applies to
+  a pair with a curved outline when one outline lies inside the other but one of the faces also crosses
+  the other solid's interior outside the overlap (a cutter flush with a partial sweep's end cap that cuts
+  through the rest of it): `remainder_inside_other` decides, the faces are then not skipped whole.
 - The reference cases for partial overlap are the overlapping-cube union and
   intersection in `acceptance.md` §8.
 
