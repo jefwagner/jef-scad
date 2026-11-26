@@ -14,6 +14,7 @@ import pytest
 import jefscad as js
 from jefscad import dice
 from step_reader import StepFile, check, check_text
+from test_revolve import circle, poly
 
 PI = math.pi
 FONT = "tests/data/DejaVuSans.ttf"
@@ -108,6 +109,9 @@ def cube_file(variant=None, units=("MILLI", "METRE")):
             pl = add(f"AXIS2_PLACEMENT_3D('',#{lp},#{nd},#{ref})")
             plane = add(f"PLANE('',#{pl})")
             faces.append(add(f"ADVANCED_FACE('',(#{bound}),#{plane},.T.)"))
+    if variant == "flipped":
+        # one face claims the opposite side of its surface
+        ents[faces[0] - 1] = ents[faces[0] - 1].replace(",.T.)", ",.F.)")
     if variant == "open":
         faces = faces[:-1]
     if variant == "dangling":
@@ -130,7 +134,7 @@ def test_the_reader_accepts_a_hand_written_cube():
     assert problems == []
 
 
-@pytest.mark.parametrize("variant", ["open", "off_surface", "dangling"])
+@pytest.mark.parametrize("variant", ["open", "off_surface", "dangling", "flipped"])
 def test_the_reader_rejects_broken_files(variant):
     problems = check_text(cube_file(variant))
     assert problems, f"the {variant} cube was accepted"
@@ -220,7 +224,41 @@ def void_solid():
     return js.difference(outer, inner)
 
 
+def two_glyph_die():
+    out = js.cuboid(6.0, 6.0, 6.0)
+    for ch, normal in (("A", (0.0, 0.0, 1.0)), ("B", (0.0, 0.0, -1.0))):
+        face = next(
+            f for f in out.faces() if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], normal))
+        )
+        out = dice.engrave_on_face(
+            out, face, js.font_text(FONT, ch, target_size=3.0, margin=0.1), depth=0.4
+        )
+    return out
+
+
+def torus_halved():
+    ring = js.revolve(circle(3.0))
+    return js.difference(ring, js.cuboid(10, 10, 10).translate(-5, 0, -5))
+
+
+def grooved_disc():
+    disc = js.cylinder(radius=3.0, height=1.0)
+    groove = js.revolve(poly((2.8, 0.3), (3.2, 0.3), (3.2, 0.7), (2.8, 0.7)))
+    return js.difference(disc, groove)
+
+
 CORPUS = {
+    "cone-frustum": lambda: js.difference(
+        js.cone(radius=2.0, height=3.0), js.cuboid(6, 6, 2).translate(-3, -3, -0.5)
+    ),
+    "torus-halved": torus_halved,
+    "grooved-disc": grooved_disc,
+    "two-glyph-die": two_glyph_die,
+    "convex-hull": lambda: js.convex_hull([(0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2), (1, 1, 1)]),
+    "stadium-with-a-hole": lambda: js.difference(
+        js.extrude(stadium(), 1.0), js.cylinder(radius=0.2, height=3.0).translate(0.7, 0.0, -1.0)
+    ),
+    "rotated-revolve": lambda: revolve_partial().rotate((1.0, 2.0, 3.0), 0.8).translate(1, 2, 3),
     "cuboid": lambda: js.cuboid(1.0, 2.0, 3.0),
     "cylinder": lambda: js.cylinder(radius=1.0, height=2.0),
     "cone": lambda: js.cone(radius=1.0, height=2.0),
@@ -285,7 +323,6 @@ def _check(node, text, units="mm"):
     return check(StepFile(text), **kw)
 
 
-@pytest.mark.xfail(reason=_NOTIMPL, strict=False)
 @pytest.mark.parametrize("name", sorted(CORPUS))
 def test_the_corpus_exports_valid_step(name, tmp_path):
     node = CORPUS[name]()
@@ -293,7 +330,6 @@ def test_the_corpus_exports_valid_step(name, tmp_path):
     assert _check(node, text) == []
 
 
-@pytest.mark.xfail(reason=_NOTIMPL, strict=False)
 @pytest.mark.parametrize("name", sorted(ERRORS))
 def test_unrepresentable_entities_give_named_errors(name, tmp_path):
     build, fragment = ERRORS[name]
@@ -301,10 +337,91 @@ def test_unrepresentable_entities_give_named_errors(name, tmp_path):
         export(build(), tmp_path)
 
 
-@pytest.mark.xfail(reason=_NOTIMPL, strict=False)
 def test_the_header_names_ap242_and_the_product(tmp_path):
     text = export(js.cuboid(1, 1, 1), tmp_path, name="widget")
     assert "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF" in text
     assert "widget" in text
     assert text.startswith("ISO-10303-21;")
     assert text.rstrip().endswith("END-ISO-10303-21;")
+
+
+# ----------------------------------------------- colors, units, names, scales, errors
+
+
+def test_a_colored_face_gets_a_styled_item(tmp_path):
+    red = js.Color.from_hex("#ff0000")
+    node = js.cuboid(1, 1, 1).color(red)
+    step = StepFile(export(node, tmp_path))
+    items = step.of_type("STYLED_ITEM")
+    assert len(items) == 6
+    colours = step.of_type("COLOUR_RGB")
+    assert len(colours) == 1  # one style for all six faces
+    assert list(colours[0].args[1:4]) == [1.0, 0.0, 0.0]
+    faces = {e.n for e in step.of_type("ADVANCED_FACE")}
+    assert {i.args[2].n for i in items} == faces
+
+
+def test_two_colors_make_two_styles(tmp_path):
+    node = js.union(
+        js.cuboid(1, 1, 1).color(js.Color.from_hex("#ff0000")),
+        js.cuboid(1, 1, 1).translate(3, 0, 0).color(js.Color.from_hex("#0000ff")),
+    )
+    step = StepFile(export(node, tmp_path))
+    assert len(step.of_type("COLOUR_RGB")) == 2
+    assert len(step.of_type("STYLED_ITEM")) == 12
+
+
+def test_an_uncolored_part_has_no_styles(tmp_path):
+    step = StepFile(export(js.cuboid(1, 1, 1), tmp_path))
+    assert not step.of_type("STYLED_ITEM")
+
+
+@pytest.mark.parametrize("units", ["mm", "cm", "m", "in"])
+def test_units_label_the_numbers_and_never_scale_them(units, tmp_path):
+    node = js.cuboid(2.0, 3.0, 4.0)
+    text = export(node, tmp_path, units=units)
+    assert check(StepFile(text), units=units) == []
+    points = [e.args[1] for e in StepFile(text).of_type("CARTESIAN_POINT")]
+    assert max(max(p) for p in points) == 4.0  # the numbers are the kernel's, whatever the unit
+
+
+def test_unknown_units_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="units"):
+        export(js.cuboid(1, 1, 1), tmp_path, units="furlong")
+
+
+def test_a_non_ascii_name_is_refused_and_a_quote_is_escaped(tmp_path):
+    with pytest.raises(ValueError, match="ASCII"):
+        export(js.cuboid(1, 1, 1), tmp_path, name="caf\u00e9")
+    text = export(js.cuboid(1, 1, 1), tmp_path, name="it's")
+    assert "'it''s'" in text
+    StepFile(text)
+
+
+def test_an_unwritable_path_is_an_error(tmp_path):
+    with pytest.raises(RuntimeError, match="cannot write"):
+        js.cuboid(1, 1, 1).export_step(str(tmp_path / "missing-dir" / "x.step"))
+
+
+@pytest.mark.parametrize("s", [1e-3, 1e3])
+@pytest.mark.parametrize("name", sorted(CORPUS))
+def test_the_corpus_at_other_scales(name, s, tmp_path):
+    node = CORPUS[name]().scale(s, s, s)
+    text = export(node, tmp_path)
+    assert _check(node, text) == []
+
+
+def test_the_uncertainty_follows_the_size_of_the_part(tmp_path):
+    def uncertainty(node):
+        step = StepFile(export(node, tmp_path))
+        return step.of_type("UNCERTAINTY_MEASURE_WITH_UNIT")[0].args[0].args[0]
+
+    small = uncertainty(js.cuboid(1e-3, 1e-3, 1e-3))
+    large = uncertainty(js.cuboid(1e3, 1e3, 1e3))
+    assert large / small == pytest.approx(1e6, rel=1e-6)
+
+
+def test_every_number_is_a_real(tmp_path):
+    step = StepFile(export(js.cylinder(radius=1.0, height=2.0), tmp_path))
+    for e in step.of_type("CARTESIAN_POINT") + step.of_type("DIRECTION"):
+        assert all(isinstance(c, float) for c in e.args[1])

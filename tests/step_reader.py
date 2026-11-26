@@ -314,12 +314,13 @@ class Geometry:
         return res
 
     def _bspline(self, e):
-        main = e.part("B_SPLINE_CURVE") or e.args
-        deg = main[0] if e.part("B_SPLINE_CURVE") else e.args[1]
-        pts_refs = main[1] if e.part("B_SPLINE_CURVE") else e.args[2]
+        main = e.part("B_SPLINE_CURVE") if len(e.parts) > 1 else None
+        deg = main[0] if main else e.args[1]
+        pts_refs = main[1] if main else e.args[2]
         pts = [self.point(r) for r in pts_refs]
-        kn = e.part("B_SPLINE_CURVE_WITH_KNOTS") or e.args
-        mult, knots = (kn[0], kn[1]) if e.part("B_SPLINE_CURVE_WITH_KNOTS") else (kn[-3], kn[-2])
+        complex_form = len(e.parts) > 1
+        kn = e.part("B_SPLINE_CURVE_WITH_KNOTS") if complex_form else e.args
+        mult, knots = (kn[0], kn[1]) if complex_form else (kn[-3], kn[-2])
         full = []
         for m, k in zip(mult, knots):
             full += [float(k)] * m
@@ -587,7 +588,13 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
         return problems
 
     # units
-    if units in UNIT_PREFIX:
+    if units == "in":
+        if not any(
+            e.part("CONVERSION_BASED_UNIT") and e.part("CONVERSION_BASED_UNIT")[0] == "INCH"
+            for e in step.of_type("CONVERSION_BASED_UNIT")
+        ):
+            add_problem("no INCH length unit")
+    elif units in UNIT_PREFIX:
         prefix, base = UNIT_PREFIX[units]
         found = False
         for e in step.of_type("SI_UNIT"):
@@ -615,7 +622,7 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
         if "BREP_WITH_VOIDS" in e.types():
             a = e.part("BREP_WITH_VOIDS")
             outer = a[1]
-            voids = [step.get(r).args[1] for r in a[2]]  # ORIENTED_CLOSED_SHELL(name, *, shell, orient)
+            voids = [step.get(r).args[2] for r in a[2]]  # ORIENTED_CLOSED_SHELL(name, *, shell, orient)
             return [(outer, True)] + [(v, False) for v in voids]
         return [(e.args[1], True)]
 
@@ -666,12 +673,20 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                         v0, v1 = edge.args[1], edge.args[2]
                         start, end = (v0, v1) if forward else (v1, v0)
                         seq.append((start, end, oe.args[3], forward))
-                        use.setdefault(edge.n, []).append(forward)
+                    if not bsense:
+                        # a bound with orientation .F. is traversed the other way round
+                        seq = [(e_, s_, er, not fw_) for s_, e_, er, fw_ in seq[::-1]]
+                        use_flip = True
+                    else:
+                        use_flip = False
+                    del use_flip
                     # closure
                     for i, (s, e_, eref, fw) in enumerate(seq):
                         nxt = seq[(i + 1) % len(seq)]
                         if e_ != nxt[0]:
                             add_problem(f"#{loop.n}: loop is not closed between #{eref.n} and #{nxt[2].n}")
+                    for _s, _e, eref, fw in seq:
+                        use.setdefault(eref.n, []).append(fw)
                     # sample the loop in traversal order and check the points lie on both
                     pts = []
                     for s, e_, eref, fw in seq:
@@ -708,8 +723,6 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                             if d > 1e-4 * max(1.0, norm(p)) and surf[0] == "extrusion":
                                 add_problem(f"face #{face.n}: edge #{eref.n} off the extrusion by {d:.3g}")
                                 break
-                    if not bsense:
-                        pts = pts[::-1]
                     loops_pts.append((bound.type if hasattr(bound, "type") else "", pts, step.get(bref).type))
                 step_faces.append((face.n, surf[0], same))
                 if surf[0] != "plane":

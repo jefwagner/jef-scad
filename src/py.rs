@@ -1474,6 +1474,25 @@ impl PyNode {
         export_stl(&mesh, FsPath::new(&path), binary).map_err(to_pyerr)
     }
 
+    /// Write the solid as an AP242 STEP file (analytic surfaces, not a mesh). `units` only
+    /// labels the numbers ("mm" by default, "cm", "m", "in"); it never scales them.
+    #[pyo3(signature = (path, units="mm", name=None))]
+    fn export_step(&self, path: String, units: &str, name: Option<String>) -> PyResult<()> {
+        let units = crate::step::StepUnits::parse(units).map_err(to_pyerr)?;
+        let compiled = compile(self.id).map_err(to_pyerr)?;
+        let mut opts = crate::step::StepOptions {
+            units,
+            ..Default::default()
+        };
+        if let Some(name) = name {
+            opts.name = name;
+        }
+        let text =
+            crate::step::export_step(&compiled.model, compiled.set, &opts).map_err(to_pyerr)?;
+        std::fs::write(&path, text)
+            .map_err(|e| PyRuntimeError::new_err(format!("cannot write {path}: {e}")))
+    }
+
     fn export_obj(&self, path: String) -> PyResult<()> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let bbox = compiled.model.solid_set_bbox(compiled.set);
