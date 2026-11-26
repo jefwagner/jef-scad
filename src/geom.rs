@@ -1848,6 +1848,31 @@ pub fn sense_flips(info: &AffineInfo, remap: &UvRemap) -> bool {
     info.det * remap.det() < 0.0
 }
 
+/// Conjugate semi-diameters `(a, b)` of `c + a cos t + b sin t` in principal-axis form:
+/// `(a', b', shift)` with `a' . b' = 0` and `a cos t + b sin t = a' cos(t + shift) + b' sin(t + shift)`
+/// ... that is `a'`/`b'` are the principal semi-axes and the principal parameter is `t + shift`.
+/// An already orthogonal pair is returned unchanged with shift 0.
+pub fn principal_axes3(a: Point3, b: Point3) -> (Point3, Point3, f64) {
+    let (aa, bb, ab) = (a.dot(a), b.dot(b), a.dot(b));
+    if ab.abs() <= 1e-12 * (aa * bb).sqrt() {
+        return (a, b, 0.0);
+    }
+    let phi = 0.5 * (-2.0 * ab).atan2(bb - aa);
+    let (sp, cp) = phi.sin_cos();
+    (a * cp + b * sp, a * (-sp) + b * cp, -phi)
+}
+
+/// `principal_axes3` in a plane.
+pub fn principal_axes2(a: Point2, b: Point2) -> (Point2, Point2, f64) {
+    let (aa, bb, ab) = (a.dot(a), b.dot(b), a.dot(b));
+    if ab.abs() <= 1e-12 * (aa * bb).sqrt() {
+        return (a, b, 0.0);
+    }
+    let phi = 0.5 * (-2.0 * ab).atan2(bb - aa);
+    let (sp, cp) = phi.sin_cos();
+    (a * cp + b * sp, a * (-sp) + b * cp, -phi)
+}
+
 fn map_dir(info: &AffineInfo, v: Point3, s: f64) -> Point3 {
     info.vector(v) / s
 }
@@ -1935,33 +1960,60 @@ impl Surface {
                     return unsupported("a map collapses the profile plane of an extrusion");
                 }
                 let a12 = if a12.abs() <= 1e-12 * nu { 0.0 } else { a12 };
+                let (profile, shift) = e.profile.mapped(nu, a12, a22)?;
                 Ok((
                     Self::Extrusion(Extrusion {
-                        profile: e.profile.mapped(nu, a12, a22)?,
+                        profile,
                         origin: m.transform_point(e.origin),
                         u_dir: u,
                         v_dir: w / a22,
                         dir: ld / nd,
                         height: e.height * nd,
                     }),
-                    UvRemap::diagonal(1.0, nd),
+                    UvRemap {
+                        e: shift,
+                        ..UvRemap::diagonal(1.0, nd)
+                    },
                 ))
             }
             Self::Cylinder(c) => {
-                let f = AxisFrame::of(&info, c.axis, c.ref_dir, "cylinder")?;
-                let flip = if f.reversed { (-1.0, tau) } else { (1.0, 0.0) };
-                if f.circular() {
+                let perp = c.axis.cross(c.ref_dir);
+                let (lr, lp, la) = (
+                    info.vector(c.ref_dir),
+                    info.vector(perp),
+                    info.vector(c.axis),
+                );
+                let (nr, np, na) = (lr.length(), lp.length(), la.length());
+                if !(nr > 0.0 && np > 0.0 && na > 0.0)
+                    || la.dot(lr).abs() > 1e-9 * na * nr
+                    || la.dot(lp).abs() > 1e-9 * na * np
+                {
+                    return unsupported(
+                        "non-uniform scale of a cylinder (the map shears its axis against its cross-section)",
+                    );
+                }
+                let axis = la / na;
+                // the cross-section's conjugate semi-diameters and its principal axes
+                let (pa, pb, shift) = principal_axes3(lr * c.radius, lp * c.radius);
+                let (ra, rb) = (pa.length(), pb.length());
+                if (ra - rb).abs() <= 1e-9 * ra {
+                    let ref_dir = pa / ra;
+                    let flip = if axis.cross(ref_dir).dot(pb) < 0.0 {
+                        (-1.0, tau)
+                    } else {
+                        (1.0, 0.0)
+                    };
                     return Ok((
                         Self::Cylinder(Cylinder {
                             p0: m.transform_point(c.p0),
-                            axis: f.axis,
-                            ref_dir: f.ref_dir,
-                            radius: c.radius * f.nr,
+                            axis,
+                            ref_dir,
+                            radius: ra,
                         }),
                         UvRemap {
                             a: flip.0,
                             e: flip.1,
-                            d: f.na,
+                            d: na,
                             ..UvRemap::IDENTITY
                         },
                     ));
@@ -1974,26 +2026,27 @@ impl Surface {
                 };
                 let ellipse = Ellipse2 {
                     center: Point2::new(0.0, 0.0),
-                    rx: c.radius * f.nr,
-                    ry: c.radius * f.np,
+                    rx: ra,
+                    ry: rb,
                     rot: 0.0,
-                    t0: 0.0,
-                    t1: tau,
+                    t0: shift,
+                    t1: tau + shift,
                 };
                 Ok((
                     Self::Extrusion(Extrusion {
                         profile: Profile2::Ellipse(ellipse),
-                        origin: m.transform_point(c.p0) + f.axis * (f.na * v0),
-                        // the images of ref_dir and perp, so that the angle is the
-                        // eccentric anomaly of the profile
-                        u_dir: f.ref_dir,
-                        v_dir: f.perp,
-                        dir: f.axis,
-                        height: f.na * (v1 - v0),
+                        origin: m.transform_point(c.p0) + axis * (na * v0),
+                        // the principal axes of the section: the angle becomes the
+                        // eccentric anomaly of the profile, shifted
+                        u_dir: pa / ra,
+                        v_dir: pb / rb,
+                        dir: axis,
+                        height: na * (v1 - v0),
                     }),
                     UvRemap {
-                        d: f.na,
-                        f: -f.na * v0,
+                        e: shift,
+                        d: na,
+                        f: -na * v0,
                         ..UvRemap::IDENTITY
                     },
                 ))
@@ -2061,7 +2114,6 @@ impl Surface {
 /// when they stay mutually orthogonal (a map that is diagonal in that frame).
 struct AxisFrame {
     ref_dir: Point3,
-    perp: Point3,
     axis: Point3,
     nr: f64,
     np: f64,
@@ -2089,7 +2141,6 @@ impl AxisFrame {
         Ok(Self {
             reversed: axis.cross(ref_dir).dot(perp) < 0.0,
             ref_dir,
-            perp,
             axis,
             nr,
             np,
@@ -2104,67 +2155,79 @@ impl AxisFrame {
 }
 
 impl Profile2 {
-    /// The profile mapped by `p -> (a11 p.u + a12 p.v, a22 p.v)` with the same parameter.
-    /// An arc under a map that is not conformal becomes an ellipse with the same parameter,
-    /// which needs the axes of the image to stay along the coordinate axes (`a12 == 0`).
-    pub fn mapped(&self, a11: f64, a12: f64, a22: f64) -> Result<Profile2> {
-        let pt = |p: Point2| Point2::new(a11 * p.u + a12 * p.v, a22 * p.v);
+    /// The profile mapped by `p -> (a11 p.u + a12 p.v, a22 p.v)` (with `a11, a22 > 0`) and the
+    /// shift of its parameter: `P'(t + shift) = A P(t)`. A circle or ellipse whose conjugate
+    /// images are not orthogonal has its principal axes elsewhere, which shifts the parameter.
+    pub fn mapped(&self, a11: f64, a12: f64, a22: f64) -> Result<(Profile2, f64)> {
+        let lin = |v: Point2| Point2::new(a11 * v.u + a12 * v.v, a22 * v.v);
+        let pt = lin;
         let conformal = a12 == 0.0 && (a11 - a22).abs() <= 1e-12 * a11;
+        let conic = |center: Point2, a: Point2, b: Point2, t0: f64, t1: f64| {
+            let (pa, pb, shift) = principal_axes2(lin(a), lin(b));
+            (
+                Profile2::Ellipse(Ellipse2 {
+                    center: pt(center),
+                    rx: pa.length(),
+                    ry: pb.length(),
+                    rot: pa.v.atan2(pa.u),
+                    t0: t0 + shift,
+                    t1: t1 + shift,
+                }),
+                shift,
+            )
+        };
         Ok(match *self {
-            Self::Line(l) => Self::Line(Line2 {
-                p0: pt(l.p0),
-                p1: pt(l.p1),
-            }),
-            Self::Quad(q) => Self::Quad(QuadBezier2 {
-                p0: pt(q.p0),
-                p1: pt(q.p1),
-                p2: pt(q.p2),
-            }),
-            Self::Cubic(c) => Self::Cubic(CubicBezier2 {
-                p0: pt(c.p0),
-                p1: pt(c.p1),
-                p2: pt(c.p2),
-                p3: pt(c.p3),
-            }),
-            Self::Arc(a) if conformal => Self::Arc(Arc2 {
-                center: pt(a.center),
-                radius: a.radius * a11,
-                ..a
-            }),
-            Self::Arc(a) if a12 == 0.0 => Self::Ellipse(Ellipse2 {
-                center: pt(a.center),
-                rx: a.radius * a11,
-                ry: a.radius * a22,
-                rot: 0.0,
-                t0: a.t0,
-                t1: a.t1,
-            }),
-            Self::Ellipse(e) if conformal => Self::Ellipse(Ellipse2 {
-                center: pt(e.center),
-                rx: e.rx * a11,
-                ry: e.ry * a11,
-                ..e
-            }),
-            Self::Ellipse(e) if a12 == 0.0 => {
-                let quarter = (e.rot / std::f64::consts::FRAC_PI_2).round();
-                if (e.rot - quarter * std::f64::consts::FRAC_PI_2).abs() > 1e-9 {
-                    return unsupported(
-                        "a non-uniform map turns an oblique ellipse's axes oblique (a parameter shift is needed)",
-                    );
-                }
-                let swapped = (quarter as i64).rem_euclid(2) == 1;
-                let (sx, sy) = if swapped { (a22, a11) } else { (a11, a22) };
+            Self::Line(l) => (
+                Self::Line(Line2 {
+                    p0: pt(l.p0),
+                    p1: pt(l.p1),
+                }),
+                0.0,
+            ),
+            Self::Quad(q) => (
+                Self::Quad(QuadBezier2 {
+                    p0: pt(q.p0),
+                    p1: pt(q.p1),
+                    p2: pt(q.p2),
+                }),
+                0.0,
+            ),
+            Self::Cubic(c) => (
+                Self::Cubic(CubicBezier2 {
+                    p0: pt(c.p0),
+                    p1: pt(c.p1),
+                    p2: pt(c.p2),
+                    p3: pt(c.p3),
+                }),
+                0.0,
+            ),
+            Self::Arc(a) if conformal => (
+                Self::Arc(Arc2 {
+                    center: pt(a.center),
+                    radius: a.radius * a11,
+                    ..a
+                }),
+                0.0,
+            ),
+            Self::Arc(a) => conic(
+                a.center,
+                Point2::new(a.radius, 0.0),
+                Point2::new(0.0, a.radius),
+                a.t0,
+                a.t1,
+            ),
+            Self::Ellipse(e) if conformal => (
                 Self::Ellipse(Ellipse2 {
                     center: pt(e.center),
-                    rx: e.rx * sx,
-                    ry: e.ry * sy,
+                    rx: e.rx * a11,
+                    ry: e.ry * a11,
                     ..e
-                })
-            }
-            Self::Arc(_) | Self::Ellipse(_) => {
-                return unsupported(
-                    "a shear turns a circle or ellipse's axes oblique (a parameter shift is needed)",
-                );
+                }),
+                0.0,
+            ),
+            Self::Ellipse(e) => {
+                let (ax, ay) = e.axes();
+                conic(e.center, ax * e.rx, ay * e.ry, e.t0, e.t1)
             }
         })
     }
@@ -2210,48 +2273,79 @@ impl Profile2 {
 }
 
 impl Ellipse3 {
-    /// The ellipse mapped by `m`, with the same parameter. The images of the two semi-axes
-    /// must stay orthogonal (a map that is orthogonal on the plane of the ellipse).
-    pub fn transformed(&self, m: &Mat4) -> Result<Ellipse3> {
+    /// The ellipse mapped by `m` and the shift of its parameter: `C'(t + shift) = M C(t)`.
+    /// The images of the two semi-axes are conjugate semi-diameters; when they are not
+    /// orthogonal the principal axes are found and the parameter shifts.
+    pub fn transformed_shifted(&self, m: &Mat4) -> Result<(Ellipse3, f64)> {
         let info = AffineInfo::of(m);
         let second = self.normal.cross(self.ref_dir);
         let a = info.vector(self.ref_dir) * self.a;
         let b = info.vector(second) * self.b;
-        let (la, lb) = (a.length(), b.length());
-        if !(la > 0.0 && lb > 0.0) {
+        if !(a.length() > 0.0 && b.length() > 0.0) {
             return unsupported("a map collapses an ellipse");
         }
-        if a.dot(b).abs() > 1e-9 * la * lb {
+        let (pa, pb, shift) = principal_axes3(a, b);
+        let (la, lb) = (pa.length(), pb.length());
+        let ref_dir = pa / la;
+        let second_dir = pb / lb;
+        Ok((
+            Ellipse3 {
+                center: m.transform_point(self.center),
+                normal: ref_dir.cross(second_dir),
+                ref_dir,
+                a: la,
+                b: lb,
+            },
+            shift,
+        ))
+    }
+
+    /// The ellipse mapped by `m`, with the same parameter (an error if that needs a shift).
+    pub fn transformed(&self, m: &Mat4) -> Result<Ellipse3> {
+        let (e, shift) = self.transformed_shifted(m)?;
+        if shift != 0.0 {
             return unsupported(
                 "a non-uniform map turns a conic's axes oblique (a parameter shift is needed)",
             );
         }
-        let ref_dir = a / la;
-        let second_dir = b / lb;
-        Ok(Ellipse3 {
-            center: m.transform_point(self.center),
-            normal: ref_dir.cross(second_dir),
-            ref_dir,
-            a: la,
-            b: lb,
-        })
+        Ok(e)
     }
 }
 
 impl SsiCurve3 {
-    pub fn transformed(&self, m: &Mat4) -> Result<SsiCurve3> {
-        let kind = match self.kind {
-            SsiKind::Line(l) => SsiKind::Line(Line3 {
-                p0: m.transform_point(l.p0),
-                p1: m.transform_point(l.p1),
-            }),
-            SsiKind::Ellipse(e) => SsiKind::Ellipse(e.transformed(m)?),
+    /// The curve mapped by `m` and the shift of its parameter (`t0`, `t1` move with it).
+    pub fn transformed_shifted(&self, m: &Mat4) -> Result<(SsiCurve3, f64)> {
+        let (kind, shift) = match self.kind {
+            SsiKind::Line(l) => (
+                SsiKind::Line(Line3 {
+                    p0: m.transform_point(l.p0),
+                    p1: m.transform_point(l.p1),
+                }),
+                0.0,
+            ),
+            SsiKind::Ellipse(e) => {
+                let (e2, shift) = e.transformed_shifted(m)?;
+                (SsiKind::Ellipse(e2), shift)
+            }
         };
-        Ok(SsiCurve3 {
-            kind,
-            t0: self.t0,
-            t1: self.t1,
-        })
+        Ok((
+            SsiCurve3 {
+                kind,
+                t0: self.t0 + shift,
+                t1: self.t1 + shift,
+            },
+            shift,
+        ))
+    }
+
+    pub fn transformed(&self, m: &Mat4) -> Result<SsiCurve3> {
+        let (c, shift) = self.transformed_shifted(m)?;
+        if shift != 0.0 {
+            return unsupported(
+                "a non-uniform map turns a conic's axes oblique (a parameter shift is needed)",
+            );
+        }
+        Ok(c)
     }
 }
 
@@ -2312,80 +2406,147 @@ impl NumericCurve {
 }
 
 impl Curve3 {
-    /// The curve mapped by `m`, with the same parameter: `C'(t) = M C(t)`.
+    /// The curve mapped by `m`, with the same parameter: `C'(t) = M C(t)` (an error if the
+    /// image conic needs a parameter shift).
     pub fn transformed(&self, m: &Mat4) -> Result<Curve3> {
+        let (c, shift) = self.transformed_shifted(m)?;
+        if shift != 0.0 {
+            return unsupported(
+                "non-uniform scale of a circular arc turns its axes oblique (a parameter shift is needed)",
+            );
+        }
+        Ok(c)
+    }
+
+    /// The curve mapped by `m` and the shift of its parameter: `C'(t + shift) = M C(t)`. The
+    /// shift is 0 for everything except a conic whose conjugate images are not orthogonal;
+    /// the caller moves the edge's `t0`, `t1` and the coedges' pcurves by it.
+    pub fn transformed_shifted(&self, m: &Mat4) -> Result<(Curve3, f64)> {
         let info = AffineInfo::of(m);
         Ok(match self {
-            Self::Line(l) => Self::Line(Line3 {
-                p0: m.transform_point(l.p0),
-                p1: m.transform_point(l.p1),
-            }),
-            Self::Quad(q) => Self::Quad(QuadBezier3 {
-                p0: m.transform_point(q.p0),
-                p1: m.transform_point(q.p1),
-                p2: m.transform_point(q.p2),
-            }),
-            Self::Cubic(c) => Self::Cubic(CubicBezier3 {
-                p0: m.transform_point(c.p0),
-                p1: m.transform_point(c.p1),
-                p2: m.transform_point(c.p2),
-                p3: m.transform_point(c.p3),
-            }),
+            Self::Line(l) => (
+                Self::Line(Line3 {
+                    p0: m.transform_point(l.p0),
+                    p1: m.transform_point(l.p1),
+                }),
+                0.0,
+            ),
+            Self::Quad(q) => (
+                Self::Quad(QuadBezier3 {
+                    p0: m.transform_point(q.p0),
+                    p1: m.transform_point(q.p1),
+                    p2: m.transform_point(q.p2),
+                }),
+                0.0,
+            ),
+            Self::Cubic(c) => (
+                Self::Cubic(CubicBezier3 {
+                    p0: m.transform_point(c.p0),
+                    p1: m.transform_point(c.p1),
+                    p2: m.transform_point(c.p2),
+                    p3: m.transform_point(c.p3),
+                }),
+                0.0,
+            ),
             Self::Arc(a) => {
-                // The images of `ref_dir` and `perp` are the conjugate semi-diameters; with
-                // the same parameter they are an arc (equal lengths) or an ellipse (unequal)
-                // as long as they stay orthogonal.
+                // The images of `ref_dir` and `perp` are conjugate semi-diameters: an arc
+                // (equal lengths, orthogonal) or an ellipse, with a parameter shift when they
+                // are not orthogonal.
                 let perp = a.axis.cross(a.ref_dir);
                 let (lr, lp) = (info.vector(a.ref_dir), info.vector(perp));
-                let (nr, np) = (lr.length(), lp.length());
-                if !(nr > 0.0 && np > 0.0) {
+                if !(lr.length() > 0.0 && lp.length() > 0.0) {
                     return unsupported("a map collapses a circular arc");
                 }
-                if lr.dot(lp).abs() > 1e-9 * nr * np {
-                    return unsupported(
-                        "non-uniform scale of a circular arc turns its axes oblique (a parameter shift is needed)",
-                    );
-                }
-                let (rd, pd) = (lr / nr, lp / np);
+                let (pa, pb, shift) = principal_axes3(lr * a.radius, lp * a.radius);
+                let (la, lb) = (pa.length(), pb.length());
+                let (rd, sd) = (pa / la, pb / lb);
                 let center = m.transform_point(a.center);
-                if (nr - np).abs() <= 1e-9 * nr {
-                    Self::Arc(Arc3 {
-                        center,
-                        ref_dir: rd,
-                        axis: rd.cross(pd),
-                        radius: a.radius * nr,
-                        t0: a.t0,
-                        t1: a.t1,
-                    })
-                } else {
-                    Self::Ssi(SsiCurve3 {
-                        kind: SsiKind::Ellipse(Ellipse3 {
+                if (la - lb).abs() <= 1e-9 * la {
+                    (
+                        Self::Arc(Arc3 {
                             center,
-                            normal: rd.cross(pd),
                             ref_dir: rd,
-                            a: a.radius * nr,
-                            b: a.radius * np,
+                            axis: rd.cross(sd),
+                            radius: la,
+                            t0: a.t0 + shift,
+                            t1: a.t1 + shift,
                         }),
-                        t0: a.t0,
-                        t1: a.t1,
-                    })
+                        shift,
+                    )
+                } else {
+                    (
+                        Self::Ssi(SsiCurve3 {
+                            kind: SsiKind::Ellipse(Ellipse3 {
+                                center,
+                                normal: rd.cross(sd),
+                                ref_dir: rd,
+                                a: la,
+                                b: lb,
+                            }),
+                            t0: a.t0 + shift,
+                            t1: a.t1 + shift,
+                        }),
+                        shift,
+                    )
                 }
             }
-            Self::Ssi(c) => Self::Ssi(c.transformed(m)?),
-            Self::Numeric(n) => Self::Numeric(Arc::new(n.transformed(m)?)),
+            Self::Ssi(c) => {
+                let (c2, shift) = c.transformed_shifted(m)?;
+                (Self::Ssi(c2), shift)
+            }
+            Self::Numeric(n) => (Self::Numeric(Arc::new(n.transformed(m)?)), 0.0),
         })
     }
 }
 
 impl Curve2 {
-    /// The pcurve of the same edge on the mapped face: `c'(t) = R(c(t))`. `new_surface` is
-    /// the face's mapped surface (projected pcurves are rebuilt on it).
-    pub fn transformed(&self, m: &Mat4, r: &UvRemap, new_surface: &Surface) -> Result<Curve2> {
+    /// The pcurve of the same edge on the mapped face: `c'(t + shift) = R(c(t))`, where
+    /// `shift` is the shift of the edge's parameter (0 unless a conic's axes turned oblique).
+    /// `new_surface` is the face's mapped surface (projected pcurves are rebuilt on it).
+    pub fn transformed(
+        &self,
+        m: &Mat4,
+        r: &UvRemap,
+        new_surface: &Surface,
+        shift: f64,
+    ) -> Result<Curve2> {
+        let lin = |v: Point2| Point2::new(r.a * v.u + r.b * v.v, r.c * v.u + r.d * v.v);
+        // `P(t) = Q0 + t d` stays a line of the new parameter: `Q0 - shift d + t' d`.
+        let line = |p0: Point2, p1: Point2| {
+            let d = lin(p1 - p0);
+            let q0 = r.apply(p0) - d * shift;
+            Curve2::Line(Line2 { p0: q0, p1: q0 + d })
+        };
+        // a conic `c + a cos t + b sin t` of the old parameter, in the new one
+        let conic = |center: Point2, a: Point2, b: Point2, t0: f64, t1: f64| -> Result<Curve2> {
+            let (a3, b3) = (lin(a), lin(b));
+            let (s, c) = shift.sin_cos();
+            // t = t' - shift: cos t = cos t' cos s + sin t' sin s, ...
+            let a4 = a3 * c - b3 * s;
+            let b4 = a3 * s + b3 * c;
+            let (la, lb) = (a4.length(), b4.length());
+            if a4.dot(b4).abs() > 1e-7 * la * lb {
+                return unsupported(
+                    "a conic pcurve whose axes are not principal after the map and the shift",
+                );
+            }
+            if a4.cross(b4) <= 0.0 {
+                return unsupported("a conic pcurve under a uv map that reverses its orientation");
+            }
+            Ok(Curve2::Ellipse(Ellipse2 {
+                center: r.apply(center),
+                rx: la,
+                ry: lb,
+                rot: a4.v.atan2(a4.u),
+                t0: t0 + shift,
+                t1: t1 + shift,
+            }))
+        };
         Ok(match self {
-            Self::Line(l) => Self::Line(Line2 {
-                p0: r.apply(l.p0),
-                p1: r.apply(l.p1),
-            }),
+            Self::Line(l) => line(l.p0, l.p1),
+            Self::Quad(_) | Self::Cubic(_) if shift != 0.0 => {
+                return unsupported("a Bezier pcurve on an edge whose parameter shifts");
+            }
             Self::Quad(q) => Self::Quad(QuadBezier2 {
                 p0: r.apply(q.p0),
                 p1: r.apply(q.p1),
@@ -2398,39 +2559,28 @@ impl Curve2 {
                 p3: r.apply(c.p3),
             }),
             Self::Arc(a) => {
-                if r.b.abs() > 1e-12 * r.a.abs()
-                    || r.c.abs() > 1e-12 * r.a.abs()
-                    || r.a <= 0.0
-                    || r.d <= 0.0
+                if shift == 0.0
+                    && let Some(s) = r.uniform_scale()
                 {
-                    return unsupported("an arc pcurve under a shearing or reversing uv map");
-                }
-                if let Some(s) = r.uniform_scale() {
                     Self::Arc(Arc2 {
                         center: r.apply(a.center),
                         radius: a.radius * s,
                         ..*a
                     })
                 } else {
-                    Self::Ellipse(Ellipse2 {
-                        center: r.apply(a.center),
-                        rx: a.radius * r.a,
-                        ry: a.radius * r.d,
-                        rot: 0.0,
-                        t0: a.t0,
-                        t1: a.t1,
-                    })
+                    conic(
+                        a.center,
+                        Point2::new(a.radius, 0.0),
+                        Point2::new(0.0, a.radius),
+                        a.t0,
+                        a.t1,
+                    )?
                 }
             }
             Self::Ellipse(e) => {
-                if r.b.abs() > 1e-12 * r.a.abs()
-                    || r.c.abs() > 1e-12 * r.a.abs()
-                    || r.a <= 0.0
-                    || r.d <= 0.0
+                if shift == 0.0
+                    && let Some(s) = r.uniform_scale()
                 {
-                    return unsupported("an elliptic pcurve under a shearing or reversing uv map");
-                }
-                if let Some(s) = r.uniform_scale() {
                     Self::Ellipse(Ellipse2 {
                         center: r.apply(e.center),
                         rx: e.rx * s,
@@ -2438,35 +2588,21 @@ impl Curve2 {
                         ..*e
                     })
                 } else {
-                    let quarter = (e.rot / std::f64::consts::FRAC_PI_2).round();
-                    if (e.rot - quarter * std::f64::consts::FRAC_PI_2).abs() > 1e-9 {
-                        return unsupported(
-                            "an oblique elliptic pcurve under a non-uniform uv map",
-                        );
-                    }
-                    let (sx, sy) = if (quarter as i64).rem_euclid(2) == 1 {
-                        (r.d, r.a)
-                    } else {
-                        (r.a, r.d)
-                    };
-                    Self::Ellipse(Ellipse2 {
-                        center: r.apply(e.center),
-                        rx: e.rx * sx,
-                        ry: e.ry * sy,
-                        ..*e
-                    })
+                    let (ax, ay) = e.axes();
+                    conic(e.center, ax * e.rx, ay * e.ry, e.t0, e.t1)?
                 }
             }
             Self::Ssi(p) => {
                 let surface = ProjectSurface::from_surface(new_surface).ok_or_else(|| {
                     JefscadError::Unsupported("a projected pcurve on this surface".into())
                 })?;
-                Self::Ssi(SsiPcurve2 {
-                    surface,
-                    curve: p.curve.transformed(m)?,
-                })
+                let (curve, _) = p.curve.transformed_shifted(m)?;
+                Self::Ssi(SsiPcurve2 { surface, curve })
             }
             Self::Numeric(p) => {
+                if shift != 0.0 {
+                    return unsupported("a numeric pcurve on an edge whose parameter shifts");
+                }
                 let surface = ProjectSurface::from_surface(new_surface).ok_or_else(|| {
                     JefscadError::Unsupported("a projected pcurve on this surface".into())
                 })?;
@@ -2990,7 +3126,9 @@ mod affine_tests {
             let r = s.transformed(&m);
             match sname {
                 // exact under this map
-                "plane" | "extrusion-line" | "extrusion-arc" => assert!(r.is_ok(), "{sname}"),
+                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" => {
+                    assert!(r.is_ok(), "{sname}")
+                }
                 other => {
                     let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
                     assert!(
@@ -3170,7 +3308,7 @@ mod affine_tests {
             Point3::new(1.0, 0.0, 0.0),
             Point3::new(0.0, 1.0, 0.0),
         );
-        let b2 = a2.transformed(&Mat4::identity(), &r, &dummy).unwrap();
+        let b2 = a2.transformed(&Mat4::identity(), &r, &dummy, 0.0).unwrap();
         for k in 0..=5 {
             let t = 0.4 * k as f64;
             assert!(b2.eval(t).distance(r.apply(a2.eval(t))) < 1e-12);
@@ -3183,7 +3321,8 @@ mod affine_tests {
                     a: -1.0,
                     ..UvRemap::IDENTITY
                 },
-                &dummy
+                &dummy,
+                0.0
             )
             .is_err()
         );
@@ -3384,8 +3523,8 @@ mod affine_tests {
             });
             let seam = Curve2::line(Point2::new(0.0, 0.0), Point2::new(0.0, 2.0));
             let (cyl2, r) = cyl.transformed(&m).unwrap();
-            let pc2 = pc.transformed(&m, &r, &cyl2).unwrap();
-            let seam2 = seam.transformed(&m, &r, &cyl2).unwrap();
+            let pc2 = pc.transformed(&m, &r, &cyl2, 0.0).unwrap();
+            let seam2 = seam.transformed(&m, &r, &cyl2, 0.0).unwrap();
             let rim3 = Curve3::Ssi(rim).transformed(&m).unwrap();
             for k in 0..=6 {
                 let t = 0.3 + 1.7 * k as f64 / 6.0;
@@ -3399,6 +3538,152 @@ mod affine_tests {
                 let on_seam = cyl2.eval(seam2.eval(s).u, seam2.eval(s).v);
                 assert!(on_seam.distance(seam3) < 1e-9, "{mname}: seam line at {s}");
             }
+        }
+    }
+
+    /// A rotation followed by an unequal scale: the image of a circle has oblique conjugate
+    /// diameters, found in principal form with a parameter shift.
+    fn oblique_map() -> Mat4 {
+        let rot = Mat4::rotation_z(0.5);
+        let sc = Mat4::scaling(2.0, 1.0, 1.0);
+        let mut out = [0.0; 16];
+        for c in 0..4 {
+            for r in 0..4 {
+                out[c * 4 + r] = (0..4).map(|k| sc.0[k * 4 + r] * rot.0[c * 4 + k]).sum();
+            }
+        }
+        Mat4(out)
+    }
+
+    #[test]
+    fn conics_under_an_oblique_map_shift_their_parameter() {
+        let m = oblique_map();
+        let arc = Curve3::Arc(Arc3 {
+            center: Point3::new(1.0, 2.0, 3.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            axis: Point3::new(0.0, 0.0, 1.0),
+            radius: 1.5,
+            t0: 0.2,
+            t1: 2.4,
+        });
+        let ell = Curve3::Ssi(SsiCurve3 {
+            kind: SsiKind::Ellipse(Ellipse3 {
+                center: Point3::new(0.0, 1.0, 0.0),
+                normal: Point3::new(0.0, 0.0, 1.0),
+                ref_dir: Point3::new(1.0, 0.0, 0.0),
+                a: 2.0,
+                b: 1.0,
+            }),
+            t0: 0.3,
+            t1: 2.0,
+        });
+        for (name, c, (t0, t1)) in [("arc", arc, (0.2, 2.4)), ("ellipse", ell, (0.3, 2.0))] {
+            let (c2, shift) = c.transformed_shifted(&m).unwrap();
+            assert!(
+                shift.abs() > 1e-3,
+                "{name}: the axes are oblique, a shift is needed"
+            );
+            let (d0, d1) = c2.domain();
+            assert!(
+                (d0 - (t0 + shift)).abs() < 1e-12 && (d1 - (t1 + shift)).abs() < 1e-12,
+                "{name}"
+            );
+            for k in 0..=8 {
+                let t = t0 + (t1 - t0) * k as f64 / 8.0;
+                let want = m.transform_point(c.eval(t));
+                let got = c2.eval(t + shift);
+                assert!(got.distance(want) < 1e-12, "{name}: C'(t + shift) at {t}");
+            }
+            // the plain `transformed` refuses what needs a shift
+            assert!(c.transformed(&m).is_err());
+        }
+    }
+
+    #[test]
+    fn a_cylinder_under_an_oblique_map_is_an_elliptic_wall_with_a_shifted_angle() {
+        let m = oblique_map();
+        let cyl = Surface::Cylinder(Cylinder {
+            p0: Point3::new(1.0, 0.0, 0.0),
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 1.5,
+        });
+        let (s2, r) = cyl.transformed_in(&m, Some((-1.0, 2.0))).unwrap();
+        assert!(matches!(s2, Surface::Extrusion(_)));
+        assert!(r.e.abs() > 1e-3);
+        let info = AffineInfo::of(&m);
+        for i in 0..=6 {
+            for j in 0..=4 {
+                let u = 6.2 * i as f64 / 6.0;
+                let v = -1.0 + 3.0 * j as f64 / 4.0;
+                let want = m.transform_point(cyl.eval(u, v));
+                let uv2 = r.apply(Point2::new(u, v));
+                assert!(
+                    s2.eval(uv2.u, uv2.v).distance(want) < 1e-12,
+                    "S' at ({u}, {v})"
+                );
+                let q = info.vector(cyl.du(u, v)).cross(info.vector(cyl.dv(u, v)));
+                let n_new = s2.du(uv2.u, uv2.v).cross(s2.dv(uv2.u, uv2.v));
+                assert_eq!(
+                    n_new.dot(q * info.det.signum()) < 0.0,
+                    sense_flips(&info, &r)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_arc_profile_under_a_shear_is_an_ellipse_with_a_shifted_parameter() {
+        let prof = Profile2::Arc(Arc2 {
+            center: Point2::new(0.5, 0.25),
+            radius: 1.5,
+            t0: 0.2,
+            t1: 2.5,
+        });
+        let (a11, a12, a22) = (2.0, 0.7, 1.3);
+        let (mapped, shift) = prof.mapped(a11, a12, a22).unwrap();
+        assert!(matches!(mapped, Profile2::Ellipse(_)) && shift.abs() > 1e-3);
+        for k in 0..=6 {
+            let t = 0.2 + 2.3 * k as f64 / 6.0;
+            let p = prof.eval(t);
+            let want = Point2::new(a11 * p.u + a12 * p.v, a22 * p.v);
+            assert!(mapped.eval(t + shift).distance(want) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn pcurve_conics_follow_the_edge_shift() {
+        // a cap's circular pcurve under the plane remap of an oblique map
+        let m = oblique_map();
+        let plane = Surface::plane(
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        let (plane2, r) = plane.transformed(&m).unwrap();
+        let arc3 = Arc3 {
+            center: Point3::new(0.5, 0.25, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            axis: Point3::new(0.0, 0.0, 1.0),
+            radius: 1.5,
+            t0: 0.2,
+            t1: 2.5,
+        };
+        let pc = Curve2::Arc(Arc2 {
+            center: Point2::new(0.5, 0.25),
+            radius: 1.5,
+            t0: 0.2,
+            t1: 2.5,
+        });
+        let (c2, shift) = Curve3::Arc(arc3).transformed_shifted(&m).unwrap();
+        let pc2 = pc.transformed(&m, &r, &plane2, shift).unwrap();
+        for k in 0..=6 {
+            let t = 0.2 + 2.3 * k as f64 / 6.0;
+            let on_face = plane2.eval(pc2.eval(t + shift).u, pc2.eval(t + shift).v);
+            assert!(
+                on_face.distance(c2.eval(t + shift)) < 1e-12,
+                "pcurve at {t}"
+            );
         }
     }
 }
