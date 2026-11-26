@@ -1278,3 +1278,28 @@ now pass after the Step 5 clarity fix and were un-marked). A contour cache for
 so it was dropped.
 `cargo test` stays on the dev profile (unchanged ~11 s).
 Counts: cargo 200 / 2 ignored; pytest 985 collected, 0 failures, 24 xfail, 99 s.
+
+---
+
+# Run: non-uniform scale (2026-11-26)
+
+- **Branch:** `agent/non-uniform-scale` (from `main` 3cd56b9). **Goal:** `goal.md`.
+- **Start:** 2026-11-26T02:11:06Z. Budget: 7 steps, 16 commits, 4.5 h (ends 06:41Z).
+- **Baseline:** cargo 200 / 2 ignored (207 lib); pytest 985 collected = 961 passed / 24 xfailed, ~1m40s.
+
+### Step 1 — probes and failure matrix (done)
+
+`tests/test_non_uniform_scale.py`: 17 "should work" cases, 5 controls (cuboid, hull, uniform
+scale of cylinder / prism / sphere: pass), 4 "must name the missing piece" cases.
+All 17 fail today, by root cause:
+
+| Root cause | Error | Cases |
+|---|---|---|
+| extrusion under non-uniform scale | `non-uniform scale of an extrusion is not supported before Tier 3` | square prism ×2, stadium ×3, rounded rect ×2, prism translated then scaled, glyph |
+| cylinder under non-uniform scale | `non-uniform scale of a curved primitive is not supported before Tier 3` | cylinder (2,1,1) (1,3,1) (1,1,2) (2,3,4), scaled then rotated (z, x), lying along y |
+| rotation before the scale | `sheared cuboid transform` (raised by `orthogonal_frame`, whose columns are not orthogonal once a rotation precedes the scale) | cylinder rotated z then scaled |
+Messages that do not name the missing piece: sphere and cone say "a curved primitive",
+an oblique scale (a tilted cylinder scaled along y) says "sheared cuboid transform",
+and a reflected asymmetric extrusion builds a solid that fails validation
+(`edge endpoints do not match its vertices`) while a symmetric reflected square
+silently works. A scale of a boolean *result* is a separate existing limitation.

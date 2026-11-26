@@ -29,6 +29,10 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 | cylinder, cone, sphere | ✅ | ✅ | ❌ "non-uniform scale of a curved primitive" | ❌ | ❌ |
 | pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
+Probes: `tests/test_non_uniform_scale.py` (2026-11-26): the extrusion and cylinder
+cells are ❌ with the error texts above; sphere, cone and an oblique scale will get
+named errors.
+
 Consequence: **no elliptic cylinder, elliptic cone or ellipsoid can be built.**
 Spec 3.6 intends elliptic cylinders to be `Extrusion` of an ellipse and the
 elliptic cone/ellipsoid to need NURBS (Tier 3). Closing this means either
