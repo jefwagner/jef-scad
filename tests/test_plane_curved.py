@@ -185,10 +185,6 @@ SCALED_KNOWN_FAILURES = {
         "leave it in the same uv direction and their order is ambiguous"
     ),
     ("cone-parallel-hyperbola", 1e3): "open result at the cone seam near the apex (same cause)",
-    ("cyl-tangent-box", 1e-3): (
-        "exact tangency: whether the contact line counts as touching or crossing "
-        "depends on roundoff, which changes with scale"
-    ),
 }
 
 

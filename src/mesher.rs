@@ -292,6 +292,23 @@ impl<'a> MeshBuilder<'a> {
             }
             all_loops.push(pts);
         }
+        if std::env::var("JEF_DEBUG_MESH").is_ok() {
+            for (k, l) in all_loops.iter().enumerate() {
+                let umin = l.iter().map(|p| p.0.u).fold(f64::INFINITY, f64::min);
+                let umax = l.iter().map(|p| p.0.u).fold(f64::NEG_INFINITY, f64::max);
+                let vmin = l.iter().map(|p| p.0.v).fold(f64::INFINITY, f64::min);
+                let vmax = l.iter().map(|p| p.0.v).fold(f64::NEG_INFINITY, f64::max);
+                eprintln!(
+                    "MESHFACE {face_id:?} {} loop {k}: n={} u=[{umin:.4},{umax:.4}] v=[{vmin:.4},{vmax:.4}] ids={:?}",
+                    ctx.surface(face.surface).type_name(),
+                    l.len(),
+                    l.iter()
+                        .filter(|p| (p.0.v.abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-9)
+                        .map(|p| (p.1, p.0.u))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
         self.curved_patch_uvs.clear();
         let curved = self.try_mesh_curved_patch(ctx, face_id)?;
         let used_standard_patch = curved.is_some();
@@ -308,9 +325,40 @@ impl<'a> MeshBuilder<'a> {
             Some(t) => t,
             None => {
                 normalize_face_domain(ctx, face_id, surface, &mut all_loops)?;
-                triangulate_with_holes(&all_loops, &mut self.used_diagonals)?
+                {
+                    let dcel = &self.dcel;
+                    // A chord across a sphere between two rims is the one place
+                    // another face can pick the same pair of vertices.
+                    let avoid_chords = matches!(surface, crate::geom::Surface::Sphere(_));
+                    triangulate_with_holes(
+                        &all_loops,
+                        &mut self.used_diagonals,
+                        &|id| dcel.vertex_position(id),
+                        avoid_chords,
+                    )?
+                }
             }
         };
+        if std::env::var("JEF_DEBUG_MESH").is_ok() {
+            for t in &tris {
+                if t.contains(&27) && t.contains(&24)
+                    || std::env::var("JEF_DEBUG_MESH_ID")
+                        .is_ok_and(|v| v.parse::<u32>().ok().is_some_and(|i| t.contains(&i)))
+                {
+                    eprintln!(
+                        "MESHTRI {face_id:?} {:?} uv {:?}",
+                        t,
+                        t.iter()
+                            .map(|id| all_loops
+                                .iter()
+                                .flatten()
+                                .find(|p| p.1 == *id)
+                                .map(|p| (p.0.u, p.0.v)))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
         if face.sense == FaceSense::AntiAligned {
             for t in &mut tris {
                 t.swap(1, 2);
@@ -1493,6 +1541,8 @@ enum BridgeMode {
 fn triangulate_with_holes(
     loops: &[Vec<(Point2, u32)>],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+    position: &dyn Fn(u32) -> Point3,
+    avoid_chords: bool,
 ) -> Result<Vec<[u32; 3]>> {
     if loops.is_empty() {
         return Ok(Vec::new());
@@ -1535,7 +1585,7 @@ fn triangulate_with_holes(
                 continue;
             }
             let mut attempt_used = used_diagonals.clone();
-            match ear_clip(&poly, &mut attempt_used) {
+            match ear_clip(&poly, &mut attempt_used, position, avoid_chords) {
                 Ok(tris) => {
                     *used_diagonals = attempt_used;
                     return Ok(tris);
@@ -1681,9 +1731,21 @@ fn segments_properly_intersect(a: Point2, b: Point2, c: Point2, d: Point2) -> bo
     o1 != o2 && o3 != o4
 }
 
+/// A triangle whose three points are collinear in 3D (height ≪ longest edge).
+fn flat_in_3d(a: Point3, b: Point3, c: Point3) -> bool {
+    let (ab, ac, bc) = ((b - a).length(), (c - a).length(), (c - b).length());
+    let longest = ab.max(ac).max(bc);
+    if longest <= 0.0 {
+        return true;
+    }
+    (b - a).cross(c - a).length() <= 1e-9 * longest * longest
+}
+
 fn ear_clip(
     poly: &[(Point2, u32)],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+    position: &dyn Fn(u32) -> Point3,
+    avoid_chords: bool,
 ) -> Result<Vec<[u32; 3]>> {
     let mut idx: Vec<usize> = (0..poly.len()).collect();
     // Smallest triangle area (in uv) that still counts as non-degenerate. The
@@ -1701,6 +1763,17 @@ fn ear_clip(
             .max(crate::tolerance::MIN_SCALE);
         1e-16 * extent.min(1.0).powi(2)
     };
+    // 3D extent of the polygon.
+    let diameter = {
+        let mut lo = position(poly[0].1);
+        let mut hi = lo;
+        for (_, id) in poly {
+            let p = position(*id);
+            lo = Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        (hi - lo).length().max(crate::tolerance::MIN_SCALE)
+    };
     let mut tris = Vec::new();
     let mut local: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
     let mut guard = 0usize;
@@ -1710,7 +1783,10 @@ fn ear_clip(
             return degenerate("ear clipping failed");
         }
         let n = idx.len();
-        let scan = |forbid_used: bool| -> Option<(usize, (u32, u32))> {
+        let scan = |forbid_used: bool,
+                    avoid_flat: bool,
+                    short_only: bool|
+         -> Option<(usize, (u32, u32))> {
             for i in 0..n {
                 let prev = idx[(i + n - 1) % n];
                 let cur = idx[i];
@@ -1719,6 +1795,27 @@ fn ear_clip(
                 let b = poly[cur].0;
                 let c = poly[next].0;
                 if orient2d(a, b, c) != Sign::Pos {
+                    continue;
+                }
+                // A triangle that is flat in 3D (a parameter singularity: three
+                // points on one meridian next to a pole) is a valid ear in uv but
+                // doubles the surface's edge there; take any other ear first.
+                // A diagonal about as long as the whole polygon is a chord straight
+                // across the surface (between two holes' rims, through the part).
+                // Another face on the same vertices would pick the same chord.
+                if short_only
+                    && avoid_chords
+                    && (position(poly[prev].1) - position(poly[next].1)).length() > 0.6 * diameter
+                {
+                    continue;
+                }
+                if avoid_flat
+                    && flat_in_3d(
+                        position(poly[prev].1),
+                        position(poly[cur].1),
+                        position(poly[next].1),
+                    )
+                {
                     continue;
                 }
                 if (b - a).cross(c - a).abs() <= area_eps {
@@ -1757,7 +1854,12 @@ fn ear_clip(
             }
             None
         };
-        let Some((i, diag)) = scan(true).or_else(|| scan(false)) else {
+        let Some((i, diag)) = scan(true, true, true)
+            .or_else(|| scan(true, true, false))
+            .or_else(|| scan(false, true, false))
+            .or_else(|| scan(true, false, false))
+            .or_else(|| scan(false, false, false))
+        else {
             return degenerate("ear clipping stalled (no valid ear)");
         };
         let prev = idx[(i + n - 1) % n];

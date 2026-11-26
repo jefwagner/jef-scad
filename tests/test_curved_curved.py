@@ -94,13 +94,21 @@ CASES = {
     "ball-hole-z-centre": _pair(
         "difference", lambda: sphere(1.0), lambda: cylinder_z(0.3, -2.0, 2.0, (0.0, 0.0))
     ),
-    "ball-hole-x-offset-existing": _pair(
+    "ball-hole-x-offset": _pair(
+        "difference", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.35))
+    ),
+    "ball-hole-x-tangent-to-equator": _pair(
+        # the loop touches the equator z = 0 (hemisphere boundary) at one point
         "difference", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.3))
     ),
     "ball-hole-y-offset": _pair(
         "difference", lambda: sphere(1.0), lambda: cylinder_y(0.3, -2.0, 2.0, (0.2, 0.3))
     ),
     "ball-hole-z-offset": _pair(
+        "difference", lambda: sphere(1.0), lambda: cylinder_z(0.3, -2.0, 2.0, (0.25, 0.35))
+    ),
+    "ball-hole-z-tangent-to-seam": _pair(
+        # the loop touches the seam meridian y = 0 at one point
         "difference", lambda: sphere(1.0), lambda: cylinder_z(0.3, -2.0, 2.0, (0.2, 0.3))
     ),
     "ball-hole-oblique": _pair(
@@ -109,16 +117,16 @@ CASES = {
         lambda: cylinder_axis(0.25, 2.0, (0.1, 0.0, 0.1), (1.0, 1.0, 1.0)),
     ),
     "ball-blind-hole": _pair(
-        "difference", lambda: sphere(1.0), lambda: cylinder_x(0.3, 0.0, 2.0, (0.2, 0.3))
+        "difference", lambda: sphere(1.0), lambda: cylinder_x(0.3, 0.0, 2.0, (0.2, 0.35))
     ),
     "ball-side-clip": _pair(
         "difference", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.0, 0.9))
     ),
     "ball-hole-intersection": _pair(
-        "intersection", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.3))
+        "intersection", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.35))
     ),
     "ball-hole-union": _pair(
-        "union", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.3))
+        "union", lambda: sphere(1.0), lambda: cylinder_x(0.3, -2.0, 2.0, (0.2, 0.35))
     ),
     # ---- cone (base radius 1 at z = 0, apex at z = 2) with a cylinder
     "cone-bore-parallel-existing": _pair(
@@ -166,18 +174,15 @@ CASES = {
     ),
 }
 
-_THREE = "RuntimeError: open result: an edge has 3 coedges where two sections meet (Steps 2-3)"
-_ONE = "RuntimeError: open result: an edge has 1 coedge (a cut or boundary piece is missing, Steps 2-4)"
+_TANGENT_SEAM = (
+    "RuntimeError: open result: the section loop is tangent to the sphere's equator / seam "
+    "meridian (one point of contact between the section and a face boundary): several nodes "
+    "coincide (Step 4)"
+)
+_ONE = "RuntimeError: open result: an edge has 1 coedge (a cut or boundary piece is missing)"
 KNOWN: dict = {
-    "ball-hole-x-centre": (
-        "RuntimeError: mesh edge has more than two incident faces (cylinder axis through the "
-        "sphere's seam and the cylinder's own seam: coincident seams, Step 3)"
-    ),
-    "ball-hole-x-offset-existing": _THREE,
-    "ball-blind-hole": _THREE,
-    "ball-hole-union": _THREE,
-    "ball-hole-intersection": _ONE,
-    "ball-hole-z-offset": _ONE,
+    "ball-hole-x-tangent-to-equator": _TANGENT_SEAM,
+    "ball-hole-z-tangent-to-seam": _TANGENT_SEAM,
     "cone-bore-parallel-existing": _ONE,
     "cone-bore-near-axis": _ONE,
     "spheres-5-3-on-axis": _ONE,

@@ -303,11 +303,6 @@ TOOL_NAMES = [
     "stadium-intersect-plate",
 ]
 TOOL_KNOWN_FAILURES: dict = {
-    ("d-hole-at-edge", 1e-3): (
-        "RuntimeError: face loop has a zero-length edge: the tool's chord wall is flush with "
-        "the plate side and its arc ends lie on the plate edge; a sliver cut arc survives the "
-        "absolute 1e-12 zero-length test at this scale (passes at 1 and 1e3)"
-    ),
 }
 
 

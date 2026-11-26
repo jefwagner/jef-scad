@@ -1181,3 +1181,27 @@ arcs but two things upstream.
 Results: all ten bar cases (hole inside, off-axis, breaking out, rotated, other radius,
 blind from either end, cavity, union, intersection) and `cylinder-minus-parallel-cylinder`
 pass. Counts: cargo 200 / 2 ignored; pytest 877 collected, 0 failures, 31 xfail, 444 s.
+
+### Step 3 — crossing sections: sphere and cylinder (part 1, done)
+
+The "3-coedge" and mesh-edge failures of the ball cases split into three causes:
+
+1. **Accidental tangency in the matrix.** The original open input (cylinder r=0.3 at
+   (y, z) = (0.2, 0.3)) is tangent to the sphere's equator (z - r = 0), and the z-axis
+   variant to the seam meridian (y - r = 0): one point of contact between the section
+   and a face boundary, several nodes coincide. The generic offsets (0.2, 0.35) pass in
+   every operation; the tangent inputs stay as two named xfail cases (Step 4).
+2. **Flat ears at a pole** (`ball-blind-hole`): ear clipping in uv emitted fan
+   triangles from the pole's second corner to points on one meridian (three collinear
+   points in 3D, zero area), doubling the meridian edge. Ears flat in 3D
+   (`flat_in_3d`) are now taken last.
+3. **A chord across the ball** (`ball-hole-x-centre`, drilling along an axis through the
+   centre): the sphere piece between the two rims was clipped with a diagonal joining
+   the same two rim vertices the tube wall also uses (mesh edge with four triangles).
+   On a sphere an ear whose diagonal is longer than 0.6 of the polygon's 3D diameter is
+   deferred (`avoid_chords`); on a cylinder or cone the same heuristic broke the
+   Steinmetz and steep-plane cases, so it is sphere-only.
+Also: the exact endpoint refinement of Step 2 fixed `d-hole-at-edge` at 1e-3 and the
+cylinder tangent box at 1e-3 (their xfails removed), and `pyramid-minus-cube` now
+passes. Counts: cargo 200 / 2 ignored; pytest 879 collected, 0 failures, 27 xfail, 457 s.
+Open in this step: cone bores (Step 3 continues).
