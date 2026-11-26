@@ -1278,3 +1278,121 @@ now pass after the Step 5 clarity fix and were un-marked). A contour cache for
 so it was dropped.
 `cargo test` stays on the dev profile (unchanged ~11 s).
 Counts: cargo 200 / 2 ignored; pytest 985 collected, 0 failures, 24 xfail, 99 s.
+
+---
+
+# Run: non-uniform scale (2026-11-26)
+
+- **Branch:** `agent/non-uniform-scale` (from `main` 3cd56b9). **Goal:** `goal.md`.
+- **Start:** 2026-11-26T02:11:06Z. Budget: 7 steps, 16 commits, 4.5 h (ends 06:41Z).
+- **Baseline:** cargo 200 / 2 ignored (207 lib); pytest 985 collected = 961 passed / 24 xfailed, ~1m40s.
+
+### Step 1 — probes and failure matrix (done)
+
+`tests/test_non_uniform_scale.py`: 17 "should work" cases, 5 controls (cuboid, hull, uniform
+scale of cylinder / prism / sphere: pass), 4 "must name the missing piece" cases.
+All 17 fail today, by root cause:
+
+| Root cause | Error | Cases |
+|---|---|---|
+| extrusion under non-uniform scale | `non-uniform scale of an extrusion is not supported before Tier 3` | square prism ×2, stadium ×3, rounded rect ×2, prism translated then scaled, glyph |
+| cylinder under non-uniform scale | `non-uniform scale of a curved primitive is not supported before Tier 3` | cylinder (2,1,1) (1,3,1) (1,1,2) (2,3,4), scaled then rotated (z, x), lying along y |
+| rotation before the scale | `sheared cuboid transform` (raised by `orthogonal_frame`, whose columns are not orthogonal once a rotation precedes the scale) | cylinder rotated z then scaled |
+Messages that do not name the missing piece: sphere and cone say "a curved primitive",
+an oblique scale (a tilted cylinder scaled along y) says "sheared cuboid transform",
+and a reflected asymmetric extrusion builds a solid that fails validation
+(`edge endpoints do not match its vertices`) while a symmetric reflected square
+silently works. A scale of a boolean *result* is a separate existing limitation.
+
+### Step 2 — elliptical-arc profile segment (done)
+
+Representation choice: a new `Ellipse2 { center, rx, ry, rot, t0, t1 }` with
+`Curve2::Ellipse` / `Profile2::Ellipse` (eccentric-anomaly parameter, `t1 < t0` sweeps
+clockwise), rather than generalising `Arc2` (15 construction sites and every user of
+`.radius` would have changed). The 3D side needs no new curve: the cap edges are
+`Curve3::Ssi` ellipses (`Ellipse3` has the same eccentric-anomaly parameter, `ref_dir`
+= the lifted `rx` axis, `normal` = the extrusion direction), and the bottom edge is the
+reversed-parameter ellipse about `-w`, exactly as for the circular arc (the shared helper
+`reversed_bottom_curve`; `mirror_v` of an ellipse is the ellipse with `rot -> -rot`,
+`t -> -t`). `Ellipse2::from_conjugate` normalises any conjugate pair of semi-diameters
+into axes (needed by the scale step). New: `Path2D.ellipse_arc_to(cx, cy, rx, ry,
+rotation, start, end)` (+ repr, introspection), area, bbox, closest point, nesting.
+The wall of a clockwise ellipse is `AntiAligned` like the arc's. Mesh refinement of
+trimmed elliptic walls uses the mean radius for the chart scale.
+`tests/test_ellipse_extrusion.py` (7 builds: full, rotated, off-centre, half, ring with a
+clockwise elliptical hole, moved and rotated, uniformly scaled; path area and repr round
+trip; bad arcs) and a Rust test (area, bbox, numerical area integral, conjugate form).
+Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 3 — non-uniform scale of extrusions and cylinders (done)
+
+`build_extrusion_affine`: a transform whose images of x, y are both perpendicular to the
+image of z (any linear map of the profile plane, composed with a scale along the
+extrusion direction, in any rotated frame) maps the profile by the 2x2 part
+(`PathData::linear_mapped`: lines and Béziers by control point, a circle or an
+ellipse to an ellipse through `Ellipse2::from_conjugate`, a conformal map keeps a
+circle) and the height by `|M z|`. A cylinder whose scale differs between x and y is
+the extrusion of an ellipse; a scale that is the *same* along x and y (`similar_frame`)
+keeps an exact `Cylinder` / `Cone` with the scaled radius and height (the cone's half
+angle is now computed from the scaled radius and height: it used the unscaled ones,
+invisible while the scale was uniform). Named errors: sphere ("makes an ellipsoid"), cone
+("elliptic cone"), an oblique extrusion ("a shear of an extrusion"), a reflected extrusion
+(a mirrored extrusion built an invalid solid before; the determinant sign is checked now).
+All 17 probe cases and the 4 error cases pass; controls added for the xy-uniform cylinder
+and cone. Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 4 — plane against an elliptical wall (done)
+
+`plane_ellipse_wall_cuts`: the section of a plane with an elliptic cylinder is
+`C0 + A cos t + B sin t` (`plane_ellipse_wall_section`: conjugate semi-diameters, brought to
+principal axes like `Ellipse2::from_conjugate`), clipped to both faces with the existing
+`plane_ellipse_clipped_cuts`; a plane parallel to the extrusion direction gives the
+rulings where it crosses the base ellipse. New `ProjectSurface::EllipseWall`
+(natural uv: eccentric anomaly unwrapped around the middle of the wall's range, height);
+`project_to_surface`, `refine_to_boundary` (elliptical rim edges are `Curve3::Ssi`) and
+`edge_trace_on_surface` / `attach_coplanar_boundary_edges` (a rim that is itself an exact
+ellipse: an oval boss on a plate, an oval tool flush with a face) learned the ellipse.
+`tests/test_plane_ellipse_extrusion.py`: 18 plane-tool cases (end, side, slab, tilted, steep,
+pockets; rotated ellipse; scaled cylinder) and 6 elliptical tools (hole, blind, flush top,
+rotated hole, overlapping boss, boss on top) at 1, 1e-3, 1e3. Only the box face exactly
+tangent to the ellipse's end fails (roundoff-dependent, same family as the circular
+tangent box): xfail at all three scales. The reference volume of the rotated case needed
+a finer integral (520^2 x 48 cells; at 170^3 it was 1.2% off, not the kernel).
+Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 5 — elliptical wall against other surfaces; coincident cases (done)
+
+`tests/test_ellipse_pairs.py`: 12 integrated-volume cases and 3 unsupported-pair cases.
+- **Parallel conic walls** (circular or elliptical, a cylinder or an extrusion; at least one an
+  extrusion) meet in rulings: `parallel_wall_rulings` finds the crossings of the two base
+  conics on the first (sign changes of the second's implicit function, bisected) and adds
+  one clipped line cut per crossing. Oval minus a parallel cylinder, minus a crossing/offset/
+  rotated oval, a small oval on a large one, all pass.
+- **Equal walls** (`same_conic_wall`: same axis line, same semi-axes up to ordering and sign,
+  any parameterisation) are the same surface: no cut, coincident-pair rules. Stacked equal
+  ovals (union, intersection, difference), identical ovals, an oval minus a coaxial slice or
+  its lower half pass (also for the circular arc extrusion walls).
+- The rim of a tool's cap that is *exactly* the section with a wall (clip finds no
+  interval) is that existing edge: `rim_edges_on_ellipse` attaches the pieces that run
+  along the wall face (a wall half does not take the other half's rim).
+- Unsupported, with `unsupported surface pair`: an elliptical wall against a sphere, a cone, a
+  cylinder with a crossing axis.
+Edge helpers generalised: `edge_ssi_curve` (arc, line or exact conic) feeds
+`edge_trace_on_surface`; `weld_equal_rims` already worked on any rim.
+Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 6 — scale checks and end-to-end (done)
+
+`tests/test_ellipse_pairs.py` runs at 1, 1e-3, 1e3 (the elliptical-wall pairs, 36 cells);
+`tests/test_scale_curved.py` gained three oval cases over 1e-6 … 1e6 (a stretched cylinder
+cut by a slab, stacked equal ovals, an oval boss on a plate: 33 cells). End-to-end
+(`tests/test_non_uniform_scale.py`, each at three scales): a rounded-rectangle plate stretched
+(3, 2, 1) with an oval hole; a cylinder flattened to an oval standing on a block with a label
+engraved in the block's side; a convex-hull die body with an oval boss unioned onto its top
+face. No scale-dependent failure: nothing needed an epsilon.
+Counts: cargo 201 / 2 ignored; pytest 1175 collected, 0 failures, 28 xfail, 113 s.
+
+### Step 7 — docs, report, push (done)
+
+Spec (geometry §3.6/transform table, python-api, boolean-ops §3.2), coverage matrices,
+remaining-work, AGENTS.md counts and the run report updated.

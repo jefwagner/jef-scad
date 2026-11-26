@@ -202,11 +202,29 @@ primitive. The compiler MUST preserve analytic types where the design allows:
 | Input | Rigid + uniform scale | Non-uniform scale |
 |---|---|---|
 | Plane, line, bezier, extrusion | transform control points/basis | same (still analytic) |
-| Arc | remains arc, radius scaled | **Unsupported before Tier 3**; Tier 3 converts to rational NURBS |
-| Cylinder | axis/ref/radius transformed | axis-preserving xy scale → `Extrusion` of an ellipse (Tier 3); otherwise NURBS fallback (Tier 3) |
-| Cone | axis/ref/angle transformed | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
-| Sphere | center/radius transformed | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+| Arc | remains arc, radius scaled | an arc under a linear map of the profile plane is an **elliptical arc** (`Curve2::Ellipse`, below); a conformal map keeps a circle |
+| Cylinder | axis/ref/radius transformed | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
+| Cone | axis/ref/angle transformed | the same scale in x and y keeps an exact cone (radius `s r`, height `sz h`); otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
+| Sphere | center/radius transformed | **unsupported** (an ellipsoid; NURBS fallback, Tier 3), named in the error |
 | Revolution | rigid/uniform only | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+
+**Extrusions under a linear map.** An extrusion (a profile, a height) accepts any
+transform whose linear part maps the extrusion direction to a vector *perpendicular* to
+the images of the profile axes (a rotation times a scale along the profile axes; a
+rotation times any linear map of the profile plane times a scale along the extrusion
+direction): the profile is mapped by the 2x2 part (lines and Béziers by control point; a
+circle or ellipse to an ellipse, brought to principal axes through its conjugate
+semi-diameters), the height scales by the length of the image of `z`. A map that makes the
+extrusion oblique (a shear mixing the extrusion direction with the profile plane) and a
+reflection (negative determinant) return `Unsupported` naming the reason.
+
+**Elliptical arc segment.** `Ellipse2 { center, rx, ry, rot, t0, t1 }`,
+`center + R(rot) (rx cos t, ry sin t)` over the eccentric anomaly `t` (a sweep with
+`t1 < t0` is clockwise), carried by `Curve2::Ellipse` and `Profile2::Ellipse`. In 3D the
+cap edges are exact `Ssi` ellipses (`Ellipse3` has the same parameter); the bottom edge
+of every circular or elliptical segment carries the reversed parameter `s = -t` about
+`-w`, so the mirrored cap pcurve is an ordinary conic (`Curve2` cannot express `t -> -t`).
+The wall is an elliptic cylinder in natural uv (`u` the eccentric anomaly, `v` the height).
 
 Before Tier 3, applying a breaking transform MUST return
 `Unsupported("non-uniform scale of <surface>")` rather than silently

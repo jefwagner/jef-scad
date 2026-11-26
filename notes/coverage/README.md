@@ -45,9 +45,9 @@ generate the status column from a test run so it cannot go stale.
    spheres in the everyday positions work; open: a section tangent to a sphere's
    equator or seam, a tool through the cone's apex, curved extrusion walls.
 2. Plane through a cone apex at large scale; cone seam (03, S-PL-CO).
-3. Non-uniform scale of anything curved or extruded (02): rejected outright, so
-   no ellipsoid, elliptic cylinder or elliptic cone exists.
-4. No revolve, no torus, no arc/elliptic-arc profiles in booleans (01, 03).
+3. Non-uniform scale of a sphere or cone (02): named errors, so no ellipsoid or
+   elliptic cone exists (extrusions and cylinders are done 2026-11-26).
+4. No revolve, no torus (01, 03); elliptical walls against sphere/cone/crossing cylinder.
 5. Extrusion × extrusion with curved profiles (03, S-EX-EX).
 6. Partial overlap of two coplanar faces with curved outlines (05, X-COPL-C: a
    boss over the plate edge) needs curved outline algebra.

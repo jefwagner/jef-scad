@@ -68,8 +68,10 @@ Interior pockets (a closed section entirely inside one curved face):
 | ID | Pair | Status |
 |---|---|---|
 | S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls) | ❌ unsupported surface pair |
+| S-EX-EX-PAR | elliptic/circular walls with parallel axes | rulings (`parallel_wall_rulings`); equal walls = same surface | ✅ ×3 scales `test_ellipse_pairs` |
+| S-PL-EXE | plane–elliptical wall | exact ellipse via conjugate semi-diameters | ✅ ×3 scales `test_plane_ellipse_extrusion` (tangent-top xfail) |
 | S-EX-CY / CO / SP | curved extrusion with an analytic quadric | ❌ unsupported surface pair |
 
 ## Missing surface types (rows/columns to add later)
 
-Torus, Revolution, elliptic cylinder, ellipsoid, NURBS fallback. See 02.
+Torus, Revolution, ellipsoid, elliptic cone, NURBS fallback. See 02.

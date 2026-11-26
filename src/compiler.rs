@@ -11,8 +11,8 @@ use crate::brep::{
 };
 use crate::error::{Result, invalid, unsupported};
 use crate::geom::{
-    Arc3, Cone, CubicBezier3, Curve2, Curve3, Cylinder, Extrusion, Profile2, QuadBezier3, Sphere,
-    Surface,
+    Arc3, Cone, CubicBezier3, Curve2, Curve3, Cylinder, Ellipse3, Extrusion, Profile2, QuadBezier3,
+    Sphere, SsiCurve3, SsiKind, Surface,
 };
 use crate::linalg::{Mat4, Point2, Point3};
 use crate::path::PathData;
@@ -49,11 +49,17 @@ pub fn build_extrusion(
     if !(height > 0.0) {
         return invalid("extrusion height must be positive");
     }
+    let (ax, ay, az) = (
+        xform.transform_vector(Point3::new(1.0, 0.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 1.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 0.0, 1.0)),
+    );
+    if ax.cross(ay).dot(az) < 0.0 {
+        return unsupported("a reflected (mirrored) extrusion is not supported");
+    }
     let scale = match xform.uniform_scale() {
         Some(s) if s > 0.0 => s,
-        _ => {
-            return unsupported("non-uniform scale of an extrusion is not supported before Tier 3");
-        }
+        _ => return build_extrusion_affine(ctx, path, height, xform),
     };
     let u = xform
         .transform_vector(Point3::new(1.0, 0.0, 0.0))
@@ -71,6 +77,41 @@ pub fn build_extrusion(
     let scaled = scaled.finish()?;
     let origin = xform.transform_point(Point3::ZERO);
     build_extrusion_impl(ctx, &scaled, origin, u, v, w, height * scale, 0)
+}
+
+/// An extrusion under any transform whose linear part keeps the extrusion direction
+/// perpendicular to the profile plane (a rotation times a scale along the profile's
+/// own axes, or any linear map of the profile plane combined with a scale along the
+/// extrusion direction). The profile is mapped by the 2x2 part (a circle becomes an
+/// ellipse), the height scales by the length of the image of `z`.
+fn build_extrusion_affine(
+    ctx: &mut Context,
+    path: &PathData,
+    height: f64,
+    xform: Mat4,
+) -> Result<SolidSetId> {
+    let degenerate = || crate::error::JefscadError::InvalidInput("degenerate transform".into());
+    let cx = xform.transform_vector(Point3::new(1.0, 0.0, 0.0));
+    let cy = xform.transform_vector(Point3::new(0.0, 1.0, 0.0));
+    let cz = xform.transform_vector(Point3::new(0.0, 0.0, 1.0));
+    let (lx, lz) = (cx.length(), cz.length());
+    if !(lx > 0.0 && lz > 0.0 && cy.length() > 0.0) {
+        return Err(degenerate());
+    }
+    let eps = 1e-9;
+    if cz.dot(cx).abs() > eps * lz * lx || cz.dot(cy).abs() > eps * lz * cy.length() {
+        return unsupported(
+            "this transform makes the extrusion oblique (its direction is no longer \
+             perpendicular to the profile plane): a shear of an extrusion is not supported",
+        );
+    }
+    let w = cz / lz;
+    let u = cx / lx;
+    let v = w.cross(u);
+    let map = [[lx, cy.dot(u)], [0.0, cy.dot(v)]];
+    let mapped = path.linear_mapped(map)?.finish()?;
+    let origin = xform.transform_point(Point3::ZERO);
+    build_extrusion_impl(ctx, &mapped, origin, u, v, w, height * lz, 0)
 }
 
 /// Classify the vertical edge at profile vertex `i` from the tangents of the
@@ -208,25 +249,20 @@ fn build_extrusion_impl(
         );
 
         let c3_top = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, height));
-        let bottom_edge = if let Curve2::Arc(a) = &rec.seg {
-            // The bottom cap's chart is the mirror image of the profile, and
-            // `Curve2::Arc` cannot express a reversed parameter, so the bottom
-            // edge's own parameter is reversed instead: s = -t, a circle about
-            // -w, running v1b -> v0b. Its mirrored cap pcurve is then an
-            // ordinary arc (`mirror_v`) at the same parameter.
-            let c3 = ctx.add_curve3(Curve3::Arc(Arc3 {
-                center: origin + u * a.center.u + v * a.center.v,
-                ref_dir: u,
-                axis: -w,
-                radius: a.radius,
-                t0: -a.t1,
-                t1: -a.t0,
-            }));
-            ctx.add_edge(c3, v1b, v0b, -a.t1, -a.t0, EdgeClass::Feature)
-        } else {
-            let c3 = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, 0.0));
-            ctx.add_edge(c3, v0b, v1b, t0, t1, EdgeClass::Feature)
-        };
+        let bottom_edge =
+            if let Some((c3, rt0, rt1)) = reversed_bottom_curve(&rec.seg, origin, u, v, w) {
+                // The bottom cap's chart is the mirror image of the profile, and
+                // `Curve2::Arc` / `Curve2::Ellipse` cannot express a reversed
+                // parameter, so the bottom edge's own parameter is reversed instead:
+                // s = -t, the conic about -w, running v1b -> v0b. Its mirrored cap
+                // pcurve is then an ordinary arc or ellipse (`mirror_v`) at the same
+                // parameter.
+                let c3 = ctx.add_curve3(c3);
+                ctx.add_edge(c3, v1b, v0b, rt0, rt1, EdgeClass::Feature)
+            } else {
+                let c3 = ctx.add_curve3(map_curve_to_3d(&rec.seg, origin, u, v, w, 0.0));
+                ctx.add_edge(c3, v0b, v1b, t0, t1, EdgeClass::Feature)
+            };
         let top_edge = ctx.add_edge(c3_top, v0t, v1t, t0, t1, EdgeClass::Feature);
         rec.bottom_edge = Some(bottom_edge);
         rec.top_edge = Some(top_edge);
@@ -280,7 +316,7 @@ fn build_extrusion_impl(
         for k in (0..n).rev() {
             let rec = &segs[start + k];
             let pc = ctx.add_curve2(mirror_v(&rec.seg));
-            let orientation = if matches!(rec.seg, Curve2::Arc(_)) {
+            let orientation = if is_conic(&rec.seg) {
                 Orientation::Forward
             } else {
                 Orientation::Reverse
@@ -305,7 +341,7 @@ fn build_extrusion_impl(
             let v_start = vertical_edges[ci][k];
 
             // The reversed bottom arc edge has parameter s = -t.
-            let (bottom_pc_end, bottom_orientation) = if matches!(rec.seg, Curve2::Arc(_)) {
+            let (bottom_pc_end, bottom_orientation) = if is_conic(&rec.seg) {
                 (-1.0, Orientation::Reverse)
             } else {
                 (1.0, Orientation::Forward)
@@ -384,6 +420,7 @@ fn build_extrusion_impl(
         // of travel, so the surface normal points into the material.
         let sense = match profile {
             Profile2::Arc(a) if a.t1 < a.t0 => FaceSense::AntiAligned,
+            Profile2::Ellipse(e) if e.t1 < e.t0 => FaceSense::AntiAligned,
             _ => FaceSense::Aligned,
         };
         faces.push(ctx.add_face(surf, lid, Vec::new(), sense, prov));
@@ -395,6 +432,56 @@ fn build_extrusion_impl(
     let solid = crate::brep::add_single_solid(ctx, faces, source_csg_id);
     let _ = (nesting, bottom_face);
     Ok(solid)
+}
+
+/// A circular or elliptical arc: the segments whose bottom edge carries the
+/// reversed parameter.
+fn is_conic(seg: &Curve2) -> bool {
+    matches!(seg, Curve2::Arc(_) | Curve2::Ellipse(_))
+}
+
+/// The bottom edge's curve for a conic profile segment, and its parameter range:
+/// `s = -t`, about `-w`, so that the mirrored cap pcurve is an ordinary conic.
+fn reversed_bottom_curve(
+    seg: &Curve2,
+    origin: Point3,
+    u: Point3,
+    v: Point3,
+    w: Point3,
+) -> Option<(Curve3, f64, f64)> {
+    match seg {
+        Curve2::Arc(a) => Some((
+            Curve3::Arc(Arc3 {
+                center: origin + u * a.center.u + v * a.center.v,
+                ref_dir: u,
+                axis: -w,
+                radius: a.radius,
+                t0: -a.t1,
+                t1: -a.t0,
+            }),
+            -a.t1,
+            -a.t0,
+        )),
+        Curve2::Ellipse(e) => {
+            let (ex, _) = e.axes();
+            Some((
+                Curve3::Ssi(SsiCurve3 {
+                    kind: SsiKind::Ellipse(Ellipse3 {
+                        center: origin + u * e.center.u + v * e.center.v,
+                        normal: -w,
+                        ref_dir: u * ex.u + v * ex.v,
+                        a: e.rx,
+                        b: e.ry,
+                    }),
+                    t0: -e.t1,
+                    t1: -e.t0,
+                }),
+                -e.t1,
+                -e.t0,
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn map_curve_to_3d(
@@ -417,6 +504,20 @@ fn map_curve_to_3d(
                 radius: a.radius,
                 t0: a.t0,
                 t1: a.t1,
+            })
+        }
+        Curve2::Ellipse(e) => {
+            let (ex, _) = e.axes();
+            Curve3::Ssi(SsiCurve3 {
+                kind: SsiKind::Ellipse(Ellipse3 {
+                    center: lift(e.center),
+                    normal: w,
+                    ref_dir: u * ex.u + v * ex.v,
+                    a: e.rx,
+                    b: e.ry,
+                }),
+                t0: e.t0,
+                t1: e.t1,
             })
         }
         Curve2::Quad(q) => Curve3::Quad(QuadBezier3 {
@@ -444,6 +545,14 @@ fn mirror_v(curve: &Curve2) -> Curve2 {
             radius: a.radius,
             t0: -a.t1,
             t1: -a.t0,
+        }),
+        Curve2::Ellipse(e) => Curve2::Ellipse(crate::geom::Ellipse2 {
+            center: m(e.center),
+            rx: e.rx,
+            ry: e.ry,
+            rot: -e.rot,
+            t0: -e.t1,
+            t1: -e.t0,
         }),
         Curve2::Quad(q) => Curve2::Quad(crate::geom::QuadBezier2 {
             p0: m(q.p0),
@@ -589,9 +698,25 @@ pub fn build_cylinder_exact(
     if !(radius > 0.0 && height > 0.0) {
         return invalid("cylinder radius and height must be positive");
     }
-    let (u, v, w, s) = uniform_frame(&xform)?;
-    let r = radius * s;
-    let h = height * s;
+    let Some((u, v, w, sxy, sz)) = similar_frame(&xform) else {
+        // A scale that is not the same along both profile axes: the cylinder is the
+        // extrusion of an ellipse.
+        let circle = crate::path::PathData::new()
+            .start_contour(radius, 0.0)?
+            .arc_to(0.0, 0.0, radius, 0.0, std::f64::consts::PI)?
+            .arc_to(
+                0.0,
+                0.0,
+                radius,
+                std::f64::consts::PI,
+                std::f64::consts::TAU,
+            )?
+            .close()?
+            .finish()?;
+        return build_extrusion_affine(ctx, &circle, height, xform);
+    };
+    let r = radius * sxy;
+    let h = height * sz;
     let origin = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
         source_csg_id: 0,
@@ -759,9 +884,14 @@ pub fn build_cone_exact(
     if !(radius > 0.0 && height > 0.0) {
         return invalid("cone radius and height must be positive");
     }
-    let (u, v, w, s) = uniform_frame(&xform)?;
-    let r = radius * s;
-    let h = height * s;
+    let Some((u, v, w, sxy, sz)) = similar_frame(&xform) else {
+        return unsupported(
+            "non-uniform scale of a cone in its base plane makes an elliptic cone, which is \
+             not supported (a scale along the axis, or the same in x and y, is)",
+        );
+    };
+    let r = radius * sxy;
+    let h = height * sz;
     let origin = xform.transform_point(Point3::ZERO);
     let apex = origin + w * h;
     let axis = -w;
@@ -774,7 +904,7 @@ pub fn build_cone_exact(
         apex,
         axis,
         ref_dir: u,
-        half_angle: (radius / height).atan(),
+        half_angle: (r / h).atan(),
     }));
     // Base frame: u = radial x, v = -radial y; normal is -w (outward).
     let base_plane = ctx.add_surface(Surface::plane(origin, u, -v));
@@ -875,7 +1005,11 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
     if !(radius > 0.0) {
         return invalid("sphere radius must be positive");
     }
-    let (u, _v, w, s) = uniform_frame(&xform)?;
+    let (u, _v, w, s) = uniform_frame(&xform).map_err(|_| {
+        crate::error::JefscadError::Unsupported(
+            "non-uniform scale of a sphere makes an ellipsoid, which is not supported".into(),
+        )
+    })?;
     let r = radius * s;
     let center = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
@@ -1048,6 +1182,15 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
 }
 
 /// Orthonormal frame plus uniform scale of a rigid + uniform-scale transform.
+/// The frame of a transform that is a rotation times a scale which is the same along
+/// both profile axes (`sxy`) and arbitrary along the axis (`sz`): a cylinder or cone
+/// stays a cylinder or cone. `None` for anything else (including a shear or a
+/// reflection, which the callers report themselves).
+fn similar_frame(xform: &Mat4) -> Option<(Point3, Point3, Point3, f64, f64)> {
+    let (u, v, w, la, lb, lc) = orthogonal_frame(xform).ok()?;
+    ((la - lb).abs() <= 1e-9 * la).then_some((u, v, w, la, lc))
+}
+
 fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
     let (u, v, w, su, sv, sw) = orthogonal_frame(xform)?;
     let s = su;

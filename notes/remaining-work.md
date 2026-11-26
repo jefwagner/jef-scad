@@ -29,7 +29,7 @@ Suggested definitions:
 4. SSI completeness and tolerance robustness. Planar/extrusion scale
    robustness and small-part booleans are DONE 2026-11-24 (see below); the
    curved-SSI half remains.
-5. Surface breadth: torus, revolution, arc profiles, elliptic extrusions,
+5. Surface breadth: torus, revolution, arc profiles (done), elliptic extrusions (done), ellipsoid/elliptic cone,
    NURBS fallback — each end-to-end before its SSI cases.
 6. STEP export.
 7. Full rustdoc/Sphinx/ReadTheDocs/stubs.
@@ -244,15 +244,15 @@ Missing or partial from the spec:
 - **Rational NURBS fallback** — for non-uniformly scaled arcs/cones/spheres and
   the general Tier 3 constrained-NURBS fallback.
 - ~~Arc profile segments in extrusions~~ — done 2026-11-25 (planes only).
-- **Elliptic cylinder via extrusion of an ellipse** — needed for axis-preserving
-  non-uniform cylinder scaling.
-- **Non-uniform transform substitution** — cylinder → elliptic extrusion,
-  cone/sphere/revolution → NURBS fallback, arc → rational NURBS.
+- ~~Elliptic cylinder via extrusion of an ellipse~~ — done 2026-11-26.
+- **Non-uniform transform substitution** — cylinder/extrusion done 2026-11-26;
+  cone/sphere/revolution → NURBS fallback or new quadric still open.
+- Elliptical walls against sphere / cone / crossing-axis cylinder; tangent box face on an ellipse end (xfail); scaling a boolean result.
 
 - [ ] Complete torus end-to-end.
 - [ ] Implement `js.revolve` and the revolution surface end-to-end.
 - [x] Arc profile extrusions (planar tools) — 2026-11-25.
-- [ ] Support elliptic extrusion from non-uniformly scaled cylinders.
+- [x] Elliptic extrusion from non-uniformly scaled cylinders — 2026-11-26.
 - [ ] Implement the constrained rational NURBS fallback.
 - [ ] For each new surface, add its SSI matrix rows in track 4.
 

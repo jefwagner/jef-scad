@@ -409,7 +409,7 @@ impl<'a> MeshBuilder<'a> {
         let trimmed_arc_wall = !used_strip
             && matches!(
                 surface,
-                crate::geom::Surface::Extrusion(e) if matches!(e.profile, crate::geom::Profile2::Arc(_))
+                crate::geom::Surface::Extrusion(e) if matches!(e.profile, crate::geom::Profile2::Arc(_) | crate::geom::Profile2::Ellipse(_))
             );
         if !used_standard_patch
             && (trimmed_arc_wall
@@ -427,6 +427,8 @@ impl<'a> MeshBuilder<'a> {
                     crate::geom::Surface::Cylinder(c) => c.radius.abs(),
                     crate::geom::Surface::Extrusion(e) => match e.profile {
                         crate::geom::Profile2::Arc(a) => a.radius.abs(),
+                        // mean radius of the ellipse: the chart's u is the eccentric anomaly
+                        crate::geom::Profile2::Ellipse(e) => 0.5 * (e.rx + e.ry),
                         _ => 1.0,
                     },
                     // A cone's circumference grows with `v`: use its mean radius.

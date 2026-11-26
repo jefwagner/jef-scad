@@ -175,6 +175,17 @@ own natural uv; every pcurve on them is in that uv (`ProjectSurface::LineWall`).
 **Analytic curved–curved pairs.** Three pairs have closed forms and do not use the
 marcher:
 
+- **Plane against an elliptical wall** (an extrusion of an elliptical arc, e.g. a
+  non-uniformly scaled cylinder): the section `C0 + A cos t + B sin t` with conjugate
+  semi-diameters `A`, `B` (the affine image of the plane–cylinder section), brought to
+  principal axes, clipped to both faces; the wall projected in its natural uv
+  (`ProjectSurface::EllipseWall`); a plane parallel to the extrusion direction gives the
+  rulings where it crosses the base ellipse. Elliptical and circular walls (and
+  cylinders) with **parallel axes** meet in rulings through the crossings of their base
+  conics (`parallel_wall_rulings`); equal walls (same axis line and semi-axes up to
+  order and sign) are the same surface and follow the coincident-pair rules. An
+  elliptical wall against a sphere, a cone or a cylinder with a crossing axis is an
+  unsupported surface pair.
 - **Sphere–sphere**: one circle, in the plane perpendicular to the line of centres at
   `x = (d² + ra² − rb²) / 2d`, radius `sqrt(ra² − x²)`. It is clipped to both faces
   like a plane section, and the clip's crossings with each sphere's equator and seam

@@ -25,6 +25,52 @@ pub struct Arc2 {
     pub t1: f64,
 }
 
+/// An elliptical arc, `center + R(rot) (rx cos t, ry sin t)` for `t` in `[t0, t1]`
+/// (eccentric anomaly; `t1 < t0` sweeps clockwise). `rx == ry` is a circle but
+/// circles are `Arc2`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipse2 {
+    pub center: Point2,
+    pub rx: f64,
+    pub ry: f64,
+    /// Direction of the `rx` semi-axis, radians from +u.
+    pub rot: f64,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+impl Ellipse2 {
+    /// Unit vectors along the two semi-axes.
+    pub fn axes(&self) -> (Point2, Point2) {
+        let (s, c) = self.rot.sin_cos();
+        (Point2::new(c, s), Point2::new(-s, c))
+    }
+
+    /// The ellipse `center + a cos t + b sin t` (conjugate semi-diameters `a`, `b`)
+    /// over `[t0, t1]`, in principal-axis form: the parameter is shifted so that the
+    /// two vectors are orthogonal. Needs `a` and `b` linearly independent.
+    pub fn from_conjugate(center: Point2, a: Point2, b: Point2, t0: f64, t1: f64) -> Option<Self> {
+        let (aa, bb, ab) = (a.dot(a), b.dot(b), a.dot(b));
+        let phi = 0.5 * (-2.0 * ab).atan2(bb - aa);
+        let (sp, cp) = phi.sin_cos();
+        let a2 = a * cp + b * sp;
+        let b2 = a * (-sp) + b * cp;
+        let (rx, ry) = (a2.length(), b2.length());
+        if !(rx > 0.0 && ry > 0.0) {
+            return None;
+        }
+        // t = tau + phi
+        Some(Self {
+            center,
+            rx,
+            ry,
+            rot: a2.v.atan2(a2.u),
+            t0: t0 - phi,
+            t1: t1 - phi,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuadBezier2 {
     pub p0: Point2,
@@ -46,6 +92,7 @@ pub struct CubicBezier2 {
 pub enum Profile2 {
     Line(Line2),
     Arc(Arc2),
+    Ellipse(Ellipse2),
     Quad(QuadBezier2),
     Cubic(CubicBezier2),
 }
@@ -55,6 +102,7 @@ impl Profile2 {
         Some(match curve {
             Curve2::Line(l) => Self::Line(*l),
             Curve2::Arc(a) => Self::Arc(*a),
+            Curve2::Ellipse(e) => Self::Ellipse(*e),
             Curve2::Quad(q) => Self::Quad(*q),
             Curve2::Cubic(c) => Self::Cubic(*c),
             Curve2::Ssi(_) | Curve2::Numeric(_) => return None,
@@ -65,6 +113,7 @@ impl Profile2 {
         match *self {
             Self::Line(l) => Curve2::Line(l),
             Self::Arc(a) => Curve2::Arc(a),
+            Self::Ellipse(e) => Curve2::Ellipse(e),
             Self::Quad(q) => Curve2::Quad(q),
             Self::Cubic(c) => Curve2::Cubic(c),
         }
@@ -95,6 +144,7 @@ impl Profile2 {
 pub enum Curve2 {
     Line(Line2),
     Arc(Arc2),
+    Ellipse(Ellipse2),
     Quad(QuadBezier2),
     Cubic(CubicBezier2),
     /// A pcurve obtained by projecting an exact SSI curve onto a surface.
@@ -114,6 +164,7 @@ impl Curve2 {
         match self {
             Self::Line(_) | Self::Quad(_) | Self::Cubic(_) => (0.0, 1.0),
             Self::Arc(a) => (a.t0, a.t1),
+            Self::Ellipse(e) => (e.t0, e.t1),
             Self::Ssi(s) => (s.curve.t0, s.curve.t1),
             Self::Numeric(s) => s.domain(),
         }
@@ -125,6 +176,11 @@ impl Curve2 {
             Self::Arc(a) => {
                 let (s, c) = t.sin_cos();
                 a.center + Point2::new(a.radius * c, a.radius * s)
+            }
+            Self::Ellipse(e) => {
+                let (s, c) = t.sin_cos();
+                let (ex, ey) = e.axes();
+                e.center + ex * (e.rx * c) + ey * (e.ry * s)
             }
             Self::Quad(q) => {
                 let mt = 1.0 - t;
@@ -145,6 +201,11 @@ impl Curve2 {
             Self::Arc(a) => {
                 let (s, c) = t.sin_cos();
                 Point2::new(-a.radius * s, a.radius * c)
+            }
+            Self::Ellipse(e) => {
+                let (s, c) = t.sin_cos();
+                let (ex, ey) = e.axes();
+                ex * (-e.rx * s) + ey * (e.ry * c)
             }
             Self::Quad(q) => {
                 let mt = 1.0 - t;
@@ -180,6 +241,25 @@ impl Curve2 {
                 }
                 (lo, hi)
             }
+            Self::Ellipse(e) => {
+                let ell = Self::Ellipse(*e);
+                let mut lo = min2(ell.eval(e.t0), ell.eval(e.t1));
+                let mut hi = max2(ell.eval(e.t0), ell.eval(e.t1));
+                // Stationary parameters of x(t) and y(t), and their opposites.
+                let (cr, sr) = (e.rot.cos(), e.rot.sin());
+                let tx = (-e.ry * sr).atan2(e.rx * cr);
+                let ty = (e.ry * cr).atan2(e.rx * sr);
+                for base in [tx, ty] {
+                    for t in [base, base + std::f64::consts::PI] {
+                        if angle_in_range(t, e.t0, e.t1) {
+                            let p = ell.eval(t);
+                            lo = min2(lo, p);
+                            hi = max2(hi, p);
+                        }
+                    }
+                }
+                (lo, hi)
+            }
             Self::Quad(q) => (min2(min2(q.p0, q.p1), q.p2), max2(max2(q.p0, q.p1), q.p2)),
             Self::Cubic(c) => (
                 min2(min2(c.p0, c.p1), min2(c.p2, c.p3)),
@@ -194,7 +274,7 @@ impl Curve2 {
     pub fn length_estimate(&self) -> f64 {
         let n = match self {
             Self::Line(_) => 1,
-            Self::Arc(_) => 16,
+            Self::Arc(_) | Self::Ellipse(_) => 16,
             _ => 24,
         };
         let (t0, t1) = self.domain();
@@ -244,6 +324,18 @@ impl Curve2 {
                     + a.radius * (a.center.u * (s1 - s0) - a.center.v * (c1 - c0));
                 0.5 * term
             }
+            Self::Ellipse(e) => {
+                // p(t) = c + A cos t + B sin t: x dy - y dx integrates to
+                // c x A (cos t1 - cos t0) + c x B (sin t1 - sin t0) + (A x B)(t1 - t0).
+                let (ex, ey) = e.axes();
+                let (a, b) = (ex * e.rx, ey * e.ry);
+                let (s0, c0) = e.t0.sin_cos();
+                let (s1, c1) = e.t1.sin_cos();
+                let term = e.center.cross(a) * (c1 - c0)
+                    + e.center.cross(b) * (s1 - s0)
+                    + a.cross(b) * (e.t1 - e.t0);
+                0.5 * term
+            }
             Self::Ssi(s) => s.signed_area(),
             Self::Numeric(s) => s.signed_area(),
         }
@@ -257,6 +349,7 @@ impl Curve2 {
         match self {
             Self::Line(_) => "line",
             Self::Arc(_) => "arc",
+            Self::Ellipse(_) => "ellipse",
             Self::Quad(_) => "quad",
             Self::Cubic(_) => "cubic",
             Self::Ssi(_) => "ssi",
@@ -273,6 +366,11 @@ impl Curve2 {
                 radius: a.radius,
                 t0: a.t1,
                 t1: a.t0,
+            }),
+            Self::Ellipse(e) => Curve2::Ellipse(Ellipse2 {
+                t0: e.t1,
+                t1: e.t0,
+                ..e
             }),
             Self::Quad(q) => Curve2::Quad(QuadBezier2 {
                 p0: q.p2,
@@ -304,6 +402,11 @@ impl Curve2 {
                 radius: arc.radius,
                 t0: ta,
                 t1: tb,
+            }),
+            Self::Ellipse(e) => Curve2::Ellipse(Ellipse2 {
+                t0: ta,
+                t1: tb,
+                ..e
             }),
             Self::Quad(q) => {
                 let (_, r) = split_quad(q, a);
@@ -517,6 +620,20 @@ pub enum ProjectSurface {
     /// An arc-profile extrusion (part of a cylinder) in its natural uv: `u` is
     /// the profile's arc angle, `v` the height.
     ArcWall(ArcWall),
+    /// An elliptical-arc extrusion wall in its natural uv: `u` the eccentric
+    /// anomaly, `v` the height.
+    EllipseWall(EllipseWall),
+}
+
+/// Flat description of an elliptical-arc extrusion wall (see [`ArcWall`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EllipseWall {
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub ellipse: Ellipse2,
+    pub u_ref: f64,
 }
 
 /// Flat description of a circular-arc extrusion wall. `u_ref` is the middle of
@@ -584,6 +701,14 @@ impl ProjectSurface {
                     radius: a.radius,
                     u_ref: 0.5 * (a.t0 + a.t1),
                 })),
+                Profile2::Ellipse(ell) => Some(Self::EllipseWall(EllipseWall {
+                    origin: e.origin,
+                    u_dir: e.u_dir,
+                    v_dir: e.v_dir,
+                    dir: e.dir,
+                    ellipse: ell,
+                    u_ref: 0.5 * (ell.t0 + ell.t1),
+                })),
                 _ => None,
             },
         }
@@ -591,6 +716,19 @@ impl ProjectSurface {
 
     pub fn project_uv(&self, p: Point3) -> Option<Point2> {
         match self {
+            Self::EllipseWall(w) => {
+                let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
+                let rel = q - w.ellipse.center;
+                let (ex, ey) = w.ellipse.axes();
+                let (a, b) = (rel.dot(ex) / w.ellipse.rx, rel.dot(ey) / w.ellipse.ry);
+                if a == 0.0 && b == 0.0 {
+                    return None;
+                }
+                let tau = std::f64::consts::TAU;
+                let th = b.atan2(a);
+                let th = th + tau * ((w.u_ref - th) / tau).round();
+                Some(Point2::new(th, (p - w.origin).dot(w.dir)))
+            }
             Self::ArcWall(w) => {
                 let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
                 let rel = q - w.center;
@@ -788,7 +926,10 @@ impl NumericPcurve2 {
         // away from its 3D curve for models larger than a few units.
         if matches!(
             self.surface,
-            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_) | ProjectSurface::ArcWall(_)
+            ProjectSurface::Plane(_)
+                | ProjectSurface::LineWall(_)
+                | ProjectSurface::ArcWall(_)
+                | ProjectSurface::EllipseWall(_)
         ) {
             return uv;
         }
@@ -1685,5 +1826,54 @@ mod tests {
         r.sort_by(|x, y| x.partial_cmp(y).unwrap());
         assert_eq!(r.len(), 2);
         assert!((r[1] - 2.31).abs() < 1e-12, "{r:?}");
+    }
+
+    #[test]
+    fn ellipse_area_bbox_and_conjugate_form() {
+        let pi = std::f64::consts::PI;
+        let e = Ellipse2 {
+            center: Point2::new(1.0, -2.0),
+            rx: 3.0,
+            ry: 1.0,
+            rot: 0.6,
+            t0: 0.0,
+            t1: 2.0 * pi,
+        };
+        let c = Curve2::Ellipse(e);
+        assert!((c.signed_area() - pi * 3.0 * 1.0).abs() < 1e-12);
+        // bounding box of the rotated ellipse: half extents sqrt(a^2 cos^2 + b^2 sin^2)
+        let (lo, hi) = c.bbox();
+        let (s6, c6) = 0.6_f64.sin_cos();
+        let hx = (9.0 * c6 * c6 + s6 * s6).sqrt();
+        let hy = (9.0 * s6 * s6 + c6 * c6).sqrt();
+        assert!((hi.u - (1.0 + hx)).abs() < 1e-12 && (lo.u - (1.0 - hx)).abs() < 1e-12);
+        assert!((hi.v - (-2.0 + hy)).abs() < 1e-12 && (lo.v - (-2.0 - hy)).abs() < 1e-12);
+        // a quarter sweep: the area integral over the closed chord-less path is half of
+        // x dy - y dx; check against the numerical integral
+        let q = Curve2::Ellipse(Ellipse2 {
+            t0: 0.3,
+            t1: 1.9,
+            ..e
+        });
+        let n = 4000;
+        let mut num = 0.0;
+        let (t0, t1) = q.domain();
+        for i in 0..n {
+            let t = t0 + (t1 - t0) * (i as f64 + 0.5) / n as f64;
+            let (p, d) = (q.eval(t), q.dt(t));
+            num += 0.5 * (p.u * d.v - p.v * d.u) * (t1 - t0) / n as f64;
+        }
+        assert!((q.signed_area() - num).abs() < 1e-7);
+        // from_conjugate turns any pair of conjugate semi-diameters into axes
+        let a = Point2::new(2.0, 1.0);
+        let b = Point2::new(0.5, 1.5);
+        let f = Ellipse2::from_conjugate(Point2::new(0.0, 0.0), a, b, 0.2, 1.0).unwrap();
+        let g = Curve2::Ellipse(f);
+        for t in [0.2_f64, 0.5, 1.0] {
+            let want = a * t.cos() + b * t.sin();
+            // same point set: parameter shifted by phi
+            let tau = t - 0.5 * (-2.0 * a.dot(b)).atan2(b.dot(b) - a.dot(a));
+            assert!(g.eval(tau).distance(want) < 1e-12);
+        }
     }
 }

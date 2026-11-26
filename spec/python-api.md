@@ -86,9 +86,13 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
 
 - Transforms compose in call order: `n.translate(...).rotate_z(...)` rotates the
   translated result.
-- `scale` with non-uniform factors on cylinder/cone/sphere may raise
-  `ValueError("unsupported non-uniform scale before Tier 3")`; see
-  `geometry.md` §5.
+- `scale` with non-uniform factors works on cuboids, convex hulls, extrusions and
+  cylinders (a cylinder scaled differently in x and y, or an extrusion, becomes
+  an extrusion of an ellipse / the scaled profile); a cone keeps its shape only
+  when x and y are scaled alike. A sphere, an elliptic cone, an oblique extrusion
+  (the map shears the extrusion direction against its profile plane) and a reflection
+  raise `ValueError` naming the missing piece; see `geometry.md` §5. A transform of a
+  boolean *result* is not implemented: scale the operands first.
 - `mesh` compiles the CSG DAG and meshes the result. It raises `RuntimeError` if
   a boolean cannot be completed. With `delaunay=True`, the returned mesh is
   legalized into a constrained surface-Delaunay triangulation (flips only,
@@ -201,6 +205,10 @@ Builder rules:
   `cubic_to(c1x, c1y, c2x, c2y, x, y) -> Path2D` append a segment to the open
   contour and return a new path. With no open contour, raise
   `RuntimeError("no open contour")`.
+- `ellipse_arc_to(cx, cy, rx, ry, rotation, start_rad, end_rad) -> Path2D` appends an
+  elliptical arc `center + R(rotation) (rx cos t, ry sin t)`, `t` from `start_rad` to
+  `end_rad` (eccentric anomaly; the same sweep rule as `arc_to`; a clockwise sweep draws
+  a hole). The current point must equal the arc's start within tolerance.
 - `arc_to` sweeps CCW from `start_rad` to `end_rad`; `end_rad - start_rad` must
   be in `(0, 2π]` radians. The current point must already equal the arc’s start
   within tolerance, or raise `ValueError`.
