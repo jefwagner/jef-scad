@@ -1600,3 +1600,30 @@ tolerance, named errors).
 - Pattern of 12 engraved cubes on a circle: 0.12 s by b-rep transform, 0.67 s engraving each in place.
 - Final counts: cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures, 35 xfailed,
   8 xpassed, 46 skipped (oracle cannot take the map / named-error cells).
+
+---
+
+# Run 2026-11-26 (3) — STEP export (`agent/step-export`)
+
+- **Start:** 2026-11-26T15:30:12Z. Budget 6 steps / 14 commits / 3 h.
+- **Baseline (main `1648b3c`):** cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures,
+  35 xfailed, 46 skipped.
+
+### Step 1 — reader and probes (done)
+
+- `tests/step_reader.py`: a Part-21 parser (header, data section, complex entities, typed values) and an AP242 B-rep
+  checker: references resolve, units, closed loops (with orientation flags), closed shells (each edge used twice,
+  once per direction), edge samples and vertices on their curve and both faces' surfaces, the outward-normal check
+  per face (the outer loop's vector area against the average of the surface normals times `same_sense`),
+  planar volume by the divergence theorem, and agreement with the kernel (face count, per-kind counts, solid count,
+  bounding box). Geometry evaluated: points, lines, circles, ellipses, B-splines (de Boor), planes, cylinders,
+  cones, spheres, tori, linear extrusions of conics/B-splines.
+- `tests/test_step_export.py`: the reader accepts a hand-written AP242 unit cube and rejects an open shell, a
+  vertex off its surface and a dangling reference; the probe corpus (22 parts: every primitive, extruded
+  line/arc/ellipse/Bezier outlines, a glyph, revolves incl. torus and partial sweeps, bore, sphere minus box,
+  two solids, a void, the engraved die, mirrored, stretched, rotated boolean), the named-error case (Steinmetz),
+  and the header test are xfail until Step 3.
+- Independent gate: `cadquery-ocp` installs in a throwaway venv but cannot import (no `libGL.so.1`, no root, no
+  apt lists); installing another package (`gmsh`) to get an OpenCascade reader was refused by the permission
+  classifier and was not pursued. So the OCP gate is unavailable here; the manual FreeCAD procedure goes in
+  `notes/step-validation.md`.

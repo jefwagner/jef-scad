@@ -1,0 +1,786 @@
+"""A small ISO 10303-21 (Part 21) reader and an AP242 B-rep checker, for the tests.
+
+No STEP library is available, so this is the independent reader the STEP export is checked
+against. It parses the exchange structure, evaluates the geometry entities the exporter
+writes (points, lines, circles, ellipses, B-splines, planes, cylinders, cones, spheres,
+tori, linear extrusions) and checks the B-rep:
+
+* references resolve, the schema is AP242, the units are the requested ones;
+* every edge loop is closed in 3D (with the orientation flags taken into account);
+* every closed shell uses each edge exactly twice, once in each direction (a seam: both
+  uses in one loop);
+* the sampled points of every edge lie on its curve and on both faces' surfaces;
+* every face's outward normal (the surface normal times ``same_sense``) agrees with its
+  boundary loops: the vector area of the outer loop, oriented counter-clockwise seen from
+  outside, points along the average surface normal;
+* for planar solids the volume by the divergence theorem.
+
+``check(step)`` returns a list of problems; an empty list is a pass.
+"""
+
+import math
+import re
+
+# ------------------------------------------------------------------------ parsing
+
+
+class Ref:
+    def __init__(self, n):
+        self.n = n
+
+    def __repr__(self):
+        return f"#{self.n}"
+
+    def __eq__(self, other):
+        return isinstance(other, Ref) and other.n == self.n
+
+    def __hash__(self):
+        return hash(("ref", self.n))
+
+
+class Enum(str):
+    pass
+
+
+class Real(float):
+    """A number written with a decimal point or exponent (a STEP REAL)."""
+
+
+class Typed:
+    def __init__(self, name, args):
+        self.name = name
+        self.args = args
+
+    def __repr__(self):
+        return f"{self.name}{self.args}"
+
+
+_TOKEN = re.compile(
+    r"""\s*(?:
+    (?P<str>'(?:[^']|'')*')
+  | (?P<ref>\#\d+)
+  | (?P<enum>\.[A-Za-z_][A-Za-z_0-9]*\.)
+  | (?P<num>[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?)
+  | (?P<kw>[A-Za-z_][A-Za-z_0-9\-]*)
+  | (?P<sym>[(),=;$*])
+    )""",
+    re.X,
+)
+
+
+def _tokens(text):
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    pos = 0
+    out = []
+    n = len(text)
+    while pos < n:
+        m = _TOKEN.match(text, pos)
+        if not m:
+            if text[pos:].strip() == "":
+                break
+            raise ValueError(f"cannot tokenize at {text[pos:pos + 30]!r}")
+        pos = m.end()
+        kind = m.lastgroup
+        out.append((kind, m.group(kind)))
+    return out
+
+
+class Entity:
+    def __init__(self, n, parts):
+        self.n = n
+        self.parts = parts  # list of (TYPE, args)
+
+    @property
+    def type(self):
+        return self.parts[0][0]
+
+    @property
+    def args(self):
+        return self.parts[0][1]
+
+    def part(self, name):
+        for t, a in self.parts:
+            if t == name:
+                return a
+        return None
+
+    def types(self):
+        return [t for t, _ in self.parts]
+
+
+class StepFile:
+    def __init__(self, text):
+        self.text = text
+        self.header = {}
+        self.entities = {}
+        self._parse(text)
+
+    # -- parse
+    def _parse(self, text):
+        toks = _tokens(text)
+        i = 0
+
+        def expect(kind, val=None):
+            nonlocal i
+            k, v = toks[i]
+            if k != kind or (val is not None and v != val):
+                raise ValueError(f"expected {kind} {val}, got {k} {v} at token {i}")
+            i += 1
+            return v
+
+        def value():
+            nonlocal i
+            k, v = toks[i]
+            if k == "sym" and v == "(":
+                i += 1
+                items = []
+                if toks[i] == ("sym", ")"):
+                    i += 1
+                    return items
+                while True:
+                    items.append(value())
+                    if toks[i] == ("sym", ","):
+                        i += 1
+                        continue
+                    expect("sym", ")")
+                    return items
+            i += 1
+            if k == "str":
+                return v[1:-1].replace("''", "'")
+            if k == "ref":
+                return Ref(int(v[1:]))
+            if k == "enum":
+                return Enum(v.strip("."))
+            if k == "num":
+                return Real(v) if re.search(r"[.eE]", v) else int(v)
+            if k == "kw":
+                if toks[i] == ("sym", "("):
+                    args = value()
+                    return Typed(v, args)
+                return Typed(v, [])
+            if (k, v) == ("sym", "$"):
+                return None
+            if (k, v) == ("sym", "*"):
+                return "*"
+            raise ValueError(f"unexpected token {k} {v}")
+
+        expect("kw", "ISO-10303-21")
+        expect("sym", ";")
+        expect("kw", "HEADER")
+        expect("sym", ";")
+        while toks[i] != ("kw", "ENDSEC"):
+            name = expect("kw")
+            args = value()
+            expect("sym", ";")
+            self.header[name] = args
+        i += 1
+        expect("sym", ";")
+        expect("kw", "DATA")
+        expect("sym", ";")
+        while toks[i] != ("kw", "ENDSEC"):
+            n = int(expect("ref")[1:])
+            expect("sym", "=")
+            parts = []
+            if toks[i] == ("sym", "("):
+                i += 1
+                while toks[i] != ("sym", ")"):
+                    name = expect("kw")
+                    args = value() if toks[i] == ("sym", "(") else []
+                    parts.append((name, args))
+                i += 1
+            else:
+                name = expect("kw")
+                args = value()
+                parts.append((name, args))
+            expect("sym", ";")
+            if n in self.entities:
+                raise ValueError(f"duplicate entity #{n}")
+            self.entities[n] = Entity(n, parts)
+        i += 1
+        expect("sym", ";")
+        expect("kw", "END-ISO-10303-21")
+        expect("sym", ";")
+
+    # -- access
+    def get(self, ref):
+        return self.entities[ref.n]
+
+    def of_type(self, name):
+        return [e for e in self.entities.values() if name in e.types()]
+
+
+# ------------------------------------------------------------------------ vectors
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def mul(a, s):
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def cross(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def norm(a):
+    return math.sqrt(dot(a, a))
+
+
+def unit(a):
+    n = norm(a)
+    return (a[0] / n, a[1] / n, a[2] / n) if n > 0 else a
+
+
+def dist(a, b):
+    return norm(sub(a, b))
+
+
+# ----------------------------------------------------------------------- geometry
+
+
+class Geometry:
+    """Evaluate the geometry entities of a parsed file."""
+
+    def __init__(self, step):
+        self.step = step
+        self._cache = {}
+
+    def point(self, ref):
+        e = self.step.get(ref)
+        if e.type != "CARTESIAN_POINT":
+            raise ValueError(f"#{ref.n} is {e.type}, not a point")
+        coords = e.args[1]
+        if not all(isinstance(c, float) for c in coords):
+            raise ValueError(f"#{ref.n}: coordinates must be written as REALs: {coords}")
+        return tuple(coords)
+
+    def direction(self, ref):
+        e = self.step.get(ref)
+        r = e.args[1]
+        if not all(isinstance(c, float) for c in r):
+            raise ValueError(f"#{ref.n}: direction ratios must be REALs")
+        return unit(tuple(r))
+
+    def placement(self, ref):
+        """(location, axis, ref_direction, y) of an AXIS2_PLACEMENT_3D."""
+        e = self.step.get(ref)
+        loc = self.point(e.args[1])
+        axis = self.direction(e.args[2]) if e.args[2] is not None else (0.0, 0.0, 1.0)
+        if e.args[3] is not None:
+            rd = self.direction(e.args[3])
+        else:
+            rd = unit(cross(axis, (1.0, 0.0, 0.0) if abs(axis[0]) < 0.9 else (0.0, 1.0, 0.0)))
+        # make the reference direction orthogonal to the axis
+        rd = unit(sub(rd, mul(axis, dot(rd, axis))))
+        y = cross(axis, rd)
+        return loc, axis, rd, y
+
+    # -- curves: a callable t -> point and the natural parameter period (None if open)
+    def curve(self, ref):
+        if ref.n in self._cache:
+            return self._cache[ref.n]
+        e = self.step.get(ref)
+        t = e.type
+        if t == "LINE":
+            p = self.point(e.args[1])
+            v = self.step.get(e.args[2])
+            d = self.direction(v.args[1])
+            mag = v.args[2]
+            res = ("line", (p, mul(d, mag)))
+        elif t in ("CIRCLE", "ELLIPSE"):
+            loc, axis, rd, y = self.placement(e.args[1])
+            a = e.args[2]
+            b = e.args[3] if t == "ELLIPSE" else a
+            res = ("conic", (loc, rd, y, float(a), float(b), axis))
+        elif "B_SPLINE_CURVE_WITH_KNOTS" in e.types():
+            res = ("bspline", self._bspline(e))
+        else:
+            raise ValueError(f"unsupported curve #{ref.n}: {t}")
+        self._cache[ref.n] = res
+        return res
+
+    def _bspline(self, e):
+        main = e.part("B_SPLINE_CURVE") or e.args
+        deg = main[0] if e.part("B_SPLINE_CURVE") else e.args[1]
+        pts_refs = main[1] if e.part("B_SPLINE_CURVE") else e.args[2]
+        pts = [self.point(r) for r in pts_refs]
+        kn = e.part("B_SPLINE_CURVE_WITH_KNOTS") or e.args
+        mult, knots = (kn[0], kn[1]) if e.part("B_SPLINE_CURVE_WITH_KNOTS") else (kn[-3], kn[-2])
+        full = []
+        for m, k in zip(mult, knots):
+            full += [float(k)] * m
+        return (deg, pts, full)
+
+    def eval_curve(self, c, t):
+        kind, data = c
+        if kind == "line":
+            p, v = data
+            return add(p, mul(v, t))
+        if kind == "conic":
+            loc, rd, y, a, b, _ = data
+            return add(loc, add(mul(rd, a * math.cos(t)), mul(y, b * math.sin(t))))
+        deg, pts, knots = data
+        return _de_boor(deg, pts, knots, t)
+
+    def sample_edge(self, edge_ref, n=24):
+        """Points along an EDGE_CURVE from its start vertex to its end vertex."""
+        e = self.step.get(edge_ref)
+        v0 = self.vertex(e.args[1])
+        v1 = self.vertex(e.args[2])
+        c = self.curve(e.args[3])
+        same = e.args[4] == "T"
+        kind, data = c
+        if kind == "line":
+            p, v = data
+            vv = dot(v, v)
+            t0 = dot(sub(v0, p), v) / vv
+            t1 = dot(sub(v1, p), v) / vv
+            return [self.eval_curve(c, t0 + (t1 - t0) * k / n) for k in range(n + 1)] if same else [
+                self.eval_curve(c, t1 + (t0 - t1) * k / n) for k in range(n + 1)
+            ][::-1]
+        if kind == "conic":
+            loc, rd, y, a, b, _ = data
+
+            def ang(p):
+                q = sub(p, loc)
+                return math.atan2(dot(q, y) / b, dot(q, rd) / a)
+
+            a0, a1 = ang(v0), ang(v1)
+            if same:
+                lo, hi = a0, a1
+            else:
+                lo, hi = a1, a0
+            while hi <= lo + 1e-12:
+                hi += 2 * math.pi
+            pts = [self.eval_curve(c, lo + (hi - lo) * k / n) for k in range(n + 1)]
+            return pts if same else pts[::-1]
+        # b-spline: parameter of the vertices by nearest sample
+        deg, pts, knots = data
+        lo, hi = knots[0], knots[-1]
+        ts = [lo + (hi - lo) * k / 400 for k in range(401)]
+        poly = [self.eval_curve(c, t) for t in ts]
+        i0 = min(range(401), key=lambda i: dist(poly[i], v0))
+        i1 = min(range(401), key=lambda i: dist(poly[i], v1))
+        a, b = (i0, i1) if same else (i1, i0)
+        if b <= a:
+            a, b = (0, 400) if dist(v0, v1) < 1e-9 else (min(a, b), max(a, b))
+        sel = [poly[a + (b - a) * k // n] for k in range(n + 1)]
+        return sel if same else sel[::-1]
+
+    def vertex(self, ref):
+        e = self.step.get(ref)
+        if e.type != "VERTEX_POINT":
+            raise ValueError(f"#{ref.n} is {e.type}, not a vertex")
+        return self.point(e.args[1])
+
+    # -- surfaces
+    def surface(self, ref):
+        e = self.step.get(ref)
+        t = e.type
+        if t == "PLANE":
+            loc, axis, rd, y = self.placement(e.args[1])
+            return ("plane", dict(loc=loc, n=axis, rd=rd, y=y))
+        if t == "CYLINDRICAL_SURFACE":
+            loc, axis, rd, y = self.placement(e.args[1])
+            return ("cylinder", dict(loc=loc, axis=axis, rd=rd, y=y, r=float(e.args[2])))
+        if t == "CONICAL_SURFACE":
+            loc, axis, rd, y = self.placement(e.args[1])
+            return (
+                "cone",
+                dict(loc=loc, axis=axis, rd=rd, y=y, r=float(e.args[2]), ang=float(e.args[3])),
+            )
+        if t == "SPHERICAL_SURFACE":
+            loc, axis, rd, y = self.placement(e.args[1])
+            return ("sphere", dict(loc=loc, axis=axis, rd=rd, y=y, r=float(e.args[2])))
+        if t == "TOROIDAL_SURFACE":
+            loc, axis, rd, y = self.placement(e.args[1])
+            return (
+                "torus",
+                dict(loc=loc, axis=axis, rd=rd, y=y, R=float(e.args[2]), r=float(e.args[3])),
+            )
+        if t == "SURFACE_OF_LINEAR_EXTRUSION":
+            curve = self.curve(e.args[1])
+            v = self.step.get(e.args[2])
+            d = self.direction(v.args[1])
+            return ("extrusion", dict(curve=curve, dir=d))
+        raise ValueError(f"unsupported surface #{ref.n}: {t}")
+
+    def surface_distance(self, s, p):
+        """Distance of `p` from the (unbounded) surface."""
+        kind, d = s
+        if kind == "plane":
+            return abs(dot(sub(p, d["loc"]), d["n"]))
+        q = sub(p, d["loc"]) if "loc" in d else None
+        if kind == "cylinder":
+            h = dot(q, d["axis"])
+            rad = norm(sub(q, mul(d["axis"], h)))
+            return abs(rad - d["r"])
+        if kind == "cone":
+            h = dot(q, d["axis"])
+            rad = norm(sub(q, mul(d["axis"], h)))
+            return abs(rad - (d["r"] + h * math.tan(d["ang"]))) * math.cos(d["ang"])
+        if kind == "sphere":
+            return abs(norm(q) - d["r"])
+        if kind == "torus":
+            h = dot(q, d["axis"])
+            rad = norm(sub(q, mul(d["axis"], h)))
+            return abs(math.hypot(rad - d["R"], h) - d["r"])
+        if kind == "extrusion":
+            # remove the extrusion component: the point must lie on the swept curve's plane image
+            ck, cd = d["curve"]
+            lo, hi = (0.0, 1.0)
+            ex = d["dir"]
+            best = float("inf")
+            if ck == "conic":
+                loc, rd, y, a, b, axis = cd
+                # distance in the plane of the ellipse after removing the extrusion direction
+                q2 = sub(p, loc)
+                # project along `ex` onto the curve's plane
+                denom = dot(ex, axis)
+                if abs(denom) < 1e-12:
+                    return float("inf")
+                q2 = sub(q2, mul(ex, dot(q2, axis) / denom))
+                u, w = dot(q2, rd) / a, dot(q2, y) / b
+                # distance to the ellipse by sampling + refinement in the plane (coordinates in length)
+                th = math.atan2(w, u)
+                for _ in range(40):
+                    # Newton on the foot point angle
+                    px, py = a * math.cos(th), b * math.sin(th)
+                    dx, dy = -a * math.sin(th), b * math.cos(th)
+                    ddx, ddy = -a * math.cos(th), -b * math.sin(th)
+                    ex_, ey_ = px - dot(q2, rd), py - dot(q2, y)
+                    f = ex_ * dx + ey_ * dy
+                    fp = dx * dx + dy * dy + ex_ * ddx + ey_ * ddy
+                    if abs(fp) < 1e-14:
+                        break
+                    th -= f / fp
+                px, py = a * math.cos(th), b * math.sin(th)
+                best = math.hypot(px - dot(q2, rd), py - dot(q2, y))
+                # in-plane distance is a lower bound of the perpendicular one (oblique extrusion)
+                return best * abs(denom)
+            deg, pts, knots = cd
+            lo, hi = knots[0], knots[-1]
+            for k in range(0, 801):
+                c = _de_boor(deg, pts, knots, lo + (hi - lo) * k / 800)
+                v = sub(p, c)
+                v = sub(v, mul(ex, dot(v, ex)))
+                best = min(best, norm(v))
+            return best
+        raise ValueError(kind)
+
+    def surface_normal(self, s, p):
+        kind, d = s
+        if kind == "plane":
+            return d["n"]
+        if kind in ("cylinder", "cone"):
+            q = sub(p, d["loc"])
+            h = dot(q, d["axis"])
+            radial = unit(sub(q, mul(d["axis"], h)))
+            if kind == "cylinder":
+                return radial
+            ca, sa = math.cos(d["ang"]), math.sin(d["ang"])
+            return unit(sub(mul(radial, ca), mul(d["axis"], sa)))
+        if kind == "sphere":
+            return unit(sub(p, d["loc"]))
+        if kind == "torus":
+            q = sub(p, d["loc"])
+            h = dot(q, d["axis"])
+            radial = unit(sub(q, mul(d["axis"], h)))
+            tube = add(mul(radial, d["R"]), d["loc"])
+            return unit(sub(p, tube))
+        if kind == "extrusion":
+            ck, cd = d["curve"]
+            ex = d["dir"]
+            # the tangent of the swept curve at the nearest point, crossed with the extrusion axis
+            best, bt = float("inf"), None
+            if ck == "conic":
+                loc, rd, y, a, b, axis = cd
+                for k in range(720):
+                    t = 2 * math.pi * k / 720
+                    c = self.eval_curve(d["curve"], t)
+                    v = sub(p, c)
+                    v = sub(v, mul(ex, dot(v, ex)))
+                    if norm(v) < best:
+                        best, bt = norm(v), t
+                tang = add(mul(rd, -a * math.sin(bt)), mul(y, b * math.cos(bt)))
+            else:
+                deg, pts, knots = cd
+                lo, hi = knots[0], knots[-1]
+                eps = 1e-6 * (hi - lo)
+                for k in range(0, 801):
+                    t = lo + (hi - lo) * k / 800
+                    c = _de_boor(deg, pts, knots, t)
+                    v = sub(p, c)
+                    v = sub(v, mul(ex, dot(v, ex)))
+                    if norm(v) < best:
+                        best, bt = norm(v), t
+                t2 = min(bt + eps, hi)
+                t1 = max(bt - eps, lo)
+                tang = sub(_de_boor(deg, pts, knots, t2), _de_boor(deg, pts, knots, t1))
+            return unit(cross(tang, ex))
+        raise ValueError(kind)
+
+
+def _de_boor(deg, pts, knots, t):
+    n = len(pts) - 1
+    t = min(max(t, knots[deg]), knots[n + 1])
+    k = deg
+    while k < n and t >= knots[k + 1]:
+        k += 1
+    d = [pts[j + k - deg] for j in range(deg + 1)]
+    for r in range(1, deg + 1):
+        for j in range(deg, r - 1, -1):
+            den = knots[j + 1 + k - r] - knots[j + k - deg]
+            a = 0.0 if den == 0 else (t - knots[j + k - deg]) / den
+            d[j] = add(mul(d[j - 1], 1 - a), mul(d[j], a))
+    return d[deg]
+
+
+# ---------------------------------------------------------------------- the checker
+
+UNIT_PREFIX = {"mm": ("MILLI", "METRE"), "cm": ("CENTI", "METRE"), "m": (None, "METRE")}
+
+
+def _refs(value, out):
+    if isinstance(value, Ref):
+        out.append(value)
+    elif isinstance(value, list):
+        for v in value:
+            _refs(v, out)
+    elif isinstance(value, Typed):
+        _refs(value.args, out)
+
+
+def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds=None, kernel_volume=None):
+    """Return a list of problems found in a parsed STEP file (empty means valid)."""
+    problems = []
+    add_problem = problems.append
+
+    # header and schema
+    schema = step.header.get("FILE_SCHEMA")
+    if not schema or "AP242" not in str(schema):
+        add_problem(f"FILE_SCHEMA is not AP242: {schema}")
+
+    # references resolve
+    for e in step.entities.values():
+        refs = []
+        for _, args in e.parts:
+            _refs(args, refs)
+        for r in refs:
+            if r.n not in step.entities:
+                add_problem(f"#{e.n} {e.type}: dangling reference {r}")
+    if problems:
+        return problems
+
+    # units
+    if units in UNIT_PREFIX:
+        prefix, base = UNIT_PREFIX[units]
+        found = False
+        for e in step.of_type("SI_UNIT"):
+            if "LENGTH_UNIT" in e.types():
+                a = e.part("SI_UNIT")
+                if (a[0].upper() if a[0] else None) == prefix and a[1] == base:
+                    found = True
+        if not found:
+            add_problem(f"no length unit {units}")
+
+    geo = Geometry(step)
+    solids = step.of_type("MANIFOLD_SOLID_BREP") + step.of_type("BREP_WITH_VOIDS")
+    solid_entities = {e.n: e for e in solids}
+    if not solids:
+        add_problem("no solid in the file")
+        return problems
+
+    step_faces = []
+    has_void = any("BREP_WITH_VOIDS" in e.types() for e in solids)
+    total_volume = 0.0
+    all_points = []
+    planar_only = True
+
+    def shells_of(e):
+        if "BREP_WITH_VOIDS" in e.types():
+            a = e.part("BREP_WITH_VOIDS")
+            outer = a[1]
+            voids = [step.get(r).args[1] for r in a[2]]  # ORIENTED_CLOSED_SHELL(name, *, shell, orient)
+            return [(outer, True)] + [(v, False) for v in voids]
+        return [(e.args[1], True)]
+
+    for sol in solids:
+        for shell_ref, is_outer in shells_of(sol):
+            shell = step.get(shell_ref)
+            if shell.type != "CLOSED_SHELL":
+                add_problem(f"#{shell.n}: shell is {shell.type}")
+                continue
+            use = {}
+            for fref in shell.args[1]:
+                face = step.get(fref)
+                if face.type != "ADVANCED_FACE":
+                    add_problem(f"#{face.n}: face is {face.type}")
+                    continue
+                surf_ent = step.get(face.args[2])
+                try:
+                    surf = geo.surface(face.args[2])
+                except ValueError as err:
+                    add_problem(str(err))
+                    continue
+                same = face.args[3] == "T"
+                outers = [b for b in face.args[1] if step.get(b).type == "FACE_OUTER_BOUND"]
+                if len(outers) != 1:
+                    add_problem(f"#{face.n}: {len(outers)} outer bounds")
+                    continue
+                loops_pts = []
+                for bref in face.args[1]:
+                    bound = step.get(bref)
+                    loop = step.get(bound.args[1])
+                    bsense = bound.args[2] == "T"
+                    if loop.type == "VERTEX_LOOP":
+                        continue
+                    if loop.type != "EDGE_LOOP":
+                        add_problem(f"#{loop.n}: loop is {loop.type}")
+                        continue
+                    seq = []
+                    for oref in loop.args[1]:
+                        oe = step.get(oref)
+                        if oe.type != "ORIENTED_EDGE":
+                            add_problem(f"#{oe.n}: {oe.type} in a loop")
+                            continue
+                        edge = step.get(oe.args[3])
+                        if edge.type != "EDGE_CURVE":
+                            add_problem(f"#{edge.n}: {edge.type} in a loop")
+                            continue
+                        forward = oe.args[4] == "T"
+                        v0, v1 = edge.args[1], edge.args[2]
+                        start, end = (v0, v1) if forward else (v1, v0)
+                        seq.append((start, end, oe.args[3], forward))
+                        use.setdefault(edge.n, []).append(forward)
+                    # closure
+                    for i, (s, e_, eref, fw) in enumerate(seq):
+                        nxt = seq[(i + 1) % len(seq)]
+                        if e_ != nxt[0]:
+                            add_problem(f"#{loop.n}: loop is not closed between #{eref.n} and #{nxt[2].n}")
+                    # sample the loop in traversal order and check the points lie on both
+                    pts = []
+                    for s, e_, eref, fw in seq:
+                        try:
+                            pp = geo.sample_edge(eref)
+                        except (ValueError, ZeroDivisionError) as err:
+                            add_problem(f"#{eref.n}: {err}")
+                            continue
+                        if not fw:
+                            pp = pp[::-1]
+                        pts += pp[:-1]
+                        # the vertices themselves must lie on the face's surface and on the curve
+                        edge_ent = step.get(eref)
+                        for vr in (edge_ent.args[1], edge_ent.args[2]):
+                            vp = geo.vertex(vr)
+                            vd = geo.surface_distance(surf, vp)
+                            if vd > max(1.0, norm(vp)) * 1e-6 and surf[0] != "extrusion":
+                                add_problem(
+                                    f"face #{face.n}: vertex #{vr.n} is {vd:.3g} off its {surf[0]}"
+                                )
+                            ends = (pp[0], pp[-1])
+                            if min(dist(vp, q) for q in ends) > max(1.0, norm(vp)) * 1e-6:
+                                add_problem(f"edge #{eref.n}: vertex #{vr.n} is off the edge curve")
+                        for p in pp:
+                            d = geo.surface_distance(surf, p)
+                            all_points.append(p)
+                            scale = max(1.0, norm(p)) * 1e-6
+                            if d > scale and surf[0] != "extrusion":
+                                add_problem(
+                                    f"face #{face.n}: edge #{eref.n} point {tuple(round(x, 6) for x in p)} "
+                                    f"is {d:.3g} off its {surf[0]}"
+                                )
+                                break
+                            if d > 1e-4 * max(1.0, norm(p)) and surf[0] == "extrusion":
+                                add_problem(f"face #{face.n}: edge #{eref.n} off the extrusion by {d:.3g}")
+                                break
+                    if not bsense:
+                        pts = pts[::-1]
+                    loops_pts.append((bound.type if hasattr(bound, "type") else "", pts, step.get(bref).type))
+                step_faces.append((face.n, surf[0], same))
+                if surf[0] != "plane":
+                    planar_only = False
+                # orientation: the outer loop's vector area against the surface normals
+                for _, pts, btype in loops_pts:
+                    if btype != "FACE_OUTER_BOUND" or len(pts) < 3:
+                        continue
+                    va = (0.0, 0.0, 0.0)
+                    o = pts[0]
+                    for i in range(1, len(pts) - 1):
+                        va = add(va, cross(sub(pts[i], o), sub(pts[i + 1], o)))
+                    va = mul(va, 0.5)
+                    perimeter = sum(dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
+                    if norm(va) > 1e-6 * perimeter**2:
+                        avg = (0.0, 0.0, 0.0)
+                        for p in pts[:: max(1, len(pts) // 12)]:
+                            try:
+                                n = geo.surface_normal(surf, p)
+                            except (ValueError, ZeroDivisionError):
+                                continue
+                            avg = add(avg, n)
+                        if norm(avg) > 1e-9:
+                            outward = avg if same else mul(avg, -1.0)
+                            if dot(va, outward) <= 0:
+                                add_problem(
+                                    f"face #{face.n} ({surf[0]}): outward normal disagrees with its boundary loop"
+                                )
+                # planar volume contribution
+                if surf[0] == "plane":
+                    for _, pts, btype in loops_pts:
+                        if len(pts) < 3:
+                            continue
+                        # signed tetrahedra to the origin; the loop orientation already carries
+                        # the hole sign (inner loops run clockwise)
+                        vol = 0.0
+                        for i in range(len(pts)):
+                            vol += dot(pts[0], cross(pts[i], pts[(i + 1) % len(pts)]))
+                        total_volume += vol / 6.0
+            # shell closure: each edge used twice, once per direction
+            for en, uses in use.items():
+                if len(uses) != 2 or uses[0] == uses[1]:
+                    add_problem(f"shell #{shell.n}: edge #{en} used {uses}")
+
+    if kernel_faces is not None:
+        if len(step_faces) != len(kernel_faces):
+            add_problem(f"{len(step_faces)} STEP faces, the kernel has {len(kernel_faces)}")
+        else:
+            counts = {}
+            for _, k, _ in step_faces:
+                counts[k] = counts.get(k, 0) + 1
+            for k in ("cylinder", "cone", "sphere", "torus"):
+                want = sum(1 for f in kernel_faces if f["surface"] == k)
+                if counts.get(k, 0) < want:
+                    add_problem(f"{counts.get(k, 0)} {k} faces in the file, the kernel has {want}")
+    if kernel_solids is not None and len(solids) != kernel_solids:
+        add_problem(f"{len(solids)} solids in the file, the kernel has {kernel_solids}")
+    if kernel_bounds is not None and all_points:
+        lo, hi = kernel_bounds
+        diag = dist(lo, hi)
+        flo = tuple(min(p[i] for p in all_points) for i in range(3))
+        fhi = tuple(max(p[i] for p in all_points) for i in range(3))
+        for a, b in zip(lo + hi, flo + fhi):
+            if abs(a - b) > 0.02 * diag:
+                add_problem(f"bounding box differs: kernel {lo, hi}, file {flo, fhi}")
+                break
+    if kernel_volume is not None and planar_only and not has_void:
+        if abs(total_volume - kernel_volume) > 1e-6 * max(abs(kernel_volume), 1e-300):
+            add_problem(f"planar volume {total_volume} differs from the kernel's {kernel_volume}")
+    return problems
+
+
+def check_text(text, **kw):
+    return check(StepFile(text), **kw)
