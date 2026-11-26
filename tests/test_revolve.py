@@ -435,12 +435,6 @@ def test_cylinder_halved_through_its_axis(s):
     assert _vol(js.difference(cyl, cutter)) == pytest.approx(PI * s**3, rel=0.01)
 
 
-@pytest.mark.xfail(
-    reason="a cutter face coplanar with part of a partial-sweep end cap and crossing the "
-    "interior elsewhere: pre-existing planar limitation (an L-shaped box minus a "
-    "half-space flush with its inner wall fails the same way); see run-status Step 4",
-    strict=False,
-)
 @pytest.mark.parametrize("name", ["x>0", "y>0", "x<0"])
 def test_partial_tube_cut_flush_with_a_cap_plane(name):
     tube = _partial_tube(1.5 * PI)
@@ -449,7 +443,8 @@ def test_partial_tube_cut_flush_with_a_cap_plane(name):
         "y>0": js.cuboid(10.0, 10.0, 10.0).translate(-5.0, 0.0, -5.0),
         "x<0": js.cuboid(10.0, 10.0, 10.0).translate(-10.0, -5.0, -5.0),
     }
-    assert _vol(js.difference(tube, boxes[name])) > 0.0
+    remaining = {"x>0": 1.5 * PI, "y>0": 0.75 * PI, "x<0": 0.75 * PI}[name]
+    assert _vol(js.difference(tube, boxes[name])) == pytest.approx(remaining, rel=0.01)
 
 
 @pytest.mark.parametrize("s", SCALES)

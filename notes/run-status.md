@@ -1495,3 +1495,57 @@ unioned on top. Problems found on the way and fixed:
 Spec (geometry §3.5/§3.7/transform table, python-api, boolean-ops §3.2), coverage matrices,
 remaining-work, AGENTS.md and the run report `notes/unsupervised-2026-11-26-revolve-torus.md`.
 Final counts: cargo test 205 passed / 2 ignored; pytest 1333 collected, 0 failures, 28 xfailed.
+
+---
+
+# Run 2026-11-26 — coincident partial overlap (`agent/coincident-partial`)
+
+- **Start:** 2026-11-26T13:11:00Z. Budget 6 steps / 16 commits / 4 h.
+- **Baseline (main `d3ed714`):** cargo test 205 passed / 2 ignored; pytest 1333 collected, 0
+  failures, 28 xfailed (~2 min).
+
+### Step 1 — probe matrix and diagnosis (done)
+
+`tests/test_coincident_partial.py`: 27 pairs of planar and curved-outline solids (inclusion-
+exclusion volumes), each in union, a−b, b−a and intersection, at scales 1, 1e-3, 1e3, plus the
+partial-tube flush cases. Operands are built directly at the test scale (a boolean result
+cannot be scaled). At baseline 48 of the 108 unit-scale cells fail (49 xfail rows x scales
+below); the controls (cube corner/edge overlaps, stacked cubes) pass.
+
+| Group (cells) | Symptom | Root cause |
+|---|---|---|
+| L / T shape minus a flush half-space or box (L-half-space-x/y, T-half-space-x/y, T-box, L-box-flush-*; 24) | `open result: edge N has 1 coedges` | (a) a cut line that runs partly along a face's own boundary is not split at the boundary vertex where it leaves it, so the DCEL sees a doubled boundary edge (`hes=18 area=0`); (b) the group pass (`merge_coplanar_group`) outlines only the two coplanar faces and assumes the rest of each face lies outside the other solid, but the cutter face crosses the L's interior; (c) B's corner vertices that land on A's vertices stay distinct, so the faces of the two operands never share the edge |
+| T-half-space-y-flush-bar-wall (4) | open result, 3 coedges | one cutter face is coplanar with two separate faces of A; `pairs` keeps only the first partner |
+| stairs-overlapping-front (4) | `cut pcurve leaves its face uv domain` | `split_edges` reuses an existing edge for a piece but gives it the parent's pcurve (a different curve/parameter range) |
+| block-in-pocket-flush-rim (4) | pcurve inconsistent | same as above |
+| disc-on-plate-edge / disc-on-square-side / boss-over-plate-edge / stadiums-shifted / stadium-over-square (17) | `coplanar faces with curved outlines that overlap only partly are not implemented`, or pcurve/open results | §7.6: the curved rim has no cut where the outlines cross (Step 3) |
+| stadium-over-square-aligned b-a | `Difference had no effect although ... vertex strictly inside` | no-effect check ignores a coplanar curved overlap |
+| L-slab-flush-both-walls (touching slab) | open result, 6 coedges | touching only; difference of touching solids (kept as an xfail) |
+
+Scaled-only baseline failure: `disc-on-plate-edge-aligned` a−b at 1e-3.
+
+### Steps 2-5 — fixes, curved outlines, partial sweeps, scales, examples (done)
+
+Fixes in `src/boolean.rs`:
+- cut lines are split at the boundary vertices of either face on their line (`vertices_on_line`),
+  so a cut that runs partly along a face's own boundary (the L's inner wall) no longer doubles
+  the boundary edge;
+- a coplanar pair whose remainder lies inside the other solid (`remainder_inside_other`), a face
+  flush with several faces of the other operand, and every curved coplanar pair that overlaps
+  only partly are resolved per cell with the §7.1 table (`partial_cell_rule`, spec §7);
+- coincident corner vertices of such pairs are welded and duplicate straight edges merged
+  (`weld_coincident_vertices`, `weld_duplicate_edges`), cut/coedge pcurves recomputed;
+- `split_edges`: a piece that reuses an existing edge now keeps that edge's direction (it was
+  always Forward) and gets a pcurve that traces it (it got the parent's, which only worked while
+  the polygon was doubled); seam coedges keep their side of the angular chart;
+- `pcurve_for_edge_on_face` uses the whole line's domain, consistent with the edge's `t`.
+Rejected: giving sphere cuts exact boundary parameters in `plane_ellipse_clipped_cuts` (broke the
+sphere box cuts in `test_revolve`); reverted.
+
+Results: planar matrix (all ops, 1e-6..1e6) and curved matrix (1e-3..1e3) pass except the three
+documented groups; the revolve xfail `test_partial_tube_cut_flush_with_a_cap_plane` and the L-shaped
+flush case pass; cone sweeps pass. Stalls: disc with its centre on the plate's wall (a-b,
+intersection: the rim arc is one edge, its middle on the plate's boundary), the disc/plate-edge
+case at 1e-3, sphere/torus sweeps cut by a plane through the axis.
+Final counts: cargo test 205 passed / 2 ignored; pytest 1860 collected, 0 failures, 35 xfailed,
+8 xpassed (non-strict xfails), 1 skipped.

@@ -391,8 +391,21 @@ Notes:
   not an error.
 - Coincident groups whose outline has **curves**, or that lie on a cylinder,
   cone or sphere, are resolved by whole-outline rules rather than outline
-  algebra (§7.6). Only a partial overlap of two coplanar curved outlines
-  remains `Unsupported`.
+  algebra (§7.6).
+- **Cell rule.** The outline algebra treats each member face as wholly outside
+  the other solid wherever it leaves the other face's outline. That fails when
+  the face crosses the other solid's interior elsewhere (an L-shaped solid minus
+  a half-space flush with its inner wall: the cutter's face is far larger than
+  the wall it is flush with) or when the other operand has several faces in the
+  plane. Such groups, and every coplanar pair with a curved outline that overlaps
+  only partly, skip the merge: both faces are split by the cuts that the other
+  operand's walls already make in them, so each cell lies wholly on or off the
+  other face. A cell on the other face follows the §7.1 table (union/intersection,
+  aligned: A's copy is kept and B's dropped; difference, anti-aligned: A's kept,
+  B's dropped; the other combinations drop both); a cell off it is classified
+  against the other solid like any other cell. Coincident corners of the two
+  operands are welded to one vertex and duplicate straight edges between them to
+  one edge, so the faces of both operands share the edges along the outline.
 - The reference cases for partial overlap are the overlapping-cube union and
   intersection in `acceptance.md` §8.
 
