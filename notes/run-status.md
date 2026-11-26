@@ -1380,3 +1380,14 @@ Counts: cargo 201 / 2 ignored; pytest all green.
 Edge helpers generalised: `edge_ssi_curve` (arc, line or exact conic) feeds
 `edge_trace_on_surface`; `weld_equal_rims` already worked on any rim.
 Counts: cargo 201 / 2 ignored; pytest all green.
+
+### Step 6 — scale checks and end-to-end (done)
+
+`tests/test_ellipse_pairs.py` runs at 1, 1e-3, 1e3 (the elliptical-wall pairs, 36 cells);
+`tests/test_scale_curved.py` gained three oval cases over 1e-6 … 1e6 (a stretched cylinder
+cut by a slab, stacked equal ovals, an oval boss on a plate: 33 cells). End-to-end
+(`tests/test_non_uniform_scale.py`, each at three scales): a rounded-rectangle plate stretched
+(3, 2, 1) with an oval hole; a cylinder flattened to an oval standing on a block with a label
+engraved in the block's side; a convex-hull die body with an oval boss unioned onto its top
+face. No scale-dependent failure: nothing needed an epsilon.
+Counts: cargo 201 / 2 ignored; pytest 1175 collected, 0 failures, 28 xfail, 113 s.

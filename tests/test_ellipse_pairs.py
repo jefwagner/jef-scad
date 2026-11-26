@@ -6,6 +6,7 @@ cylinder with a crossing axis is an unsupported surface pair with a clear error.
 Reference volumes are midpoint integrals of the exact indicators.
 """
 
+import functools
 import math
 
 import numpy as np
@@ -93,29 +94,39 @@ UNSUPPORTED = {
 }
 
 
+SCALES = (1.0, 1e-3, 1e3)
+
+
+@functools.lru_cache(maxsize=None)
+def reference_volume(name):
+    op, a, b, _ = CASES[name]()
+    return integrate(op, a, b, n=240)
+
+
 def _params():
     out = []
     for name in CASES:
-        marks = []
-        if name in KNOWN:
-            marks.append(pytest.mark.xfail(reason=KNOWN[name], strict=False))
-        out.append(pytest.param(name, marks=marks, id=name))
+        for s in SCALES:
+            marks = []
+            key = name if s == 1.0 else (name, s)
+            if key in KNOWN:
+                marks.append(pytest.mark.xfail(reason=KNOWN[key], strict=False))
+            out.append(pytest.param(name, s, marks=marks, id=name if s == 1.0 else f"{name}-{s:g}"))
     return out
 
 
-@pytest.mark.parametrize("name", _params())
-def test_elliptical_wall_pair(name):
+@pytest.mark.parametrize("name,s", _params())
+def test_elliptical_wall_pair(name, s):
     op, a, b, solids = CASES[name]()
-    node = getattr(js, op)(a[0], b[0])
+    node = getattr(js, op)(a[0].scale(s, s, s), b[0].scale(s, s, s))
     if solids == 0:
         assert node.num_solids() == 0
         return
-    expected = integrate(op, a, b, n=240)
     mesh = node.mesh()
     assert mesh.is_watertight()
     assert mesh.is_manifold()
     assert node.num_solids() == solids
-    assert mesh.volume() == pytest.approx(expected, rel=0.01)
+    assert mesh.volume() / s**3 == pytest.approx(reference_volume(name), rel=0.01)
 
 
 @pytest.mark.parametrize("name", list(UNSUPPORTED))

@@ -174,7 +174,34 @@ def sphere_minus_sphere_symmetric(s):
     return js.difference(big, small), 4.0 / 3.0 * math.pi * 125.0 - lens, 1
 
 
+def stretched_cylinder_slab(s):
+    """A cylinder stretched (1.5, 0.8, 1) and cut by a slab through the middle."""
+    solid = js.cylinder(1.0, 1.0).scale(1.5 * s, 0.8 * s, s)
+    slab = js.cuboid(0.4 * s, 4.0 * s, 4.0 * s).translate(-0.2 * s, -2.0 * s, -1.0 * s)
+    area = math.pi * 1.5 * 0.8
+    # the strip |x| < 0.2 of the ellipse is removed: 2 * int_{-0.2}^{0.2} 0.8 sqrt(1 - (x/1.5)^2) dx
+    strip = 2.0 * 0.8 * (
+        0.2 * math.sqrt(1 - (0.2 / 1.5) ** 2) + 1.5 * math.asin(0.2 / 1.5)
+    )
+    return js.difference(solid, slab), area - strip, 2
+
+
+def stacked_equal_ovals_union(s):
+    a = js.cylinder(1.0, 1.0).scale(1.5 * s, 0.8 * s, s)
+    b = js.cylinder(1.0, 1.0).scale(1.5 * s, 0.8 * s, s).translate(0.0, 0.0, s)
+    return js.union(a, b), 2.0 * math.pi * 1.5 * 0.8, 1
+
+
+def oval_boss_on_plate(s):
+    plate = js.cuboid(4.0 * s, 4.0 * s, 1.0 * s).translate(-2.0 * s, -2.0 * s, 0.0)
+    boss = js.cylinder(1.0, 1.0).scale(1.0 * s, 0.5 * s, 0.6 * s).translate(0.3 * s, 0.2 * s, 1.0 * s)
+    return js.union(plate, boss), 16.0 + math.pi * 0.5 * 0.6, 1
+
+
 CASES = {
+    "stretched-cylinder-slab": stretched_cylinder_slab,
+    "stacked-equal-ovals-union": stacked_equal_ovals_union,
+    "oval-boss-on-plate": oval_boss_on_plate,
     "bar-off-axis-bore": bar_off_axis_bore,
     "spheres-5-3-symmetric": sphere_minus_sphere_symmetric,
     "boss-union": boss_union,

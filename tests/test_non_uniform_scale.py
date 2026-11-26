@@ -177,3 +177,62 @@ def test_unsupported_scale_names_the_missing_piece(name):
     with pytest.raises((RuntimeError, ValueError)) as exc:
         build().mesh()
     assert fragment in str(exc.value).lower(), str(exc.value)
+
+
+# --------------------------------------------------------- end to end
+
+SCALES = (1.0, 1e-3, 1e3)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_stretched_plate_with_rounded_ends_and_an_oval_hole(s):
+    """A rounded rectangle extruded, stretched (3, 2, 1), with an oval hole."""
+    plate = js.extrude(rounded_rect(), 0.5).scale(3 * s, 2 * s, s)
+    hole = js.cylinder(1.0, 2.0).scale(1.0 * s, 0.5 * s, s).translate(2.4 * s, 1.0 * s, -0.5 * s)
+    result = js.difference(plate, hole)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    expected = (RR_AREA * 6.0 - PI * 0.5) * 0.5
+    assert mesh.volume() / s**3 == pytest.approx(expected, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_flattened_boss_on_a_block_and_a_label_on_its_side(s):
+    """A cylinder flattened to an oval standing on a block; a label engraved in the
+    block's side face."""
+    from jefscad import dice
+
+    block = js.cuboid(4.0 * s, 4.0 * s, 1.0 * s).translate(-2.0 * s, -2.0 * s, 0.0)
+    boss = js.cylinder(0.8, 1.0).scale(1.0 * s, 0.5 * s, 0.6 * s).translate(0.0, 0.0, 0.7 * s)
+    part = js.union(block, boss)
+    side = next(
+        f
+        for f in part.faces()
+        if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (1.0, 0.0, 0.0)))
+    )
+    label = js.font_text(FONT, "A", target_size=0.6 * s, margin=0.1)
+    depth = 0.05 * s
+    result = dice.engrave_on_face(part, side, label, depth=depth)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    oval_above = PI * 0.8 * 1.0 * 0.5 * 0.5 * 0.6  # boss area x the part above the block
+    assert part.mesh().volume() / s**3 == pytest.approx(16.0 + oval_above, rel=0.01)
+    assert part.mesh().volume() - mesh.volume() == pytest.approx(label.area() * depth, rel=0.03)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_oval_boss_on_a_die_body(s):
+    """A cube-shaped convex hull with an oval boss unioned onto its top face."""
+    cube = [(x, y, z) for x in (0.0, 20.0) for y in (0.0, 20.0) for z in (0.0, 20.0)]
+    body = js.convex_hull([(x * s, y * s, z * s) for x, y, z in cube])
+    boss = js.cylinder(1.0, 1.0).scale(6.0 * s, 3.0 * s, 2.0 * s).translate(10.0 * s, 10.0 * s, 20.0 * s)
+    result = js.union(body, boss)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert mesh.volume() / s**3 == pytest.approx(8000.0 + PI * 6.0 * 3.0 * 2.0, rel=0.01)
