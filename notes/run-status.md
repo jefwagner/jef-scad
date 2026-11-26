@@ -1408,3 +1408,19 @@ Start 2026-11-26T02:52:16Z. Budget 7 steps / 18 commits / 5 h. Baseline on main
 `AttributeError: module 'jefscad' has no attribute 'revolve'` for all (root cause
 1: no binding/node/compiler path). Torus cases (7) additionally need the Torus
 surface (Step 3); line/sphere cases (14) and the four error cases are Step 2.
+
+### Step 2 — revolve for line and sphere profiles (done)
+
+`src/revolve.rs` (`build_revolve`), `js.revolve(path, angle_rad=tau)`, `Primitive::Revolve`.
+Each profile segment becomes one surface: line ∥ axis → Cylinder, ⟂ axis → Plane (disk or
+annulus, one face across all spans), oblique → Cone (axis ±z; chart u = 2π − θ when the
+cone opens downward), arc centred on the axis → Sphere (split at its equator, pole pairs as
+in `sphere()`). Curved faces are split into angular spans of ≤ π (the existing cylinder /
+cone / sphere arrangement); loop = [start circle fwd, end-angle seam fwd, end circle rev,
+start-angle seam rev] always CCW seen from outside, face sense from the natural normal.
+Partial sweeps add two planar caps (+ shared edges along the axis for axis segments).
+Errors: Bézier / elliptical profile segments, arcs off the axis (torus: Step 3),
+profile crossing the axis, holes/several contours, non-uniform scale (message names the
+ellipsoid/elliptic torus).
+Observed: a revolved cone cut by a box corner at (0.2, 0.1, 0.4) fails with "open
+boundary" for `js.cone` too (pre-existing, not revolve-specific); the tests use another cutter.

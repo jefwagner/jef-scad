@@ -158,9 +158,7 @@ MUST_ERROR = {
 
 # Cases that fail today, with the step that fixes them (removed as steps land).
 _TORUS = {"torus", "torus-180", "torus-90", "half-torus", "stadium-ring", "torus-rotated", "torus-scaled"}
-PENDING = {n: "Step 2: js.revolve does not exist" for n in CASES if n not in _TORUS}
-PENDING.update({n: "Step 3: Torus surface" for n in _TORUS})
-PENDING.update({n: "Step 2: js.revolve does not exist" for n in MUST_ERROR})
+PENDING = {n: "Step 3: Torus surface" for n in _TORUS}
 
 
 def _params(table):
@@ -190,3 +188,67 @@ def test_revolve_unsupported_names_the_missing_piece(name):
     with pytest.raises((RuntimeError, ValueError, AttributeError)) as exc:
         build().mesh()
     assert fragment in str(exc.value).lower(), str(exc.value)
+
+
+# ---------------------------------------------------------------- booleans
+
+SCALES = (1.0, 1e-3, 1e3)
+
+
+def _rect_profile():
+    return poly((0, 0), (1, 0), (1, 2), (0, 2))
+
+
+def _vol(node):
+    mesh = node.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    return mesh.volume()
+
+
+# (revolve builder, primitive builder, cutter box (dx,dy,dz) and its offset)
+PAIRS = {
+    "cylinder": (
+        lambda: js.revolve(_rect_profile()),
+        lambda: js.cylinder(1.0, 2.0),
+        (1.0, 1.0, 1.0, 0.3, -0.2, 0.9),
+    ),
+    "cone": (
+        lambda: js.revolve(poly((0, 0), (1, 0), (0, 2))),
+        lambda: js.cone(1.0, 2.0),
+        (1.0, 1.0, 1.0, -0.5, -0.5, 0.4),
+    ),
+    "sphere": (
+        lambda: js.revolve(half_disc()),
+        lambda: js.sphere(1.0),
+        (1.0, 1.0, 1.0, 0.1, 0.2, 0.3),
+    ),
+}
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("name", sorted(PAIRS))
+def test_revolve_matches_primitive_under_a_box_cut(name, s):
+    rev, prim, (bx, by, bz, ox, oy, oz) = PAIRS[name]
+    cutter = js.cuboid(bx, by, bz).translate(ox, oy, oz).scale(s)
+    a = js.difference(rev().scale(s), cutter)
+    b = js.difference(prim().scale(s), cutter)
+    assert _vol(a) == pytest.approx(_vol(b), rel=2e-3)
+    assert a.num_solids() == b.num_solids()
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_partial_tube_cut_by_a_box(s):
+    tube = js.revolve(poly((1, 0), (2, 0), (2, 1), (1, 1)), 1.5 * PI).scale(s)
+    cutter = js.cuboid(1.3, 4.0, 4.0).translate(0.35, 0.25, 0.5).scale(s)
+    result = js.difference(tube, cutter)
+    assert _vol(result) < _vol(tube)
+    assert _vol(result) > 0.0
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_hollowed_revolved_cylinder(s):
+    outer = js.revolve(_rect_profile()).scale(s)
+    bore = js.cylinder(0.4, 3.0).translate(0, 0, -0.5).scale(s)
+    result = js.difference(outer, bore)
+    assert _vol(result) == pytest.approx(PI * (1 - 0.16) * 2.0 * s**3, rel=0.01)

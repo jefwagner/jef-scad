@@ -39,6 +39,7 @@ enum Primitive {
     Cuboid { dx: f64, dy: f64, dz: f64 },
     Extrude { path: usize, height: f64 },
     Pyramid { path: usize, height: f64 },
+    Revolve { path: usize, angle: f64 },
     Cylinder { radius: f64, height: f64 },
     Cone { radius: f64, height: f64 },
     Sphere { radius: f64 },
@@ -340,6 +341,11 @@ fn fmt_primitive_expr(arena: &AuthoringArena, primitive: &Primitive) -> String {
             fmt_path_expr(arena, *path),
             fmt_f64(*height)
         ),
+        Primitive::Revolve { path, angle } => format!(
+            "revolve(path={}, angle_rad={})",
+            fmt_path_expr(arena, *path),
+            fmt_f64(*angle)
+        ),
         Primitive::Cylinder { radius, height } => format!(
             "cylinder(radius={}, height={})",
             fmt_f64(*radius),
@@ -368,6 +374,11 @@ fn fmt_primitive_header(arena: &AuthoringArena, primitive: &Primitive) -> String
             "pyramid(path={}, height={})",
             fmt_path_inline_summary(arena, *path),
             fmt_f64(*height)
+        ),
+        Primitive::Revolve { path, angle } => format!(
+            "revolve(path={}, angle_rad={})",
+            fmt_path_inline_summary(arena, *path),
+            fmt_f64(*angle)
         ),
         Primitive::Hull { points } => {
             format!("convex_hull(points={})", fmt_hull_points(points, Some(4)))
@@ -783,6 +794,16 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
                             .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
                     };
                     build_pyramid(&mut ctx, &data, height, xform)?
+                }
+                Primitive::Revolve { path, angle } => {
+                    let data = {
+                        let a = arena().lock().expect("authoring arena poisoned");
+                        a.paths
+                            .get(path)
+                            .cloned()
+                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                    };
+                    crate::revolve::build_revolve(&mut ctx, &data, angle, xform)?
                 }
                 Primitive::Cylinder { radius, height } => {
                     build_cylinder_exact(&mut ctx, radius, height, xform)?
@@ -1789,6 +1810,18 @@ fn extrude(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (path, angle_rad=std::f64::consts::TAU))]
+fn revolve(path: &PyPath2D, angle_rad: f64) -> PyResult<PyNode> {
+    with_path(path.id, |p| p.clone().finish()).map_err(to_pyerr)?;
+    Ok(PyNode::wrap(push_node(NodeData::Primitive(
+        Primitive::Revolve {
+            path: path.id,
+            angle: angle_rad,
+        },
+    ))))
+}
+
+#[pyfunction]
 fn pyramid(path: &PyPath2D, height: f64) -> PyResult<PyNode> {
     with_path(path.id, |p| p.clone().finish()).map_err(to_pyerr)?;
     Ok(PyNode::wrap(push_node(NodeData::Primitive(
@@ -1904,6 +1937,7 @@ fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(select_closest_to, m)?)?;
     m.add_function(wrap_pyfunction!(select_contains, m)?)?;
     m.add_function(wrap_pyfunction!(extrude, m)?)?;
+    m.add_function(wrap_pyfunction!(revolve, m)?)?;
     m.add_function(wrap_pyfunction!(pyramid, m)?)?;
     m.add_function(wrap_pyfunction!(font_glyph, m)?)?;
     m.add_function(wrap_pyfunction!(font_text, m)?)?;

@@ -36,6 +36,7 @@ pub mod predicates;
 pub mod quality;
 pub mod raycast;
 pub mod refine;
+pub mod revolve;
 pub mod solver;
 pub mod tolerance;
 
