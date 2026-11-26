@@ -425,3 +425,17 @@ def test_every_number_is_a_real(tmp_path):
     step = StepFile(export(js.cylinder(radius=1.0, height=2.0), tmp_path))
     for e in step.of_type("CARTESIAN_POINT") + step.of_type("DIRECTION"):
         assert all(isinstance(c, float) for c in e.args[1])
+
+
+def test_a_non_finite_coordinate_is_a_named_error(tmp_path):
+    with pytest.raises(ValueError, match="non-finite"):
+        export(js.cuboid(1, 1, 1).translate(float("nan"), 0, 0), tmp_path)
+
+
+def test_the_file_round_trips_through_the_reader_for_every_corpus_part(tmp_path):
+    """Entity ids are unique and every entity parses (the reader raises otherwise)."""
+    for name in ("cylinder", "extruded-bezier", "solid-with-a-void"):
+        text = export(CORPUS[name](), tmp_path)
+        step = StepFile(text)
+        ids = [int(line.split("=")[0].strip()[1:]) for line in text.splitlines() if line.startswith("#")]
+        assert len(ids) == len(set(ids)) == len(step.entities)

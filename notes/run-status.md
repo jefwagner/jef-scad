@@ -1627,3 +1627,19 @@ tolerance, named errors).
   apt lists); installing another package (`gmsh`) to get an OpenCascade reader was refused by the permission
   classifier and was not pursued. So the OCP gate is unavailable here; the manual FreeCAD procedure goes in
   `notes/step-validation.md`.
+
+### Steps 2-5 — writer, topology, colors, units, validation (done)
+
+- `src/step.rs`: the writer (allocator, `step_real` with a `.` or exponent, header, AP242 product structure,
+  units and uncertainty, geometry, topology, styled items) and `Node.export_step(path, units="mm", name=None)`.
+  Mapping in `spec/meshing-export.md` §6.4. `same_sense` is computed per face from the STEP surface's natural
+  normal against the outward normal at a boundary point; degenerate pole/apex edges are not written; a pole
+  cap is a `VERTEX_LOOP`; inner shells are written inside out with bounds `.F.` and `ORIENTED_CLOSED_SHELL(.F.)`.
+- Everything in the corpus (28 parts x scales 1, 1e-3, 1e3) passed the reader at the first or second try; the
+  failures on the way were test-building mistakes (an engraving of three faces hits an old kernel limitation,
+  two path constructions), and the reader's own bugs (a void shell's argument position, a simple versus complex
+  B-spline form, the vertex-on-surface check, bound orientation `.F.`).
+- Findings: no exporter bug showed up in the in-repo reader; the real risk is conventions a real CAD kernel is
+  stricter about (see `notes/step-validation.md`), which could not be tested here.
+- Final counts: cargo test 218 passed / 2 ignored; pytest 2279 collected, 0 failures, 35 xfailed, 8 xpassed,
+  46 skipped; fmt and clippy clean.

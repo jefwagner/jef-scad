@@ -206,6 +206,40 @@ it must not do so accidentally in the face-local split/flip path.
 - No materials, groups, or texture coordinates required. UVs MAY be written as
   `vt`.
 
+### 6.4 STEP (AP242)
+
+`Node.export_step` (`src/step.rs`) writes the b-rep, not the mesh: schema
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }`, an
+`ADVANCED_BREP_SHAPE_REPRESENTATION` of `MANIFOLD_SOLID_BREP`s (or `BREP_WITH_VOIDS` for a
+solid with inner shells), the length unit as `SI_UNIT(.MILLI.,.METRE.)` by default.
+
+| Kernel | STEP |
+|---|---|
+| `Vertex`, `Edge`, `CoEdge`, `Loop`, `Face`, `Shell`, `Solid` | `VERTEX_POINT`, `EDGE_CURVE(v0, v1, curve, same_sense)`, `ORIENTED_EDGE`, `EDGE_LOOP` / `VERTEX_LOOP`, `ADVANCED_FACE` with `FACE_OUTER_BOUND` / `FACE_BOUND`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS` |
+| `Curve3::Line`, `SsiKind::Line` | `LINE` |
+| `Curve3::Arc`, a circular `SsiKind::Ellipse` | `CIRCLE` (the kernel's `axis`, `ref_dir`, same parameter) |
+| `SsiKind::Ellipse` | `ELLIPSE` (`a` along `ref_dir`, `b` along `normal x ref_dir`, same parameter) |
+| `Curve3::Quad` / `Cubic` | `B_SPLINE_CURVE_WITH_KNOTS`, degree 2 / 3, knots `(0, 1)` with full multiplicity |
+| `Curve3::Numeric` | **named error** (`Unsupported`): no exact STEP form |
+| `Plane` | `PLANE` (axis = `u_dir x v_dir`, reference = `u_dir`) |
+| `Extrusion`: line / arc profile | `PLANE` / `CYLINDRICAL_SURFACE` (a wall is that plane or cylinder) |
+| `Extrusion`: ellipse / Bezier profile | `SURFACE_OF_LINEAR_EXTRUSION` with the profile as `ELLIPSE` / B-spline and the wall's `dir` |
+| `Cylinder`, `Cone`, `Sphere`, `Torus` | `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (radius 0 at the apex placement, semi-angle = half angle), `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` |
+| face `Color` | `STYLED_ITEM` -> `PRESENTATION_STYLE_ASSIGNMENT` -> `SURFACE_STYLE_USAGE` -> `SURFACE_SIDE_STYLE` -> `SURFACE_STYLE_FILL_AREA` -> `FILL_AREA_STYLE_COLOUR` -> `COLOUR_RGB` |
+
+Conventions that matter and were checked by an independent reader (`tests/step_reader.py`):
+
+- `same_sense` is found per face: the STEP surface's natural normal (ISO 10303-42: `Su x Sv`; outward
+  for cylinder, cone, sphere, torus) against the face's outward normal at a point of its boundary, so a
+  mirrored extrusion (whose arc wall has an inward natural normal in the kernel) is still right.
+- A loop is counter-clockwise seen from the outward normal. A solid's inner shells are written inside
+  out (every `same_sense` flipped, bounds with orientation `.F.`) and referenced by
+  `ORIENTED_CLOSED_SHELL(.F.)`, as `BREP_WITH_VOIDS` requires.
+- Degenerate (zero-length) edges, a sphere pole or a cone apex, are not written: the loop closes at the
+  shared vertex. A loop with nothing else is a `VERTEX_LOOP`. A seam is one edge used twice in one loop.
+- Reals always contain a `.`; the context's uncertainty is `1e-9` of the bounding-box diagonal; the
+  numbers are never scaled by `units`.
+
 ### 6.3 Readers (for tests)
 
 Implement `read_stl(path) -> Result<Mesh>` for both binary and ASCII. Tests use it

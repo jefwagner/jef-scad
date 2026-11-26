@@ -9,7 +9,7 @@ extrusions/revolutions, transforms, union/intersection/difference, selection) an
 compiled to a b-rep that is meshed only at export time, so a circle stays an
 analytic circle (or an exact ellipse) under non-uniform scaling. It targets
 OpenSCAD’s delayed-meshing faceting and its coincident-face slivers, with a
-STEP-mappable surface taxonomy (STEP export itself is a later track). The target
+STEP-mappable surface taxonomy (`Node.export_step` writes AP242 B-reps). The target
 application is a 3D-printable D&D die face with a font glyph engraved into one
 cuboid face.
 
@@ -37,9 +37,9 @@ ray-surface intersection, point-in-solid, and DCEL cycle enumeration are built
 and tested standalone before being assembled.
 
 **Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
-viewer/color/diagnostics tracks, and scale-robust planar booleans, arc profiles, coincident faces, curved–curved pairs non-uniform scale of extrusions/cylinders, revolve, the torus, coplanar partial overlaps and b-rep transforms of boolean results (see
-`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 213
-passed / 2 ignored and `pytest` 2173 collected, 0 failures, 35 xfailed, 46 skipped (~5 min). `notes/remaining-work.md`
+viewer/color/diagnostics tracks, and scale-robust planar booleans, arc profiles, coincident faces, curved–curved pairs non-uniform scale of extrusions/cylinders, revolve, the torus, coplanar partial overlaps, b-rep transforms of boolean results and STEP export (see
+`notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 218
+passed / 2 ignored and `pytest` 2279 collected, 0 failures, 35 xfailed, 46 skipped (~5 min). `notes/remaining-work.md`
 is the roadmap; no `goal.md` exists between runs.
 
 ## System layout
