@@ -173,6 +173,20 @@ Found by the scaled matrix (`tests/test_plane_curved.py`); each fixed, none an e
 | `brep.rs::face_uv_contours` | 16 samples per pcurve | 64 for curved pcurves |
 | sample choice | a region's centre can lie on the other boundary (tangent contact) | ranked fallback samples |
 
+## Curved-curved run (2026-11-25)
+
+| Where | Bug | Fix |
+|---|---|---|
+| `boolean.rs::project_to_face_boundary`, `split_face_boundary_at_many` | distance to the *whole* curve of an edge, clamped to its range afterwards: an endpoint was moved to a neighbouring piece's end | clamp first, measure to the piece |
+| `boolean.rs::clip_ellipse_to_faces` | crossing taken on a polygon of the face (sagitta, and tens of times more at a pole) | exact crossing with the boundary edge / sphere boundary planes |
+| `boolean.rs::sample_region` | clearance in raw uv: an angle and a length mixed (cone cells failed at 1e3) | distances in the unit-scaled uv box |
+| `mesher.rs::ear_clip` | no preference against ears that are flat in 3D at a pole, or chords across a sphere | flat ears last; on spheres chords longer than 0.6 of the polygon diameter last |
+| `geom.rs::SsiPcurve2` | `u` at a pole undefined; end tangent by a difference that crossed the pole | `u` from the arrival direction; tangent taken inside the curve |
+
+Not a scale bug but worth remembering: `Dcel::add_edge_with_tangents` takes `dir_b` as
+the ray *leaving* `b`; `split_face_candidates` passes the forward tangent (arriving).
+Corrected only at pole nodes: correcting it everywhere breaks two tests.
+
 Still absolute: `mesher.rs::validate_domain_loops` zero-length test `1e-12`
 (`d-hole-at-edge` at 1e-3).
 
