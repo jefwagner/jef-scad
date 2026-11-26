@@ -136,7 +136,15 @@ CASES = {
         "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_z(0.15, -1.0, 3.0, (0.5, 0.0))
     ),
     "cone-bore-near-axis": _pair(
+        "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_z(0.1, -1.0, 3.0, (0.15, 0.05))
+    ),
+    "cone-bore-through-apex": _pair(
+        # the tool's surface passes through the apex (offset equals the radius)
         "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_z(0.1, -1.0, 3.0, (0.1, 0.0))
+    ),
+    "cone-bore-beside-apex": _pair(
+        # the tool misses the axis by 2% of the cone's height: the loop hugs the apex
+        "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_z(0.1, -1.0, 3.0, (0.12, 0.0))
     ),
     "cone-blind-bore": _pair(
         "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_z(0.15, -1.0, 0.8, (0.4, 0.1))
@@ -180,11 +188,15 @@ _TANGENT_SEAM = (
     "coincide (Step 4)"
 )
 _ONE = "RuntimeError: open result: an edge has 1 coedge (a cut or boundary piece is missing)"
+_APEX = (
+    "RuntimeError: open result: the tool's surface passes through or within a few percent of "
+    "the cone's apex; a wall piece around the apex is classified wrongly (apex is a singular uv point)"
+)
 KNOWN: dict = {
     "ball-hole-x-tangent-to-equator": _TANGENT_SEAM,
     "ball-hole-z-tangent-to-seam": _TANGENT_SEAM,
-    "cone-bore-parallel-existing": _ONE,
-    "cone-bore-near-axis": _ONE,
+    "cone-bore-through-apex": _APEX,
+    "cone-bore-beside-apex": _APEX,
     "spheres-5-3-on-axis": _ONE,
     "spheres-5-3-on-axis-union": _ONE,
     "spheres-5-3-on-axis-intersection": _ONE,

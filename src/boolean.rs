@@ -460,9 +460,15 @@ fn boolean_core(
     }
     if std::env::var("JEF_DEBUG").is_ok() {
         for c in &cuts {
+            let e = *ctx.edge(c.edge);
+            let cv = ctx.curve3(e.curve);
             eprintln!(
-                "CUT edge {:?} curve {} faces {:?}",
+                "CUT edge {:?} v {:?}->{:?} {:?}..{:?} curve {} faces {:?}",
                 c.edge,
+                e.v0,
+                e.v1,
+                cv.eval(e.t0),
+                cv.eval(e.t1),
                 ctx.curve3(ctx.edge(c.edge).curve).type_name(),
                 c.face_pcurves
                     .iter()
@@ -2826,9 +2832,12 @@ fn numeric_branch_cuts(
             if std::env::var("JEF_DEBUG").is_ok() {
                 match &trace {
                     Ok(t) => eprintln!(
-                        "BRANCH k={k} stop={:?} nodes={}",
+                        "BRANCH k={k} stop={:?} nodes={} first={:?} last={:?} seed={:?}",
                         t.stop,
-                        t.curve.nodes.len()
+                        t.curve.nodes.len(),
+                        t.curve.nodes.first().map(|n| n.point),
+                        t.curve.nodes.last().map(|n| n.point),
+                        seed
                     ),
                     Err(e) => eprintln!("BRANCH k={k} err={e}"),
                 }
@@ -3204,10 +3213,16 @@ fn project_to_face_boundary(ctx: &Context, faces: &[FaceId], p: Point3, snap: f6
                     continue;
                 }
                 let curve = ctx.curve3(e.curve);
-                let (t, d) = curve.closest_point(p);
+                // The distance to the *piece* of the curve this edge carries:
+                // an edge split from a longer one shares its curve with its
+                // neighbours, and the closest point of the whole curve may lie in
+                // another piece.
+                let (t, _) = curve.closest_point(p);
+                let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+                let q = curve.eval(t);
+                let d = q.distance(p);
                 if d <= snap && best.map(|(bd, _)| d < bd).unwrap_or(true) {
-                    let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
-                    best = Some((d, curve.eval(t)));
+                    best = Some((d, q));
                 }
             }
         }
@@ -3232,7 +3247,12 @@ fn split_face_boundary_at_many(
                 if e.v0 == e.v1 {
                     continue;
                 }
-                let (t, d) = ctx.curve3(e.curve).closest_point(p);
+                // Distance to the piece of the curve this edge carries (see
+                // `project_to_face_boundary`).
+                let curve = ctx.curve3(e.curve);
+                let (t, _) = curve.closest_point(p);
+                let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+                let d = curve.eval(t).distance(p);
                 if d <= snap && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
                     best = Some((edge, t, d));
                 }

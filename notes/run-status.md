@@ -1205,3 +1205,18 @@ Also: the exact endpoint refinement of Step 2 fixed `d-hole-at-edge` at 1e-3 and
 cylinder tangent box at 1e-3 (their xfails removed), and `pyramid-minus-cube` now
 passes. Counts: cargo 200 / 2 ignored; pytest 879 collected, 0 failures, 27 xfail, 457 s.
 Open in this step: cone bores (Step 3 continues).
+
+### Step 3 (part 2) — cone bores (done)
+
+Root cause of `cone-minus-cylinder-z` and the cone bore cases: `project_to_face_boundary`
+and `split_face_boundary_at_many` measured the distance from an endpoint to the *whole
+curve* of an edge (`closest_point`), then clamped the parameter to the edge's range.
+An edge split from a longer one shares its curve with its neighbours, so a piece whose
+curve passes within `snap` of the point, but whose range does not contain it, was taken
+as the nearest boundary and the endpoint was moved to the far end of that piece (here
+(0.1, 0.1, 1.72) became the seam's z = 0 vertex). Both now clamp first and measure to
+the piece. This also fixed `cone-minus-cylinder-z` in `test_probes`.
+Cone bores now pass at any offset except when the tool's surface passes through or within
+about 2% of the cone's height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`,
+xfail: the apex is a singular uv point).
+Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 26 xfail, 468 s.
