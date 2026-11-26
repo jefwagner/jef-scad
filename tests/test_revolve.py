@@ -592,3 +592,72 @@ def test_cone_through_a_torus_equator_circle():
     union = _vol(js.union(ring, cone))
     inter = _vol(js.intersection(ring, cone))
     assert union + inter == pytest.approx(_vol(ring) + _vol(cone), rel=0.012)
+
+
+# ------------------------------------------------------------- end to end
+
+FONT = "tests/data/DejaVuSans.ttf"
+
+
+def _fillet_removed(cx, r):
+    """Volume a quarter-round fillet of radius r takes off a rim corner at radius cx + r."""
+    return TAU * (r * r * (cx + r / 2) - (PI * r * r / 4) * (cx + 4 * r / (3 * PI)))
+
+
+def _token_profile():
+    return (
+        js.Path2D()
+        .start_contour(0, 0)
+        .line_to(18, 0)
+        .arc_to(18, 2, 2, -PI / 2, 0)
+        .line_to(20, 4)
+        .arc_to(18, 4, 2, 0, PI / 2)
+        .line_to(0, 6)
+        .close()
+        .finish()
+    )
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_rounded_token_with_a_label_engraved_on_its_flat_face(s):
+    from jefscad import dice
+
+    token = js.revolve(_token_profile()).scale(s)
+    expected = PI * 400 * 6 - 2 * _fillet_removed(18, 2)
+    assert _vol(token) == pytest.approx(expected * s**3, rel=0.01)
+    top = next(
+        f
+        for f in token.faces()
+        if all(abs(a - b) < 1e-6 for a, b in zip(f["normal"], (0.0, 0.0, 1.0)))
+        and abs(f["center"][2] - 6.0 * s) < 1e-6 * s
+    )
+    label = js.font_text(FONT, "A", target_size=8.0 * s, margin=0.1)
+    depth = 0.6 * s
+    result = dice.engrave_on_face(token, top, label, depth=depth)
+    mesh = result.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert result.num_solids() == 1
+    assert _vol(token) - mesh.volume() == pytest.approx(label.area() * depth, rel=0.03)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_ring_with_a_groove_cut_into_its_outer_wall(s):
+    ring = rev_rect(8.0, 10.0, 0.0, 3.0).scale(s)
+    tool = js.revolve(circle(10.0, 0.8)).translate(0, 0, 1.5).scale(s)
+    result = js.difference(ring, tool)
+    groove = TAU * (PI * 0.8**2 / 2) * (10 - 4 * 0.8 / (3 * PI))
+    assert _vol(result) == pytest.approx((PI * 36 * 3 - groove) * s**3, rel=0.01)
+    assert result.num_solids() == 1
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_knob_with_a_flat_tab_on_top(s):
+    knob = js.revolve(poly((0, 0), (10, 0), (10, 3), (6, 12), (0, 12))).scale(s)
+    tab_path = (
+        js.Path2D().start_contour(-4, -1).line_to(4, -1).line_to(4, 1).line_to(-4, 1).close().finish()
+    )
+    tab = js.extrude(tab_path, 2.0).translate(0, 0, 12.0).scale(s)
+    result = js.union(knob, tab)
+    assert _vol(result) == pytest.approx((888 * PI + 16 * 2) * s**3, rel=0.01)
+    assert result.num_solids() == 1

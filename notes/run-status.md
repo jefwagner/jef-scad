@@ -1471,3 +1471,21 @@ equator circle) leaves an open result; partial-sweep caps flush with a cutter th
 crosses the interior (an L-shaped box minus a half-space flush with its inner wall fails the
 same way without any revolve); a sphere tangent to a cylinder at one point reports a pcurve
 inconsistency with tolerance 1e-37 (also for `js.sphere`/`js.cylinder`).
+
+### Step 6 — end-to-end (done)
+
+`tests/test_revolve.py` (each at scales 1, 1e-3, 1e3): a rounded token (cylinder with filleted
+rims revolved from a profile, volume by Pappus) with a glyph engraved on its flat face via
+`dice.engrave_on_face`; a ring with a torus groove cut into its outer wall (coaxial
+cylinder x torus, analytic volume); a knob (cylinder + cone revolved) with an extruded tab
+unioned on top. Problems found on the way and fixed:
+- plane x torus for a plane that is neither perpendicular to the axis nor through it raised
+  `unsupported surface pair` even when the plane's face was nowhere near the torus's (the glyph's
+  wall planes against the fillet): the error is now only raised when a sample of the torus
+  face lies within a sample spacing of the plane face's box (`torus_face_near_box`). The
+  numeric marcher was tried first and gave a 10% wrong volume for a tilted plane, so those
+  sections stay a named error.
+- the duplicate-point distance for uv loops (`points_of`) was capped at 1e-12 absolute, so a
+  ring 2e4 across kept the 2.4e-12 gap between the two ends of its circle as a sliver edge and
+  its annulus lost its hole (open result at scale 1000 only); it is now 1e-12 of the loop's
+  extent.

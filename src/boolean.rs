@@ -434,12 +434,40 @@ fn boolean_core(
                     numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                 }
             } else if let (Some(pl), Surface::Torus(t)) = (planar_surface(&surf_a), &surf_b) {
-                for circle in plane_torus_circles(&pl, t)? {
-                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fb, &ctx.face_bbox(fa)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
                 }
             } else if let (Surface::Torus(t), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                for circle in plane_torus_circles(&pl, t)? {
-                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &circle, snap, &mut cuts)?;
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fa, &ctx.face_bbox(fb)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
                 }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
                 if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
@@ -680,7 +708,13 @@ fn boolean_core(
         };
         if !point_in_face_domain(&ctx, c.parent, sample) {
             if std::env::var("JEF_DEBUG").is_ok() {
-                eprintln!("DROP domain {:?} {sample:?}", c.parent);
+                eprintln!(
+                    "DROP domain {:?} {sample:?} outer={} holes={:?} first={:?}",
+                    c.parent,
+                    c.outer_pts.len(),
+                    c.hole_pts.iter().map(|h| h.len()).collect::<Vec<_>>(),
+                    c.outer_pts.iter().take(3).collect::<Vec<_>>()
+                );
             }
             continue;
         }
@@ -2896,53 +2930,93 @@ fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<E
     )
 }
 
+/// Whether any sample of the torus face `f` lies within a sample spacing of `bx`.
+fn torus_face_near_box(ctx: &Context, f: FaceId, bx: &crate::linalg::Aabb) -> bool {
+    let surface = *ctx.surface(ctx.face(f).surface);
+    let (u0, u1, v0, v1) = face_uv_range(ctx, f);
+    const N: usize = 64;
+    let at = |i: usize, j: usize| {
+        surface.eval(
+            u0 + (u1 - u0) * i as f64 / N as f64,
+            v0 + (v1 - v0) * j as f64 / N as f64,
+        )
+    };
+    let mut grid = Vec::with_capacity((N + 1) * (N + 1));
+    let mut spacing = 0.0_f64;
+    for i in 0..=N {
+        for j in 0..=N {
+            let p = at(i, j);
+            if i > 0 {
+                spacing = spacing.max(p.distance(at(i - 1, j)));
+            }
+            if j > 0 {
+                spacing = spacing.max(p.distance(at(i, j - 1)));
+            }
+            grid.push(p);
+        }
+    }
+    let pad = 1.01 * spacing;
+    grid.iter().any(|p| {
+        p.x >= bx.min.x - pad
+            && p.x <= bx.max.x + pad
+            && p.y >= bx.min.y - pad
+            && p.y <= bx.max.y + pad
+            && p.z >= bx.min.z - pad
+            && p.z <= bx.max.z + pad
+    })
+}
+
 /// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
 /// gives up to two concentric circles, a plane containing the axis two circles of the
-/// minor radius. Any other plane gives a spiric or Villarceau section, which is not
-/// supported (an error, unless the plane misses the torus altogether).
-fn plane_torus_circles(plane: &Plane, t: &crate::geom::Torus) -> Result<Vec<Ellipse3>> {
+/// minor radius, a plane that misses the torus none. `None` for every other plane (a
+/// spiric or Villarceau section: not a circle, traced numerically).
+fn plane_torus_circles(plane: &Plane, t: &crate::geom::Torus) -> Option<Vec<Ellipse3>> {
     let n = plane.normal();
     let (big, small) = (t.major_radius, t.minor_radius);
     let offset = (plane.p0 - t.center).dot(n);
-    if offset.abs() > (big + small) * (1.0 + 1e-9) {
-        return Ok(Vec::new());
+    // The largest value of n . (P - centre) over the torus is R |n_perp| + r.
+    let n_axial = n.dot(t.axis);
+    let n_perp = (n - t.axis * n_axial).length();
+    if offset.abs() > (big * n_perp + small) * (1.0 + 1e-9) {
+        return Some(Vec::new());
     }
     if n.cross(t.axis).length() <= 1e-10 {
         let h = (plane.p0 - t.center).dot(t.axis);
         if h.abs() >= small * (1.0 - 1e-12) {
             // misses it, or touches along one circle (no transversal section)
-            return Ok(Vec::new());
+            return Some(Vec::new());
         }
         let s = (small * small - h * h).sqrt();
         let center = t.center + t.axis * h;
-        return Ok([big - s, big + s]
-            .into_iter()
-            .map(|radius| Ellipse3 {
-                center,
-                normal: t.axis,
-                ref_dir: t.ref_dir,
-                a: radius,
-                b: radius,
-            })
-            .collect());
+        return Some(
+            [big - s, big + s]
+                .into_iter()
+                .map(|radius| Ellipse3 {
+                    center,
+                    normal: t.axis,
+                    ref_dir: t.ref_dir,
+                    a: radius,
+                    b: radius,
+                })
+                .collect(),
+        );
     }
-    if n.dot(t.axis).abs() <= 1e-10 && offset.abs() <= 1e-9 * (big + small) {
+    if n_axial.abs() <= 1e-10 && offset.abs() <= 1e-9 * (big + small) {
         let e = t.axis.cross(n).normalize().unwrap_or(t.ref_dir);
-        return Ok([big, -big]
-            .into_iter()
-            .map(|d| Ellipse3 {
-                center: t.center + e * d,
-                normal: n,
-                ref_dir: t.axis,
-                a: small,
-                b: small,
-            })
-            .collect());
+        return Some(
+            [big, -big]
+                .into_iter()
+                .map(|d| Ellipse3 {
+                    center: t.center + e * d,
+                    normal: n,
+                    ref_dir: t.axis,
+                    a: small,
+                    b: small,
+                })
+                .collect(),
+        );
     }
-    unsupported(
-        "boolean: unsupported surface pair (a plane cuts a torus only when it is perpendicular \
-         to the axis or contains it)",
-    )
+    None
 }
 
 fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
@@ -4143,9 +4217,10 @@ fn split_face_candidates(
 
     fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
         let mut pts: Vec<Point2> = Vec::new();
-        // Duplicate-point distance: the historical absolute 1e-12, shrunk per
-        // axis for loops smaller than one uv unit so a few-1e-9 loop keeps its
-        // corners (uv is anisotropic: each axis uses its own extent).
+        // Duplicate-point distance: 1e-12 of the loop's extent per axis (uv is
+        // anisotropic: each axis uses its own extent), so a few-1e-9 loop keeps its
+        // corners and a loop 2e4 across still merges the two ends of a circle that
+        // sin(pi) leaves 2e-12 apart.
         let (mut lo, mut hi) = (
             Point2::new(f64::INFINITY, f64::INFINITY),
             Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -4156,7 +4231,7 @@ fn split_face_candidates(
                 hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
             }
         }
-        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).max(crate::tolerance::MIN_SCALE);
         let (dup_u, dup_v) = (axis(lo.u, hi.u), axis(lo.v, hi.v));
         let is_dup =
             |a: Point2, b: Point2| (a.u - b.u).abs() <= dup_u && (a.v - b.v).abs() <= dup_v;
@@ -4452,6 +4527,13 @@ fn split_face_candidates(
             let Some(probe) = neg_pts.first().copied() else {
                 continue;
             };
+            if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+                eprintln!(
+                    "  HOLE? {face_id:?} probe {probe:?} vs outer#{pi} -> {:?} (outer npts {})",
+                    pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
+                    outer_pts.len()
+                );
+            }
             if !matches!(
                 pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
                 Ok(Containment::Inside)
