@@ -835,7 +835,11 @@ impl SsiPcurve2 {
         // [pi, 2*pi] ends at 2*pi (not 0).
         if matches!(
             self.surface,
-            ProjectSurface::Cylinder(_) | ProjectSurface::Cone(_) | ProjectSurface::Sphere(_)
+            ProjectSurface::Cylinder(_)
+                | ProjectSurface::Cone(_)
+                | ProjectSurface::Sphere(_)
+                | ProjectSurface::ArcWall(_)
+                | ProjectSurface::EllipseWall(_)
         ) {
             let tm = 0.5 * (self.curve.t0 + self.curve.t1);
             if let Some(mid) = self.surface.project_uv(self.curve.eval(tm)) {
@@ -939,11 +943,21 @@ impl NumericPcurve2 {
         // away from its 3D curve for models larger than a few units.
         if matches!(
             self.surface,
-            ProjectSurface::Plane(_)
-                | ProjectSurface::LineWall(_)
-                | ProjectSurface::ArcWall(_)
-                | ProjectSurface::EllipseWall(_)
+            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_)
         ) {
+            return uv;
+        }
+        if matches!(
+            self.surface,
+            ProjectSurface::ArcWall(_) | ProjectSurface::EllipseWall(_)
+        ) {
+            // a closed profile: keep `u` continuous along the curve (the profile parameter
+            // is periodic), on the branch of the curve's middle
+            let (t0, t1) = self.domain();
+            if let Some(mid) = self.surface.project_uv(self.curve.eval(0.5 * (t0 + t1))) {
+                let tau = std::f64::consts::TAU;
+                uv.u += tau * ((mid.u - uv.u) / tau).round();
+            }
             return uv;
         }
         let pi = std::f64::consts::PI;
@@ -1820,9 +1834,9 @@ impl UvRemap {
 
     /// `Some(s)` when the map is `uv -> s uv + offset` with `s > 0` (an arc stays an arc).
     pub fn uniform_scale(&self) -> Option<f64> {
-        let ok = self.b == 0.0
-            && self.c == 0.0
-            && self.a > 0.0
+        let ok = self.a > 0.0
+            && self.b.abs() <= 1e-12 * self.a
+            && self.c.abs() <= 1e-12 * self.a
             && (self.a - self.d).abs() <= 1e-12 * self.a;
         ok.then_some(self.a)
     }
@@ -1842,6 +1856,16 @@ impl Surface {
     /// The surface mapped by `m` and the uv map relating the new natural parameters to the
     /// old ones: `S'(R(u, v)) = M S(u, v)`.
     pub fn transformed(&self, m: &Mat4) -> Result<(Surface, UvRemap)> {
+        self.transformed_in(m, None)
+    }
+
+    /// `transformed`, given the range of `v` the faces on this surface use. A cylinder
+    /// stretched into an elliptic cylinder becomes a finite `Extrusion`, which needs it.
+    pub fn transformed_in(
+        &self,
+        m: &Mat4,
+        v_range: Option<(f64, f64)>,
+    ) -> Result<(Surface, UvRemap)> {
         let info = AffineInfo::of(m);
         if !info.det.is_finite() || info.det == 0.0 {
             return unsupported("a singular map has no image surface");
@@ -1861,7 +1885,10 @@ impl Surface {
                 let u = lu.normalize().ok_or_else(|| {
                     JefscadError::Unsupported("a map collapses a plane direction".into())
                 })?;
-                let along = lv.dot(u);
+                let mut along = lv.dot(u);
+                if along.abs() <= 1e-13 * lv.length() {
+                    along = 0.0;
+                }
                 let w = lv - u * along;
                 let sv = w.length();
                 let v = w
@@ -1885,54 +1912,109 @@ impl Surface {
                 ))
             }
             Self::Extrusion(e) => {
-                let Some(s) = info.similarity else {
-                    return unsupported(format!(
-                        "a non-uniform map of an extrusion ({})",
-                        "not implemented yet"
-                    ));
-                };
+                let (lu, lv, ld) = (
+                    info.vector(e.u_dir),
+                    info.vector(e.v_dir),
+                    info.vector(e.dir),
+                );
+                let (nu, nd) = (lu.length(), ld.length());
+                if !(nu > 0.0 && nd > 0.0)
+                    || ld.dot(lu).abs() > 1e-9 * nd * nu
+                    || ld.dot(lv).abs() > 1e-9 * nd * lv.length()
+                {
+                    return unsupported(
+                        "a map that makes an extrusion oblique (its direction no longer perpendicular \
+                         to the profile plane)",
+                    );
+                }
+                let u = lu / nu;
+                let a12 = lv.dot(u);
+                let w = lv - u * a12;
+                let a22 = w.length();
+                if !(a22 > 1e-12 * nu) {
+                    return unsupported("a map collapses the profile plane of an extrusion");
+                }
+                let a12 = if a12.abs() <= 1e-12 * nu { 0.0 } else { a12 };
                 Ok((
                     Self::Extrusion(Extrusion {
-                        profile: e.profile.scaled(s),
+                        profile: e.profile.mapped(nu, a12, a22)?,
                         origin: m.transform_point(e.origin),
-                        u_dir: map_dir(&info, e.u_dir, s),
-                        v_dir: map_dir(&info, e.v_dir, s),
-                        dir: map_dir(&info, e.dir, s),
-                        height: e.height * s,
+                        u_dir: u,
+                        v_dir: w / a22,
+                        dir: ld / nd,
+                        height: e.height * nd,
                     }),
-                    UvRemap::diagonal(1.0, s),
+                    UvRemap::diagonal(1.0, nd),
                 ))
             }
             Self::Cylinder(c) => {
-                let s = similarity_or_err(&info, "cylinder")?;
+                let f = AxisFrame::of(&info, c.axis, c.ref_dir, "cylinder")?;
+                let flip = if f.reversed { (-1.0, tau) } else { (1.0, 0.0) };
+                if f.circular() {
+                    return Ok((
+                        Self::Cylinder(Cylinder {
+                            p0: m.transform_point(c.p0),
+                            axis: f.axis,
+                            ref_dir: f.ref_dir,
+                            radius: c.radius * f.nr,
+                        }),
+                        UvRemap {
+                            a: flip.0,
+                            e: flip.1,
+                            d: f.na,
+                            ..UvRemap::IDENTITY
+                        },
+                    ));
+                }
+                // an elliptic cylinder: a finite extrusion over the range of `v` in use
+                let Some((v0, v1)) = v_range else {
+                    return unsupported(
+                        "non-uniform scale of a cylinder (the height range is unknown)",
+                    );
+                };
+                let ellipse = Ellipse2 {
+                    center: Point2::new(0.0, 0.0),
+                    rx: c.radius * f.nr,
+                    ry: c.radius * f.np,
+                    rot: 0.0,
+                    t0: 0.0,
+                    t1: tau,
+                };
                 Ok((
-                    Self::Cylinder(Cylinder {
-                        p0: m.transform_point(c.p0),
-                        axis: map_dir(&info, c.axis, s),
-                        ref_dir: map_dir(&info, c.ref_dir, s),
-                        radius: c.radius * s,
+                    Self::Extrusion(Extrusion {
+                        profile: Profile2::Ellipse(ellipse),
+                        origin: m.transform_point(c.p0) + f.axis * (f.na * v0),
+                        // the images of ref_dir and perp, so that the angle is the
+                        // eccentric anomaly of the profile
+                        u_dir: f.ref_dir,
+                        v_dir: f.perp,
+                        dir: f.axis,
+                        height: f.na * (v1 - v0),
                     }),
                     UvRemap {
-                        a: flip_u.0,
-                        e: flip_u.1,
-                        d: s,
+                        d: f.na,
+                        f: -f.na * v0,
                         ..UvRemap::IDENTITY
                     },
                 ))
             }
             Self::Cone(c) => {
-                let s = similarity_or_err(&info, "cone")?;
+                let f = AxisFrame::of(&info, c.axis, c.ref_dir, "cone")?;
+                if !f.circular() {
+                    return unsupported("non-uniform scale of a cone makes an elliptic cone");
+                }
+                let flip = if f.reversed { (-1.0, tau) } else { (1.0, 0.0) };
                 Ok((
                     Self::Cone(Cone {
                         apex: m.transform_point(c.apex),
-                        axis: map_dir(&info, c.axis, s),
-                        ref_dir: map_dir(&info, c.ref_dir, s),
-                        half_angle: c.half_angle,
+                        axis: f.axis,
+                        ref_dir: f.ref_dir,
+                        half_angle: (c.half_angle.tan() * f.nr / f.na).atan(),
                     }),
                     UvRemap {
-                        a: flip_u.0,
-                        e: flip_u.1,
-                        d: s,
+                        a: flip.0,
+                        e: flip.1,
+                        d: f.na,
                         ..UvRemap::IDENTITY
                     },
                 ))
@@ -1972,6 +2054,119 @@ impl Surface {
                 ))
             }
         }
+    }
+}
+
+/// The images of a revolution surface's frame (`ref_dir`, `perp = axis x ref_dir`, `axis`)
+/// when they stay mutually orthogonal (a map that is diagonal in that frame).
+struct AxisFrame {
+    ref_dir: Point3,
+    perp: Point3,
+    axis: Point3,
+    nr: f64,
+    np: f64,
+    na: f64,
+    /// `axis' x ref_dir'` points against the image of `perp`: the angle runs backwards.
+    reversed: bool,
+}
+
+impl AxisFrame {
+    fn of(info: &AffineInfo, axis: Point3, ref_dir: Point3, what: &str) -> Result<Self> {
+        let perp = axis.cross(ref_dir);
+        let (lr, lp, la) = (info.vector(ref_dir), info.vector(perp), info.vector(axis));
+        let (nr, np, na) = (lr.length(), lp.length(), la.length());
+        let orth = |a: Point3, b: Point3, na: f64, nb: f64| a.dot(b).abs() <= 1e-9 * na * nb;
+        if !(nr > 0.0 && np > 0.0 && na > 0.0)
+            || !orth(lr, lp, nr, np)
+            || !orth(lr, la, nr, na)
+            || !orth(lp, la, np, na)
+        {
+            return unsupported(format!(
+                "non-uniform scale of a {what} (the map is not diagonal in its frame: it shears it)"
+            ));
+        }
+        let (ref_dir, perp, axis) = (lr / nr, lp / np, la / na);
+        Ok(Self {
+            reversed: axis.cross(ref_dir).dot(perp) < 0.0,
+            ref_dir,
+            perp,
+            axis,
+            nr,
+            np,
+            na,
+        })
+    }
+
+    /// The radial scale is the same in every direction: a cylinder stays a cylinder.
+    fn circular(&self) -> bool {
+        (self.nr - self.np).abs() <= 1e-9 * self.nr
+    }
+}
+
+impl Profile2 {
+    /// The profile mapped by `p -> (a11 p.u + a12 p.v, a22 p.v)` with the same parameter.
+    /// An arc under a map that is not conformal becomes an ellipse with the same parameter,
+    /// which needs the axes of the image to stay along the coordinate axes (`a12 == 0`).
+    pub fn mapped(&self, a11: f64, a12: f64, a22: f64) -> Result<Profile2> {
+        let pt = |p: Point2| Point2::new(a11 * p.u + a12 * p.v, a22 * p.v);
+        let conformal = a12 == 0.0 && (a11 - a22).abs() <= 1e-12 * a11;
+        Ok(match *self {
+            Self::Line(l) => Self::Line(Line2 {
+                p0: pt(l.p0),
+                p1: pt(l.p1),
+            }),
+            Self::Quad(q) => Self::Quad(QuadBezier2 {
+                p0: pt(q.p0),
+                p1: pt(q.p1),
+                p2: pt(q.p2),
+            }),
+            Self::Cubic(c) => Self::Cubic(CubicBezier2 {
+                p0: pt(c.p0),
+                p1: pt(c.p1),
+                p2: pt(c.p2),
+                p3: pt(c.p3),
+            }),
+            Self::Arc(a) if conformal => Self::Arc(Arc2 {
+                center: pt(a.center),
+                radius: a.radius * a11,
+                ..a
+            }),
+            Self::Arc(a) if a12 == 0.0 => Self::Ellipse(Ellipse2 {
+                center: pt(a.center),
+                rx: a.radius * a11,
+                ry: a.radius * a22,
+                rot: 0.0,
+                t0: a.t0,
+                t1: a.t1,
+            }),
+            Self::Ellipse(e) if conformal => Self::Ellipse(Ellipse2 {
+                center: pt(e.center),
+                rx: e.rx * a11,
+                ry: e.ry * a11,
+                ..e
+            }),
+            Self::Ellipse(e) if a12 == 0.0 => {
+                let quarter = (e.rot / std::f64::consts::FRAC_PI_2).round();
+                if (e.rot - quarter * std::f64::consts::FRAC_PI_2).abs() > 1e-9 {
+                    return unsupported(
+                        "a non-uniform map turns an oblique ellipse's axes oblique (a parameter shift is needed)",
+                    );
+                }
+                let swapped = (quarter as i64).rem_euclid(2) == 1;
+                let (sx, sy) = if swapped { (a22, a11) } else { (a11, a22) };
+                Self::Ellipse(Ellipse2 {
+                    center: pt(e.center),
+                    rx: e.rx * sx,
+                    ry: e.ry * sy,
+                    ..e
+                })
+            }
+            Self::Arc(_) | Self::Ellipse(_) => {
+                return unsupported(
+                    "a shear turns a circle or ellipse's axes oblique (a parameter shift is needed)",
+                );
+            }
+        })
     }
 }
 
@@ -2061,12 +2256,47 @@ impl SsiCurve3 {
 }
 
 impl NumericCurve {
+    /// One of the curve's two surfaces mapped by `m` (the curve corrects its points
+    /// against them). A cylinder stretched into an elliptic one is a finite extrusion over
+    /// the heights the curve's nodes reach, with a margin.
+    fn surface_copy_transformed(&self, surface: &Surface, m: &Mat4) -> Result<Surface> {
+        let range = match surface {
+            Surface::Cylinder(c) => {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for n in &self.nodes {
+                    let v = (n.point - c.p0).dot(c.axis);
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                let margin = 0.1 * (hi - lo).max(c.radius);
+                Some((lo - margin, hi + margin))
+            }
+            _ => None,
+        };
+        Ok(surface.transformed_in(m, range)?.0)
+    }
+
     /// The curve mapped by `m`: nodes move, the parameter stays (it is a node index along
     /// the polyline, not a length that anything downstream relies on).
     pub fn transformed(&self, m: &Mat4) -> Result<NumericCurve> {
+        let surface_a = self.surface_copy_transformed(&self.surface_a, m)?;
+        let surface_b = self.surface_copy_transformed(&self.surface_b, m)?;
+        // The curve corrects its points against the two surfaces, and the closest point on an
+        // elliptic wall is only found to about 1e-5: the pcurves of such a curve would not
+        // round-trip. Similarities keep the surface kinds, so they are exact.
+        for s in [&surface_a, &surface_b] {
+            if let Surface::Extrusion(e) = s
+                && !matches!(e.profile, Profile2::Line(_) | Profile2::Arc(_))
+                && AffineInfo::of(m).similarity.is_none()
+            {
+                return unsupported(
+                    "non-uniform scale of a curved-curved intersection curve on an elliptic wall",
+                );
+            }
+        }
         Ok(NumericCurve {
-            surface_a: self.surface_a.transformed(m)?.0,
-            surface_b: self.surface_b.transformed(m)?.0,
+            surface_a,
+            surface_b,
             seed: m.transform_point(self.seed),
             closed: self.closed,
             nodes: self
@@ -2102,20 +2332,44 @@ impl Curve3 {
                 p3: m.transform_point(c.p3),
             }),
             Self::Arc(a) => {
-                let s = info.similarity.ok_or_else(|| {
-                    JefscadError::Unsupported("non-uniform scale of a circular arc".into())
-                })?;
-                // `axis x ref_dir` must map to the image of `perp`: a reflection reverses the
-                // axis, which keeps the parameter.
-                let sign = if info.reflects() { -1.0 } else { 1.0 };
-                Self::Arc(Arc3 {
-                    center: m.transform_point(a.center),
-                    ref_dir: map_dir(&info, a.ref_dir, s),
-                    axis: map_dir(&info, a.axis, s) * sign,
-                    radius: a.radius * s,
-                    t0: a.t0,
-                    t1: a.t1,
-                })
+                // The images of `ref_dir` and `perp` are the conjugate semi-diameters; with
+                // the same parameter they are an arc (equal lengths) or an ellipse (unequal)
+                // as long as they stay orthogonal.
+                let perp = a.axis.cross(a.ref_dir);
+                let (lr, lp) = (info.vector(a.ref_dir), info.vector(perp));
+                let (nr, np) = (lr.length(), lp.length());
+                if !(nr > 0.0 && np > 0.0) {
+                    return unsupported("a map collapses a circular arc");
+                }
+                if lr.dot(lp).abs() > 1e-9 * nr * np {
+                    return unsupported(
+                        "non-uniform scale of a circular arc turns its axes oblique (a parameter shift is needed)",
+                    );
+                }
+                let (rd, pd) = (lr / nr, lp / np);
+                let center = m.transform_point(a.center);
+                if (nr - np).abs() <= 1e-9 * nr {
+                    Self::Arc(Arc3 {
+                        center,
+                        ref_dir: rd,
+                        axis: rd.cross(pd),
+                        radius: a.radius * nr,
+                        t0: a.t0,
+                        t1: a.t1,
+                    })
+                } else {
+                    Self::Ssi(SsiCurve3 {
+                        kind: SsiKind::Ellipse(Ellipse3 {
+                            center,
+                            normal: rd.cross(pd),
+                            ref_dir: rd,
+                            a: a.radius * nr,
+                            b: a.radius * np,
+                        }),
+                        t0: a.t0,
+                        t1: a.t1,
+                    })
+                }
             }
             Self::Ssi(c) => Self::Ssi(c.transformed(m)?),
             Self::Numeric(n) => Self::Numeric(Arc::new(n.transformed(m)?)),
@@ -2144,27 +2398,64 @@ impl Curve2 {
                 p3: r.apply(c.p3),
             }),
             Self::Arc(a) => {
-                let Some(s) = r.uniform_scale() else {
-                    return unsupported("an arc pcurve under a non-uniform or reversing uv map");
-                };
-                Self::Arc(Arc2 {
-                    center: r.apply(a.center),
-                    radius: a.radius * s,
-                    ..*a
-                })
+                if r.b.abs() > 1e-12 * r.a.abs()
+                    || r.c.abs() > 1e-12 * r.a.abs()
+                    || r.a <= 0.0
+                    || r.d <= 0.0
+                {
+                    return unsupported("an arc pcurve under a shearing or reversing uv map");
+                }
+                if let Some(s) = r.uniform_scale() {
+                    Self::Arc(Arc2 {
+                        center: r.apply(a.center),
+                        radius: a.radius * s,
+                        ..*a
+                    })
+                } else {
+                    Self::Ellipse(Ellipse2 {
+                        center: r.apply(a.center),
+                        rx: a.radius * r.a,
+                        ry: a.radius * r.d,
+                        rot: 0.0,
+                        t0: a.t0,
+                        t1: a.t1,
+                    })
+                }
             }
             Self::Ellipse(e) => {
-                let Some(s) = r.uniform_scale() else {
-                    return unsupported(
-                        "an elliptic pcurve under a non-uniform or reversing uv map",
-                    );
-                };
-                Self::Ellipse(Ellipse2 {
-                    center: r.apply(e.center),
-                    rx: e.rx * s,
-                    ry: e.ry * s,
-                    ..*e
-                })
+                if r.b.abs() > 1e-12 * r.a.abs()
+                    || r.c.abs() > 1e-12 * r.a.abs()
+                    || r.a <= 0.0
+                    || r.d <= 0.0
+                {
+                    return unsupported("an elliptic pcurve under a shearing or reversing uv map");
+                }
+                if let Some(s) = r.uniform_scale() {
+                    Self::Ellipse(Ellipse2 {
+                        center: r.apply(e.center),
+                        rx: e.rx * s,
+                        ry: e.ry * s,
+                        ..*e
+                    })
+                } else {
+                    let quarter = (e.rot / std::f64::consts::FRAC_PI_2).round();
+                    if (e.rot - quarter * std::f64::consts::FRAC_PI_2).abs() > 1e-9 {
+                        return unsupported(
+                            "an oblique elliptic pcurve under a non-uniform uv map",
+                        );
+                    }
+                    let (sx, sy) = if (quarter as i64).rem_euclid(2) == 1 {
+                        (r.d, r.a)
+                    } else {
+                        (r.a, r.d)
+                    };
+                    Self::Ellipse(Ellipse2 {
+                        center: r.apply(e.center),
+                        rx: e.rx * sx,
+                        ry: e.ry * sy,
+                        ..*e
+                    })
+                }
             }
             Self::Ssi(p) => {
                 let surface = ProjectSurface::from_surface(new_surface).ok_or_else(|| {
@@ -2180,27 +2471,24 @@ impl Curve2 {
                     JefscadError::Unsupported("a projected pcurve on this surface".into())
                 })?;
                 let curve = Arc::new(p.curve.transformed(m)?);
-                // pick the seam branch that reproduces the mapped old pcurve
-                let (t0, t1) = p.domain();
-                let tm = 0.5 * (t0 + t1);
-                let want = r.apply(p.eval(tm));
-                let tau = std::f64::consts::TAU;
-                let mut best = (f64::INFINITY, 0.0);
-                for shift in [0.0, tau, -tau] {
-                    let cand = NumericPcurve2 {
-                        surface,
-                        curve: Arc::clone(&curve),
-                        u_shift: shift,
-                    };
-                    let d = (cand.eval(tm).u - want.u).abs();
-                    if d < best.0 {
-                        best = (d, shift);
+                // The seam branch belongs to the face's side of the chart: it stays under a map
+                // that keeps the angle, and follows the mapped mid point under one that
+                // reverses it (the left half of the chart becomes the right half).
+                let u_shift = if r.a > 0.0 {
+                    p.u_shift
+                } else {
+                    let (t0, t1) = p.domain();
+                    let mid = r.apply(p.eval(0.5 * (t0 + t1)));
+                    if mid.u > std::f64::consts::PI {
+                        std::f64::consts::TAU
+                    } else {
+                        0.0
                     }
-                }
+                };
                 Self::Numeric(NumericPcurve2 {
                     surface,
                     curve,
-                    u_shift: best.1,
+                    u_shift,
                 })
             }
         })
@@ -2529,7 +2817,9 @@ mod affine_tests {
         ]
     }
 
-    fn surfaces() -> Vec<(&'static str, Surface, (f64, f64), (f64, f64))> {
+    type Sample = (&'static str, Surface, (f64, f64), (f64, f64));
+
+    fn surfaces() -> Vec<Sample> {
         let axis = Point3::new(0.0, 0.6, 0.8);
         let ref_dir = Point3::new(1.0, 0.0, 0.0);
         let tau = std::f64::consts::TAU;
@@ -2699,11 +2989,14 @@ mod affine_tests {
         for (sname, s, _, _) in surfaces() {
             let r = s.transformed(&m);
             match sname {
-                "plane" => assert!(r.is_ok()),
+                // exact under this map
+                "plane" | "extrusion-line" | "extrusion-arc" => assert!(r.is_ok(), "{sname}"),
                 other => {
                     let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
                     assert!(
-                        msg.contains("non-uniform") || msg.contains("extrusion"),
+                        msg.contains("non-uniform")
+                            || msg.contains("extrusion")
+                            || msg.contains("oblique"),
                         "{other}: {msg}"
                     );
                     if matches!(other, "cylinder" | "cone" | "sphere" | "torus") {
@@ -2712,6 +3005,188 @@ mod affine_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn axis_aligned_non_uniform_maps_of_aligned_surfaces() {
+        let tau = std::f64::consts::TAU;
+        let z = Point3::new(0.0, 0.0, 1.0);
+        let x = Point3::new(1.0, 0.0, 0.0);
+        let cyl = Surface::Cylinder(Cylinder {
+            p0: Point3::new(1.0, 0.0, 0.0),
+            axis: z,
+            ref_dir: x,
+            radius: 1.5,
+        });
+        let cone = Surface::Cone(Cone {
+            apex: Point3::new(0.0, 1.0, 2.0),
+            axis: z,
+            ref_dir: x,
+            half_angle: 0.4,
+        });
+        let ext = |profile| {
+            Surface::Extrusion(Extrusion {
+                profile,
+                origin: Point3::new(0.5, 1.0, -1.0),
+                u_dir: x,
+                v_dir: Point3::new(0.0, 1.0, 0.0),
+                dir: z,
+                height: 2.0,
+            })
+        };
+        let arc = ext(Profile2::Arc(Arc2 {
+            center: Point2::new(0.5, 0.5),
+            radius: 1.5,
+            t0: 0.2,
+            t1: 2.5,
+        }));
+        let ell = ext(Profile2::Ellipse(Ellipse2 {
+            center: Point2::new(0.0, 0.5),
+            rx: 2.0,
+            ry: 1.0,
+            rot: 0.0,
+            t0: 0.1,
+            t1: 2.0,
+        }));
+        let quad = ext(Profile2::Quad(QuadBezier2 {
+            p0: Point2::new(0.0, 0.0),
+            p1: Point2::new(1.0, 2.0),
+            p2: Point2::new(2.0, 0.0),
+        }));
+        type AlignedCase = (&'static str, Surface, (f64, f64), (f64, f64), Vec<Mat4>);
+        let cases: Vec<AlignedCase> = vec![
+            (
+                "cylinder",
+                cyl,
+                (0.0, tau),
+                (-1.0, 2.0),
+                vec![
+                    Mat4::scaling(2.0, 2.0, 5.0),
+                    Mat4::scaling(2.0, 3.0, 1.0),
+                    Mat4::scaling(-2.0, 3.0, 0.5),
+                ],
+            ),
+            (
+                "cone",
+                cone,
+                (0.0, tau),
+                (0.2, 2.0),
+                vec![Mat4::scaling(2.0, 2.0, 5.0), Mat4::scaling(-2.0, 2.0, 1.0)],
+            ),
+            (
+                "extrusion-arc",
+                arc,
+                (0.2, 2.5),
+                (0.0, 2.0),
+                vec![Mat4::scaling(2.0, 3.0, 1.0), Mat4::scaling(-2.0, 2.0, 5.0)],
+            ),
+            (
+                "extrusion-ellipse",
+                ell,
+                (0.1, 2.0),
+                (0.0, 2.0),
+                vec![Mat4::scaling(2.0, 3.0, 4.0), Mat4::scaling(1.0, -3.0, 4.0)],
+            ),
+            (
+                "extrusion-quad",
+                quad,
+                (0.0, 1.0),
+                (0.0, 2.0),
+                vec![Mat4::scaling(2.0, 3.0, 4.0)],
+            ),
+        ];
+        for (name, s, (u0, u1), (v0, v1), maps) in cases {
+            for m in maps {
+                let info = AffineInfo::of(&m);
+                let (s2, r) = s
+                    .transformed_in(&m, Some((v0, v1)))
+                    .unwrap_or_else(|e| panic!("{name} under {:?}: {e}", m.0));
+                for i in 0..=6 {
+                    for j in 0..=6 {
+                        let u = u0 + (u1 - u0) * (0.05 + 0.9 * i as f64 / 6.0);
+                        let v = v0 + (v1 - v0) * (0.05 + 0.9 * j as f64 / 6.0);
+                        let want = m.transform_point(s.eval(u, v));
+                        let uv2 = r.apply(Point2::new(u, v));
+                        let got = s2.eval(uv2.u, uv2.v);
+                        assert!(
+                            got.distance(want) < 1e-9 * (1.0 + want.length()),
+                            "{name}: S'(R(u,v)) {got:?} != {want:?}"
+                        );
+                        let q = info.vector(s.du(u, v)).cross(info.vector(s.dv(u, v)));
+                        let n_new = s2.du(uv2.u, uv2.v).cross(s2.dv(uv2.u, uv2.v));
+                        assert_eq!(
+                            n_new.dot(q * info.det.signum()) < 0.0,
+                            sense_flips(&info, &r),
+                            "{name}: sense rule"
+                        );
+                    }
+                }
+            }
+        }
+        // the elliptic cylinder is a finite extrusion over the given range
+        let (s2, _) = cyl
+            .transformed_in(&Mat4::scaling(2.0, 3.0, 1.0), Some((-1.0, 2.0)))
+            .unwrap();
+        assert!(matches!(s2, Surface::Extrusion(_)));
+        assert!(cyl.transformed(&Mat4::scaling(2.0, 3.0, 1.0)).is_err());
+        // a cylinder with equal radial scales stays a cylinder
+        let (s3, _) = cyl.transformed(&Mat4::scaling(2.0, 2.0, 5.0)).unwrap();
+        assert!(matches!(s3, Surface::Cylinder(_)));
+        // a cone with unequal radial scales is an elliptic cone
+        assert!(cone.transformed(&Mat4::scaling(2.0, 3.0, 1.0)).is_err());
+    }
+
+    #[test]
+    fn arcs_and_their_pcurves_stay_conics_under_diagonal_maps() {
+        let arc = Curve3::Arc(Arc3 {
+            center: Point3::new(1.0, 1.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            axis: Point3::new(0.0, 0.0, 1.0),
+            radius: 2.0,
+            t0: 0.3,
+            t1: 2.0,
+        });
+        for m in [
+            Mat4::scaling(2.0, 2.0, 5.0),
+            Mat4::scaling(2.0, 3.0, 1.0),
+            Mat4::scaling(-2.0, 3.0, 1.0),
+        ] {
+            let c2 = arc.transformed(&m).unwrap();
+            for k in 0..=6 {
+                let t = 0.3 + 1.7 * k as f64 / 6.0;
+                assert!(c2.eval(t).distance(m.transform_point(arc.eval(t))) < 1e-12);
+            }
+        }
+        // 2D arcs under a diagonal uv map
+        let r = UvRemap::diagonal(2.0, 3.0);
+        let a2 = Curve2::Arc(Arc2 {
+            center: Point2::new(0.5, 0.2),
+            radius: 1.0,
+            t0: 0.0,
+            t1: 2.0,
+        });
+        let dummy = Surface::plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        let b2 = a2.transformed(&Mat4::identity(), &r, &dummy).unwrap();
+        for k in 0..=5 {
+            let t = 0.4 * k as f64;
+            assert!(b2.eval(t).distance(r.apply(a2.eval(t))) < 1e-12);
+        }
+        // a reversing map has no arc image with the same parameter
+        assert!(
+            a2.transformed(
+                &Mat4::identity(),
+                &UvRemap {
+                    a: -1.0,
+                    ..UvRemap::IDENTITY
+                },
+                &dummy
+            )
+            .is_err()
+        );
     }
 
     fn curves3() -> Vec<(&'static str, Curve3, (f64, f64))> {
@@ -2871,7 +3346,15 @@ mod affine_tests {
             t0: 0.0,
             t1: 1.0,
         });
-        assert!(arc.transformed(&m).is_err());
+        // an arc along the axes becomes an ellipse with the same parameter ...
+        let e = arc.transformed(&m).unwrap();
+        assert!(matches!(e, Curve3::Ssi(_)));
+        for k in 0..=4 {
+            let t = k as f64 * 0.25;
+            assert!(e.eval(t).distance(m.transform_point(arc.eval(t))) < 1e-12);
+        }
+        // ... but not when the scale is applied after a rotation of its plane
+        assert!(arc.transformed(&skew).is_err());
     }
 
     #[test]

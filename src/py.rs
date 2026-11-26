@@ -736,6 +736,17 @@ fn compile_cache() -> &'static Mutex<CompileCache> {
     CACHE.get_or_init(|| Mutex::new(CompileCache::default()))
 }
 
+/// `a * b` for affine matrices (column-major), applying `b` first.
+fn mat4_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c * 4 + r] = (0..4).map(|k| a.0[k * 4 + r] * b.0[c * 4 + k]).sum();
+        }
+    }
+    Mat4(out)
+}
+
 fn compile_node(id: usize, xform: Mat4) -> Result<Arc<CompiledNode>> {
     let key: CompileKey = (id, xform.0.map(f64::to_bits));
     if let Some(hit) = compile_cache()
@@ -770,6 +781,21 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             .ok_or_else(|| JefscadError::InvalidInput("unknown Node handle".into()))?
     };
     let NodeEntry { data: node, color } = entry;
+    if matches!(node, NodeData::Primitive(_)) && crate::geom::AffineInfo::of(&xform).reflects() {
+        // The primitive builders take rotations, translations and scales. A reflection is
+        // the world mirror `R` applied to the primitive built at `R * xform` (which does not
+        // reflect), as a b-rep transform: `R (R xform) = xform`.
+        let mirror = Mat4::scaling(-1.0, 1.0, 1.0);
+        let pre = mat4_mul(&mirror, &xform);
+        let base = compile_node(id, pre)?;
+        let mut model = base.model.clone();
+        model.transform_set(base.set, &mirror)?;
+        model.validate_set(base.set)?;
+        return Ok(CompiledNode {
+            model,
+            set: base.set,
+        });
+    }
     let mut compiled = match node {
         NodeData::Primitive(p) => {
             let mut ctx = Context::new(Tolerance::default());
@@ -818,12 +844,20 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             ctx.validate_set(set)?;
             Ok(CompiledNode { model: ctx, set })
         }
+        NodeData::Select { .. } | NodeData::Boolean { .. } if xform != Mat4::identity() => {
+            // A boolean or a selection is compiled in its own frame (one compiled result,
+            // shared by every placement) and its b-rep is mapped by the transform: booleans
+            // commute with affine maps, and a selection picks in the child's frame.
+            let base = compile_node(id, Mat4::identity())?;
+            let mut model = base.model.clone();
+            model.transform_set(base.set, &xform)?;
+            model.validate_set(base.set)?;
+            Ok(CompiledNode {
+                model,
+                set: base.set,
+            })
+        }
         NodeData::Select { child, kind } => {
-            if xform != Mat4::identity() {
-                return Err(JefscadError::Unsupported(
-                    "transform of a select result is not implemented".into(),
-                ));
-            }
             let compiled = compile_node(child, Mat4::identity())?;
             let mut ctx = compiled.model.clone();
             let solids = ctx.solid_set(compiled.set).solids.clone();
@@ -894,11 +928,6 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             compile_node(child, xform * inner).map(|shared| (*shared).clone())
         }
         NodeData::Boolean { op, children } => {
-            if xform != Mat4::identity() {
-                return Err(JefscadError::Unsupported(
-                    "transform of a boolean result is not implemented".into(),
-                ));
-            }
             let mut ctx = Context::new(Tolerance::default());
             let mut sets = Vec::with_capacity(children.len());
             for child in children {

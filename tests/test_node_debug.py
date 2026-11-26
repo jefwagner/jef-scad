@@ -244,8 +244,9 @@ def test_formatting_does_not_compile_or_require_geometry():
     node = js.union(a, b).translate(1, 0, 0)
     assert repr(node).startswith("union(sphere(radius=1.0)")
     assert str(node).startswith("union\n    trans: translate(1.0, 0.0, 0.0)")
-    with pytest.raises(ValueError, match="transform of a boolean"):
-        node.mesh()
+    # (a transform of a boolean result used to be an error; it is a b-rep transform now)
+    boxes = js.union(js.cuboid(1, 1, 1), js.cuboid(1, 1, 1).translate(0.5, 0, 0))
+    assert boxes.translate(1, 0, 0).mesh().volume() == pytest.approx(1.5, rel=1e-6)
 
 
 def test_transform_ast_refactor_preserves_geometry():
