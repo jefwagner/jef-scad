@@ -169,10 +169,6 @@ CASES = {
 _THREE = "RuntimeError: open result: an edge has 3 coedges where two sections meet (Steps 2-3)"
 _ONE = "RuntimeError: open result: an edge has 1 coedge (a cut or boundary piece is missing, Steps 2-4)"
 KNOWN: dict = {
-    "bar-hole-off-axis-existing": _THREE,
-    "bar-hole-breaking-out": _THREE,
-    "bar-hole-union": _THREE,
-    "bar-hole-intersection": _ONE,
     "ball-hole-x-centre": (
         "RuntimeError: mesh edge has more than two incident faces (cylinder axis through the "
         "sphere's seam and the cylinder's own seam: coincident seams, Step 3)"

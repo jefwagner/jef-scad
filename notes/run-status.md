@@ -1162,3 +1162,22 @@ causes are refined in Steps 2-4):
 Passing: bar hole inside / rotated / other radius / blind (both ends) / cavity,
 ball holes along z-centre, y-offset, oblique, side clip, cone bores low / blind /
 cross / apex clip, equal spheres (axis and diagonal), generic sphere pair.
+
+### Step 2 — parallel cylinders (done)
+
+Root cause of `cylinder-minus-parallel-cylinder` and the other bar cases: not the
+arcs but two things upstream.
+1. A plane (cap) against a cylinder wall whose section leaves the cap face fell back to
+   the **numeric marcher**, and the wall × wall pair (parallel axes: two straight lines)
+   also went numeric. Now: `parallel_cylinder_cuts` (circle–circle intersection swept
+   along the axis, clipped to both faces, line cuts), and the cap/wall section uses the
+   exact ellipse clipped to both faces (`plane_ellipse_clipped_cuts`) as the cone and
+   sphere already did.
+2. The clipped arc ended where a *polygon* of the cap's rim crossed it (up to the
+   sagitta, here 5e-4 off), while the analytic line cut ended exactly: two different
+   vertices at one point, so the wall was never closed (dangling arcs, 3 coedges).
+   `refine_to_boundary` moves each clipped endpoint onto the exact intersection with
+   the nearest circular/straight boundary edge (Gauss–Newton on `E(t) − C(s)`).
+Results: all ten bar cases (hole inside, off-axis, breaking out, rotated, other radius,
+blind from either end, cavity, union, intersection) and `cylinder-minus-parallel-cylinder`
+pass. Counts: cargo 200 / 2 ignored; pytest 877 collected, 0 failures, 31 xfail, 444 s.

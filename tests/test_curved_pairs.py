@@ -94,11 +94,6 @@ CASES = {
 }
 
 KNOWN_FAILURES: dict = {
-    "cylinder-minus-parallel-cylinder": (
-        "open result: after the tool's lateral/cap-plane arcs are added, the cap "
-        "face's loop traverses two of them twice (dangling arcs; an edge with the "
-        "wrong endpoint pair is reused)"
-    ),
     "sphere-minus-crossing-cylinder": "open result: edge with 3 coedges at the crossing of the sections",
 }
 

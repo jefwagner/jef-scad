@@ -389,7 +389,14 @@ fn boolean_core(
                     )?;
                 } else {
                     if !plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)? {
-                        numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                        // The section leaves a face: clip the exact ellipse to both.
+                        if let Some(ellipse) = plane_cylinder_ellipse(&pl, cyl) {
+                            plane_ellipse_clipped_cuts(
+                                &mut ctx, fa, fb, &ellipse, snap, &mut cuts,
+                            )?;
+                        } else {
+                            numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                        }
                     }
                 }
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
@@ -401,7 +408,13 @@ fn boolean_core(
                     )?;
                 } else {
                     if !plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)? {
-                        numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                        if let Some(ellipse) = plane_cylinder_ellipse(&pl, cyl) {
+                            plane_ellipse_clipped_cuts(
+                                &mut ctx, fb, fa, &ellipse, snap, &mut cuts,
+                            )?;
+                        } else {
+                            numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                        }
                     }
                 }
             } else if let (Some(pl), Surface::Cone(cone)) = (planar_surface(&surf_a), &surf_b) {
@@ -428,6 +441,10 @@ fn boolean_core(
                 if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
                     plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
                 }
+            } else if let (Surface::Cylinder(ca), Surface::Cylinder(cb)) = (&surf_a, &surf_b)
+                && ca.axis.cross(cb.axis).length() <= 1e-9
+            {
+                parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
             } else if matches!(
                 surf_a,
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
@@ -1830,6 +1847,60 @@ fn parallel_plane_cylinder_cuts(
     numeric_ssi_cuts(ctx, fp, fc, plane_surface, &surf_cyl, snap, cuts)
 }
 
+/// Two cylinders with parallel axes meet in at most two straight lines (the
+/// intersection of two circles, swept along the axis). Each line is clipped to
+/// both face domains and added as a line cut; tangent circles touch along a
+/// contact line, which is not a cut.
+fn parallel_cylinder_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    ca: &Cylinder,
+    cb: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let axis = ca.axis;
+    let d_vec = cb.p0 - ca.p0;
+    let d_vec = d_vec - axis * d_vec.dot(axis);
+    let d = d_vec.length();
+    let (r1, r2) = (ca.radius, cb.radius);
+    // Relative tolerance on tangency: dimensionless, against the radii.
+    let eps = 1e-9 * r1.max(r2);
+    if d <= eps || d >= r1 + r2 - eps || d <= (r1 - r2).abs() + eps {
+        return Ok(());
+    }
+    let Some(dir) = d_vec.normalize() else {
+        return Ok(());
+    };
+    let side = axis.cross(dir);
+    // Circle-circle intersection in the cross-section plane.
+    let x = (d * d + r1 * r1 - r2 * r2) / (2.0 * d);
+    let h2 = r1 * r1 - x * x;
+    if h2 <= 0.0 {
+        return Ok(());
+    }
+    let h = h2.sqrt();
+    let scene = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for sign in [-1.0, 1.0] {
+        let origin = ca.p0 + dir * x + side * (sign * h);
+        for (ta, tb) in clip_line_to_faces(ctx, fa, fb, origin, axis, scene, &tol) {
+            let p0 = origin + axis * ta;
+            let p1 = origin + axis * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
 /// Plane parallel to a cylinder's axis: zero, one (tangent) or two straight
 /// rulings, each clipped to both face domains and added as a line cut.
 fn plane_cylinder_rulings(
@@ -1980,6 +2051,66 @@ fn clip_ellipse_to_faces(
     out
 }
 
+/// A clipped section ends where it meets the boundary of a face, found by
+/// bisection on a polygon of that boundary: off the true crossing by up to the
+/// polygon's sagitta. The other cut that meets the same boundary point (an
+/// analytic line, say) is exact, so the two endpoints would never merge.
+/// Move `t` onto the exact intersection with the nearest circular or straight
+/// boundary edge (Gauss-Newton on `E(t) - C(s)`); an endpoint that is not near
+/// any such edge (an arbitrary split of a full circle) is left alone.
+fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId; 2]) -> f64 {
+    let reach = 2e-3 * ellipse.a.max(ellipse.b);
+    let p = ellipse.eval(t);
+    let mut best: Option<(Curve3, f64, f64)> = None;
+    for f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = ctx.edge(ctx.coedge(cid).edge);
+                let curve = ctx.curve3(e.curve);
+                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_)) {
+                    continue;
+                }
+                let (s, d) = curve.closest_point(p);
+                if d <= reach && best.as_ref().is_none_or(|b| d < b.2) {
+                    best = Some((curve.clone(), s, d));
+                }
+            }
+        }
+    }
+    let Some((curve, mut s, _)) = best else {
+        return t;
+    };
+    let mut tt = t;
+    for _ in 0..8 {
+        let f = ellipse.eval(tt) - curve.eval(s);
+        let (de, dc) = (ellipse.dt(tt), curve.dt(s));
+        // Normal equations of J = [de, -dc].
+        let a11 = de.dot(de);
+        let a12 = -de.dot(dc);
+        let a22 = dc.dot(dc);
+        let b1 = -de.dot(f);
+        let b2 = dc.dot(f);
+        let det = a11 * a22 - a12 * a12;
+        if det.abs() <= 1e-18 * a11 * a22 {
+            return t;
+        }
+        let dt = (b1 * a22 - b2 * a12) / det;
+        let ds = (a11 * b2 - a12 * b1) / det;
+        tt += dt;
+        s += ds;
+        if dt.abs() < 1e-15 && ds.abs() < 1e-15 {
+            break;
+        }
+    }
+    let miss = (ellipse.eval(tt) - curve.eval(s)).length();
+    if miss <= 1e-9 * ellipse.a.max(ellipse.b) && (tt - t).abs() <= 0.05 {
+        tt
+    } else {
+        t
+    }
+}
+
 /// Plane sections that the whole-arc analytic cuts cannot take (the section
 /// leaves a face): clip the exact conic to both face domains and add each
 /// sub-arc as an analytic cut.
@@ -1998,6 +2129,10 @@ fn plane_ellipse_clipped_cuts(
         if t1 - t0 <= 1e-12 {
             continue;
         }
+        let (t0, t1) = (
+            refine_to_boundary(ctx, ellipse, t0, [fp, fc]),
+            refine_to_boundary(ctx, ellipse, t1, [fp, fc]),
+        );
         let curve = SsiCurve3 {
             kind: SsiKind::Ellipse(*ellipse),
             t0,
