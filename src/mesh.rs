@@ -1212,7 +1212,13 @@ impl Mesh {
         for (edge_index, edge) in self.edges.iter().enumerate() {
             let h = edge.half_edge;
             if self.half_edges[h.0].twin.is_none() {
-                return topology(format!("mesh edge {edge_index} is on an open boundary"));
+                let o = self.vertices[self.half_edges[h.0].origin.0].position;
+                let d =
+                    self.vertices[self.half_edges[self.half_edges[h.0].next.0].origin.0].position;
+                return topology(format!(
+                    "mesh edge {edge_index} is on an open boundary ({:.6e}, {:.6e}, {:.6e}) -> ({:.6e}, {:.6e}, {:.6e})",
+                    o.x, o.y, o.z, d.x, d.y, d.z
+                ));
             }
         }
         Ok(())

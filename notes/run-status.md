@@ -1437,3 +1437,18 @@ sphere (v = arc parameter). Concave arcs (grooves) work (clockwise arc, outward 
 to AntiAligned automatically). Horn/spindle arcs: named error.
 Volumes within 1% at scales 1e-6..1e6 for torus, half torus, grooved disc, filleted puck.
 Counts: cargo 205 passed / 2 ignored; pytest test_revolve all pass.
+
+### Step 4 — plane × torus, cap planes (in progress)
+
+`plane_torus_circles`: plane ⟂ axis → up to two concentric circles, plane containing the
+axis → two circles of the minor radius; tilted / offset planes → `unsupported surface pair`
+(spiric / Villarceau sections). `ProjectSurface::Torus`, `Torus::v_mid` (the tube-angle chart
+branch), torus unwrapping in `SsiPcurve2`, `same_quadric` for tori. `ray_torus` now solves in
+units of the major radius (it failed at 1e-3 and 1e3 before).
+Two pre-existing bugs found and fixed on the way:
+- ear clipping let a triangle's closing diagonal step over a vertex a rounding error off the
+  line (T-junction, "open boundary"): `point_near_segment`.
+- DCEL rays: `dir_b` was the arriving tangent, not the ray leaving `b`, and a decreasing
+  edge parameter flipped both; with chords from vertex to vertex on an `AntiAligned` cap
+  (cylinder minus a half-space through its axis) the arrangement closed no region. Rays are
+  now correct and an `AntiAligned` face's cycles are reversed to its clockwise convention.

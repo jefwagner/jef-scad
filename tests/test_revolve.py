@@ -325,3 +325,71 @@ def test_revolved_torus_family_at_scale(name, s):
     assert mesh.is_manifold()
     assert node.num_solids() == solids
     assert mesh.volume() == pytest.approx(volume * s**3, rel=0.01)
+
+
+# ------------------------------------------------------------ plane x torus
+
+
+def torus_below(h, big=3.0, small=1.0):
+    """Volume of a torus below the plane z = h (a slab integral)."""
+
+    def prim(z):
+        s = math.sqrt(max(small * small - z * z, 0.0))
+        return 0.5 * (z * s + small * small * math.asin(max(-1.0, min(1.0, z / small))))
+
+    return 4 * PI * big * (prim(h) - prim(-small))
+
+
+def half_space_x(s, y0=-5.0):
+    """Remove x > 0 (a plane containing the z axis)."""
+    return js.cuboid(10.0, 10.0, 10.0).translate(0.0, -5.0, -5.0).scale(s)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_torus_halved_by_a_plane_containing_the_axis(s):
+    ring = js.revolve(circle(3.0)).scale(s)
+    result = js.difference(ring, half_space_x(s))
+    assert _vol(result) == pytest.approx(3 * PI * PI * s**3, rel=0.01)
+    assert result.num_solids() == 1
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("h", (0.5, -0.3, 0.9))
+def test_torus_cut_by_a_plane_perpendicular_to_the_axis(h, s):
+    ring = js.revolve(circle(3.0)).scale(s)
+    top = js.cuboid(10.0, 10.0, 5.0).translate(-5.0, -5.0, h).scale(s)
+    result = js.difference(ring, top)
+    assert _vol(result) == pytest.approx(torus_below(h) * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_torus_cut_into_a_slab_by_two_planes(s):
+    ring = js.revolve(circle(3.0)).scale(s)
+    slab = js.cuboid(10.0, 10.0, 1.0).translate(-5.0, -5.0, -0.5).scale(s)
+    result = js.intersection(ring, slab)
+    assert _vol(result) == pytest.approx((torus_below(0.5) - torus_below(-0.5)) * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_grooved_disc_halved(s):
+    disc = js.revolve(grooved_disc()).scale(s)
+    result = js.difference(disc, half_space_x(s))
+    assert _vol(result) == pytest.approx(0.5 * (PI * 4 - _GROOVE) * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_block_with_a_ring_groove(s):
+    """A torus cut out of a block along its axis plane: tool minus block pieces."""
+    block = js.cuboid(10.0, 10.0, 1.0).translate(-5.0, -5.0, -0.5).scale(s)
+    ring = js.revolve(circle(3.0)).scale(s)
+    result = js.difference(block, ring)
+    assert _vol(result) == pytest.approx((100.0 - (torus_below(0.5) - torus_below(-0.5))) * s**3, rel=0.01)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_tilted_plane_through_a_torus_is_a_named_error(s):
+    ring = js.revolve(circle(3.0)).scale(s)
+    tilted = js.cuboid(10.0, 10.0, 10.0).translate(-5.0, -5.0, 0.0).rotate_x(0.4).scale(s)
+    with pytest.raises((RuntimeError, ValueError)) as exc:
+        js.difference(ring, tilted).mesh()
+    assert "unsupported" in str(exc.value).lower()

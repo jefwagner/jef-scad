@@ -614,6 +614,7 @@ pub enum ProjectSurface {
     Cylinder(Cylinder),
     Cone(Cone),
     Sphere(Sphere),
+    Torus(Torus),
     /// A straight-profile extrusion (a planar wall) in its *natural* uv: `u` is
     /// the normalized parameter along the profile segment, `v` the height.
     LineWall(LineWall),
@@ -683,7 +684,7 @@ impl ProjectSurface {
             Surface::Cylinder(c) => Some(Self::Cylinder(*c)),
             Surface::Cone(c) => Some(Self::Cone(*c)),
             Surface::Sphere(s) => Some(Self::Sphere(*s)),
-            Surface::Torus(_) => None,
+            Surface::Torus(t) => Some(Self::Torus(*t)),
             Surface::Extrusion(e) => match e.profile {
                 Profile2::Line(l) => Some(Self::LineWall(LineWall {
                     origin: e.origin,
@@ -786,6 +787,7 @@ impl ProjectSurface {
                     .atan2(local.dot(s.ref_dir));
                 Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
             }
+            Self::Torus(t) => Surface::Torus(*t).project_uv(p),
         }
     }
 }
@@ -815,6 +817,15 @@ impl SsiPcurve2 {
             };
             if let Some(near) = self.surface.project_uv(self.curve.eval(inward)) {
                 uv.u = near.u;
+            }
+        }
+        // A torus has two angles; keep both continuous along the curve.
+        if matches!(self.surface, ProjectSurface::Torus(_)) {
+            let tm = 0.5 * (self.curve.t0 + self.curve.t1);
+            if let Some(mid) = self.surface.project_uv(self.curve.eval(tm)) {
+                let tau = std::f64::consts::TAU;
+                uv.u += tau * ((mid.u - uv.u) / tau).round();
+                uv.v += tau * ((mid.v - uv.v) / tau).round();
             }
         }
         // An angular `u` is only defined modulo 2*pi; `project_uv` returns it in
@@ -1339,6 +1350,9 @@ pub struct Torus {
     pub ref_dir: Point3,
     pub major_radius: f64,
     pub minor_radius: f64,
+    /// Centre of the tube-angle range the surface is used over: `project_uv` returns
+    /// `v` within `pi` of it, so a face's whole `v` range is one continuous branch.
+    pub v_mid: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1530,10 +1544,9 @@ impl Surface {
                     0.0
                 };
                 let v = h.atan2(rho - t.major_radius);
-                Some(Point2::new(
-                    u.rem_euclid(std::f64::consts::TAU),
-                    v.rem_euclid(std::f64::consts::TAU),
-                ))
+                let tau = std::f64::consts::TAU;
+                let v = v + tau * ((t.v_mid - v) / tau).round();
+                Some(Point2::new(u.rem_euclid(tau), v))
             }
         }
     }

@@ -433,6 +433,14 @@ fn boolean_core(
                 } else {
                     numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                 }
+            } else if let (Some(pl), Surface::Torus(t)) = (planar_surface(&surf_a), &surf_b) {
+                for circle in plane_torus_circles(&pl, t)? {
+                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                }
+            } else if let (Surface::Torus(t), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                for circle in plane_torus_circles(&pl, t)? {
+                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &circle, snap, &mut cuts)?;
+                }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
                 if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
                     plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
@@ -2712,6 +2720,55 @@ fn plane_cone_apex_lines(
     Ok(true)
 }
 
+/// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
+/// gives up to two concentric circles, a plane containing the axis two circles of the
+/// minor radius. Any other plane gives a spiric or Villarceau section, which is not
+/// supported (an error, unless the plane misses the torus altogether).
+fn plane_torus_circles(plane: &Plane, t: &crate::geom::Torus) -> Result<Vec<Ellipse3>> {
+    let n = plane.normal();
+    let (big, small) = (t.major_radius, t.minor_radius);
+    let offset = (plane.p0 - t.center).dot(n);
+    if offset.abs() > (big + small) * (1.0 + 1e-9) {
+        return Ok(Vec::new());
+    }
+    if n.cross(t.axis).length() <= 1e-10 {
+        let h = (plane.p0 - t.center).dot(t.axis);
+        if h.abs() >= small * (1.0 - 1e-12) {
+            // misses it, or touches along one circle (no transversal section)
+            return Ok(Vec::new());
+        }
+        let s = (small * small - h * h).sqrt();
+        let center = t.center + t.axis * h;
+        return Ok([big - s, big + s]
+            .into_iter()
+            .map(|radius| Ellipse3 {
+                center,
+                normal: t.axis,
+                ref_dir: t.ref_dir,
+                a: radius,
+                b: radius,
+            })
+            .collect());
+    }
+    if n.dot(t.axis).abs() <= 1e-10 && offset.abs() <= 1e-9 * (big + small) {
+        let e = t.axis.cross(n).normalize().unwrap_or(t.ref_dir);
+        return Ok([big, -big]
+            .into_iter()
+            .map(|d| Ellipse3 {
+                center: t.center + e * d,
+                normal: n,
+                ref_dir: t.axis,
+                a: small,
+                b: small,
+            })
+            .collect());
+    }
+    unsupported(
+        "boolean: unsupported surface pair (a plane cuts a torus only when it is perpendicular \
+         to the axis or contains it)",
+    )
+}
+
 fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
     let n = plane.normal();
     let d = n.dot(plane.p0);
@@ -4055,20 +4112,19 @@ fn split_face_candidates(
         };
         let n0 = node_for(e.v0, uv0);
         let n1 = node_for(e.v1, uv1);
-        let dir_a = curve2.dt(e.t0).normalize();
-        // Match the convention used by the existing DCEL path: `dir_b` is the
-        // tangent at the far endpoint in the edge's stored direction.
-        let dir_b = curve2.dt(e.t1).normalize();
-        // `Dcel` orders the rays leaving a node by these directions, and takes
-        // `dir_b` as the ray leaving `b`. The historical convention passes the
-        // forward tangent (the ray *arriving* at `b`), which is only harmless where
-        // the order of the rays does not matter; at a sphere's pole row it does.
-        let at_pole = is_sphere && (uv1.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9;
-        let dir_b = if at_pole {
-            dir_b.map(|d| Point2::new(-d.u, -d.v))
-        } else {
-            dir_b
-        };
+        // `Dcel` orders the rays leaving a node by these directions: `dir_a` leaves `a`
+        // along the edge, `dir_b` leaves `b` back along it. An edge runs from `t0` to
+        // `t1`, which may be a decreasing parameter, so the forward tangent is `dt` times
+        // the sign of `t1 - t0`.
+        let sgn = if e.t1 >= e.t0 { 1.0 } else { -1.0 };
+        let dir_a = curve2
+            .dt(e.t0)
+            .normalize()
+            .map(|d| Point2::new(sgn * d.u, sgn * d.v));
+        let dir_b = curve2
+            .dt(e.t1)
+            .normalize()
+            .map(|d| Point2::new(-sgn * d.u, -sgn * d.v));
         dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
     }
     // The pole itself is not an edge of the face, but the arrangement needs the
@@ -4171,8 +4227,17 @@ fn split_face_candidates(
         if !contiguous(&hes) {
             return topology("boolean: DCEL cycle emitted a non-contiguous loop");
         }
-        let pts = points_of(&hes);
-        let area = polygon_area(&pts);
+        let mut pts = points_of(&hes);
+        let mut area = polygon_area(&pts);
+        // The arrangement walks bounded regions counter-clockwise in uv. An
+        // `AntiAligned` face keeps its loops clockwise in uv, so its cycles are
+        // reversed to that convention (`outer_sign` is the convention's sign).
+        let bounded = area > 0.0;
+        if outer_sign < 0.0 {
+            hes = reverse_cycle(&hes);
+            pts = points_of(&hes);
+            area = polygon_area(&pts);
+        }
         if std::env::var("JEF_DEBUG_DCEL").is_ok() {
             eprintln!(
                 "  CYCLE {face_id:?} hes={} area={area:.6} edges={:?} npts={}",
@@ -4186,7 +4251,7 @@ fn split_face_candidates(
         if area.abs() <= uv_area_eps(&pts) {
             continue;
         }
-        if area * outer_sign > 0.0 {
+        if bounded {
             positives.push((hes, pts, area));
         } else {
             negatives.push((hes, pts));
@@ -4245,6 +4310,30 @@ fn split_face_candidates(
         });
     }
     Ok(out)
+}
+
+/// The same closed cycle walked the other way round.
+fn reverse_cycle(hes: &[OutHalfEdge]) -> Vec<OutHalfEdge> {
+    hes.iter()
+        .rev()
+        .map(|h| {
+            let mut points = h.points.clone();
+            points.reverse();
+            let angle = angle_of(&points);
+            OutHalfEdge {
+                edge: h.edge,
+                pcurve: h.pcurve,
+                orientation: match h.orientation {
+                    Orientation::Forward => Orientation::Reverse,
+                    Orientation::Reverse => Orientation::Forward,
+                },
+                start: h.end,
+                end: h.start,
+                points,
+                angle,
+            }
+        })
+        .collect()
 }
 
 fn angle_of(points: &[Point2]) -> f64 {
@@ -4606,6 +4695,12 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
         }
         (Surface::Sphere(x), Surface::Sphere(y)) => {
             x.center.distance(y.center) <= 10.0 * snap && near(x.radius, y.radius, x.radius)
+        }
+        (Surface::Torus(x), Surface::Torus(y)) => {
+            x.center.distance(y.center) <= 10.0 * snap
+                && x.axis.cross(y.axis).length() <= 1e-9
+                && near(x.major_radius, y.major_radius, x.major_radius)
+                && near(x.minor_radius, y.minor_radius, x.major_radius)
         }
         (Surface::Cone(x), Surface::Cone(y)) => {
             x.apex.distance(y.apex) <= 10.0 * snap
@@ -6367,6 +6462,7 @@ mod tests {
                                 + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
                                 + c.axis * uv.v
                         }
+                        ProjectSurface::Torus(t) => Surface::Torus(t).eval(uv.u, uv.v),
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }

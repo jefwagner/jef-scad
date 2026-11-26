@@ -567,6 +567,7 @@ pub fn build_revolve(
                                 ref_dir: u,
                                 major_radius: a.cx,
                                 minor_radius: a.radius,
+                                v_mid: tm,
                             }),
                             Chart { a: 1.0, b: 0.0 },
                             a.t0,
@@ -778,11 +779,13 @@ mod tests {
             ref_dir: Point3::new(1.0, 0.0, 0.0),
             major_radius: 3.0,
             minor_radius: 1.0,
+            v_mid: 0.0,
         });
         for &(u, v) in &[(0.3, 0.2), (2.0, 4.0), (5.5, 3.0)] {
             let p = t.eval(u, v);
             let uv = t.project_uv(p).unwrap();
-            assert!((uv.u - u).abs() < 1e-12 && (uv.v - v).abs() < 1e-12);
+            let wrap = |x: f64| (x + PI).rem_euclid(TAU) - PI;
+            assert!((uv.u - u).abs() < 1e-12 && wrap(uv.v - v).abs() < 1e-12);
             // The normal points away from the tube centre.
             let ring = t.eval(u, 0.0) - Point3::new(0.0, 0.0, 0.0);
             let _ = ring;

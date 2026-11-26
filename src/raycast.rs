@@ -374,11 +374,8 @@ fn ray_torus(
         o.dot(perp) / big,
         o.dot(tor.axis) / big,
     );
-    let (dx, dy, dz) = (
-        dir.dot(tor.ref_dir) / big,
-        dir.dot(perp) / big,
-        dir.dot(tor.axis) / big,
-    );
+    // The ray parameter is measured in units of the major radius too (`p / R = o' + t' d`).
+    let (dx, dy, dz) = (dir.dot(tor.ref_dir), dir.dot(perp), dir.dot(tor.axis));
     let a = dx * dx + dy * dy + dz * dz;
     let b = 2.0 * (ox * dx + oy * dy + oz * dz);
     let c = ox * ox + oy * oy + oz * oz + k;
@@ -393,7 +390,7 @@ fn ray_torus(
         c * c - 4.0 * c2,
     );
     let surface = Surface::Torus(*tor);
-    for t in roots {
+    for t in roots.into_iter().map(|t| t * big) {
         if t <= 0.0 {
             continue;
         }
