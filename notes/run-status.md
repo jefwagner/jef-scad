@@ -1262,3 +1262,19 @@ engraved into the flat. Four cone cells failed at 1e3 only:
 contours, but on a cone `u` is an angle and `v` a length, so at 1e3 it preferred a point
 at the apex tip (outside the face domain by a hair). The clearance is now measured in the
 uv box scaled to a unit square (a mixed-unit bug, no new epsilon).
+
+### Step 6 — test-suite speed (done)
+
+`pytest --durations=30` showed the cost is the kernel itself, not the tests: the slowest
+cases are the truncated Steinmetz (9.5 s × 12 incl. the scale sweep), label engravings
+(6.4 s × ~20) and the glyph meshes. `maturin develop` built the extension **unoptimised**
+(debug profile). `[tool.maturin] profile = "release"` in `pyproject.toml` makes the
+documented command (`uv run maturin develop --features extension-module`) build the
+optimised extension: truncated Steinmetz 9.4 s → 1.9 s; the whole suite
+**478 s → 99 s (−79%)**, build 37 s instead of ~10 s. No test, result or tolerance
+changed; every pass and xfail is the same (two xfails, the cone-apex cells at 1e3,
+now pass after the Step 5 clarity fix and were un-marked). A contour cache for
+`raycast::face_contains_uv` was written and measured first: no effect (9.41 s both),
+so it was dropped.
+`cargo test` stays on the dev profile (unchanged ~11 s).
+Counts: cargo 200 / 2 ignored; pytest 985 collected, 0 failures, 24 xfail, 99 s.

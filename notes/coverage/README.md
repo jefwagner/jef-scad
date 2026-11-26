@@ -41,8 +41,9 @@ generate the status column from a test run so it cannot go stale.
 
 ## Biggest gaps (as of this draft)
 
-1. Curved × curved surface pairs (03, rows CY-CY, CY-CO, SP-CY, ...): mostly
-   numeric and only partly working; 3 xfail cases in `test_curved_pairs.py`.
+1. Curved × curved surface pairs (03): sphere/cylinder/cone with cylinders and
+   spheres in the everyday positions work; open: a section tangent to a sphere's
+   equator or seam, a tool through the cone's apex, curved extrusion walls.
 2. Plane through a cone apex at large scale; cone seam (03, S-PL-CO).
 3. Non-uniform scale of anything curved or extruded (02): rejected outright, so
    no ellipsoid, elliptic cylinder or elliptic cone exists.

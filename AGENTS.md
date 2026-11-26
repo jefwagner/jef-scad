@@ -83,7 +83,7 @@ cargo check                  # type-check, no linking
 cargo test                   # Rust unit + integration tests
 cargo clippy                 # lint
 cargo fmt --check            # format check
-maturin develop --features extension-module   # rebuild + install the Python extension
+maturin develop --features extension-module   # rebuild + install the Python extension (release profile, set in pyproject.toml)
 pytest -v                    # Python acceptance tests
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```

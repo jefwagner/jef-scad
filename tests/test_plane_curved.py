@@ -178,14 +178,7 @@ def reference_volume(name):
 
 
 # (case, scale) -> reason, for the scaled variants that still fail.
-SCALED_KNOWN_FAILURES = {
-    ("cone-through-axis", 1e3): (
-        "open result: a plane through the cone apex (generator lines): the apex is "
-        "one DCEL node but a segment in the uv chart, so the cut and the two seams "
-        "leave it in the same uv direction and their order is ambiguous"
-    ),
-    ("cone-parallel-hyperbola", 1e3): "open result at the cone seam near the apex (same cause)",
-}
+SCALED_KNOWN_FAILURES: dict = {}
 
 
 def scaled_params():
