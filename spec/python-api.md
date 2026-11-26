@@ -94,8 +94,19 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   an extrusion of an ellipse / the scaled profile); a cone keeps its shape only
   when x and y are scaled alike. A sphere, an elliptic cone, an oblique extrusion
   (the map shears the extrusion direction against its profile plane) and a reflection
-  raise `ValueError` naming the missing piece; see `geometry.md` §5. A transform of a
-  boolean *result* is not implemented: scale the operands first.
+  raise `ValueError` naming the missing piece; see `geometry.md` §5. A reflection
+  (a negative scale factor) is exact for every primitive.
+- A transform of a **boolean or select result** maps the compiled b-rep (`geometry.md`
+  §5): `union(a, b).rotate_z(0.4).translate(...)`, `difference(...).scale(-1, 1, 1)`
+  work, and a selection chooses its solid in its own frame whatever the placement. The
+  result equals the same part built at its place. Rotations, translations, uniform scales
+  and reflections are always exact. A non-uniform scale is exact when the map is diagonal in
+  the frame of every curved surface that is left in the result (a cylinder stretched along
+  or across its axis becomes an elliptic wall, an extrusion is mapped, a cone needs the same
+  scale across its axis); a sphere, torus, elliptic cone, or a rotation followed by a
+  scale that shears a circle's frame, raise `ValueError` naming the surface — but only if a
+  face of that kind is still in the result, so stretching `intersection(sphere, box)` works
+  when the sphere's faces were all removed. A pattern of placements compiles the part once.
 - `mesh` compiles the CSG DAG and meshes the result. It raises `RuntimeError` if
   a boolean cannot be completed. With `delaunay=True`, the returned mesh is
   legalized into a constrained surface-Delaunay triangulation (flips only,
@@ -138,7 +149,7 @@ formatting.
   the tree with `... (+N more)`; `repr` remains complete.
 - Formatting reads the authoring AST only. It does not compile or mesh, and it
   works even for nodes whose geometry would be unsupported (for example a
-  transform of a boolean).
+  stretched sphere).
 - Floats use shortest round-trip `ryu` formatting; `-0.0` is printed as `0.0`.
 - A colored node’s tree block includes a `color:` line. The color is node
   metadata, not a separate tree level.

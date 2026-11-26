@@ -248,7 +248,21 @@ of `Surface::transformed` leaves room for it.
 | Revolved solid | its faces are the cylinder/cone/sphere/torus/plane rows | the rows of its faces |
 
 A reflection (`det < 0`) is a similarity when it is an isometry, so every analytic row
-holds with the sense flipped; an extrusion's frame becomes left-handed (see below).
+holds with the sense flipped and every loop reversed; an extrusion's frame becomes
+left-handed. The primitive builders take rotations, translations and scales only: a
+reflected primitive is the world mirror applied (as a b-rep transform) to the primitive built
+at `R * xform`.
+
+**What the rules keep and what they cannot.** The edge parameter never changes, so a
+circular arc maps to an arc (equal radial scales) or to an exact ellipse *with the same
+parameter* only when the images of its `ref_dir` and `perp` stay orthogonal (a map diagonal
+in the frame of the arc). A rotation followed by an unequal scale makes them oblique; the
+exact image is an ellipse whose principal axes are not the arc's, which would need a
+parameter shift, and is a named error (`Curve3`, `Profile2::mapped`, `AxisFrame`). A
+cylinder stretched unequally across its axis becomes an `Extrusion` of an ellipse over the
+height range its faces use; a numeric curved-curved intersection curve that ends up on an
+elliptic wall is refused (its closest-point correction is only good to about 1e-5). The
+sense of a face flips exactly when `det(M) * det(R) < 0`, `R` being the uv remap.
 
 **Extrusions under a linear map.** An extrusion (a profile, a height) accepts any
 transform whose linear part maps the extrusion direction to a vector *perpendicular* to
@@ -257,8 +271,9 @@ rotation times any linear map of the profile plane times a scale along the extru
 direction): the profile is mapped by the 2x2 part (lines and Béziers by control point; a
 circle or ellipse to an ellipse, brought to principal axes through its conjugate
 semi-diameters), the height scales by the length of the image of `z`. A map that makes the
-extrusion oblique (a shear mixing the extrusion direction with the profile plane) and a
-reflection (negative determinant) return `Unsupported` naming the reason.
+extrusion oblique (a shear mixing the extrusion direction with the profile plane) returns
+`Unsupported` naming the reason; a reflection is exact (the frame becomes left-handed, the
+face senses flip and the loops reverse, see above).
 
 **Elliptical arc segment.** `Ellipse2 { center, rx, ry, rot, t0, t1 }`,
 `center + R(rot) (rx cos t, ry sin t)` over the eccentric anomaly `t` (a sweep with

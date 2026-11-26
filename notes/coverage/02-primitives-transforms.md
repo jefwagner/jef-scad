@@ -39,3 +39,21 @@ or ellipsoid still needs a new surface kind or NURBS.
 ## Revolve (probe 2026-11-26)
 
 `js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error.
+
+
+## Transforms of boolean and select results (2026-11-26, `agent/boolean-transform`)
+
+`Context::transform_set` + the rule table in `geom.rs` (spec `geometry.md` §5);
+`tests/test_boolean_transform.py`: 11 parts x 11 maps (translate, rotations, uniform scale,
+non-uniform scales, rotation-then-scale, mirrors) against |det| x volume, the mapped bbox, the
+part built in place, solid and face counts.
+
+| map | planar parts | cylinder / extrusion / revolve parts | sphere left in the result | rotate then non-uniform |
+|---|---|---|---|---|
+| translate, rotate, uniform scale, mirror | ✅ | ✅ | ✅ | n/a |
+| axis-aligned non-uniform scale | ✅ | ✅ (cylinder to elliptic wall, arcs to ellipses) | ❌ named "sphere" | n/a |
+| rotation followed by a non-uniform scale | ✅ (planes: any affine) | ❌ named "shears ... oblique" (a circle's image needs a parameter shift) | ❌ named | ❌ |
+| curved-curved intersection curve on an elliptic wall (Steinmetz stretched) | | ❌ named | | |
+
+Primitives under a reflection: ✅ for cuboid, cylinder, sphere, cone, extrusion, revolve (the world
+mirror applied to the primitive built at `R * xform`).

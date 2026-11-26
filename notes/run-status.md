@@ -1577,3 +1577,26 @@ world reflection `R` (Step 4).
 
 `spec/geometry.md` section 5 is rewritten as the rule table (surface, curve, pcurve remap, sense,
 tolerance, named errors).
+
+### Steps 2-5 — rule table, b-rep transform, non-uniform and mirror, scale and patterns (done)
+
+- `geom.rs`: `AffineInfo`, `UvRemap`, `sense_flips`, `Surface::transformed(_in)`, `Curve3::transformed`,
+  `Ellipse3`/`SsiCurve3`/`NumericCurve::transformed`, `Curve2::transformed`, `Profile2::mapped`,
+  `AxisFrame`; unit tests pointwise against `M S(u, v)` for every kind and a set of maps, the sense rule
+  checked against the normals.
+- `src/transform.rs`: `Context::transform_set`; the Boolean and Select arms of `compile_node_uncached` compile
+  in the identity frame (shared by all placements) and map a clone; primitives under a reflection are the world
+  mirror applied to the primitive built at `R * xform`.
+- Surprises: a Plane's frame is orthonormal so its uv remap carries the (shear) scale; seam coedges of
+  closed profiles needed `u` continuity for wall pcurves (`SsiPcurve2`, `NumericPcurve2` on `ArcWall` /
+  `EllipseWall`); a `NumericPcurve2`'s `u_shift` is a property of the face's side of the chart and follows a
+  reversal of `u`; the closest-point correction of a numeric curve is only good to ~1e-5 on an elliptic wall,
+  so that combination is refused.
+- Results: 11 parts x 11 maps, all exact or a named error: rigid, uniform, mirror and axis-aligned non-uniform
+  maps for planar/cylinder/extrusion/revolve parts; named errors for a sphere left in the result, a shear of a
+  circle's frame (rotation then scale), a stretched Steinmetz curve. Cases the b-rep route does that the
+  leaf route cannot: `scale(intersection(sphere, box inside))`. Cases the leaf route does that the b-rep
+  route cannot: rotation followed by a non-uniform scale of circles/cylinders (the parameter shift).
+- Pattern of 12 engraved cubes on a circle: 0.12 s by b-rep transform, 0.67 s engraving each in place.
+- Final counts: cargo test 213 passed / 2 ignored; pytest 2173 collected, 0 failures, 35 xfailed,
+  8 xpassed, 46 skipped (oracle cannot take the map / named-error cells).

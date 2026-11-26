@@ -336,8 +336,11 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 - **Done (2026-11-24):** `scale-sensitivity-booleans.md` — unit-scale engraving
   now works (the dominant cause was a plane-frame vs natural-uv units mismatch,
   not an epsilon). Remaining items are listed under track 4 above.
-- **Open:** transform of a boolean or select result is still explicitly
-  unsupported.
+- **Done 2026-11-26:** transform of a boolean or select result (`agent/boolean-transform`): the
+  rule table in `geom.rs` + `Context::transform_set`; reflections of primitives too. Open: a
+  rotation followed by a non-uniform scale on circles/cylinders (needs a parameter shift on
+  conics: named error today), ellipsoid / elliptic cone / torus under non-uniform scale (NURBS
+  fallback, Tier 3), a curved-curved intersection curve on an elliptic wall.
 - **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; sphere/torus partial sweeps cut by a plane through the axis (the tube/cone cases and L-shaped flush cuts are fixed 2026-11-26).
 - **Open:** no generated Python type stubs yet.
 
