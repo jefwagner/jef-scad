@@ -286,14 +286,6 @@ _CLASSIFY = (
     "(or internally tangent) curved surfaces put every sample on the other solid's boundary"
 )
 KNOWN: dict = {
-    "pyramid-minus-cube": (
-        "RuntimeError: classification sample lies on the other solid's boundary "
-        "(the symmetric cube meets the pyramid faces along coincident diagonals)"
-    ),
-    "cone-minus-cylinder-z": (
-        "RuntimeError: open result: edge has 3 coedges (cone seam meets the crossing "
-        "section: same defect as sphere-minus-crossing-cylinder)"
-    ),
 }
 
 

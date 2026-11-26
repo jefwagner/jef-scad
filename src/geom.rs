@@ -663,6 +663,21 @@ impl SsiPcurve2 {
         let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
             return Point2::new(f64::NAN, f64::NAN);
         };
+        // At a sphere's pole `u` is undefined (projection returns 0): take the
+        // direction the curve arrives or leaves along, i.e. `u` a hair inside.
+        if matches!(self.surface, ProjectSurface::Sphere(_))
+            && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9
+        {
+            let span = self.curve.t1 - self.curve.t0;
+            let inward = if (t - self.curve.t0).abs() <= (t - self.curve.t1).abs() {
+                t + 1e-4 * span
+            } else {
+                t - 1e-4 * span
+            };
+            if let Some(near) = self.surface.project_uv(self.curve.eval(inward)) {
+                uv.u = near.u;
+            }
+        }
         // An angular `u` is only defined modulo 2*pi; `project_uv` returns it in
         // [0, 2*pi). Keep it continuous along the arc, referenced to the arc's
         // midpoint, so an arc that ends on the seam of a face spanning
@@ -683,7 +698,19 @@ impl SsiPcurve2 {
     pub fn dt(&self, t: f64) -> Point2 {
         let span = (self.curve.t1 - self.curve.t0).abs().max(1.0);
         let h = 1e-6 * span;
-        (self.eval(t + h) - self.eval(t - h)) * (0.5 / h)
+        // Stay inside the curve: just past a sphere pole the projection continues
+        // to the other side (u jumps by pi) and the central difference at the
+        // end of an arc would be dominated by that jump.
+        let (lo, hi) = (
+            self.curve.t0.min(self.curve.t1),
+            self.curve.t0.max(self.curve.t1),
+        );
+        let a = (t - h).max(lo);
+        let b = (t + h).min(hi);
+        if b - a <= 0.0 {
+            return Point2::new(0.0, 0.0);
+        }
+        (self.eval(b) - self.eval(a)) * (1.0 / (b - a))
     }
 
     pub fn bbox(&self) -> (Point2, Point2) {

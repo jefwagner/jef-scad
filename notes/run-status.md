@@ -1137,3 +1137,144 @@ stacked cylinders, coaxial slice removed, identical spheres: 44 cells, all pass)
 End-to-end: a boss on a plate with a coaxial hole through boss and plate; a cube with a
 cylindrical boss and a label engraved into the boss top (`dice.engrave_on_face`); both
 at three scales. No new epsilons.
+
+---
+
+# Run: curved-curved booleans (2026-11-25)
+
+- **Branch:** `agent/curved-curved` (from `main` 0b644f1). **Goal:** `goal.md`.
+- **Start:** 2026-11-25T23:56:02Z. Budget: 7 steps, 16 commits, 4.5 h (ends 04:26Z).
+- **Baseline:** cargo 200 / 2 ignored (207 lib); pytest 843 collected = 822 passed / 21 xfailed.
+
+### Step 1 — failure matrix (done)
+
+`tests/test_curved_curved.py`: 34 cases (bar with a parallel cylinder, ball with a
+cylinder, cone with a cylinder, sphere with sphere; difference, plus union and
+intersection for the open ones; controls). 16 fail at unit scale. By symptom (root
+causes are refined in Steps 2-4):
+
+| Symptom | Cases |
+|---|---|
+| open result, an edge with **3 coedges** | bar-hole-off-axis-existing, bar-hole-breaking-out, bar-hole-union, ball-hole-x-offset-existing, ball-blind-hole, ball-hole-union |
+| open result, an edge with **1 coedge** | bar-hole-intersection, ball-hole-intersection, ball-hole-z-offset, cone-bore-parallel-existing, cone-bore-near-axis, spheres-5-3-on-axis (+union, intersection), spheres-5-3-diagonal |
+| mesh edge with more than two faces | ball-hole-x-centre (cylinder axis through the sphere's seam) |
+
+Passing: bar hole inside / rotated / other radius / blind (both ends) / cavity,
+ball holes along z-centre, y-offset, oblique, side clip, cone bores low / blind /
+cross / apex clip, equal spheres (axis and diagonal), generic sphere pair.
+
+### Step 2 — parallel cylinders (done)
+
+Root cause of `cylinder-minus-parallel-cylinder` and the other bar cases: not the
+arcs but two things upstream.
+1. A plane (cap) against a cylinder wall whose section leaves the cap face fell back to
+   the **numeric marcher**, and the wall × wall pair (parallel axes: two straight lines)
+   also went numeric. Now: `parallel_cylinder_cuts` (circle–circle intersection swept
+   along the axis, clipped to both faces, line cuts), and the cap/wall section uses the
+   exact ellipse clipped to both faces (`plane_ellipse_clipped_cuts`) as the cone and
+   sphere already did.
+2. The clipped arc ended where a *polygon* of the cap's rim crossed it (up to the
+   sagitta, here 5e-4 off), while the analytic line cut ended exactly: two different
+   vertices at one point, so the wall was never closed (dangling arcs, 3 coedges).
+   `refine_to_boundary` moves each clipped endpoint onto the exact intersection with
+   the nearest circular/straight boundary edge (Gauss–Newton on `E(t) − C(s)`).
+Results: all ten bar cases (hole inside, off-axis, breaking out, rotated, other radius,
+blind from either end, cavity, union, intersection) and `cylinder-minus-parallel-cylinder`
+pass. Counts: cargo 200 / 2 ignored; pytest 877 collected, 0 failures, 31 xfail, 444 s.
+
+### Step 3 — crossing sections: sphere and cylinder (part 1, done)
+
+The "3-coedge" and mesh-edge failures of the ball cases split into three causes:
+
+1. **Accidental tangency in the matrix.** The original open input (cylinder r=0.3 at
+   (y, z) = (0.2, 0.3)) is tangent to the sphere's equator (z - r = 0), and the z-axis
+   variant to the seam meridian (y - r = 0): one point of contact between the section
+   and a face boundary, several nodes coincide. The generic offsets (0.2, 0.35) pass in
+   every operation; the tangent inputs stay as two named xfail cases (Step 4).
+2. **Flat ears at a pole** (`ball-blind-hole`): ear clipping in uv emitted fan
+   triangles from the pole's second corner to points on one meridian (three collinear
+   points in 3D, zero area), doubling the meridian edge. Ears flat in 3D
+   (`flat_in_3d`) are now taken last.
+3. **A chord across the ball** (`ball-hole-x-centre`, drilling along an axis through the
+   centre): the sphere piece between the two rims was clipped with a diagonal joining
+   the same two rim vertices the tube wall also uses (mesh edge with four triangles).
+   On a sphere an ear whose diagonal is longer than 0.6 of the polygon's 3D diameter is
+   deferred (`avoid_chords`); on a cylinder or cone the same heuristic broke the
+   Steinmetz and steep-plane cases, so it is sphere-only.
+Also: the exact endpoint refinement of Step 2 fixed `d-hole-at-edge` at 1e-3 and the
+cylinder tangent box at 1e-3 (their xfails removed), and `pyramid-minus-cube` now
+passes. Counts: cargo 200 / 2 ignored; pytest 879 collected, 0 failures, 27 xfail, 457 s.
+Open in this step: cone bores (Step 3 continues).
+
+### Step 3 (part 2) — cone bores (done)
+
+Root cause of `cone-minus-cylinder-z` and the cone bore cases: `project_to_face_boundary`
+and `split_face_boundary_at_many` measured the distance from an endpoint to the *whole
+curve* of an edge (`closest_point`), then clamped the parameter to the edge's range.
+An edge split from a longer one shares its curve with its neighbours, so a piece whose
+curve passes within `snap` of the point, but whose range does not contain it, was taken
+as the nearest boundary and the endpoint was moved to the far end of that piece (here
+(0.1, 0.1, 1.72) became the seam's z = 0 vertex). Both now clamp first and measure to
+the piece. This also fixed `cone-minus-cylinder-z` in `test_probes`.
+Cone bores now pass at any offset except when the tool's surface passes through or within
+about 2% of the cone's height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`,
+xfail: the apex is a singular uv point).
+Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 26 xfail, 468 s.
+
+### Step 4 — symmetric alignments (done)
+
+`sphere(5) − sphere(3)@(4,0,0)` (the old "currently failing" input), the diagonal variant,
+and the union/intersection of the on-axis pair all pass. Three pieces, all structural:
+
+1. **Two spheres meet in a circle**: `sphere_sphere_circle` (the plane perpendicular to
+   the line of centres) replaces the numeric marcher for sphere pairs; the circle is
+   clipped to both faces like the plane sections.
+2. **Exact boundary parameters**: the on-axis circle passes through a pole of the small
+   sphere (a corner of its u-half faces) and through the big sphere's seam; a crossing
+   found on the polygon of the face was 0.147 short of the pole.
+   `sphere_boundary_params` gives the exact parameters where the circle crosses a sphere's
+   equator and seam plane, and `clip_ellipse_to_faces_with` moves a polygon crossing
+   to the nearest one (quarter radian).
+3. **Pole rows in the arrangement**: a cut that ends at a sphere's pole needs the pole row
+   (the degenerate top/bottom edge of a u-half face) as boundary of the planar
+   arrangement. `split_face_candidates` now keeps one DCEL node per (vertex, uv) at a pole
+   and adds virtual segments between the nodes of a pole row (skipped when the loops are
+   emitted); the pcurve of a section ending at a pole takes its `u` from the way the curve
+   arrives (`SsiPcurve2::eval`), and its end tangent is taken inside the curve
+   (`SsiPcurve2::dt`). `Dcel` takes `dir_b` as the ray *leaving* `b`, while the face
+   splitter passes the forward tangent (the ray arriving): harmless where the rays'
+   order is immaterial, wrong at a pole; correcting it everywhere breaks two tests
+   (`cylinder_cut_in_two`, `steinmetz_truncated`), so it is corrected only at pole nodes
+   (a note for a later run).
+The old failing fixture of `tests/test_boolean_errors.py` now passes, so those tests use
+the current failing inputs (a tangent bore through a sphere's equator; a bore through
+the cone's apex).
+Counts: cargo 200 / 2 ignored; pytest 881 collected, 0 failures, 20 xfail, 478 s.
+
+### Step 5 — scale and end-to-end (done)
+
+`tests/test_curved_curved.py` runs every case at 1, 1e-3, 1e3 (114 cells + 6 end-to-end);
+`tests/test_scale_curved.py` gained two cases over 1e-6 … 1e6 (bar with an off-axis bore,
+sphere(5) − sphere(3) symmetric: 22 cells). End-to-end: a ball drilled through off-centre
+with a flat cut; a round bar with a flat milled on one side, an off-axis bore and a label
+engraved into the flat. Four cone cells failed at 1e3 only:
+`sample_region_candidates` ranked region samples by the Euclidean uv distance from the
+contours, but on a cone `u` is an angle and `v` a length, so at 1e3 it preferred a point
+at the apex tip (outside the face domain by a hair). The clearance is now measured in the
+uv box scaled to a unit square (a mixed-unit bug, no new epsilon).
+
+### Step 6 — test-suite speed (done)
+
+`pytest --durations=30` showed the cost is the kernel itself, not the tests: the slowest
+cases are the truncated Steinmetz (9.5 s × 12 incl. the scale sweep), label engravings
+(6.4 s × ~20) and the glyph meshes. `maturin develop` built the extension **unoptimised**
+(debug profile). `[tool.maturin] profile = "release"` in `pyproject.toml` makes the
+documented command (`uv run maturin develop --features extension-module`) build the
+optimised extension: truncated Steinmetz 9.4 s → 1.9 s; the whole suite
+**478 s → 99 s (−79%)**, build 37 s instead of ~10 s. No test, result or tolerance
+changed; every pass and xfail is the same (two xfails, the cone-apex cells at 1e3,
+now pass after the Step 5 clarity fix and were un-marked). A contour cache for
+`raycast::face_contains_uv` was written and measured first: no effect (9.41 s both),
+so it was dropped.
+`cargo test` stays on the dev profile (unchanged ~11 s).
+Counts: cargo 200 / 2 ignored; pytest 985 collected, 0 failures, 24 xfail, 99 s.

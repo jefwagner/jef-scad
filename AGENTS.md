@@ -39,7 +39,7 @@ and tested standalone before being assembled.
 **Status (2026-11-24):** the first unsupervised runs reached Tier 1, the
 viewer/color/diagnostics tracks, and scale-robust planar booleans (see
 `notes/run-status.md`). About 23k lines of Rust exist, with `cargo test` 200
-passed / 2 ignored and `pytest` 822 passed / 21 xfailed. `notes/remaining-work.md`
+passed / 2 ignored and `pytest` 961 passed / 24 xfailed (~100 s). `notes/remaining-work.md`
 is the roadmap; no `goal.md` exists between runs.
 
 ## System layout
@@ -83,7 +83,7 @@ cargo check                  # type-check, no linking
 cargo test                   # Rust unit + integration tests
 cargo clippy                 # lint
 cargo fmt --check            # format check
-maturin develop --features extension-module   # rebuild + install the Python extension
+maturin develop --features extension-module   # rebuild + install the Python extension (release profile, set in pyproject.toml)
 pytest -v                    # Python acceptance tests
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```

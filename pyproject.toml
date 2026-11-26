@@ -25,6 +25,9 @@ dependencies = [
 python-source = "python"
 module-name = "jefscad._jefscad"
 features = ["extension-module"]
+# The kernel is numerically heavy: an unoptimised extension makes the test suite
+# about five times slower (steinmetz truncated: 9.4 s -> 1.9 s).
+profile = "release"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -143,7 +143,40 @@ def identical_spheres_union(s):
     return js.union(js.sphere(s), js.sphere(s)), 4.0 / 3.0 * math.pi, 1
 
 
+def bar_off_axis_bore(s):
+    bar = js.cylinder(radius=s, height=2.0 * s)
+    bore = js.cylinder(radius=0.4 * s, height=4.0 * s).translate(0.8 * s, 0.1 * s, -1.0 * s)
+    return js.difference(bar, bore), 2.0 * math.pi * 1.0 - _lens_bar_bore(), 1
+
+
+def _lens_bar_bore():
+    """Volume of the bar (r = 1, h = 2) removed by the parallel bore (r = 0.4 at distance
+    d = sqrt(0.8^2 + 0.1^2)): the circle-circle intersection area times the height."""
+    r1, r2, d = 1.0, 0.4, math.hypot(0.8, 0.1)
+    a1 = math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1))
+    a2 = math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2))
+    area = (
+        r1 * r1 * a1
+        + r2 * r2 * a2
+        - 0.5 * math.sqrt((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2))
+    )
+    return area * 2.0
+
+
+def sphere_minus_sphere_symmetric(s):
+    big = js.sphere(5.0 * s)
+    small = js.sphere(3.0 * s).translate(4.0 * s, 0.0, 0.0)
+    # lens of two spheres at distance 4 (radii 5 and 3): caps of heights 2 and 2
+    h_big = 5.0 - (16.0 + 25.0 - 9.0) / 8.0
+    h_small = 3.0 - (16.0 + 9.0 - 25.0) / 8.0
+    cap = lambda r, h: math.pi * h * h * (3.0 * r - h) / 3.0  # noqa: E731
+    lens = cap(5.0, h_big) + cap(3.0, h_small)
+    return js.difference(big, small), 4.0 / 3.0 * math.pi * 125.0 - lens, 1
+
+
 CASES = {
+    "bar-off-axis-bore": bar_off_axis_bore,
+    "spheres-5-3-symmetric": sphere_minus_sphere_symmetric,
     "boss-union": boss_union,
     "stacked-cylinders-union": stacked_cylinders_union,
     "cylinder-minus-coaxial-slice": cylinder_minus_coaxial_slice,

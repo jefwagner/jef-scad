@@ -194,8 +194,14 @@ impl MeshBuilder {
                     (h.twin, h.origin, h.edge)
                 };
                 if existing_twin.is_some() {
+                    let (pa, pb) = (
+                        self.mesh.vertices[a].position,
+                        self.mesh.vertices[b].position,
+                    );
                     return topology(format!(
-                        "mesh edge ({a}, {b}) has more than two incident faces"
+                        "mesh edge ({a}, {b}) has more than two incident faces (from \
+                         ({:.6e}, {:.6e}, {:.6e}) to ({:.6e}, {:.6e}, {:.6e}); new triangle from {:?})",
+                        pa.x, pa.y, pa.z, pb.x, pb.y, pb.z, source_face
                     ));
                 }
                 if existing_origin.0 == a {
@@ -235,7 +241,6 @@ impl MeshBuilder {
         self.mesh.face_uvs(face)
     }
 
-    #[cfg(test)]
     pub(crate) fn vertex_position(&self, id: u32) -> Point3 {
         self.mesh.vertices[id as usize].position
     }

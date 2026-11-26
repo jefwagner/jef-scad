@@ -3,7 +3,8 @@
 Status: active roadmap  
 Last updated: 2026-11-25  
 Baseline: `cargo test` 200 passed / 2 ignored (207 with `--features
-extension-module --lib`); `pytest` 843 collected = 822 passed / 21 xfailed, ~6m55s.
+extension-module --lib`); `pytest` 985 collected = 961 passed / 24 xfailed, ~1m40s
+(the extension is now built optimised).
 
 See `notes/coverage/` for the feature/surface/intersection coverage matrices
 (what exists, what is tested, what is missing).
@@ -174,10 +175,11 @@ Capture this as an SSI support matrix:
       (`tests/test_plane_curved.py`); exact-conic clipping, apex lines, flush
       equator, planar-wall pcurves. Open: plane through a cone's apex and the
       cone seam at large scale (DCEL node vs uv segment at the apex).
-- [ ] Curved–curved leftovers (`tests/test_curved_pairs.py`, 3 xfail): cylinder
-      minus a parallel cylinder (dangling arcs on the cap face), cylinder minus a
-      crossing cylinder (pcurve v at the tangent height), sphere minus a crossing
-      cylinder (3 coedges); and the symmetric sphere(5) − sphere(3)@(4,0,0).
+- [x] Curved–curved leftovers — done 2026-11-25 (`agent/curved-curved`): ball with a
+      hole (any axis, blind, oblique), bar with a parallel bore, cone bores,
+      symmetric sphere pairs; sphere–sphere, parallel cylinders analytic. Open:
+      a section tangent to a sphere's equator or seam, a tool through the cone's
+      apex (`tests/test_curved_curved.py`).
 - [ ] Close the extrusion-vs-curved and extrusion-vs-extrusion cases (planar walls
       done; curved profiles remain).
 - [x] Arc profile segments in the extrusion builder and plane SSI — done 2026-11-25

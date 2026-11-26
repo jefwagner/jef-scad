@@ -172,7 +172,33 @@ at the equator) is the normal case, not an exception. Rules:
 Planar *walls* (a straight-profile extrusion) are planes for SSI but have their
 own natural uv; every pcurve on them is in that uv (`ProjectSurface::LineWall`).
 
-**Curved–curved (Tier 3).**
+**Analytic curved–curved pairs.** Three pairs have closed forms and do not use the
+marcher:
+
+- **Sphere–sphere**: one circle, in the plane perpendicular to the line of centres at
+  `x = (d² + ra² − rb²) / 2d`, radius `sqrt(ra² − x²)`. It is clipped to both faces
+  like a plane section, and the clip's crossings with each sphere's equator and seam
+  plane (which contains the poles) are the exact parameters of those planes, not
+  the crossing found on a polygon of the face (`sphere_boundary_params`).
+- **Cylinders with parallel axes**: at most two straight lines (the intersection
+  of the two circles, swept along the axis), clipped to both faces; tangent circles
+  are contact, not a cut.
+- **A cap plane against a cylinder wall** whose section leaves the cap: the exact
+  ellipse clipped to both faces, with each clipped endpoint moved onto the exact
+  crossing with the nearest circular or straight boundary edge
+  (`refine_to_boundary`), so it merges with the analytic cuts that end there.
+
+A section that coincides with an *existing* edge reuses that edge. Region samples
+used for classification are chosen with distances measured in the unit-scaled uv box
+(an angle and a length have no common unit) and have ranked fallbacks.
+A cut that ends at a sphere's pole needs the pole row (the degenerate top or bottom
+edge of a u-half face) in the planar arrangement: virtual segments between the
+nodes of the row, one DCEL node per (vertex, uv) at a pole. Unsupported: a section
+tangent to a sphere's equator or seam meridian (one point of contact with a face
+boundary), a cylinder whose surface passes through or within about 2% of the height
+of a cone's apex.
+
+**Curved–curved, other pairs (Tier 3).**
 Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
 curved–curved pair: if the marcher degenerates (tangency, no seed, no
 convergence) report the degeneracy instead of falling back to a chord chain.
