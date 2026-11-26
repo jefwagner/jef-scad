@@ -72,6 +72,15 @@ their **unbounded surfaces**, then clip in Phase 2.
 
 Required analytic cases:
 
+**Torus and coaxial revolved pairs.** A plane perpendicular to a ring torus's axis cuts it in up
+to two concentric circles, a plane containing the axis in two circles of the minor radius; a plane
+that misses the torus (`|n·(p0-c)| > R|n_perp| + r`) in none. Any other plane gives a spiric or
+Villarceau section, which is not traced: `unsupported surface pair` (raised only when a sample of
+the torus face comes within a sample spacing of the plane face's box). Two coaxial surfaces of
+revolution (cylinder, cone, sphere centred on the axis, torus) meet in circles about the axis: the
+crossings of their meridians in the (r, z) half-plane (line/line, line/circle, circle/circle;
+tangent contacts give no cut), each clipped to both faces. Equal tori are the same surface.
+
 **Plane–plane (Tier 1, M2).**
 `n_a·p = d_a`, `n_b·p = d_b`. If the normals are parallel within angular
 tolerance, the planes are parallel or coincident; no transversal SSI (coincidence

@@ -614,6 +614,7 @@ pub enum ProjectSurface {
     Cylinder(Cylinder),
     Cone(Cone),
     Sphere(Sphere),
+    Torus(Torus),
     /// A straight-profile extrusion (a planar wall) in its *natural* uv: `u` is
     /// the normalized parameter along the profile segment, `v` the height.
     LineWall(LineWall),
@@ -683,6 +684,7 @@ impl ProjectSurface {
             Surface::Cylinder(c) => Some(Self::Cylinder(*c)),
             Surface::Cone(c) => Some(Self::Cone(*c)),
             Surface::Sphere(s) => Some(Self::Sphere(*s)),
+            Surface::Torus(t) => Some(Self::Torus(*t)),
             Surface::Extrusion(e) => match e.profile {
                 Profile2::Line(l) => Some(Self::LineWall(LineWall {
                     origin: e.origin,
@@ -785,6 +787,7 @@ impl ProjectSurface {
                     .atan2(local.dot(s.ref_dir));
                 Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
             }
+            Self::Torus(t) => Surface::Torus(*t).project_uv(p),
         }
     }
 }
@@ -814,6 +817,15 @@ impl SsiPcurve2 {
             };
             if let Some(near) = self.surface.project_uv(self.curve.eval(inward)) {
                 uv.u = near.u;
+            }
+        }
+        // A torus has two angles; keep both continuous along the curve.
+        if matches!(self.surface, ProjectSurface::Torus(_)) {
+            let tm = 0.5 * (self.curve.t0 + self.curve.t1);
+            if let Some(mid) = self.surface.project_uv(self.curve.eval(tm)) {
+                let tau = std::f64::consts::TAU;
+                uv.u += tau * ((mid.u - uv.u) / tau).round();
+                uv.v += tau * ((mid.v - uv.v) / tau).round();
             }
         }
         // An angular `u` is only defined modulo 2*pi; `project_uv` returns it in
@@ -1328,6 +1340,21 @@ pub struct Sphere {
     pub radius: f64,
 }
 
+/// Torus (a ring: `major_radius > minor_radius`).
+/// `eval(u,v) = center + (R + r cos v)(cos u·ref_dir + sin u·perp) + r sin v·axis`;
+/// `u` is the angle about the axis, `v` the angle about the tube from the outward radial.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Torus {
+    pub center: Point3,
+    pub axis: Point3,
+    pub ref_dir: Point3,
+    pub major_radius: f64,
+    pub minor_radius: f64,
+    /// Centre of the tube-angle range the surface is used over: `project_uv` returns
+    /// `v` within `pi` of it, so a face's whole `v` range is one continuous branch.
+    pub v_mid: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // Surface is a Copy value; boxing Extrusion breaks that contract.
 pub enum Surface {
@@ -1336,6 +1363,7 @@ pub enum Surface {
     Cylinder(Cylinder),
     Cone(Cone),
     Sphere(Sphere),
+    Torus(Torus),
 }
 
 impl Surface {
@@ -1360,6 +1388,10 @@ impl Surface {
                 (0.0, 2.0 * std::f64::consts::PI),
                 (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
             ),
+            Self::Torus(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (0.0, 2.0 * std::f64::consts::PI),
+            ),
         }
     }
 
@@ -1382,6 +1414,14 @@ impl Surface {
                     + s.ref_dir * (s.radius * v.cos() * u.cos())
                     + perp * (s.radius * v.cos() * u.sin())
                     + s.axis * (s.radius * v.sin())
+            }
+            Self::Torus(t) => {
+                let perp = t.axis.cross(t.ref_dir);
+                let rho = t.major_radius + t.minor_radius * v.cos();
+                t.center
+                    + t.ref_dir * (rho * u.cos())
+                    + perp * (rho * u.sin())
+                    + t.axis * (t.minor_radius * v.sin())
             }
         }
     }
@@ -1406,6 +1446,11 @@ impl Surface {
                 let perp = s.axis.cross(s.ref_dir);
                 -s.ref_dir * (s.radius * v.cos() * u.sin()) + perp * (s.radius * v.cos() * u.cos())
             }
+            Self::Torus(t) => {
+                let perp = t.axis.cross(t.ref_dir);
+                let rho = t.major_radius + t.minor_radius * v.cos();
+                -t.ref_dir * (rho * u.sin()) + perp * (rho * u.cos())
+            }
         }
     }
 
@@ -1424,6 +1469,11 @@ impl Surface {
                 -s.ref_dir * (s.radius * v.sin() * _u.cos())
                     - perp * (s.radius * v.sin() * _u.sin())
                     + s.axis * (s.radius * v.cos())
+            }
+            Self::Torus(t) => {
+                let perp = t.axis.cross(t.ref_dir);
+                let radial = t.ref_dir * _u.cos() + perp * _u.sin();
+                -radial * (t.minor_radius * v.sin()) + t.axis * (t.minor_radius * v.cos())
             }
         }
     }
@@ -1481,6 +1531,23 @@ impl Surface {
                     .atan2(local.dot(s.ref_dir));
                 Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
             }
+            Self::Torus(t) => {
+                let local = p - t.center;
+                let h = local.dot(t.axis);
+                let radial = local - t.axis * h;
+                let rho = radial.length();
+                let u = if rho > 1e-12 * t.major_radius {
+                    radial
+                        .dot(t.axis.cross(t.ref_dir))
+                        .atan2(radial.dot(t.ref_dir))
+                } else {
+                    0.0
+                };
+                let v = h.atan2(rho - t.major_radius);
+                let tau = std::f64::consts::TAU;
+                let v = v + tau * ((t.v_mid - v) / tau).round();
+                Some(Point2::new(u.rem_euclid(tau), v))
+            }
         }
     }
 
@@ -1495,6 +1562,7 @@ impl Surface {
             Self::Cylinder(_) => "cylinder",
             Self::Cone(_) => "cone",
             Self::Sphere(_) => "sphere",
+            Self::Torus(_) => "torus",
         }
     }
 }
@@ -1536,6 +1604,60 @@ pub fn roots_quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
         .iter()
         .fold(crate::tolerance::MIN_SCALE, |m, r| m.max(r.abs()));
     dedupe_roots(&mut out, root_scale);
+    out
+}
+
+/// Real roots of `a t^4 + b t^3 + c t^2 + d t + e` (simple roots: the interval between
+/// consecutive critical points is bracketed and bisected; a double root may be missed).
+pub fn roots_quartic(a: f64, b: f64, c: f64, d: f64, e: f64) -> Vec<f64> {
+    let scale = a.abs().max(b.abs()).max(c.abs()).max(d.abs()).max(e.abs());
+    if scale == 0.0 {
+        return Vec::new();
+    }
+    if a.abs() <= 1e-14 * scale {
+        return roots_cubic(b, c, d, e);
+    }
+    let f = |t: f64| (((a * t + b) * t + c) * t + d) * t + e;
+    // Cauchy bound.
+    let bound = 1.0
+        + [b, c, d, e]
+            .iter()
+            .map(|x| (x / a).abs())
+            .fold(0.0_f64, f64::max);
+    let mut pts = roots_cubic(4.0 * a, 3.0 * b, 2.0 * c, d);
+    pts.retain(|t| t.abs() < bound);
+    pts.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let mut knots = vec![-bound];
+    knots.extend(pts);
+    knots.push(bound);
+    let mut out = Vec::new();
+    for w in knots.windows(2) {
+        let (mut lo, mut hi) = (w[0], w[1]);
+        let (flo, fhi) = (f(lo), f(hi));
+        if flo == 0.0 {
+            out.push(lo);
+            continue;
+        }
+        if flo * fhi > 0.0 {
+            continue;
+        }
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            let fm = f(mid);
+            if fm == 0.0 {
+                lo = mid;
+                hi = mid;
+                break;
+            }
+            if (fm < 0.0) == (flo < 0.0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        out.push(0.5 * (lo + hi));
+    }
+    out.dedup_by(|x, y| (*x - *y).abs() <= 1e-12 * bound);
     out
 }
 

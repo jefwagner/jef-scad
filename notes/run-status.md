@@ -1396,3 +1396,102 @@ Counts: cargo 201 / 2 ignored; pytest 1175 collected, 0 failures, 28 xfail, 113 
 
 Spec (geometry §3.6/transform table, python-api, boolean-ops §3.2), coverage matrices,
 remaining-work, AGENTS.md counts and the run report updated.
+
+## Run: revolve and torus (2026-11-26)
+
+Start 2026-11-26T02:52:16Z. Budget 7 steps / 18 commits / 5 h. Baseline on main
+(29e859b): cargo test 201 passed / 2 ignored; pytest 1175 collected, 28 xfail.
+
+### Step 1 — probes (done)
+
+`tests/test_revolve.py`: 21 build cases and 4 must-error cases. Observed today:
+`AttributeError: module 'jefscad' has no attribute 'revolve'` for all (root cause
+1: no binding/node/compiler path). Torus cases (7) additionally need the Torus
+surface (Step 3); line/sphere cases (14) and the four error cases are Step 2.
+
+### Step 2 — revolve for line and sphere profiles (done)
+
+`src/revolve.rs` (`build_revolve`), `js.revolve(path, angle_rad=tau)`, `Primitive::Revolve`.
+Each profile segment becomes one surface: line ∥ axis → Cylinder, ⟂ axis → Plane (disk or
+annulus, one face across all spans), oblique → Cone (axis ±z; chart u = 2π − θ when the
+cone opens downward), arc centred on the axis → Sphere (split at its equator, pole pairs as
+in `sphere()`). Curved faces are split into angular spans of ≤ π (the existing cylinder /
+cone / sphere arrangement); loop = [start circle fwd, end-angle seam fwd, end circle rev,
+start-angle seam rev] always CCW seen from outside, face sense from the natural normal.
+Partial sweeps add two planar caps (+ shared edges along the axis for axis segments).
+Errors: Bézier / elliptical profile segments, arcs off the axis (torus: Step 3),
+profile crossing the axis, holes/several contours, non-uniform scale (message names the
+ellipsoid/elliptic torus).
+Observed: a revolved cone cut by a box corner at (0.2, 0.1, 0.4) fails with "open
+boundary" for `js.cone` too (pre-existing, not revolve-specific); the tests use another cutter.
+
+### Step 3 — Torus surface (done)
+
+`Surface::Torus` (`geom.rs`: eval/du/dv/normal/project_uv/domain; u = angle about the axis, v =
+angle about the tube from the outward radial), `roots_quartic` (critical-point bracketing +
+bisection), `ray_torus` (quartic in lengths scaled by R), point-in-solid, numeric closest
+point, mesher patch grid (added to the standard curved patch and legalisation lists).
+`ProjectSurface::from_surface(Torus)` is None for now (Step 4). Revolve compiles an arc whose
+centre is off the axis (and whose circle clears the axis) to Torus faces, same chart as the
+sphere (v = arc parameter). Concave arcs (grooves) work (clockwise arc, outward normal flips
+to AntiAligned automatically). Horn/spindle arcs: named error.
+Volumes within 1% at scales 1e-6..1e6 for torus, half torus, grooved disc, filleted puck.
+Counts: cargo 205 passed / 2 ignored; pytest test_revolve all pass.
+
+### Step 4 — plane × torus, cap planes (in progress)
+
+`plane_torus_circles`: plane ⟂ axis → up to two concentric circles, plane containing the
+axis → two circles of the minor radius; tilted / offset planes → `unsupported surface pair`
+(spiric / Villarceau sections). `ProjectSurface::Torus`, `Torus::v_mid` (the tube-angle chart
+branch), torus unwrapping in `SsiPcurve2`, `same_quadric` for tori. `ray_torus` now solves in
+units of the major radius (it failed at 1e-3 and 1e3 before).
+Two pre-existing bugs found and fixed on the way:
+- ear clipping let a triangle's closing diagonal step over a vertex a rounding error off the
+  line (T-junction, "open boundary"): `point_near_segment`.
+- DCEL rays: `dir_b` was the arriving tangent, not the ray leaving `b`, and a decreasing
+  edge parameter flipped both; with chords from vertex to vertex on an `AntiAligned` cap
+  (cylinder minus a half-space through its axis) the arrangement closed no region. Rays are
+  now correct and an `AntiAligned` face's cycles are reversed to its clockwise convention.
+
+### Step 5 — coaxial revolved surfaces (done)
+
+`coaxial_revolved_circles`: cylinder, cone, sphere (centre on the axis) and torus meet a
+coaxial partner in circles; their meridians in the (r, z) half-plane are lines or circles and
+the crossings (line/line, line/circle, circle/circle; tangent contacts skipped) give the
+circles, clipped to both faces with `sphere_sphere_cuts` (now used for all of them) and
+dispatched before the numeric fallback. `same_quadric` knows tori. Found and fixed:
+`ray_cone` returned no hits for a ray parallel to a generator, and the diagonal rays of the
+point-in-solid pass are exactly at 45 degrees to the axis, so every 45-degree cone (such as
+`js.cone(2, 2)`) misclassified about a fifth of its points; the quadratic is now solved as a
+linear equation there. `tests/test_revolve.py`: ten coaxial pairs obey union + intersection =
+sum and difference = a - intersection at three scales; washer minus a torus groove, a sphere
+bite from a cylinder, stacked rings, cone minus a bore.
+Open (xfail / noted): a cone meridian passing exactly through a torus profile vertex (the
+equator circle) leaves an open result; partial-sweep caps flush with a cutter that also
+crosses the interior (an L-shaped box minus a half-space flush with its inner wall fails the
+same way without any revolve); a sphere tangent to a cylinder at one point reports a pcurve
+inconsistency with tolerance 1e-37 (also for `js.sphere`/`js.cylinder`).
+
+### Step 6 — end-to-end (done)
+
+`tests/test_revolve.py` (each at scales 1, 1e-3, 1e3): a rounded token (cylinder with filleted
+rims revolved from a profile, volume by Pappus) with a glyph engraved on its flat face via
+`dice.engrave_on_face`; a ring with a torus groove cut into its outer wall (coaxial
+cylinder x torus, analytic volume); a knob (cylinder + cone revolved) with an extruded tab
+unioned on top. Problems found on the way and fixed:
+- plane x torus for a plane that is neither perpendicular to the axis nor through it raised
+  `unsupported surface pair` even when the plane's face was nowhere near the torus's (the glyph's
+  wall planes against the fillet): the error is now only raised when a sample of the torus
+  face lies within a sample spacing of the plane face's box (`torus_face_near_box`). The
+  numeric marcher was tried first and gave a 10% wrong volume for a tilted plane, so those
+  sections stay a named error.
+- the duplicate-point distance for uv loops (`points_of`) was capped at 1e-12 absolute, so a
+  ring 2e4 across kept the 2.4e-12 gap between the two ends of its circle as a sliver edge and
+  its annulus lost its hole (open result at scale 1000 only); it is now 1e-12 of the loop's
+  extent.
+
+### Step 7 — docs, report, push (done)
+
+Spec (geometry §3.5/§3.7/transform table, python-api, boolean-ops §3.2), coverage matrices,
+remaining-work, AGENTS.md and the run report `notes/unsupervised-2026-11-26-revolve-torus.md`.
+Final counts: cargo test 205 passed / 2 ignored; pytest 1333 collected, 0 failures, 28 xfailed.

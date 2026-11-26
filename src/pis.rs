@@ -193,6 +193,9 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
             };
             Point2::new(u.rem_euclid(2.0 * std::f64::consts::PI), v)
         }
+        crate::geom::Surface::Torus(t) => crate::geom::Surface::Torus(*t)
+            .project_uv(p)
+            .unwrap_or(Point2::new(0.0, 0.0)),
     }
 }
 
@@ -216,6 +219,12 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
             Some((dist_to_axis - expected_radius).abs())
         }
         crate::geom::Surface::Sphere(sph) => Some(((p - sph.center).length() - sph.radius).abs()),
+        crate::geom::Surface::Torus(t) => {
+            let local = p - t.center;
+            let h = local.dot(t.axis);
+            let rho = (local - t.axis * h).length();
+            Some((((rho - t.major_radius).powi(2) + h * h).sqrt() - t.minor_radius).abs())
+        }
         crate::geom::Surface::Extrusion(_) => None,
     }
 }

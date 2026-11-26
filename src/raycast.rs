@@ -92,6 +92,9 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
         Surface::Sphere(s) => {
             ray_sphere(ctx, face_id, s, origin, dir, &mut hits);
         }
+        Surface::Torus(t) => {
+            ray_torus(ctx, face_id, t, origin, dir, &mut hits);
+        }
     }
     hits.sort_by(|a, b| {
         a.ray_t
@@ -269,9 +272,9 @@ fn ray_cone(
     let dc = d.dot(c);
     let da = d.dot(a);
     let a2 = aa - ac * ac - k2 * ac * ac;
-    if a2.abs() < 1e-14 * aa.max(1.0) {
-        return;
-    }
+    // A ray parallel to a generator (a 45-degree cone meets the diagonal test rays of
+    // the point-in-solid pass exactly so) makes the quadratic linear, not empty.
+    let a2 = if a2.abs() <= 1e-12 * aa { 0.0 } else { a2 };
     let b2 = 2.0 * (da - dc * ac - k2 * dc * ac);
     let c2 = d.dot(d) - dc * dc - k2 * dc * dc;
     for t in crate::geom::roots_quadratic(a2, b2, c2) {
@@ -342,6 +345,59 @@ fn ray_sphere(
         };
         let u = u.rem_euclid(2.0 * std::f64::consts::PI);
         let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
+        }
+    }
+}
+
+/// Ray against a ring torus: the quartic `(|p|^2 + R^2 - r^2)^2 - 4 R^2 (x^2 + y^2) = 0`
+/// in lengths scaled by the major radius.
+fn ray_torus(
+    ctx: &Context,
+    face_id: FaceId,
+    tor: &crate::geom::Torus,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let big = tor.major_radius;
+    let k = 1.0 - (tor.minor_radius / big).powi(2);
+    let perp = tor.axis.cross(tor.ref_dir);
+    let o = origin - tor.center;
+    let (ox, oy, oz) = (
+        o.dot(tor.ref_dir) / big,
+        o.dot(perp) / big,
+        o.dot(tor.axis) / big,
+    );
+    // The ray parameter is measured in units of the major radius too (`p / R = o' + t' d`).
+    let (dx, dy, dz) = (dir.dot(tor.ref_dir), dir.dot(perp), dir.dot(tor.axis));
+    let a = dx * dx + dy * dy + dz * dz;
+    let b = 2.0 * (ox * dx + oy * dy + oz * dz);
+    let c = ox * ox + oy * oy + oz * oz + k;
+    let a2 = dx * dx + dy * dy;
+    let b2 = 2.0 * (ox * dx + oy * dy);
+    let c2 = ox * ox + oy * oy;
+    let roots = crate::geom::roots_quartic(
+        a * a,
+        2.0 * a * b,
+        b * b + 2.0 * a * c - 4.0 * a2,
+        2.0 * b * c - 4.0 * b2,
+        c * c - 4.0 * c2,
+    );
+    let surface = Surface::Torus(*tor);
+    for t in roots.into_iter().map(|t| t * big) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + dir * t;
+        let Some(uv) = surface.project_uv(p) else {
+            continue;
+        };
         if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
             hits.push(SurfaceHit {
                 ray_t: t,

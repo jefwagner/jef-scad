@@ -1191,7 +1191,7 @@ fn similar_frame(xform: &Mat4) -> Option<(Point3, Point3, Point3, f64, f64)> {
     ((la - lb).abs() <= 1e-9 * la).then_some((u, v, w, la, lc))
 }
 
-fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
+pub(crate) fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
     let (u, v, w, su, sv, sw) = orthogonal_frame(xform)?;
     let s = su;
     if (sv - s).abs() > 1e-9 * s || (sw - s).abs() > 1e-9 * s {
@@ -1324,7 +1324,7 @@ mod tests {
                 Surface::Cylinder(_) => cylinders += 1,
                 Surface::Cone(_) => cones += 1,
                 Surface::Sphere(_) => spheres += 1,
-                Surface::Extrusion(_) => {}
+                Surface::Extrusion(_) | Surface::Torus(_) => {}
             }
         }
         (planes, cylinders, cones, spheres)

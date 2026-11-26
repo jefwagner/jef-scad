@@ -179,6 +179,7 @@ pub fn feature_scale(a: &Surface, b: &Surface, p: Point3) -> f64 {
         Surface::Cylinder(c) => c.radius.abs(),
         Surface::Cone(c) => (p - c.apex).length(),
         Surface::Sphere(sp) => sp.radius.abs(),
+        Surface::Torus(t) => t.major_radius + t.minor_radius,
     };
     p.length()
         .max(size(a))
@@ -819,6 +820,15 @@ fn closest_and_normal(surface: &Surface, p: Point3) -> Option<(Point3, f64)> {
             let len = local.length();
             let n = local.normalize()?;
             Some((n, len - s.radius))
+        }
+        Surface::Torus(t) => {
+            let local = p - t.center;
+            let h = local.dot(t.axis);
+            let radial = local - t.axis * h;
+            let ring = radial.normalize().unwrap_or(t.ref_dir) * t.major_radius;
+            let off = local - ring;
+            let n = off.normalize()?;
+            Some((n, off.length() - t.minor_radius))
         }
         Surface::Extrusion(e) => {
             // A straight-profile extrusion is a plane (the tool walls and cube

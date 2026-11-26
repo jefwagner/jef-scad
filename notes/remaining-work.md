@@ -236,11 +236,9 @@ Current `Surface` enum: `Plane`, `Extrusion`, `Cylinder`, `Cone`, `Sphere`.
 
 Missing or partial from the spec:
 
-- **Torus (Tier 3)** — eval/du/dv, `project_uv`, raycast, PIS, bbox, pcurves,
-  meshing, transforms, primitive/API, STEP mapping.
-- **Revolution (Tier 3)** — `js.revolve(path, angle_rad)` is specified but
-  absent; needs the full surface, pcurves, raycast/PIS, mesher support, and
-  transforms.
+- ~~Torus~~ — done 2026-11-26 (ring torus; STEP mapping, horn/spindle open).
+- ~~`js.revolve` for lines and circular arcs~~ — done 2026-11-26; Bézier / elliptical
+  profiles need the general `Revolution` surface (Tier 3).
 - **Rational NURBS fallback** — for non-uniformly scaled arcs/cones/spheres and
   the general Tier 3 constrained-NURBS fallback.
 - ~~Arc profile segments in extrusions~~ — done 2026-11-25 (planes only).
@@ -249,8 +247,9 @@ Missing or partial from the spec:
   cone/sphere/revolution → NURBS fallback or new quadric still open.
 - Elliptical walls against sphere / cone / crossing-axis cylinder; tangent box face on an ellipse end (xfail); scaling a boolean result.
 
-- [ ] Complete torus end-to-end.
-- [ ] Implement `js.revolve` and the revolution surface end-to-end.
+- [x] Torus end-to-end — 2026-11-26.
+- [x] `js.revolve` (lines and circular arcs, as analytic faces) — 2026-11-26.
+- [ ] General `Revolution` surface for Bézier / elliptical profiles.
 - [x] Arc profile extrusions (planar tools) — 2026-11-25.
 - [x] Elliptic extrusion from non-uniformly scaled cylinders — 2026-11-26.
 - [ ] Implement the constrained rational NURBS fallback.
@@ -334,7 +333,7 @@ export entry points). Maintain doc comments and stubs incrementally before then.
   not an epsilon). Remaining items are listed under track 4 above.
 - **Open:** transform of a boolean or select result is still explicitly
   unsupported.
-- **Open:** `js.revolve` appears in `spec/python-api.md` but is not implemented.
+- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; partial-sweep caps flush with a cutter that also crosses the interior (an L-shaped box minus a half-space flush with its inner wall fails the same way).
 - **Open:** no generated Python type stubs yet.
 
 ## Completed / historical

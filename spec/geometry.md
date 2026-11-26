@@ -123,7 +123,7 @@ Poles (`v = ±π/2`) are degenerate: `du` is zero there; the normal is still
 defined by the limit. Degenerate edges with constant 3D curves and full-uv
 pcurves represent the poles. STEP: `spherical_surface`.
 
-### 3.5 Torus (Tier 3)
+### 3.5 Torus
 
 ```rust
 pub struct Torus { pub center: Point3, pub axis: Point3, pub ref_dir: Point3,
@@ -132,6 +132,11 @@ pub struct Torus { pub center: Point3, pub axis: Point3, pub ref_dir: Point3,
 
 `eval(u,v) = center + (R + r cos v)(cos u·ref + sin u·perp) + r sin v·axis`.
 `u,v` periodic. `normal` from `du × dv`. STEP: `toroidal_surface`.
+
+Implemented as a ring torus (`major_radius > minor_radius`). `v` is measured from the outward
+radial toward `axis`; an implementation keeps `v` on one branch per face (`v_mid`, the centre of
+the tube-angle range the surface is used over) so a face's `v` range is continuous. Horn and
+spindle tori are not supported.
 
 ### 3.6 Linear extrusion / ruled surface
 
@@ -159,6 +164,17 @@ This one surface covers:
 - the lateral walls of a glyph engraving (Tier 1).
 
 ### 3.7 Revolution
+
+**Implemented decomposition.** `js.revolve` does not build a `Revolution` surface for the
+profiles it accepts: a profile segment becomes the analytic surface it generates. A line parallel
+to the axis is a `Cylinder`, a line perpendicular to it a `Plane` (a disk or an annulus, one face
+across the whole sweep), an oblique line a `Cone` (axis `±z`; the chart's `u` runs the other way
+round when the cone opens downward), a circular arc centred on the axis a `Sphere` (split at its
+equator, poles as in the sphere primitive) and a circular arc centred off the axis (circle clear
+of the axis) a `Torus`. A line on the axis makes no face. Curved faces are split into angular spans
+of at most pi, so no face wraps its own seam; a sweep short of a full turn adds two planar caps.
+Bézier and elliptical profile segments are `Unsupported`; the general `Revolution` surface below
+is the Tier 3 design they will use.
 
 ```rust
 pub struct Revolution {
@@ -206,7 +222,7 @@ primitive. The compiler MUST preserve analytic types where the design allows:
 | Cylinder | axis/ref/radius transformed | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
 | Cone | axis/ref/angle transformed | the same scale in x and y keeps an exact cone (radius `s r`, height `sz h`); otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
 | Sphere | center/radius transformed | **unsupported** (an ellipsoid; NURBS fallback, Tier 3), named in the error |
-| Revolution | rigid/uniform only | **Unsupported before Tier 3**; NURBS fallback (Tier 3) |
+| Revolved solid | rigid/uniform only | **Unsupported** (an ellipsoid or an elliptic torus), named in the error; NURBS fallback (Tier 3) |
 
 **Extrusions under a linear map.** An extrusion (a profile, a height) accepts any
 transform whose linear part maps the extrusion direction to a vector *perpendicular* to

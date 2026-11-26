@@ -342,6 +342,8 @@ impl<'a> MeshBuilder<'a> {
         if std::env::var("JEF_DEBUG_MESH").is_ok() {
             for t in &tris {
                 if t.contains(&27) && t.contains(&24)
+                    || std::env::var("JEF_DEBUG_MESH_FACE")
+                        .is_ok_and(|v| v.parse::<usize>().ok().is_some_and(|i| face_id.0 == i))
                     || std::env::var("JEF_DEBUG_MESH_ID")
                         .is_ok_and(|v| v.parse::<u32>().ok().is_some_and(|i| t.contains(&i)))
                 {
@@ -418,6 +420,7 @@ impl<'a> MeshBuilder<'a> {
                     crate::geom::Surface::Cylinder(_)
                         | crate::geom::Surface::Cone(_)
                         | crate::geom::Surface::Sphere(_)
+                        | crate::geom::Surface::Torus(_)
                 ))
         {
             if let Some(&seed) = added_faces.first() {
@@ -439,6 +442,7 @@ impl<'a> MeshBuilder<'a> {
                             .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
                         (sum / n.max(1) as f64) * c.half_angle.tan().abs()
                     }
+                    crate::geom::Surface::Torus(t) => t.major_radius,
                     _ => 1.0,
                 };
                 let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
@@ -536,6 +540,7 @@ impl<'a> MeshBuilder<'a> {
             crate::geom::Surface::Cylinder(_)
                 | crate::geom::Surface::Cone(_)
                 | crate::geom::Surface::Sphere(_)
+                | crate::geom::Surface::Torus(_)
         ) {
             return Ok(None);
         }
@@ -1765,6 +1770,14 @@ fn ear_clip(
             .max(crate::tolerance::MIN_SCALE);
         1e-16 * extent.min(1.0).powi(2)
     };
+    let near_tol = {
+        let (mut lo, mut hi) = (poly[0].0, poly[0].0);
+        for (p, _) in poly {
+            lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+            hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+        }
+        1e-12 * (hi.u - lo.u).max(hi.v - lo.v)
+    };
     // 3D extent of the polygon.
     let diameter = {
         let mut lo = position(poly[0].1);
@@ -1838,7 +1851,10 @@ fn ear_clip(
                     let p = poly[other].0;
                     // Vertices on the two polygon edges are harmless; one on
                     // the closing diagonal would create a T-junction.
-                    if point_in_triangle(p, a, b, c) || point_on_segment(p, a, c) {
+                    if point_in_triangle(p, a, b, c)
+                        || point_on_segment(p, a, c)
+                        || point_near_segment(p, a, c, near_tol)
+                    {
                         contains = true;
                         break;
                     }
@@ -1894,6 +1910,24 @@ fn point_in_triangle(p: Point2, a: Point2, b: Point2, c: Point2) -> bool {
     orient2d(a, b, p) == Sign::Pos
         && orient2d(b, c, p) == Sign::Pos
         && orient2d(c, a, p) == Sign::Pos
+}
+
+/// Whether `p` lies within `tol` of the open segment `a`-`b`. Samples of an arc end
+/// a rounding error off the straight line through its neighbours (`sin(pi)` is not
+/// zero), and an exact predicate then calls a vertex "off the diagonal" that the
+/// triangle's edge would step over, leaving a T-junction.
+fn point_near_segment(p: Point2, a: Point2, b: Point2, tol: f64) -> bool {
+    let d = b - a;
+    let len2 = d.dot(d);
+    if len2 <= 0.0 {
+        return false;
+    }
+    let t = (p - a).dot(d) / len2;
+    if t <= 0.0 || t >= 1.0 {
+        return false;
+    }
+    let foot = a + d * t;
+    p.distance(foot) <= tol
 }
 
 fn point_on_segment(p: Point2, a: Point2, b: Point2) -> bool {

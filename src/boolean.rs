@@ -433,6 +433,42 @@ fn boolean_core(
                 } else {
                     numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                 }
+            } else if let (Some(pl), Surface::Torus(t)) = (planar_surface(&surf_a), &surf_b) {
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fb, &ctx.face_bbox(fa)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
+                }
+            } else if let (Surface::Torus(t), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fa, &ctx.face_bbox(fb)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
+                }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
                 if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
                     plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
@@ -456,6 +492,13 @@ fn boolean_core(
                 && ca.axis.cross(cb.axis).length() <= 1e-9
             {
                 parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
+            } else if let Some(circles) = coaxial_revolved_circles(&surf_a, &surf_b, snap) {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!("COAXIAL {fa:?} {fb:?} circles={circles:?}");
+                }
+                for circle in circles {
+                    sphere_sphere_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                }
             } else if matches!(
                 surf_a,
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
@@ -665,7 +708,13 @@ fn boolean_core(
         };
         if !point_in_face_domain(&ctx, c.parent, sample) {
             if std::env::var("JEF_DEBUG").is_ok() {
-                eprintln!("DROP domain {:?} {sample:?}", c.parent);
+                eprintln!(
+                    "DROP domain {:?} {sample:?} outer={} holes={:?} first={:?}",
+                    c.parent,
+                    c.outer_pts.len(),
+                    c.hole_pts.iter().map(|h| h.len()).collect::<Vec<_>>(),
+                    c.outer_pts.iter().take(3).collect::<Vec<_>>()
+                );
             }
             continue;
         }
@@ -1503,6 +1552,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             }
             Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
         }
+        Surface::Torus(_) => surface.project_uv(p),
     }
 }
 
@@ -2325,7 +2375,7 @@ fn clip_ellipse_to_faces_with(
             // around a seam boundary.
             let images: &[f64] = if matches!(
                 surface,
-                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
             ) {
                 &[0.0, -tau, tau]
             } else {
@@ -2711,6 +2761,264 @@ fn plane_cone_apex_lines(
     Ok(true)
 }
 
+/// Axis line (point, unit direction) of a surface of revolution, `None` for a sphere
+/// (every line through its centre) and for non-revolved surfaces.
+fn revolution_axis(s: &Surface) -> Option<(Point3, Option<Point3>, Point3)> {
+    match s {
+        Surface::Cylinder(c) => Some((c.p0, Some(c.axis), c.ref_dir)),
+        Surface::Cone(c) => Some((c.apex, Some(c.axis), c.ref_dir)),
+        Surface::Torus(t) => Some((t.center, Some(t.axis), t.ref_dir)),
+        Surface::Sphere(sp) => Some((sp.center, None, sp.ref_dir)),
+        _ => None,
+    }
+}
+
+/// The meridian of a coaxial surface of revolution in the (r, z) half-plane.
+enum Meridian {
+    /// `r = alpha * z + beta`
+    Line { alpha: f64, beta: f64 },
+    /// `(r - cr)^2 + (z - cz)^2 = rho^2`
+    Circle { cr: f64, cz: f64, rho: f64 },
+}
+
+/// Two coaxial surfaces of revolution (cylinder, cone, sphere centred on the axis, torus)
+/// meet in circles about the axis: the crossings of their meridians in the (r, z)
+/// half-plane. `None` when the pair is not such a pair (not coaxial, or another surface
+/// kind, or two spheres, which have their own path); `Some(empty)` when the meridians do
+/// not cross (or only touch).
+fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<Ellipse3>> {
+    let (pa, axa, refa) = revolution_axis(a)?;
+    let (pb, axb, refb) = revolution_axis(b)?;
+    let (origin, w, ref_hint) = match (axa, axb) {
+        (Some(w), Some(wb)) => {
+            if w.cross(wb).length() > 1e-9 {
+                return None;
+            }
+            (pa, w, refa)
+        }
+        (Some(w), None) => (pa, w, refa),
+        (None, Some(w)) => (pb, w, refb),
+        (None, None) => return None,
+    };
+    // The circles' zero direction: the reference of the surface that owns the axis,
+    // made perpendicular to it (a sphere's own reference may lie along the axis).
+    let ref_dir = (ref_hint - w * ref_hint.dot(w)).normalize().or_else(|| {
+        let probe = if w.x.abs() < 0.9 {
+            Point3::new(1.0, 0.0, 0.0)
+        } else {
+            Point3::new(0.0, 1.0, 0.0)
+        };
+        (probe - w * probe.dot(w)).normalize()
+    })?;
+    let on_axis = |p: Point3| (p - origin).cross(w).length() <= 10.0 * snap;
+    if !on_axis(pa) || !on_axis(pb) {
+        return None;
+    }
+    let meridian = |s: &Surface| -> Option<Meridian> {
+        Some(match s {
+            Surface::Cylinder(c) => Meridian::Line {
+                alpha: 0.0,
+                beta: c.radius,
+            },
+            Surface::Cone(c) => {
+                let k = c.half_angle.tan() * c.axis.dot(w).signum();
+                let za = (c.apex - origin).dot(w);
+                Meridian::Line {
+                    alpha: k,
+                    beta: -k * za,
+                }
+            }
+            Surface::Sphere(sp) => Meridian::Circle {
+                cr: 0.0,
+                cz: (sp.center - origin).dot(w),
+                rho: sp.radius,
+            },
+            Surface::Torus(t) => Meridian::Circle {
+                cr: t.major_radius,
+                cz: (t.center - origin).dot(w),
+                rho: t.minor_radius,
+            },
+            _ => return None,
+        })
+    };
+    let (ma, mb) = (meridian(a)?, meridian(b)?);
+    let scale = [a, b]
+        .iter()
+        .map(|s| match s {
+            Surface::Cylinder(c) => c.radius,
+            Surface::Sphere(sp) => sp.radius,
+            Surface::Torus(t) => t.major_radius + t.minor_radius,
+            _ => 0.0,
+        })
+        .fold(snap * 1e3, f64::max);
+    let eps = 1e-9 * scale;
+    let line_circle = |alpha: f64, beta: f64, cr: f64, cz: f64, rho: f64| -> Vec<(f64, f64)> {
+        let q = beta - cr;
+        let roots = crate::geom::roots_quadratic(
+            alpha * alpha + 1.0,
+            2.0 * (alpha * q - cz),
+            q * q + cz * cz - rho * rho,
+        );
+        roots.into_iter().map(|z| (alpha * z + beta, z)).collect()
+    };
+    let points: Vec<(f64, f64)> = match (&ma, &mb) {
+        (
+            Meridian::Line {
+                alpha: a1,
+                beta: b1,
+            },
+            Meridian::Line {
+                alpha: a2,
+                beta: b2,
+            },
+        ) => {
+            if (a1 - a2).abs() <= 1e-12 {
+                Vec::new()
+            } else {
+                let z = (b2 - b1) / (a1 - a2);
+                vec![(a1 * z + b1, z)]
+            }
+        }
+        (Meridian::Line { alpha, beta }, Meridian::Circle { cr, cz, rho })
+        | (Meridian::Circle { cr, cz, rho }, Meridian::Line { alpha, beta }) => {
+            line_circle(*alpha, *beta, *cr, *cz, *rho)
+        }
+        (
+            Meridian::Circle {
+                cr: r1,
+                cz: z1,
+                rho: p1,
+            },
+            Meridian::Circle {
+                cr: r2,
+                cz: z2,
+                rho: p2,
+            },
+        ) => {
+            let (dr, dz) = (r2 - r1, z2 - z1);
+            let d = dr.hypot(dz);
+            if d <= eps {
+                Vec::new()
+            } else {
+                let x = (d * d + p1 * p1 - p2 * p2) / (2.0 * d);
+                let h2 = p1 * p1 - x * x;
+                if h2 <= (1e-9 * p1.max(*p2)).powi(2) {
+                    Vec::new()
+                } else {
+                    let h = h2.sqrt();
+                    let (ex, ez) = (dr / d, dz / d);
+                    vec![
+                        (r1 + x * ex - h * ez, z1 + x * ez + h * ex),
+                        (r1 + x * ex + h * ez, z1 + x * ez - h * ex),
+                    ]
+                }
+            }
+        }
+    };
+    Some(
+        points
+            .into_iter()
+            .filter(|&(r, _)| r > eps)
+            .map(|(r, z)| Ellipse3 {
+                center: origin + w * z,
+                normal: w,
+                ref_dir,
+                a: r,
+                b: r,
+            })
+            .collect(),
+    )
+}
+
+/// Whether any sample of the torus face `f` lies within a sample spacing of `bx`.
+fn torus_face_near_box(ctx: &Context, f: FaceId, bx: &crate::linalg::Aabb) -> bool {
+    let surface = *ctx.surface(ctx.face(f).surface);
+    let (u0, u1, v0, v1) = face_uv_range(ctx, f);
+    const N: usize = 64;
+    let at = |i: usize, j: usize| {
+        surface.eval(
+            u0 + (u1 - u0) * i as f64 / N as f64,
+            v0 + (v1 - v0) * j as f64 / N as f64,
+        )
+    };
+    let mut grid = Vec::with_capacity((N + 1) * (N + 1));
+    let mut spacing = 0.0_f64;
+    for i in 0..=N {
+        for j in 0..=N {
+            let p = at(i, j);
+            if i > 0 {
+                spacing = spacing.max(p.distance(at(i - 1, j)));
+            }
+            if j > 0 {
+                spacing = spacing.max(p.distance(at(i, j - 1)));
+            }
+            grid.push(p);
+        }
+    }
+    let pad = 1.01 * spacing;
+    grid.iter().any(|p| {
+        p.x >= bx.min.x - pad
+            && p.x <= bx.max.x + pad
+            && p.y >= bx.min.y - pad
+            && p.y <= bx.max.y + pad
+            && p.z >= bx.min.z - pad
+            && p.z <= bx.max.z + pad
+    })
+}
+
+/// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
+/// gives up to two concentric circles, a plane containing the axis two circles of the
+/// minor radius, a plane that misses the torus none. `None` for every other plane (a
+/// spiric or Villarceau section: not a circle, traced numerically).
+fn plane_torus_circles(plane: &Plane, t: &crate::geom::Torus) -> Option<Vec<Ellipse3>> {
+    let n = plane.normal();
+    let (big, small) = (t.major_radius, t.minor_radius);
+    let offset = (plane.p0 - t.center).dot(n);
+    // The largest value of n . (P - centre) over the torus is R |n_perp| + r.
+    let n_axial = n.dot(t.axis);
+    let n_perp = (n - t.axis * n_axial).length();
+    if offset.abs() > (big * n_perp + small) * (1.0 + 1e-9) {
+        return Some(Vec::new());
+    }
+    if n.cross(t.axis).length() <= 1e-10 {
+        let h = (plane.p0 - t.center).dot(t.axis);
+        if h.abs() >= small * (1.0 - 1e-12) {
+            // misses it, or touches along one circle (no transversal section)
+            return Some(Vec::new());
+        }
+        let s = (small * small - h * h).sqrt();
+        let center = t.center + t.axis * h;
+        return Some(
+            [big - s, big + s]
+                .into_iter()
+                .map(|radius| Ellipse3 {
+                    center,
+                    normal: t.axis,
+                    ref_dir: t.ref_dir,
+                    a: radius,
+                    b: radius,
+                })
+                .collect(),
+        );
+    }
+    if n_axial.abs() <= 1e-10 && offset.abs() <= 1e-9 * (big + small) {
+        let e = t.axis.cross(n).normalize().unwrap_or(t.ref_dir);
+        return Some(
+            [big, -big]
+                .into_iter()
+                .map(|d| Ellipse3 {
+                    center: t.center + e * d,
+                    normal: n,
+                    ref_dir: t.axis,
+                    a: small,
+                    b: small,
+                })
+                .collect(),
+        );
+    }
+    None
+}
+
 fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
     let n = plane.normal();
     let d = n.dot(plane.p0);
@@ -2941,7 +3249,7 @@ fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
     // ~1.6 units fail ("pcurve is inconsistent", error exactly 6.283).
     if !matches!(
         ctx.surface(ctx.face(face).surface),
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
     ) {
         return 0.0;
     }
@@ -3909,9 +4217,10 @@ fn split_face_candidates(
 
     fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
         let mut pts: Vec<Point2> = Vec::new();
-        // Duplicate-point distance: the historical absolute 1e-12, shrunk per
-        // axis for loops smaller than one uv unit so a few-1e-9 loop keeps its
-        // corners (uv is anisotropic: each axis uses its own extent).
+        // Duplicate-point distance: 1e-12 of the loop's extent per axis (uv is
+        // anisotropic: each axis uses its own extent), so a few-1e-9 loop keeps its
+        // corners and a loop 2e4 across still merges the two ends of a circle that
+        // sin(pi) leaves 2e-12 apart.
         let (mut lo, mut hi) = (
             Point2::new(f64::INFINITY, f64::INFINITY),
             Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -3922,7 +4231,7 @@ fn split_face_candidates(
                 hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
             }
         }
-        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).clamp(crate::tolerance::MIN_SCALE, 1.0);
+        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).max(crate::tolerance::MIN_SCALE);
         let (dup_u, dup_v) = (axis(lo.u, hi.u), axis(lo.v, hi.v));
         let is_dup =
             |a: Point2, b: Point2| (a.u - b.u).abs() <= dup_u && (a.v - b.v).abs() <= dup_v;
@@ -4054,20 +4363,19 @@ fn split_face_candidates(
         };
         let n0 = node_for(e.v0, uv0);
         let n1 = node_for(e.v1, uv1);
-        let dir_a = curve2.dt(e.t0).normalize();
-        // Match the convention used by the existing DCEL path: `dir_b` is the
-        // tangent at the far endpoint in the edge's stored direction.
-        let dir_b = curve2.dt(e.t1).normalize();
-        // `Dcel` orders the rays leaving a node by these directions, and takes
-        // `dir_b` as the ray leaving `b`. The historical convention passes the
-        // forward tangent (the ray *arriving* at `b`), which is only harmless where
-        // the order of the rays does not matter; at a sphere's pole row it does.
-        let at_pole = is_sphere && (uv1.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9;
-        let dir_b = if at_pole {
-            dir_b.map(|d| Point2::new(-d.u, -d.v))
-        } else {
-            dir_b
-        };
+        // `Dcel` orders the rays leaving a node by these directions: `dir_a` leaves `a`
+        // along the edge, `dir_b` leaves `b` back along it. An edge runs from `t0` to
+        // `t1`, which may be a decreasing parameter, so the forward tangent is `dt` times
+        // the sign of `t1 - t0`.
+        let sgn = if e.t1 >= e.t0 { 1.0 } else { -1.0 };
+        let dir_a = curve2
+            .dt(e.t0)
+            .normalize()
+            .map(|d| Point2::new(sgn * d.u, sgn * d.v));
+        let dir_b = curve2
+            .dt(e.t1)
+            .normalize()
+            .map(|d| Point2::new(-sgn * d.u, -sgn * d.v));
         dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
     }
     // The pole itself is not an edge of the face, but the arrangement needs the
@@ -4170,8 +4478,17 @@ fn split_face_candidates(
         if !contiguous(&hes) {
             return topology("boolean: DCEL cycle emitted a non-contiguous loop");
         }
-        let pts = points_of(&hes);
-        let area = polygon_area(&pts);
+        let mut pts = points_of(&hes);
+        let mut area = polygon_area(&pts);
+        // The arrangement walks bounded regions counter-clockwise in uv. An
+        // `AntiAligned` face keeps its loops clockwise in uv, so its cycles are
+        // reversed to that convention (`outer_sign` is the convention's sign).
+        let bounded = area > 0.0;
+        if outer_sign < 0.0 {
+            hes = reverse_cycle(&hes);
+            pts = points_of(&hes);
+            area = polygon_area(&pts);
+        }
         if std::env::var("JEF_DEBUG_DCEL").is_ok() {
             eprintln!(
                 "  CYCLE {face_id:?} hes={} area={area:.6} edges={:?} npts={}",
@@ -4185,7 +4502,7 @@ fn split_face_candidates(
         if area.abs() <= uv_area_eps(&pts) {
             continue;
         }
-        if area * outer_sign > 0.0 {
+        if bounded {
             positives.push((hes, pts, area));
         } else {
             negatives.push((hes, pts));
@@ -4210,6 +4527,13 @@ fn split_face_candidates(
             let Some(probe) = neg_pts.first().copied() else {
                 continue;
             };
+            if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+                eprintln!(
+                    "  HOLE? {face_id:?} probe {probe:?} vs outer#{pi} -> {:?} (outer npts {})",
+                    pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
+                    outer_pts.len()
+                );
+            }
             if !matches!(
                 pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
                 Ok(Containment::Inside)
@@ -4244,6 +4568,30 @@ fn split_face_candidates(
         });
     }
     Ok(out)
+}
+
+/// The same closed cycle walked the other way round.
+fn reverse_cycle(hes: &[OutHalfEdge]) -> Vec<OutHalfEdge> {
+    hes.iter()
+        .rev()
+        .map(|h| {
+            let mut points = h.points.clone();
+            points.reverse();
+            let angle = angle_of(&points);
+            OutHalfEdge {
+                edge: h.edge,
+                pcurve: h.pcurve,
+                orientation: match h.orientation {
+                    Orientation::Forward => Orientation::Reverse,
+                    Orientation::Reverse => Orientation::Forward,
+                },
+                start: h.end,
+                end: h.start,
+                points,
+                angle,
+            }
+        })
+        .collect()
 }
 
 fn angle_of(points: &[Point2]) -> f64 {
@@ -4606,6 +4954,12 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
         (Surface::Sphere(x), Surface::Sphere(y)) => {
             x.center.distance(y.center) <= 10.0 * snap && near(x.radius, y.radius, x.radius)
         }
+        (Surface::Torus(x), Surface::Torus(y)) => {
+            x.center.distance(y.center) <= 10.0 * snap
+                && x.axis.cross(y.axis).length() <= 1e-9
+                && near(x.major_radius, y.major_radius, x.major_radius)
+                && near(x.minor_radius, y.minor_radius, x.major_radius)
+        }
         (Surface::Cone(x), Surface::Cone(y)) => {
             x.apex.distance(y.apex) <= 10.0 * snap
                 && x.axis.cross(y.axis).length() <= 1e-9
@@ -4693,7 +5047,7 @@ fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) 
     let surf = ctx.surface(ctx.face(other).surface);
     let angular = matches!(
         surf,
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
     );
     let tau = std::f64::consts::TAU;
     let shifts: &[f64] = if angular { &[0.0, -tau, tau] } else { &[0.0] };
@@ -5359,6 +5713,7 @@ fn surface_label(ctx: &Context, f: FaceId) -> String {
         Surface::Cylinder(_) => "cylinder".to_string(),
         Surface::Cone(_) => "cone".to_string(),
         Surface::Sphere(_) => "sphere".to_string(),
+        Surface::Torus(_) => "torus".to_string(),
     }
 }
 
@@ -6365,6 +6720,7 @@ mod tests {
                                 + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
                                 + c.axis * uv.v
                         }
+                        ProjectSurface::Torus(t) => Surface::Torus(t).eval(uv.u, uv.v),
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }
