@@ -28,12 +28,6 @@
     "--security-opt=no-new-privileges:true"
   ],
 
-  "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {
-      "installDockerCompose": true
-    }
-  },
-
   "remoteEnv": {
     "UV_LINK_MODE": "copy",
     "UV_COMPILE_BYTECODE": "1",
