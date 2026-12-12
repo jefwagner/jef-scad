@@ -34,9 +34,8 @@ at the tag `archive/v1`. The container moved to agent-kit the same day. About
 32k lines of Rust; `cargo test` 222 passed / 2 ignored, `pytest` 0 failures,
 22 xfailed, 42 skipped. Planar, curved and coincident booleans, revolve and
 torus, non-uniform scale and STEP export work. Next: polytope dice robust
-enough to print, and renaming the crate from `jefscad2` (`backlog.md`); after
-that, a non-manifold-edge policy for solids touching along an edge, the NURBS
-fallback, or the documentation and stubs.
+enough to print; after that, a non-manifold-edge policy for solids touching
+along an edge, the NURBS fallback, or the documentation and stubs.
 
 ## System layout
 
@@ -48,11 +47,10 @@ fallback, or the documentation and stubs.
   lives in the volume `jefscad-claude-config`.
 - `spec/` — the normative design. Start at `spec/index.md`; the module map
   is there.
-- `Cargo.toml` + `src/` — one Rust crate (`jefscad2`, lib `_jefscad`; the
-  rename is in `backlog.md`). `python/jefscad/` is the thin Python package,
-  `tests/` the black-box acceptance tests, `examples/` the dice scripts and
-  notebooks. The test font is vendored at `tests/data/DejaVuSans.ttf` with a
-  licence note.
+- `Cargo.toml` + `src/` — one Rust crate (`jefscad`, lib `_jefscad`).
+  `python/jefscad/` is the thin Python package, `tests/` the black-box
+  acceptance tests, `examples/` the dice scripts and notebooks. The test
+  font is vendored at `tests/data/DejaVuSans.ttf` with a licence note.
 - `notes/` — working notes, run reports, coverage matrices
   (`notes/coverage/`) and design records (`design-decisions.md`,
   `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.

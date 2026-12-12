@@ -1,4 +1,4 @@
-# jefscad2 — notes
+# jefscad — notes
 
 Working scratch: brainstorms, plans, drafts.
 Ingested into ~/wiki/ only via the ingestion procedure once settled.

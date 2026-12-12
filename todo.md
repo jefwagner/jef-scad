@@ -11,7 +11,7 @@ renaming the crate and Python project from jefscad2/workspace to jefscad, on
       Done when `maturin develop --features extension-module` builds, `import
       jefscad` works, and `.venv` holds the `jefscad` distribution with no
       stale `workspace` one.
-- [ ] **Rename the live mentions in the docs** so that they use the final name:
+- [x] **Rename the live mentions in the docs** so that they use the final name:
       `spec/index.md` title and intro, `AGENTS.md` (summary status, layout line;
       drop "renaming the crate" from Next), `notes/README.md` title,
       `notes/remaining-work.md:44`. Historical notes, `changelog.md` and the
