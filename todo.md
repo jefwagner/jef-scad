@@ -17,7 +17,7 @@ renaming the crate and Python project from jefscad2/workspace to jefscad, on
       `notes/remaining-work.md:44`. Historical notes, `changelog.md` and the
       `backlog.md` entry are left alone (the brief removes the entry in Part 3).
       Done when `rg -n jefscad2` lists only historical mentions, shown to jef.
-- [ ] **Run the checks against the baseline and open the PR:** `cargo test`
+- [x] **Run the checks against the baseline and open the PR:** `cargo test`
       222/2, `cargo clippy`, `cargo fmt --check`, `pytest` 2376 passed /
       42 skipped / 22 xfailed / 8 xpassed. Push `agent/rename-jefscad` and
       open a PR into `dev`, with the results and the `rg` list in the body
