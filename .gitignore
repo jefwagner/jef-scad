@@ -3,8 +3,11 @@
 __pycache__/
 *.pyc
 
-# Python build config is tracked in this project for reproducibility.
-# .devcontainer/setup-python.sh and pyproject.toml must agree on the package list.
+# Python build config (pyproject.toml, uv.lock) is tracked for reproducibility;
+# the generated .devcontainer/setup-python.sh never writes either.
+
+# pi's session transcripts (PI_CODING_AGENT_SESSION_DIR)
+.pi-sessions/
 
 # Rust
 /target/
