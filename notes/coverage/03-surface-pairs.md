@@ -1,0 +1,117 @@
+# 03 — Surface pair → intersection curve
+
+The core table. For each unordered pair of surface types: what curve is the
+intersection, how the kernel computes it (**A** analytic closed form,
+**N** numeric marcher `src/numeric.rs`), and status. Dispatch is in the SSI
+loop of `boolean()` in `src/boolean.rs` (search `unsupported surface pair`).
+
+Types: PL plane, WL line-profile extrusion wall (treated as PL via
+`planar_surface()`), EX curved-profile extrusion, CY cylinder, CO cone, SP sphere.
+
+|  | PL/WL | EX (quad/cubic) | EX (arc) | CY | CO | SP |
+|---|---|---|---|---|---|---|
+| **PL/WL** | line, A ✅ | profile image, A ✅ | ❌ | see below | see below | see below |
+| **EX (quad/cubic)** | — | ❌ unsupported pair | ❌ | ❌ | ❌ | ❌ |
+| **EX (arc)** | — | — | ❌ | ❌ | ❌ | ❌ |
+| **CY** | — | — | — | N 🟡 | N 🟡 | N 🟡 |
+| **CO** | — | — | — | — | N 🟡 | N 🟡 |
+| **SP** | — | — | — | — | — | N 🟡 |
+
+Cells with ❌ in the EX rows fall through to
+`unsupported("boolean: unsupported surface pair")` (or the arc-profile error).
+
+## Plane with each surface
+
+| ID | Pair | Curve | Method | Status | Evidence |
+|---|---|---|---|---|---|
+| S-PL-PL | plane–plane | line | A `plane_plane_line` + `clip_line_to_faces` | ✅ ✅scale 1e-10..1e10 | `test_boolean_planar`, `test_scale_robust` |
+| S-PL-EXL | plane–wall (line profile) | line | via `planar_surface` → S-PL-PL | ✅ | `test_boolean_planar`, glyph tests |
+| S-PL-EXQ | plane–extrusion (quad/cubic profile) | same-degree Bézier image, or isoline | A `plane_extrusion_cuts` | ✅ ✅scale | `test_boolean_glyph`, `test_engrave_*`, `test_scale_robust` |
+| S-PL-EXA | plane–extrusion (arc profile) | ellipse / circle arc, clipped to both faces | A: the wall is treated as a cylinder (`ArcWall::cylinder`), `plane_cylinder_ellipse` + `plane_ellipse_clipped_cuts`; natural uv via `ProjectSurface::ArcWall` | ✅ ✅scale 1e-3, 1e3 (stadium, D, ring; side, end, join, caps, tilted, pockets) | `test_plane_arc_extrusion::test_plane_tool_on_arc_extrusion` (21 cases × 3 scales), `test_arc_extrusion_as_tool` |
+| S-PL-EXP | plane ∥ extrusion direction | rulings | A `plane_cylinder_rulings` for arc walls; ❌ still unsupported for quad/cubic profiles ("plane parallel to extrusion direction") | 🟡 arc ✅ | `test_plane_arc_extrusion` (straight-side, through-slab, pocket cases) |
+| S-PL-CY-O | plane–cylinder, oblique/perpendicular | ellipse / circle, clipped to both faces, seam-split | A `plane_cylinder_cuts` | ✅ ✅scale | `test_plane_curved` (cyl-* cases, ×1e-3/1e3) |
+| S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
+| S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | 🟡 ✅ unit scale; ❌ roundoff-dependent at 1e-3 | `test_plane_curved::cyl-tangent-box` (xfail @1e-3) |
+| S-PL-SP | plane–sphere | circle clipped to 4 faces | A `plane_sphere_ellipse` + `plane_ellipse_clipped_cuts` | ✅ ✅scale | `test_plane_curved` sph-* |
+| S-PL-SP-T | plane tangent to sphere | point | — | ✅ difference above/below and point-contact union | `test_probes::plane-tangent-sphere-*` |
+| S-PL-CO-E | plane–cone, ellipse | ellipse | A `plane_cone_ellipse` | ✅ ✅scale | `test_plane_curved` cone-perpendicular, -oblique-ellipse, -near-apex-cap |
+| S-PL-CO-H | plane–cone, hyperbola/parabola | hyperbola, parabola | N (falls to `numeric_ssi_cuts`) | ✅ unit scale; ❌ at 1e3 (seam near apex) | `test_plane_curved::cone-parallel-hyperbola` (xfail @1e3) |
+| S-PL-CO-A | plane through apex | 2 generator lines (or 1 / point) | A `plane_cone_apex_lines` | ✅ unit scale; ❌ at 1e3 | `test_plane_curved::cone-through-axis` (xfail @1e3) |
+| S-PL-CO-2N | plane meeting both nappes | — | — | ➖ solids are a single nappe | — |
+
+Interior pockets (a closed section entirely inside one curved face):
+`cyl-interior-pocket`, `sph-interior-pocket`, `cone-interior-pocket` ✅.
+
+## Curved with curved (all numeric today)
+
+| ID | Pair | Evidence | Status |
+|---|---|---|---|
+| S-SP-SP-L | sphere–sphere (analytic circle clipped to both faces) | `test_tier2::test_sphere_sphere_numeric_ssi_lens`, `test_scale_curved::sphere-lens`, `test_curved_curved::spheres-*` ✅scale 1e-6..1e6 | ✅ |
+| S-SP-SP-D | sphere minus sphere (generic) | `test_curved_pairs::sphere-minus-sphere` | ✅ |
+| S-SP-SP-S | sphere(5)−sphere(3)@(4,0,0) and diagonal (circle through a pole and a seam): difference, union, intersection | `test_curved_curved::spheres-5-3-*`, `test_scale_curved::spheres-5-3-symmetric` ✅scale | ✅ |
+| S-SP-CY-I | sphere ∩ cylinder through | `test_curved_pairs::sphere-cap-cylinder` | ✅ |
+| S-SP-CY-D | sphere − offset cylinder hole | `test_curved_pairs::sphere-minus-offset-hole` | ✅ |
+| S-SP-CY-X | sphere − crossing/offset cylinder (x, y, z axes, oblique, blind, through the centre, side clip; union, intersection) | `test_curved_curved::ball-*`, `test_curved_pairs::sphere-minus-crossing-cylinder` ✅×3 scales; ❌ when the section loop is tangent to the equator or a seam meridian (`ball-hole-x-tangent-to-equator`, `ball-hole-z-tangent-to-seam`) | ✅/🟡 |
+| S-CY-CY-P | cylinder − parallel cylinder (inside, off-axis, breaking out, rotated, blind, cavity; union, intersection) | `test_curved_curved::bar-*`, `test_curved_pairs::cylinder-minus-parallel-cylinder` ✅×3 scales, `test_scale_curved::bar-off-axis-bore` 1e-6..1e6 | ✅ |
+| S-CY-CY-X | cylinder − crossing cylinder (different radii) | `test_curved_pairs::cylinder-minus-crossing-cylinder` — passes since the arc bbox fix (`angle_in_range` for backward sweeps) and finer cap polygons; the earlier xfail was a symptom | ✅ |
+| S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
+| S-CY-CY-ST | tangent cylinders | external union/intersection/difference ✅; internal intersection ✅, difference and union ❌ (pinched, non-manifold result) | ✅/🟡 |
+| S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone` | ✅ |
+| S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone` | ✅ |
+| S-CO-CY-Z | cone − parallel-axis cylinder | `test_curved_curved::cone-bore-*`, `test_probes::cone-minus-cylinder-z` ✅×3 scales; ❌ when the tool's surface passes through or within ~2% of the cone height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`) | ✅/🟡 |
+| S-CO-CY-X | cone − crossing cylinder | `test_probes::cone-minus-cylinder-x` (passes after the same fixes) | ✅ |
+| S-SP-SP-T | tangent spheres (internal, external) | `test_probes::sphere-in-sphere-internal-tangent`, `spheres-external-tangent-union` | ✅ |
+| S-CY-SP-T | tangent sphere/cylinder | — | ❓ not probed |
+
+## Everything with Extrusion
+
+| ID | Pair | Status |
+|---|---|---|
+| S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls) | ❌ unsupported surface pair |
+| S-EX-EX-PAR | elliptic/circular walls with parallel axes | rulings (`parallel_wall_rulings`); equal walls = same surface | ✅ ×3 scales `test_ellipse_pairs` |
+| S-PL-EXE | plane–elliptical wall | exact ellipse via conjugate semi-diameters | ✅ ×3 scales `test_plane_ellipse_extrusion` (tangent-top xfail) |
+| S-EX-CY / CO / SP | curved extrusion with an analytic quadric | ❌ unsupported surface pair |
+
+## Missing surface types (rows/columns to add later)
+
+General `Revolution`, ellipsoid, elliptic cone, NURBS fallback. See 02.
+
+
+## Torus rows (2026-11-26)
+
+| id | pair | section | status | tests |
+|---|---|---|---|---|
+| S-PL-TO-P | plane ⟂ axis – torus | 0–2 concentric circles (`plane_torus_circles`) | ✅ ×3 scales | `test_revolve` (torus cut by a perpendicular plane, slab, block with a ring groove) |
+| S-PL-TO-A | plane containing the axis – torus | 2 circles of the minor radius | ✅ ×3 scales | `test_torus_halved…`, `test_grooved_disc_halved` |
+| S-PL-TO-O | other planes – torus | spiric / Villarceau | ❌ named `unsupported surface pair` | `test_tilted_plane_through_a_torus…` |
+| S-REV-REV | coaxial cylinder / cone / sphere / torus pairs | circles from the meridian crossings (`coaxial_revolved_circles`) | ✅ ×3 scales (10 pairs, inclusion–exclusion) ❌ through a profile vertex (xfail) | `test_revolve::test_coaxial_pairs_obey_inclusion_exclusion` |
+
+
+## Coplanar partial overlap (2026-11-26, `agent/coincident-partial`)
+
+`tests/test_coincident_partial.py`: 27 pairs x union / a-b / b-a / intersection (inclusion-exclusion
+volumes), planar pairs at 1e-6..1e6, curved at 1e-3..1e3, plus partial-sweep flush cuts and two
+end-to-end parts.
+
+| id | configuration | status |
+|---|---|---|
+| S-CP-L | L / T shape against a flush half-space or box (inner wall, outer wall, top, two walls) | ✅ all ops, 5 scales |
+| S-CP-NOTCH | corner notch / slot flush with one or two faces | ✅ |
+| S-CP-STEP | steps, stairs, chained unions, overhanging front | ✅ |
+| S-CP-POCKET | block over a pocket rim, block flush in a pocket | ✅ |
+| S-CP-TOUCH | slab touching an L along two walls (difference) | ✅ |
+| S-CP-CURVED | disc / stadium / boss over a plate edge (aligned and stacked) | ✅ except below |
+| S-CP-CURVED-C | disc whose centre is on the plate's wall (a-b, intersection) | ❌ open result (rim arc has no midpoint split) xfail |
+| S-CP-CURVED-S | disc over the plate edge at 1e-3 (a-b, intersection) | ❌ xfail (absolute tolerance, to be audited) |
+| S-CP-SWEEP | tube / cone sweep (270°) cut flush with an end cap or through the axis | ✅ ×3 scales (volumes) |
+| S-CP-SWEEP-SP | sphere / torus sweep cut by a plane through the axis | ❌ xfail (open result at the pole / span-boundary meridian) |
+
+
+## Gap close-out (2026-11-26, `agent/gap-closeout`)
+
+| id | configuration | status |
+|---|---|---|
+| S-CP-CURVED-C | a disc / boss whose centre is on the plate's wall (aligned, stacked, corner) | ✅ ×3 scales (a crossing exactly at an edge sample was missed) |
+| S-CP-SWEEP | tube, cone, sphere, torus partial sweeps (0.5 pi .. 1.83 pi) cut by half-spaces `x>0 y>0 x<0 y<0` through the axis (`test_sweeps_cut_through_the_axis_at_other_angles`) | ✅ 62 of 64; ❌ cone and sphere at 1.83 pi with `x<0` (two wedges that touch along the axis: a non-manifold edge, xfail) |
+| S-REV-MESH | torus / frustum partial sweeps meshed at every angle | ✅ (`test_partial_sweep_volumes_do_not_depend_on_the_angle`; the rims' sample counts were unequal) |
+| S-XF-ROT-SCALE | rotation then non-uniform scale of circles, cylinders, arc extrusions, revolves on boolean results (`test_rotate_then_stretch_a_boolean_result`, mirrored too) | ✅ (one cell at scale 1000 xfail: the mesher's loop check) |
