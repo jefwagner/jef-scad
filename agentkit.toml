@@ -1,0 +1,8 @@
+# imported by agentkit 0.1.0 from .devcontainer/ — review it, then
+# agentkit render --adopt-existing
+name = "jefscad"
+profile = "project"
+agents = ["pi", "claude"]
+extras = ["python-notebook", "rust"]
+unsupervised = true
+wiki = true

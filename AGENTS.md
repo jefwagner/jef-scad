@@ -40,12 +40,12 @@ fallback, or the documentation and stubs.
 
 ## System layout
 
-- `.devcontainer/` — for now, v1's hand-written container, kept until the
-  agent-kit migration (`notes/from-control/brief-2026-12-12-absorb-jefscad2.md`,
-  Part 3). It mounts the repo-scoped PAT, pi's key, the wiki and the
-  instructions read-only, and the Claude Code login volume
-  `jefscad-claude-config`. After the migration it is generated from
-  `agentkit.toml` and never edited by hand.
+- `agentkit.toml` — this container's setup. `.devcontainer/` is generated from
+  it by `agentkit render` and is never edited by hand. The container starts
+  with `agentkit up` and is entered with `agentkit shell` (`-- claude` or
+  `-- pi` to start an agent). Git pushes through
+  `.devcontainer/git-askpass.sh` with the repo-scoped PAT; Claude Code's login
+  lives in the volume `jefscad-claude-config`.
 - `spec/` — the normative design. Start at `spec/index.md`; the module map
   is there.
 - `Cargo.toml` + `src/` — one Rust crate (`jefscad2`, lib `_jefscad`; the
