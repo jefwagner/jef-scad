@@ -1,0 +1,57 @@
+# changelog
+
+Milestones, newest first: coarser than `git log`. v1's history is at
+`archive/v1:CHANGELOG.md`.
+
+## 2026-12-12 — jefscad2 absorbed as jefscad's primary line
+
+Brief: control `dispatch/jefscad/brief-2026-12-12-absorb-jefscad2.md`.
+
+- **The merge.** `jefwagner-bot/jefscad2` `main` at `d33618a` (2026-11-27) is
+  merged with its full history (`4c39d98`). The tree is jefscad2's, except
+  `.devcontainer/`, kept from v1 until the agent-kit migration. Nothing was
+  rewritten.
+- **Where v1 lives:** the tag `archive/v1` (`7ec648e`, `dev` before the
+  merge), including `architecture/`, `ROADMAP.md`, `CHANGELOG.md`,
+  `README.md`, `DEVELOPMENT.md` and `LICENSE`. No v1 file stays in the tree.
+- **jefscad2's branches** (12 merged `agent/*`, plus `compile-cache`,
+  `dice-polytope`, `mesh-quality`, `mesh-triangulation-perf`,
+  `remaining-work`, `scale-robust-booleans`) stay readable in the archived
+  bot repo. None were brought across.
+- **From `architecture/`:** `spec/` was written from it and already holds
+  most of it. `notes/design-decisions.md`, "From v1", adds what `spec/`
+  lacked: why jefscad, the reasons behind the tolerance model, and the NURBS
+  fallback's scope.
+- **v1 decisions this code contradicts** (not folded in):
+  - classification: v1's topological flood-fill workhorse → PIS per
+    candidate (`spec/boolean-ops.md` §8.4);
+  - ray retry: a random new direction → eight fixed directions, no PRNG
+    (§10.2, §11);
+  - coincident faces: per-face keep/drop, aligned union "degenerate" →
+    coplanar-group outline algebra with aligned union and intersection
+    defined (§7.3);
+  - selection: "contains point" only, on-boundary open → `Largest`,
+    `ClosestTo`, `Contains` (on-boundary counts as inside, outside all →
+    empty);
+  - interior sample: scanline midpoint → the point of maximum contour
+    clearance.
+- **Project files:** `AGENTS.md` rewritten for the merged project (Modes
+  slimmed to the skills; Git from v1 plus the host-clone paragraph);
+  `notes/remaining-work.md` brought up to date with polytope dice as the
+  MVP; `notes/run-status.md` marked historical; `backlog.md` and `todo.md`
+  started.
+- **Findings closed** (control `~/wiki/findings.md`, 2026-11-28):
+  1. jefscad2's summary dated 11-24 described 11-26 → the new summary.
+  2. `remaining-work.md` and `run-status.md` lagged the runs → updated;
+     marked historical.
+  3. Stale jefscad2 branches → stay in the archived bot repo (decision 5).
+  4. v1 `todo.md` named Phase 0-c as next → gone with v1; `todo.md`
+     reflects this brief.
+  5. v1 `AGENTS.md` cited `Flint.md` for interval arithmetic → gone with
+     v1. No Flint or interval-arithmetic dependency in the code, spec or
+     notes; the one mention left is the comment in v1's
+     `.devcontainer/devcontainer.json`, replaced in the migration.
+  6. v1's stale `notes/goal-2026-11-27.md` → gone with v1; no root
+     `goal.md`.
+  7. `architecture/` not snapshotted → moot; it is at `archive/v1`.
+  8. Old-style `AGENTS.md` → rewritten.

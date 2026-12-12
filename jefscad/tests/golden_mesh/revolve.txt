@@ -1,3 +1,0 @@
-vertices 0
-half_edges 0
-faces 0

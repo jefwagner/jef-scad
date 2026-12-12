@@ -1,0 +1,282 @@
+# Meshing and export
+
+Meshing is the only place analytic surfaces become facets. Mesh smoothness is a
+mesh-time parameter; the b-rep never stores a tessellation.
+
+## 1. Mesh data model
+
+The internal mesh is a DCEL/half-edge structure so adjacency and refinement are
+first-class:
+
+```rust
+pub struct Mesh {
+    vertices: Vec<MeshVertex>,   // position, optional uv, optional normal
+    half_edges: Vec<HalfEdge>,   // origin, twin, next, prev, face, edge
+    edges: Vec<MeshEdge>,        // one per undirected edge, feature/locked flags
+    faces: Vec<MeshFace>,        // one per triangle, one half-edge
+}
+```
+
+The indexed triangle form is **output-only** and is never stored as the mesh:
+
+```rust
+pub struct IndexedMesh {
+    pub vertices: Vec<Point3>,
+    pub triangles: Vec<[u32; 3]>,     // CCW when viewed from outside
+    pub normals: Option<Vec<Point3>>, // per-vertex, optional
+    pub uvs: Option<Vec<[f64; 2]>>,   // per-vertex, optional
+}
+```
+
+`Mesh::to_indexed()` produces the output form for STL/OBJ export, Python
+accessors, and viewer payloads. `read_stl` / `read_obj` parse a temporary indexed
+form and immediately call `Mesh::from_indexed()`; the triangle list is not
+retained.
+
+### Invariants (MUST)
+
+1. Each triangle face has exactly three half-edges, forming a `next` cycle.
+2. Every half-edge has exactly one `twin`; `twin.twin == self`.
+3. Every undirected edge has exactly two half-edges (manifold).
+4. The mesh is watertight: no boundary half-edge, every edge has two incident
+   triangles.
+5. Triangle winding is CCW viewed from outside the solid.
+6. No zero-area triangles (`area > eps_rel * ref_scale²`).
+7. Shared b-rep edges use the **same** mesh vertex IDs on both adjacent faces.
+
+`Mesh::validate()` checks the DCEL invariants and `validate_closed()` additionally
+requires a watertight solid. The independent `is_watertight()` / `is_manifold()`
+helpers rebuild incidence from `to_indexed()` so they can catch a DCEL bug rather
+than trusting the structure they are validating.
+
+## 2. Parameters
+
+```rust
+pub struct MeshParams {
+    pub linear_deflection: f64,   // max chord deviation, model units
+    pub angular_deflection: f64,  // max angle between adjacent facet normals, radians
+}
+```
+
+Defaults: `linear_deflection = bbox_diagonal * 1e-3`,
+`angular_deflection = π/12 rad` (≈15°). The dice example uses explicit values
+(e.g. 0.05 mm linear, π/12 rad angular) so output is printable.
+
+Deflection is a **mesh-time** parameter. Changing it never changes the b-rep and
+never recompiles the CSG tree.
+
+## 3. Boundary sampling (watertightness first)
+
+Shared b-rep edges MUST be sampled once and reused by both adjacent faces. Do this
+**before** triangulating any face:
+
+1. For each `Edge`, compute a parameter list `ts`:
+   - start with `t0` and `t1`;
+   - subdivide recursively until, for every consecutive pair, the chord deviates
+     from the exact curve by <= `linear_deflection` and the tangent angle change
+     is <= `angular_deflection`.
+   - use the curve’s exact `eval` and `dt`; for `SsiCurve3` use its `eval`.
+2. Create one mesh vertex per `(EdgeId, t)` sample. Store
+   `edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>`.
+3. For each face, its boundary loops are assembled from these shared vertices in
+   loop order. A vertex that belongs to two edges (a b-rep vertex) is one ID.
+
+A **degenerate edge** — a pole, stored as a constant 3D curve with a full-`u`
+pcurve (`geometry.md` §3.4) — contributes exactly one mesh vertex, and that
+vertex is used on both sides of the loop. Collapse its samples before
+assembling the loop so the pole becomes a single vertex with a triangle fan;
+never emit a duplicate pole vertex, and never emit a zero-area triangle.
+
+This cache is the reason adjacent faces cannot crack apart. Never weld mesh
+vertices by coordinate after the fact; identity comes from the shared sample.
+
+## 4. Face triangulation
+
+All triangulation happens in the face’s uv domain, then vertices are lifted with
+`surface.eval(u,v)`. For an `AntiAligned` face, reverse the triangle winding after
+lifting.
+
+### 4.1 Planar faces
+
+A planar face is triangulated from its boundary loops:
+
+1. Project all loop samples to `(u,v)`; outer CCW, holes CW.
+2. If there are holes, bridge each hole to the outer loop with a non-crossing
+   cut: choose the hole’s rightmost vertex, cast a ray to the outer loop, pick the
+   closest visible vertex, and duplicate the bridge endpoints to make one simple
+   polygon. Process holes in decreasing rightmost-x order.
+3. Ear-clip the resulting simple polygon into triangles. Skip ears whose diagonal
+   crosses an edge or lies outside the polygon. On failure, return
+   `Degenerate("ear clipping failed")`.
+4. Lift all vertices to 3D. Planar faces need no interior refinement.
+
+Planar faces with holes are required in Tier 1 (the cube top with a glyph inner
+loop). The ear-clipping implementation MUST be tested on a square with a square
+hole and on a glyph-shaped hole.
+
+### 4.2 Ruled/extrusion faces
+
+The uv domain is `(profile_parameter, height)`. Boundary loops are already
+sampled. Use the same ear-clipping triangulation as planar faces, then lift with
+the extrusion’s `eval`. The only curvature is along the profile (and, for a
+skewed `dir`, a linear shear); if the profile is curved, the boundary sampling
+already satisfies deflection, and the interior is ruled (no additional curvature
+normal to the boundary). If a triangle’s interior deviates more than
+`linear_deflection`, subdivide it (below).
+
+### 4.3 Curved faces (cylinder, cone, sphere, revolution, torus)
+
+0. **Standard patch mesh, then refine.** Each face type has a standard mesh in
+   its own `uv`:
+
+   - cylinder and cone lateral patches, and revolution patches: a structured
+     grid, `n_u` along the curved direction and `n_v` along the ruled direction;
+   - disks (cylinder/cone caps, sphere poles excluded): rim plus fan, or rim
+     plus concentric rings;
+   - a hemisphere: a grid whose `v`-extreme row collapses to the pole vertex.
+
+   The grid's boundary row MUST be exactly the boundary edge samples from §3;
+   only interior rows are free. Resolution along the curved direction therefore
+   comes from the boundary sampling (which already honours
+   `angular_deflection`), not from an independently chosen count.
+
+1. Start from the same boundary-loop triangulation in uv (ear clipping).
+2. Refine by **longest-edge bisection in uv**:
+   - For each triangle, compute the midpoint of its longest edge in uv.
+   - Evaluate the surface at the midpoint. Compute the distance from the 3D
+     midpoint to the chord of the edge, and the angle between the two adjacent
+     facet normals.
+   - If either exceeds the deflection, split that edge and the two adjacent
+     triangles (or one, on the boundary).
+3. **Never split a shared b-rep boundary edge during face refinement.** Boundary
+   edges are pre-sampled in §3 to the final resolution; only interior edges may be
+   split. This keeps the watertight guarantee.
+4. Use an edge-keyed map (`(u32,u32)` with `min/max`) so a split is shared by both
+   incident triangles, and recursively propagate.
+5. Terminate at a maximum depth (e.g. 20) and return `Degenerate` if deflection
+   cannot be met; this catches a broken surface/domain.
+
+If a curved face is a trimmed patch whose loops were already sampled, ear clipping
+gives a valid coarse triangulation; refinement improves the surface approximation
+without changing the boundary.
+
+**Seam edges are not special.** A seam between two smooth patches of the same
+surface (the two half-faces of a cylinder or cone) is an ordinary mesh edge and
+is not drawn as a wireframe feature. Feature edges come from the source b-rep
+`EdgeClass` (surface continuity), not from a mesh dihedral threshold and not
+from b-rep edge identity alone — a cap rim is `Feature`, while a lateral seam is
+`Smooth`. The mesh edge inherits the source class. Dihedral thresholding is only
+a fallback for imported meshes with no b-rep provenance. The same classification
+drives the wireframe in the mesh viewer.
+
+Per-face refinement currently locks every b-rep boundary edge, including smooth
+seams. A future global remeshing mode may explicitly allow smooth-seam flips;
+it must not do so accidentally in the face-local split/flip path.
+
+## 5. Normals and orientation
+
+- STL uses **facet normals** computed from the triangle winding:
+  `n = normalize((v1-v0) × (v2-v0))`.
+- OBJ MAY write per-vertex normals. For smooth shading, evaluate the surface
+  normal at each vertex (`FaceSense::AntiAligned` negates it) and average only
+  within the same face. Across a sharp b-rep edge, do not average: distinct
+  vertices with different normals are expected.
+- For flat faces, all vertices use the face’s outward normal.
+- Outward orientation is checked by signed volume (§7); if negative, the caller
+  has an orientation bug and export MUST error rather than silently flip.
+
+## 6. Export
+
+### 6.1 STL
+
+- `export_stl(&Mesh, path, binary: bool) -> Result<()>`.
+- Binary: 80-byte header (ASCII, zero-padded), little-endian `u32` triangle
+  count, then 50 bytes per triangle: 3×`f32` normal, 3×3 `f32` vertices, `u16`
+  attribute = 0.
+- ASCII: `solid jefscad`, one `facet normal ... outer loop` with three
+  `vertex ...` lines per triangle, `endloop endfacet`, `endsolid jefscad`.
+- No units in the file; the caller is responsible for model units (millimetres in
+  the dice example).
+
+### 6.2 OBJ
+
+- `v x y z` for each vertex.
+- `vn x y z` if normals are present.
+- `f v/vn v/vn v/vn` with **1-based** indices, one line per triangle.
+- No materials, groups, or texture coordinates required. UVs MAY be written as
+  `vt`.
+
+### 6.4 STEP (AP242)
+
+`Node.export_step` (`src/step.rs`) writes the b-rep, not the mesh: schema
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }`, an
+`ADVANCED_BREP_SHAPE_REPRESENTATION` of `MANIFOLD_SOLID_BREP`s (or `BREP_WITH_VOIDS` for a
+solid with inner shells), the length unit as `SI_UNIT(.MILLI.,.METRE.)` by default.
+
+| Kernel | STEP |
+|---|---|
+| `Vertex`, `Edge`, `CoEdge`, `Loop`, `Face`, `Shell`, `Solid` | `VERTEX_POINT`, `EDGE_CURVE(v0, v1, curve, same_sense)`, `ORIENTED_EDGE`, `EDGE_LOOP` / `VERTEX_LOOP`, `ADVANCED_FACE` with `FACE_OUTER_BOUND` / `FACE_BOUND`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS` |
+| `Curve3::Line`, `SsiKind::Line` | `LINE` |
+| `Curve3::Arc`, a circular `SsiKind::Ellipse` | `CIRCLE` (the kernel's `axis`, `ref_dir`, same parameter) |
+| `SsiKind::Ellipse` | `ELLIPSE` (`a` along `ref_dir`, `b` along `normal x ref_dir`, same parameter) |
+| `Curve3::Quad` / `Cubic` | `B_SPLINE_CURVE_WITH_KNOTS`, degree 2 / 3, knots `(0, 1)` with full multiplicity |
+| `Curve3::Numeric` | **named error** (`Unsupported`): no exact STEP form |
+| `Plane` | `PLANE` (axis = `u_dir x v_dir`, reference = `u_dir`) |
+| `Extrusion`: line / arc profile | `PLANE` / `CYLINDRICAL_SURFACE` (a wall is that plane or cylinder) |
+| `Extrusion`: ellipse / Bezier profile | `SURFACE_OF_LINEAR_EXTRUSION` with the profile as `ELLIPSE` / B-spline and the wall's `dir` |
+| `Cylinder`, `Cone`, `Sphere`, `Torus` | `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (radius 0 at the apex placement, semi-angle = half angle), `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` |
+| face `Color` | `STYLED_ITEM` -> `PRESENTATION_STYLE_ASSIGNMENT` -> `SURFACE_STYLE_USAGE` -> `SURFACE_SIDE_STYLE` -> `SURFACE_STYLE_FILL_AREA` -> `FILL_AREA_STYLE_COLOUR` -> `COLOUR_RGB` |
+
+Conventions that matter and were checked by an independent reader (`tests/step_reader.py`):
+
+- `same_sense` is found per face: the STEP surface's natural normal (ISO 10303-42: `Su x Sv`; outward
+  for cylinder, cone, sphere, torus) against the face's outward normal at a point of its boundary, so a
+  mirrored extrusion (whose arc wall has an inward natural normal in the kernel) is still right.
+- A loop is counter-clockwise seen from the outward normal. A solid's inner shells are written inside
+  out (every `same_sense` flipped, bounds with orientation `.F.`) and referenced by
+  `ORIENTED_CLOSED_SHELL(.F.)`, as `BREP_WITH_VOIDS` requires.
+- Degenerate (zero-length) edges, a sphere pole or a cone apex, are not written: the loop closes at the
+  shared vertex. A loop with nothing else is a `VERTEX_LOOP`. A seam is one edge used twice in one loop.
+- Reals always contain a `.`; the context's uncertainty is `1e-9` of the bounding-box diagonal; the
+  numbers are never scaled by `units`.
+
+### 6.3 Readers (for tests)
+
+Implement `read_stl(path) -> Result<Mesh>` for both binary and ASCII. Tests use it
+to re-parse exported files and re-run manifold/volume checks. Do not trust an
+export test that only checks the file is non-empty.
+
+## 7. Measurement helpers
+
+```rust
+impl Mesh {
+    pub fn signed_volume(&self) -> f64;   // sum dot(v0, cross(v1, v2)) / 6
+    pub fn volume(&self) -> f64;          // signed_volume().abs()
+    pub fn is_watertight(&self) -> bool;  // every undirected edge has 2 triangles
+    pub fn is_manifold(&self) -> bool;    // + consistent orientation
+    pub fn bbox(&self) -> Aabb;
+}
+```
+
+- Signed volume > 0 for an outward-oriented closed mesh.
+- Surface area is not required but is useful for debugging.
+- `is_watertight` MUST be independent of the mesher’s DCEL: rebuild edge incidence
+  from the triangle index list (sorted `(min,max)` pairs), so it can catch a
+  mesher bug rather than trusting it.
+
+## 8. Determinism and failure
+
+- Face order follows `Shell.faces` / `SolidSet.solids` insertion order.
+- Edge sample order follows loop order and the edge’s `t0 → t1`.
+- Triangle order follows ear-clipping/refinement order; deterministic for a given
+  model and parameters.
+- If meshing fails any invariant, return `Topology("mesh: ...")` with the face or
+  edge id. Do not export a broken mesh.
+
+## 9. Tier requirements
+
+| Tier | Requirement |
+|---|---|
+| 1 | planar caps with holes + ruled lateral faces; watertight cube, prism, annulus, engraved die |
+| 2 | curved cylinder/cone/sphere/revolution faces with refinement; watertight curved booleans |
+| 3 | torus + constrained NURBS fallback; deflection controls verified on all surfaces |

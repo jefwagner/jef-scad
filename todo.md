@@ -1,17 +1,16 @@
-# TODO — current / next-session actionable items
+# todo
 
-Session-scoped: 1–4 one-commit-sized items, rewritten at each planning
-session (see `AGENTS.md` → Modes of work). Cleared at the end of a work
-chunk.
+Session: absorbing jefscad2 into jefscad, Part 2
+(`notes/from-control/brief-2026-12-12-absorb-jefscad2.md`), on `absorb-jefscad2`.
 
-## Next planning session
+- [x] `AGENTS.md`: one file for the merged project (`57efca8`).
+- [x] `architecture/` folded into `notes/design-decisions.md` (`49da190`).
+- [x] Deferred findings: `remaining-work.md`, `run-status.md` (`b0b74ce`).
+- [x] `backlog.md` (rename), `changelog.md` (absorption entry) (`1ff4911`).
+- [x] Checks against the 2026-11-26 baseline: `cargo test`, `maturin develop
+      --features extension-module`, `pytest`; no difference
+      (`notes/checks-2026-12-12-absorb.md`).
+- [ ] Push `absorb-jefscad2`; jef opens the PR into `dev` (Create a merge commit).
 
-The active work is **Phase 0-c** (b-rep defining-only structs + Context
-side-tables + relative tolerance). Its full execution plan lives in
-`notes/0-c-plan.md`; the long-horizon context is `ROADMAP.md`.
-
-Open the next planning session by:
-
-1. Resolving the 0-c open questions (0-c.Q1–Q3 in `notes/0-c-plan.md`)
-2. Decomposing the plan into 1–4 session items (first up: the
-   `NodeBRep` → `SolidSet` rename, which lands first by design)
+Then Part 3, after the merge: the agent-kit migration on
+`agent/agentkit-migration`.

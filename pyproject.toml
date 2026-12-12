@@ -1,34 +1,34 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.15,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "jefscad"
+name = "workspace"
 version = "0.1.0"
-description = "Solid modeling language exposed as a Python package"
-requires-python = ">=3.9"
-license = { text = "MIT" }
-
-[project.optional-dependencies]
-dev = [
-    "pytest",
-    "jupyterlab",
+requires-python = ">=3.12"
+dependencies = [
+    "anywidget",
+    "click",
     "ipykernel",
-]
-docs = [
-    "sphinx>=7",
-    "furo",
+    "jupyter",
+    "marimo",
+    "matplotlib",
+    "maturin",
+    "msgpack>=1.2.3",
+    "numpy",
+    "plotly",
+    "pytest",
+    "scipy",
 ]
 
 [tool.maturin]
-# Which Rust crate to build
-manifest-path = "jefscad/Cargo.toml"
-# Dotted module path: Python package "jefscad", Rust submodule "_jefscad"
-module-name = "jefscad._jefscad"
-# The pure-Python package lives here; maturin merges it with the compiled extension
 python-source = "python"
-# Activate the pyo3 extension-module feature when building for Python
+module-name = "jefscad._jefscad"
 features = ["extension-module"]
+# The kernel is numerically heavy: an unoptimised extension makes the test suite
+# about five times slower (steinmetz truncated: 9.4 s -> 1.9 s).
+profile = "release"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,50 @@
+# Spec design decisions (draft)
+
+Decisions made while drafting `spec/` that are not obvious from the design pages.
+Keep this file current if the spec changes before the run.
+
+- **Single Rust crate at the repo root.** The original project used a workspace
+  (`jefscad-core` / `jefscad-font` / `jefscad-py` in the roadmap). This run uses
+  one crate with module boundaries (`src/geom.rs`, `src/boolean.rs`, ...) to
+  minimise build friction. Splitting is a Tier 3 refactor, not a Tier 1 need.
+- **Rooted, tracked Python build config.** `pyproject.toml` and `uv.lock` are
+  tracked here (the lab template gitignores them). A fresh clone must build with
+  maturin without regenerating the environment from memory. `.gitignore` and
+  `.devcontainer/setup-python.sh` were adjusted; `anywidget` and `maturin` were
+  added to the setup script.
+- **Vertical slice first.** The milestone order is M1 (extrude + mesh + export),
+  M2 (planar boolean), M3 (ruled boolean + font + dice), not “all Phase 1
+  primitives, then booleans”. This guarantees a renderable artifact early.
+- **Tier 1 includes plane–ruled SSI.** The glyph engraving needs the extrusion’s
+  lateral ruled faces in the boolean, not only planar faces. The flush case is
+  handled by the aligned coincident-face rule and by reusing the outline edges
+  at the top of the ruled faces (see `boolean-ops.md` §7.2). The poke-through
+  case is the de-risking path.
+- **Immutable authoring values (`Node` and `Path2D`).** There is no user-visible
+  `Context` in Tier 1. Both types are handles over a hidden append-only arena;
+  every operation returns a new handle, and the `Path2D` builder is persistent
+  (`p2 = p1.line_to(...)` leaves `p1` unchanged). Chosen for marimo reactivity:
+  cells track changed variables, not hidden mutations. The cost is append-only
+  memory; an explicit `Context`/`Document` is a Tier 3 extension if discarding a
+  model becomes necessary.
+- **Per-candidate PIS classification for Tier 1.** The wiki design prefers
+  topological propagation as the workhorse. For this run, classifying every
+  candidate with PIS is simpler and sufficient; propagation is a Tier 2
+  optimisation and must not change results.
+- **Viewers are offline JS; WebGL is primary for meshes, Canvas is fallback.**
+  No three.js, CDN, network access, or headless-browser dependency. Path2D
+  renders as SVG. `MeshViewer` uses WebGL for GPU depth occlusion and large-mesh
+  responsiveness, with a cached/backface-culled canvas painter fallback. Mesh
+  payloads use MessagePack with compact JSON fallback, and feature edges come
+  from DCEL `MeshEdge.feature` flags. This supersedes the earlier "no WebGL
+  requirement" decision; the requirement is now "no WebGL dependency, with a
+  working offline fallback."
+- **Font winding is normalized by nesting depth.** Do not assume TrueType vs CFF
+  orientation. Compute signed area and containment; force even-depth contours
+  CCW and odd-depth contours CW.
+- **No golden files inherited.** The original repo is not available. Regression
+  tests are analytic oracles (volume, watertightness, containment) plus
+  self-created goldens only where an exact deterministic output is the contract.
+- **Acceptance tiers are declared downward.** If Tier 2 features exist but a
+  Tier 1 acceptance test fails, the run reports Tier 1 (or lower), not “mostly
+  Tier 2”.

@@ -1,22 +1,52 @@
-"""
-jefscad — solid modeling language.
+"""jefscad — analytic b-rep CSG kernel with an immutable-value Python API."""
 
-The core implementation is in Rust (via pyo3). This module re-exports
-everything from the compiled Rust extension (jefscad._jefscad) and is
-the place to add pure-Python helpers, submodules, or documentation
-augmentations on top of the Rust layer.
-"""
-
-from ._jefscad import (  # noqa: F401
-    Mesh, Node, Path2D,
-    sphere, cuboid, cylinder, cone,
-    union, intersection, difference,
-    select_largest, select_closest_to, select_contains,
+from ._jefscad import (
+    Color,
+    Mesh,
+    Node,
+    Path2D,
+    __version__,
+    cone,
+    convex_hull,
+    cuboid,
+    cylinder,
+    difference,
+    extrude,
+    revolve,
+    font_glyph,
+    font_text,
+    intersection,
+    pyramid,
+    read_obj_py as read_obj,
+    read_stl_py as read_stl,
+    select_closest_to,
+    select_contains,
+    select_largest,
+    sphere,
+    union,
 )
-
 __all__ = [
-    "Mesh", "Node", "Path2D",
-    "sphere", "cuboid", "cylinder", "cone",
-    "union", "intersection", "difference",
-    "select_largest", "select_closest_to", "select_contains",
+    "__version__",
+    "Color",
+    "Mesh",
+    "Node",
+    "Path2D",
+    "cuboid",
+    "cone",
+    "convex_hull",
+    "cylinder",
+    "difference",
+    "extrude",
+    "revolve",
+    "font_glyph",
+    "font_text",
+    "intersection",
+    "pyramid",
+    "read_obj",
+    "read_stl",
+    "select_closest_to",
+    "select_contains",
+    "select_largest",
+    "sphere",
+    "union",
 ]

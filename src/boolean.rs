@@ -1,0 +1,8229 @@
+//! Boolean operations: SSI, clipping, edge splitting, uv arrangement, cycle
+//! enumeration, classification, and shell reassembly.
+//!
+//! Tier 1 (M2) implements plane-plane SSI for cuboid-like operands. The
+//! pipeline is written around faces/loops rather than special-casing boxes, so
+//! M3 can add plane-extrusion SSI.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::brep::{
+    CoEdge, CoEdgeId, Context, Curve2Id, EdgeId, FaceId, FaceSense, LoopId, Orientation,
+    Provenance, ShellId, SolidId, SolidSetId, SurfaceId, VertexId, classify_edge_between_faces,
+    face_uv_contours,
+};
+use crate::color::Color;
+use crate::error::{JefscadError, Result, topology, unsupported};
+use crate::geom::{
+    Curve2, Curve3, Cylinder, Ellipse3, Plane, Profile2, ProjectSurface, SsiCurve3, SsiKind,
+    SsiPcurve2, Surface,
+};
+use crate::linalg::{Aabb, Point2, Point3};
+use crate::pip2d::{self, Containment};
+use crate::pis;
+use crate::tolerance::Tolerance;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoolOp {
+    Difference,
+    Union,
+    Intersection,
+}
+
+#[derive(Debug)]
+struct CutSeg {
+    /// The shared edge carrying the intersection curve.
+    edge: EdgeId,
+    /// Faces that need a half-edge, with the pcurve valid on that face.
+    face_pcurves: Vec<(FaceId, Curve2Id)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumericEndKind {
+    Boundary,
+    Singular,
+}
+
+#[derive(Clone, Debug)]
+struct NumericBranchSegment {
+    curve: crate::numeric::NumericCurve,
+    start_kind: NumericEndKind,
+    end_kind: NumericEndKind,
+    start_tangent: Point3,
+    end_tangent: Point3,
+    start_point: Point3,
+    end_point: Point3,
+}
+
+/// Boolean of two solid sets.
+///
+/// Solids of the two operands are partitioned into groups connected by
+/// bounding-box overlap. Only groups that contain solids from *both* operands
+/// need the full split/classify/reassemble pipeline; the rest are passed
+/// through (union keeps them, difference keeps `a`'s and drops `b`'s,
+/// intersection drops them). This keeps unrelated solids (e.g. text tools on
+/// different faces of a die) from interacting at all, so a failure or
+/// tolerance sensitivity in one cut cannot reach another, and avoids
+/// classifying faces against solids they cannot touch.
+pub fn boolean(
+    mut ctx: Context,
+    a: SolidSetId,
+    b: SolidSetId,
+    op: BoolOp,
+) -> Result<(Context, SolidSetId)> {
+    let a_solids = ctx.solid_set(a).solids.clone();
+    let b_solids = ctx.solid_set(b).solids.clone();
+    if a_solids.len() + b_solids.len() <= 2
+        || !solids_have_reliable_bboxes(&ctx, &a_solids, &b_solids)
+    {
+        return boolean_in_context(ctx, a, b, op, None);
+    }
+
+    let na = a_solids.len();
+    let all: Vec<SolidId> = a_solids.iter().chain(b_solids.iter()).copied().collect();
+    let bboxes: Vec<Aabb> = all.iter().map(|&sid| solid_bbox(&ctx, sid)).collect();
+    let scene = bboxes
+        .iter()
+        .fold(Aabb::empty(), |acc, bb| acc.union(bb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    // Same order of magnitude as the boolean's own snap distance, so solids
+    // that merely touch (coincident faces) stay in one group.
+    let margin = 1e-6 * scene;
+
+    // Union-find over (a solids, then b solids); only a-b overlaps connect.
+    let mut parent: Vec<usize> = (0..all.len()).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..na {
+        for j in na..all.len() {
+            if bbox_overlap(&bboxes[i], &bboxes[j], margin) {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+    // Groups in order of first appearance, so results are deterministic.
+    let mut order: Vec<usize> = Vec::new();
+    let mut groups: BTreeMap<usize, (Vec<SolidId>, Vec<SolidId>)> = BTreeMap::new();
+    for (idx, &sid) in all.iter().enumerate() {
+        let root = find(&mut parent, idx);
+        if !groups.contains_key(&root) {
+            order.push(root);
+        }
+        let entry = groups.entry(root).or_default();
+        if idx < na {
+            entry.0.push(sid);
+        } else {
+            entry.1.push(sid);
+        }
+    }
+    if order.len() == 1 {
+        return boolean_in_context(ctx, a, b, op, None);
+    }
+
+    let group_count = order.len();
+    let mut out: Vec<SolidId> = Vec::new();
+    for (group_index, root) in order.into_iter().enumerate() {
+        let (ga, gb) = groups.remove(&root).unwrap_or_default();
+        match (ga.is_empty(), gb.is_empty()) {
+            (false, false) => {
+                let sa = ctx.add_solid_set(ga, 0);
+                let sb = ctx.add_solid_set(gb, 0);
+                let (next, result) =
+                    boolean_in_context(ctx, sa, sb, op, Some((group_index + 1, group_count)))?;
+                ctx = next;
+                out.extend(ctx.solid_set(result).solids.iter().copied());
+            }
+            (false, true) => {
+                if op != BoolOp::Intersection {
+                    out.extend(ga);
+                }
+            }
+            (true, false) => {
+                if op == BoolOp::Union {
+                    out.extend(gb);
+                }
+            }
+            (true, true) => {}
+        }
+    }
+    let set = ctx.add_solid_set(out, 0);
+    Ok((ctx, set))
+}
+
+/// Run the core boolean, naming the operation and operand locations in any
+/// error so that a failure inside a many-tool engraving can be traced to the
+/// tool (and region of the model) that caused it.
+fn boolean_in_context(
+    mut ctx: Context,
+    a: SolidSetId,
+    b: SolidSetId,
+    op: BoolOp,
+    group: Option<(usize, usize)>,
+) -> Result<(Context, SolidSetId)> {
+    let bbox_of = |ctx: &Context, set: SolidSetId| {
+        ctx.solid_set(set)
+            .solids
+            .iter()
+            .fold(Aabb::empty(), |acc, &sid| acc.union(&solid_bbox(ctx, sid)))
+    };
+    let (bbox_a, bbox_b) = (bbox_of(&ctx, a), bbox_of(&ctx, b));
+    let (count_a, count_b) = (ctx.solid_set(a).solids.len(), ctx.solid_set(b).solids.len());
+    let context_text = {
+        let group_text = match group {
+            Some((i, n)) => format!(", independent group {i} of {n}"),
+            None => String::new(),
+        };
+        move || {
+            format!(
+                " [while computing {op:?}{group_text}: operand A ({count_a} solid(s)) spans {}; \
+                 operand B ({count_b} solid(s)) spans {}]",
+                fmt_bbox(&bbox_a),
+                fmt_bbox(&bbox_b)
+            )
+        }
+    };
+    ctx.rebuild_indices();
+    let shape_before = shape_counts(&ctx, a);
+    boolean_core(ctx, a, b, op)
+        .and_then(|(mut result_ctx, result)| {
+            ensure_not_silent_noop(&mut result_ctx, b, result, op, shape_before)?;
+            Ok((result_ctx, result))
+        })
+        .map_err(|err| match err {
+            JefscadError::InvalidInput(m) => JefscadError::InvalidInput(m + &context_text()),
+            JefscadError::Unsupported(m) => JefscadError::Unsupported(m + &context_text()),
+            JefscadError::Degenerate(m) => JefscadError::Degenerate(m + &context_text()),
+            JefscadError::Topology(m) => JefscadError::Topology(m + &context_text()),
+            other => other,
+        })
+}
+
+/// Topology fingerprint of a solid set: (faces, edges, solids). A boolean that
+/// really cuts the minuend adds the tool's boundary, so the fingerprint grows.
+fn shape_counts(ctx: &Context, set: SolidSetId) -> (usize, usize, usize) {
+    let faces = ctx.faces_of_set(set);
+    let mut edges = BTreeSet::new();
+    for &f in &faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                edges.insert(ctx.coedge(cid).edge);
+            }
+        }
+    }
+    (faces.len(), edges.len(), ctx.solid_set(set).solids.len())
+}
+
+/// Guard against a difference that silently did nothing.
+///
+/// If the subtrahend has a vertex strictly inside the minuend, the cut must add
+/// its boundary to the minuend (more faces and edges, or more solids). A result
+/// with exactly operand A's fingerprint means the cut was lost (for instance a
+/// tool far smaller than the tolerances can resolve), and returning it would
+/// hand the caller an uncut solid with no sign of failure. Legitimate no-ops
+/// (tool outside, touching, tangent) have no vertex strictly inside, so they
+/// pass: only an `Inside` verdict counts, never `OnBoundary`. Intersections are
+/// not checked: an intersection can legitimately keep the face count of A.
+fn ensure_not_silent_noop(
+    ctx: &mut Context,
+    b: SolidSetId,
+    result: SolidSetId,
+    op: BoolOp,
+    shape_before: (usize, usize, usize),
+) -> Result<()> {
+    if op != BoolOp::Difference {
+        return Ok(());
+    }
+    ctx.rebuild_indices();
+    if shape_counts(ctx, result) != shape_before {
+        return Ok(());
+    }
+    let tol = ctx.tolerance;
+    let mut seen = BTreeSet::new();
+    for edge in ctx.edges_of_set(b) {
+        for v in [ctx.edge(edge).v0, ctx.edge(edge).v1] {
+            if !seen.insert(v) {
+                continue;
+            }
+            let point = ctx.vertex(v).point;
+            if let Ok(Containment::Inside) = pis::classify_set(point, ctx, result, &tol) {
+                return Err(JefscadError::Degenerate(format!(
+                    "Difference had no effect although subtracted operand B has a vertex \
+                     strictly inside the minuend A at ({:.6e}, {:.6e}, {:.6e}); the tool is \
+                     probably too small or thin for the tolerances at this model scale",
+                    point.x, point.y, point.z
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bounding box of one solid from its faces' boundary curves.
+fn solid_bbox(ctx: &Context, sid: SolidId) -> Aabb {
+    let solid = ctx.solid(sid);
+    let mut b = Aabb::empty();
+    for sh in std::iter::once(&solid.outer).chain(solid.inners.iter()) {
+        for &f in &ctx.shell(*sh).faces {
+            b = b.union(&ctx.face_bbox(f));
+        }
+    }
+    b
+}
+
+/// Face bounding boxes come from boundary curves, which bound a face only when
+/// it is ruled between them. Planes and extrusions are; spheres, cones and
+/// cylinders may bulge past their boundary, so any such solid disables
+/// partitioning and the whole pair goes through the full pipeline.
+fn solids_have_reliable_bboxes(ctx: &Context, a: &[SolidId], b: &[SolidId]) -> bool {
+    a.iter().chain(b.iter()).all(|&sid| {
+        let solid = ctx.solid(sid);
+        std::iter::once(&solid.outer)
+            .chain(solid.inners.iter())
+            .all(|sh| {
+                ctx.shell(*sh).faces.iter().all(|&f| {
+                    matches!(
+                        ctx.surface(ctx.face(f).surface),
+                        Surface::Plane(_) | Surface::Extrusion(_)
+                    )
+                })
+            })
+    })
+}
+
+fn boolean_core(
+    mut ctx: Context,
+    a: SolidSetId,
+    b: SolidSetId,
+    op: BoolOp,
+) -> Result<(Context, SolidSetId)> {
+    let tol = ctx.tolerance;
+    ctx.rebuild_indices();
+    let a_faces = ctx.faces_of_set(a);
+    let b_faces = ctx.faces_of_set(b);
+    if a_faces.is_empty() || b_faces.is_empty() {
+        return Ok(match op {
+            BoolOp::Difference | BoolOp::Union => (ctx, a),
+            BoolOp::Intersection => {
+                let set = ctx.add_solid_set(Vec::new(), 0);
+                (ctx, set)
+            }
+        });
+    }
+    let scene_scale = ctx
+        .solid_set_bbox(a)
+        .union(&ctx.solid_set_bbox(b))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let snap = 1e-6 * scene_scale;
+
+    // 1. Edge-face crossings become vertices and split points.
+    let a_edges = ctx.edges_of_set(a);
+    let b_edges = ctx.edges_of_set(b);
+    let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
+    for (edge, t, p) in edge_face_intersections(&ctx, &a_edges, &b_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT A edge {edge:?} t={t} p={p:?}");
+        }
+        splits.entry(edge).or_default().push(t);
+    }
+    for (edge, t, p) in edge_face_intersections(&ctx, &b_edges, &a_faces, &tol) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT B edge {edge:?} t={t} p={p:?}");
+        }
+        splits.entry(edge).or_default().push(t);
+    }
+    // Snapping is only needed when a coplanar group will be resolved: it welds
+    // shared crossing vertices so the group pass sees one identity. Leaving it
+    // off otherwise keeps the curved-boundary paths unchanged.
+    let planar_groups = has_straight_coincident_pair(&ctx, a, b, snap);
+    let _ = planar_groups;
+    split_edges(&mut ctx, &splits, snap, &tol)?;
+    ctx.rebuild_indices();
+    if std::env::var("JEF_DEBUG_EDGES").is_ok() {
+        for (id, e) in ctx.edges() {
+            eprintln!(
+                "EDGE {id:?} v={:?}->{:?} t=[{},{}] {} p0={:?} p1={:?}",
+                e.v0,
+                e.v1,
+                e.t0,
+                e.t1,
+                ctx.curve3(e.curve).type_name(),
+                ctx.curve3(e.curve).eval(e.t0),
+                ctx.curve3(e.curve).eval(e.t1)
+            );
+        }
+    }
+    // 2. Surface-surface intersection clipped to both face domains.
+    let mut cuts: Vec<CutSeg> = Vec::new();
+    for &fa in &a_faces {
+        for &fb in &b_faces {
+            let ba = ctx.face_bbox(fa);
+            let bb = ctx.face_bbox(fb);
+            if !bbox_overlap(&ba, &bb, 1e-9 * scene_scale) {
+                continue;
+            }
+            let surf_a = *ctx.surface(ctx.face(fa).surface);
+            let surf_b = *ctx.surface(ctx.face(fb).surface);
+            if same_quadric(&surf_a, &surf_b, snap) {
+                // The same surface: no transversal intersection. The overlap is
+                // resolved as a coincident pair (Phase 4.5).
+                continue;
+            }
+            if let (Some(pa), Some(pb)) = (planar_surface(&surf_a), planar_surface(&surf_b)) {
+                let Some((origin, dir)) = plane_plane_line(&pa, &pb, &tol) else {
+                    continue;
+                };
+                let intervals = clip_line_to_faces(&ctx, fa, fb, origin, dir, scene_scale, &tol);
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!("PLPL {fa:?} {fb:?} origin={origin:?} dir={dir:?} ivs={intervals:?}");
+                }
+                // A cut that runs partly along a boundary edge of either face (a flush
+                // face, the inner wall of an L) is split at the boundary vertices on
+                // its line, so that each piece either lies on a boundary edge (reused) or
+                // crosses the face.
+                let line_vertices = vertices_on_line(&ctx, &[fa, fb], origin, dir, snap);
+                for (ta, tb) in intervals {
+                    let mut ts = vec![ta];
+                    ts.extend(
+                        line_vertices
+                            .iter()
+                            .copied()
+                            .filter(|&t| t > ta + snap && t < tb - snap),
+                    );
+                    ts.push(tb);
+                    for w in ts.windows(2) {
+                        let p0 = origin + dir * w[0];
+                        let p1 = origin + dir * w[1];
+                        if p0.distance(p1) <= snap * 1e-3 {
+                            continue;
+                        }
+                        add_cut_segment(&mut ctx, fa, fb, p0, p1, snap, &tol, &mut cuts)?;
+                    }
+                }
+            } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_a), extrusion_of(&surf_b)) {
+                plane_extrusion_cuts(&mut ctx, fa, fb, &pl, &ext, snap, &mut cuts)?;
+            } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
+                plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
+            } else if let (Some(pl), Surface::Cylinder(cyl)) = (planar_surface(&surf_a), &surf_b) {
+                if pl.normal().dot(cyl.axis).abs()
+                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
+                {
+                    parallel_plane_cylinder_cuts(
+                        &mut ctx, fa, fb, &surf_a, &pl, cyl, snap, &mut cuts,
+                    )?;
+                } else {
+                    if !plane_cylinder_cuts(&mut ctx, fa, fb, &pl, cyl, snap, &mut cuts)? {
+                        // The section leaves a face: clip the exact ellipse to both.
+                        if let Some(ellipse) = plane_cylinder_ellipse(&pl, cyl) {
+                            plane_ellipse_clipped_cuts(
+                                &mut ctx, fa, fb, &ellipse, snap, &mut cuts,
+                            )?;
+                        } else {
+                            numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                        }
+                    }
+                }
+            } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                if pl.normal().dot(cyl.axis).abs()
+                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
+                {
+                    parallel_plane_cylinder_cuts(
+                        &mut ctx, fb, fa, &surf_b, &pl, cyl, snap, &mut cuts,
+                    )?;
+                } else {
+                    if !plane_cylinder_cuts(&mut ctx, fb, fa, &pl, cyl, snap, &mut cuts)? {
+                        if let Some(ellipse) = plane_cylinder_ellipse(&pl, cyl) {
+                            plane_ellipse_clipped_cuts(
+                                &mut ctx, fb, fa, &ellipse, snap, &mut cuts,
+                            )?;
+                        } else {
+                            numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                        }
+                    }
+                }
+            } else if let (Some(pl), Surface::Cone(cone)) = (planar_surface(&surf_a), &surf_b) {
+                if let Some(ellipse) = plane_cone_ellipse(&pl, cone) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
+                } else if plane_cone_apex_lines(&mut ctx, fa, fb, &pl, cone, snap, &mut cuts)? {
+                    // handled as generator lines
+                } else {
+                    numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+                }
+            } else if let (Surface::Cone(cone), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                if let Some(ellipse) = plane_cone_ellipse(&pl, cone) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
+                } else if plane_cone_apex_lines(&mut ctx, fb, fa, &pl, cone, snap, &mut cuts)? {
+                    // handled as generator lines
+                } else {
+                    numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
+                }
+            } else if let (Some(pl), Surface::Torus(t)) = (planar_surface(&surf_a), &surf_b) {
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fb, &ctx.face_bbox(fa)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
+                }
+            } else if let (Surface::Torus(t), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                match plane_torus_circles(&pl, t) {
+                    Some(circles) => {
+                        for circle in circles {
+                            plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &circle, snap, &mut cuts)?;
+                        }
+                    }
+                    None => {
+                        // A spiric or Villarceau section is not traced: an error, unless
+                        // the plane's face is nowhere near the torus's face.
+                        if torus_face_near_box(&ctx, fa, &ctx.face_bbox(fb)) {
+                            return unsupported(
+                                "boolean: unsupported surface pair (a plane cuts a torus only \
+                                 when it is perpendicular to the axis or contains it)",
+                            );
+                        }
+                    }
+                }
+            } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
+                if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
+                }
+            } else if let (Surface::Sphere(sph), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
+                }
+            } else if let (Some((_, _, da)), Some((_, _, db))) =
+                (conic_wall_of(&surf_a), conic_wall_of(&surf_b))
+                && da.cross(db).length() <= 1e-9
+                && (matches!(surf_a, Surface::Extrusion(_))
+                    || matches!(surf_b, Surface::Extrusion(_)))
+            {
+                parallel_wall_rulings(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+            } else if let (Surface::Sphere(sa), Surface::Sphere(sb)) = (&surf_a, &surf_b) {
+                if let Some(circle) = sphere_sphere_circle(sa, sb) {
+                    sphere_sphere_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                }
+            } else if let (Surface::Cylinder(ca), Surface::Cylinder(cb)) = (&surf_a, &surf_b)
+                && ca.axis.cross(cb.axis).length() <= 1e-9
+            {
+                parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
+            } else if let Some(circles) = coaxial_revolved_circles(&surf_a, &surf_b, snap) {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!("COAXIAL {fa:?} {fb:?} circles={circles:?}");
+                }
+                for circle in circles {
+                    sphere_sphere_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
+                }
+            } else if matches!(
+                surf_a,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+            ) && matches!(
+                surf_b,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+            ) {
+                numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+            } else {
+                return unsupported("boolean: unsupported surface pair");
+            }
+        }
+    }
+    if std::env::var("JEF_DEBUG").is_ok() {
+        for c in &cuts {
+            let e = *ctx.edge(c.edge);
+            let cv = ctx.curve3(e.curve);
+            eprintln!(
+                "CUT edge {:?} v {:?}->{:?} {:?}..{:?} curve {} faces {:?}",
+                c.edge,
+                e.v0,
+                e.v1,
+                cv.eval(e.t0),
+                cv.eval(e.t1),
+                ctx.curve3(ctx.edge(c.edge).curve).type_name(),
+                c.face_pcurves
+                    .iter()
+                    .map(|(f, pc)| (*f, ctx.curve2(*pc).type_name()))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    // Split every face boundary at cut endpoints. Numeric arcs terminate on
+    // seams and cap rims here; the analytic cuts may also have endpoints that
+    // were not discovered by edge-face intersection.
+    let mut boundary_points: Vec<(FaceId, Vec<Point3>)> = Vec::new();
+    for c in &cuts {
+        let e = *ctx.edge(c.edge);
+        let curve = ctx.curve3(e.curve);
+        let p0 = curve.eval(e.t0);
+        let p1 = curve.eval(e.t1);
+        for &(f, _) in &c.face_pcurves {
+            if let Some((_, pts)) = boundary_points.iter_mut().find(|(ff, _)| *ff == f) {
+                pts.push(p0);
+                pts.push(p1);
+            } else {
+                boundary_points.push((f, vec![p0, p1]));
+            }
+        }
+    }
+    for (f, points) in boundary_points {
+        split_face_boundary_at_many(&mut ctx, f, &points, snap, &tol)?;
+    }
+    ctx.rebuild_indices();
+
+    // 2b. Coincident planar faces (Phase 4.5).
+    //
+    // Straight-line pairs go through the §7.3/§7.4 coplanar-group pass: the
+    // footprints are combined by outline algebra and one merged face replaces
+    // both members, with identity decided by the patch table. Curved-boundary
+    // pairs (the flush glyph cap) keep the older keep/drop rule.
+    let mut pairs: Vec<(FaceId, FaceId, bool)> = Vec::new();
+    for &fb in &b_faces {
+        let Some(pb) = plane_of(&ctx, fb) else {
+            continue;
+        };
+        for &fa in &a_faces {
+            let Some(pa) = plane_of(&ctx, fa) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) {
+                continue;
+            }
+            if !faces_overlap(&ctx, fa, fb) {
+                continue;
+            }
+            let aligned = outward_normal(&ctx, fa).dot(outward_normal(&ctx, fb)) > 0.0;
+            let straight = face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb);
+            // A curved pair keeps the first partner only. A straight face can be flush
+            // with several faces of the other operand (a cutter face along two separate
+            // walls of a T).
+            if !straight && pairs.iter().any(|(f, _, _)| *f == fb) {
+                continue;
+            }
+            pairs.push((fb, fa, aligned));
+            if !straight {
+                break;
+            }
+        }
+    }
+    let multi: std::collections::HashSet<usize> = {
+        let mut count: BTreeMap<usize, usize> = BTreeMap::new();
+        for (fb, fa, _) in &pairs {
+            *count.entry(fb.0).or_default() += 1;
+            *count.entry(fa.0).or_default() += 1;
+        }
+        count
+            .into_iter()
+            .filter(|&(_, n)| n > 1)
+            .map(|(f, _)| f)
+            .collect()
+    };
+
+    // Whether the operands share any positive-area coplanar patch. Abutting
+    // coplanar faces may only be merged when they do: with curve/point contact
+    // merging them would glue the two solids into one shell.
+    let area_contact = pairs.iter().any(|(fb, fa, _)| {
+        face_is_straight(&ctx, *fa)
+            && face_is_straight(&ctx, *fb)
+            && pair_overlap_area(&ctx, *fa, *fb, &tol) > positive_overlap_area(&ctx, *fa, *fb)
+    });
+    // The corners of two operands' coplanar faces that land on each other are one vertex:
+    // the edges the faces of both operands share must be shared edges.
+    {
+        let mut among: Vec<VertexId> = Vec::new();
+        for (fb, fa, _) in &pairs {
+            if face_is_straight(&ctx, *fa)
+                && face_is_straight(&ctx, *fb)
+                && pair_overlap_area(&ctx, *fa, *fb, &tol) > positive_overlap_area(&ctx, *fa, *fb)
+            {
+                for f in [*fa, *fb] {
+                    let face = ctx.face(f);
+                    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                        for &cid in &ctx.loop_(*lid).coedges {
+                            let e = ctx.edge(ctx.coedge(cid).edge);
+                            among.push(e.v0);
+                            among.push(e.v1);
+                        }
+                    }
+                }
+            }
+        }
+        if !among.is_empty() {
+            weld_coincident_vertices(&mut ctx, &among, snap);
+            let faces: Vec<FaceId> = a_faces.iter().chain(b_faces.iter()).copied().collect();
+            weld_duplicate_edges(&mut ctx, &faces, &mut cuts, &among, snap)?;
+            ctx.rebuild_indices();
+        }
+    }
+    let mut merged_faces: Vec<FaceId> = Vec::new();
+    let mut dropped: Vec<FaceId> = Vec::new();
+    let mut coincident_b: Vec<FaceId> = Vec::new();
+    let mut coincident_a: Vec<(FaceId, FaceId, bool)> = Vec::new();
+    let mut overlap_rules: Vec<OverlapRule> = Vec::new();
+    let mut skipped: Vec<FaceId> = Vec::new();
+    for (fb, fa, aligned) in pairs {
+        if face_is_straight(&ctx, fa)
+            && face_is_straight(&ctx, fb)
+            && pair_overlap_area(&ctx, fa, fb, &tol) > positive_overlap_area(&ctx, fa, fb)
+            && (multi.contains(&fa.0)
+                || multi.contains(&fb.0)
+                || remainder_inside_other(&ctx, fa, fb, &cuts, a, b, &tol)?)
+        {
+            // The part of a face outside the other face's outline lies inside the other
+            // solid (a non-convex operand, a cutter that crosses the interior): the
+            // whole-face outline algebra would drop or keep it wrongly. The faces are
+            // split by the cuts along the other operand's walls, so every cell lies wholly
+            // on or off the other face: apply the §7.1 table per cell.
+            overlap_rules.push(partial_cell_rule(fa, fb, op, aligned));
+            continue;
+        }
+        if !(face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb))
+            && match footprint_relation(&ctx, fa, fb) {
+                Footprints::Partial => true,
+                Footprints::Touch => false,
+                // one outline inside the other: the faces are resolved whole, unless a face
+                // also crosses the other solid's interior outside the overlap (a cutter
+                // flush with a sweep's end cap that cuts through the rest of it)
+                _ => remainder_inside_other(&ctx, fa, fb, &cuts, a, b, &tol)?,
+            }
+        {
+            // Two coplanar faces, at least one with a curved outline, that overlap only
+            // partly: each is cut along the other solid's walls, so every cell lies wholly
+            // on or off the other face and the §7.1 table applies per cell.
+            overlap_rules.push(partial_cell_rule(fa, fb, op, aligned));
+            continue;
+        }
+        if face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb) {
+            match merge_coplanar_group(&mut ctx, fa, fb, aligned, op, &tol, snap, area_contact)? {
+                MergeOutcome::Done(faces) => {
+                    merged_faces.extend(faces);
+                    dropped.push(fa);
+                    dropped.push(fb);
+                }
+                MergeOutcome::NotHandled => {
+                    coincident_b.push(fb);
+                    coincident_a.push((fb, fa, aligned));
+                }
+                MergeOutcome::Ignore => {}
+            }
+        } else if matches!((op, aligned), (BoolOp::Difference, true)) {
+            coincident_b.push(fb);
+            coincident_a.push((fb, fa, aligned));
+        } else if let Some((rule, skip, weld)) =
+            curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
+        {
+            if weld {
+                weld_equal_rims(&mut ctx, fa, fb, snap)?;
+            }
+            overlap_rules.push(rule);
+            skipped.extend(skip);
+        }
+    }
+    // Faces on the same quadric surface (a coaxial equal-radius cylinder, an
+    // identical sphere or cone): the same table of rules as for coplanar faces.
+    for &fb in &b_faces {
+        for &fa in &a_faces {
+            let (sa, sb) = (
+                *ctx.surface(ctx.face(fa).surface),
+                *ctx.surface(ctx.face(fb).surface),
+            );
+            if !same_quadric(&sa, &sb, snap) {
+                continue;
+            }
+            let rel = footprint_relation(&ctx, fa, fb);
+            if rel == Footprints::Touch {
+                continue;
+            }
+            let Some(&probe) = boundary_points_3d(&ctx, fb).first() else {
+                continue;
+            };
+            let (Some(na), Some(nb)) = (
+                outward_normal_at(&ctx, fa, probe),
+                outward_normal_at(&ctx, fb, probe),
+            ) else {
+                continue;
+            };
+            let aligned = na.dot(nb) > 0.0;
+            if matches!((op, aligned), (BoolOp::Difference, true)) {
+                coincident_b.push(fb);
+                coincident_a.push((fb, fa, aligned));
+            } else if let Some((rule, skip, _)) =
+                curved_overlap_rule(&ctx, fa, fb, aligned, op, true)?
+            {
+                overlap_rules.push(rule);
+                skipped.extend(skip);
+            }
+        }
+    }
+    if !dropped.is_empty() {
+        ctx.rebuild_indices();
+    }
+
+    // 3. Per-face arrangements and candidate cells.
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for &f in a_faces.iter().chain(b_faces.iter()) {
+        if coincident_b.contains(&f) || dropped.contains(&f) || skipped.contains(&f) {
+            continue;
+        }
+        let from_b = b_faces.contains(&f);
+        let face_cuts: Vec<(EdgeId, Curve2Id)> = cuts
+            .iter()
+            .flat_map(|c| {
+                c.face_pcurves
+                    .iter()
+                    .filter(|(ff, _)| *ff == f)
+                    .map(|(_, pc)| (c.edge, *pc))
+            })
+            .collect();
+        let mut cs = split_face_candidates(&ctx, f, &face_cuts, from_b, &tol)?;
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "SPLIT {f:?} cuts={} -> {} candidates",
+                face_cuts.len(),
+                cs.len()
+            );
+        }
+        candidates.append(&mut cs);
+    }
+
+    // 4. Classify and keep.
+    let mut kept: Vec<Candidate> = Vec::new();
+    'candidates: for c in candidates {
+        let sample = match sample_region(&c.outer_pts, &c.hole_pts) {
+            Some(s) => s,
+            None => {
+                if std::env::var("JEF_DEBUG").is_ok() {
+                    eprintln!(
+                        "DROP no sample {:?} outer={} holes={}",
+                        c.parent,
+                        c.outer_pts.len(),
+                        c.hole_pts.len()
+                    );
+                }
+                continue;
+            }
+        };
+        if !point_in_face_domain(&ctx, c.parent, sample) {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!(
+                    "DROP domain {:?} {sample:?} outer={} holes={:?} first={:?}",
+                    c.parent,
+                    c.outer_pts.len(),
+                    c.hole_pts.iter().map(|h| h.len()).collect::<Vec<_>>(),
+                    c.outer_pts.iter().take(3).collect::<Vec<_>>()
+                );
+            }
+            continue;
+        }
+        let p3 = surface_point(&ctx, c.parent, sample);
+        let mut keep_without_classifying = false;
+        for rule in &overlap_rules {
+            let (own, other, action) = if c.from_b {
+                (rule.fb, rule.fa, rule.b)
+            } else {
+                (rule.fa, rule.fb, rule.a)
+            };
+            if c.parent != own || !point_on_face(&ctx, other, p3) {
+                continue;
+            }
+            match action {
+                Some(OverlapAction::Drop) => {
+                    if std::env::var("JEF_DEBUG").is_ok() {
+                        eprintln!("DROP overlap {:?} on {other:?}", c.parent);
+                    }
+                    continue 'candidates;
+                }
+                Some(OverlapAction::Keep) => keep_without_classifying = true,
+                None => {}
+            }
+        }
+        if keep_without_classifying {
+            kept.push(c);
+            continue;
+        }
+        if !c.from_b {
+            for (fb, _fa, aligned) in &coincident_a {
+                if point_on_face(&ctx, *fb, p3) {
+                    match op {
+                        BoolOp::Difference if *aligned => {
+                            if std::env::var("JEF_DEBUG").is_ok() {
+                                eprintln!("DROP coincident {:?} on {fb:?}", c.parent);
+                            }
+                            continue 'candidates;
+                        }
+                        BoolOp::Difference => {}
+                        _ => {
+                            return unsupported(
+                                "boolean: coincident faces in union/intersection are not implemented",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let (other_set, reversed) = if c.from_b {
+            (a, op == BoolOp::Difference)
+        } else {
+            (b, false)
+        };
+        let mut containment = pis::classify_set(p3, &ctx, other_set, &tol)?;
+        if containment == Containment::OnBoundary {
+            // The representative point can lie exactly on the other solid's
+            // boundary (the centre of a cap that a tangent cylinder's rim passes
+            // through): any other point of the same region classifies it.
+            for alt in sample_region_candidates(&c.outer_pts, &c.hole_pts)
+                .into_iter()
+                .skip(1)
+                .take(24)
+            {
+                if !point_in_face_domain(&ctx, c.parent, alt) {
+                    continue;
+                }
+                let q3 = surface_point(&ctx, c.parent, alt);
+                let alt_containment = pis::classify_set(q3, &ctx, other_set, &tol)?;
+                if alt_containment != Containment::OnBoundary {
+                    containment = alt_containment;
+                    break;
+                }
+            }
+        }
+        if containment == Containment::OnBoundary {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!(
+                    "ONBOUND parent {:?} sample {sample:?} p3 {p3:?} from_b {}",
+                    c.parent, c.from_b
+                );
+            }
+            return topology("classification sample lies on the other solid's boundary");
+        }
+        let inside = containment == Containment::Inside;
+        if std::env::var("JEF_DEBUG").is_ok() {
+            eprintln!(
+                "CAND {:?} {} from_b={} sample={sample:?} p3=({:.2},{:.2},{:.2}) {:?}",
+                c.parent,
+                ctx.surface(c.surface).type_name(),
+                c.from_b,
+                p3.x,
+                p3.y,
+                p3.z,
+                containment
+            );
+        }
+        let keep = match op {
+            BoolOp::Difference => {
+                if c.from_b {
+                    inside
+                } else {
+                    !inside
+                }
+            }
+            BoolOp::Union => !inside,
+            BoolOp::Intersection => inside,
+        };
+        if !keep {
+            continue;
+        }
+        let mut c = c;
+        if reversed {
+            // Reverse the face: flip the sense and reverse every loop so the
+            // boundary is consistently oriented with the new outward normal.
+            c.sense = c.sense.flipped();
+            reverse_hes(&mut c.outer_hes);
+            for (_, hes) in &mut c.holes {
+                reverse_hes(hes);
+            }
+        }
+        kept.push(c);
+    }
+
+    // 5. Emit faces, then shells and solids.
+    let mut new_faces: Vec<FaceId> = merged_faces;
+    for c in &kept {
+        let outer = emit_loop(&mut ctx, &c.outer_hes, true);
+        let inners = c
+            .holes
+            .iter()
+            .map(|(_, hes)| emit_loop(&mut ctx, hes, false))
+            .collect();
+        new_faces.push(ctx.add_face_with_color(
+            c.surface,
+            outer,
+            inners,
+            c.sense,
+            c.provenance,
+            c.color.clone(),
+        ));
+    }
+
+    if std::env::var("JEF_DEBUG").is_ok() {
+        let mut count: std::collections::BTreeMap<usize, usize> = BTreeMap::new();
+        for &f in &new_faces {
+            let face = ctx.face(f);
+            let p0 = ctx.surface(face.surface).eval(0.0, 0.0);
+            let n = ctx
+                .surface(face.surface)
+                .normal(0.0, 0.0)
+                .unwrap_or(Point3::ZERO);
+            let mut es = Vec::new();
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.coedge(cid).edge.0;
+                    es.push(e);
+                    if std::env::var("JEF_DEBUG_ORIENT").is_ok() {
+                        eprintln!("  ORIENT {f:?} edge {e} {:?}", ctx.coedge(cid).orientation);
+                    }
+                    *count.entry(e).or_insert(0) += 1;
+                }
+            }
+            eprintln!(
+                "FACE {f:?} p0=({:.1},{:.1},{:.1}) n=({:.1},{:.1},{:.1}) edges={es:?}",
+                p0.x, p0.y, p0.z, n.x, n.y, n.z
+            );
+        }
+        for (e, c) in count {
+            if c != 2 {
+                let edge = &ctx.edges().find(|(id, _)| id.0 == e).unwrap().1;
+                let c3 = ctx.curve3(edge.curve);
+                let a = c3.eval(edge.t0);
+                let b = c3.eval(edge.t1);
+                eprintln!(
+                    "OPEN {e} n={c} v={:?}-{:?} ({:.1},{:.1},{:.1})->({:.1},{:.1},{:.1})",
+                    edge.v0, edge.v1, a.x, a.y, a.z, b.x, b.y, b.z
+                );
+            }
+        }
+    }
+    reassemble(ctx, new_faces, &tol)
+}
+
+// ---------------------------------------------------------------------------
+// Edge-face intersections
+// ---------------------------------------------------------------------------
+
+/// Merge the vertices `among` that are at the same position (within `snap`) into the
+/// lowest-numbered one. A corner of one operand that lands on a corner of the other (a flush cutter, a
+/// shared step) otherwise stays two vertices, and every edge that should be shared
+/// between faces of the two operands is then two edges.
+fn weld_coincident_vertices(ctx: &mut Context, among: &[VertexId], snap: f64) {
+    let mut pts: Vec<(VertexId, Point3)> =
+        among.iter().map(|&id| (id, ctx.vertex(id).point)).collect();
+    pts.sort_by_key(|p| p.0.0);
+    pts.dedup_by_key(|p| p.0);
+    pts.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let mut canon: std::collections::HashMap<usize, VertexId> = std::collections::HashMap::new();
+    for i in 0..pts.len() {
+        let (idi, pi) = pts[i];
+        for &(idj, pj) in &pts[i + 1..] {
+            if pj.x - pi.x > snap {
+                break;
+            }
+            if pi.distance(pj) <= snap {
+                let root = |m: &std::collections::HashMap<usize, VertexId>, v: VertexId| {
+                    let mut v = v;
+                    while let Some(&n) = m.get(&v.0) {
+                        v = n;
+                    }
+                    v
+                };
+                let (ri, rj) = (root(&canon, idi), root(&canon, idj));
+                if ri != rj {
+                    let (lo, hi) = if ri.0 < rj.0 { (ri, rj) } else { (rj, ri) };
+                    canon.insert(hi.0, lo);
+                }
+            }
+        }
+    }
+    if canon.is_empty() {
+        return;
+    }
+    let root = |v: VertexId| {
+        let mut v = v;
+        while let Some(&n) = canon.get(&v.0) {
+            v = n;
+        }
+        v
+    };
+    let ids: Vec<EdgeId> = ctx.edges().map(|(id, _)| id).collect();
+    for id in ids {
+        let (v0, v1) = {
+            let e = ctx.edge(id);
+            (root(e.v0), root(e.v1))
+        };
+        let e = ctx.edge_mut(id);
+        e.v0 = v0;
+        e.v1 = v1;
+    }
+}
+
+/// After vertices were welded, two straight edges can join the same two vertices along
+/// the same segment (a corner edge of one operand and the piece of the other operand's
+/// edge it lies on). Keep the lower-numbered edge and point every coedge and cut that used
+/// the other at it, with pcurves recomputed for the kept edge.
+fn weld_duplicate_edges(
+    ctx: &mut Context,
+    faces: &[FaceId],
+    cuts: &mut [CutSeg],
+    among: &[VertexId],
+    snap: f64,
+) -> Result<()> {
+    let near: std::collections::HashSet<usize> = among.iter().map(|v| v.0).collect();
+    let mut groups: BTreeMap<(usize, usize), Vec<EdgeId>> = BTreeMap::new();
+    for (id, e) in ctx.edges() {
+        if e.v0 == e.v1 || !matches!(ctx.curve3(e.curve), Curve3::Line(_)) {
+            continue;
+        }
+        if near.contains(&e.v0.0) || near.contains(&e.v1.0) {
+            groups
+                .entry((e.v0.0.min(e.v1.0), e.v0.0.max(e.v1.0)))
+                .or_default()
+                .push(id);
+        }
+    }
+    let mut remap: BTreeMap<usize, EdgeId> = BTreeMap::new();
+    for ids in groups.values() {
+        let mut kept: Vec<EdgeId> = Vec::new();
+        for &id in ids {
+            let e = *ctx.edge(id);
+            let mid = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+            let same = kept.iter().copied().find(|&k| {
+                let ke = *ctx.edge(k);
+                ctx.curve3(ke.curve)
+                    .eval(0.5 * (ke.t0 + ke.t1))
+                    .distance(mid)
+                    <= snap
+            });
+            match same {
+                Some(k) => {
+                    remap.insert(id.0, k);
+                }
+                None => kept.push(id),
+            }
+        }
+    }
+    if remap.is_empty() {
+        return Ok(());
+    }
+    for &f in faces {
+        let face = ctx.face(f).clone();
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for cid in ctx.loop_(*lid).coedges.clone() {
+                let ce = *ctx.coedge(cid);
+                let Some(&k) = remap.get(&ce.edge.0) else {
+                    continue;
+                };
+                let (old, new) = (*ctx.edge(ce.edge), *ctx.edge(k));
+                let same_dir = old.v0 == new.v0;
+                let orientation = match (ce.orientation, same_dir) {
+                    (o, true) => o,
+                    (Orientation::Forward, false) => Orientation::Reverse,
+                    (Orientation::Reverse, false) => Orientation::Forward,
+                };
+                let pcurve = pcurve_for_edge_on_face(ctx, k, f)?;
+                let c = ctx.coedge_mut(cid);
+                c.edge = k;
+                c.orientation = orientation;
+                c.pcurve = pcurve;
+            }
+        }
+    }
+    for cut in cuts.iter_mut() {
+        if let Some(&k) = remap.get(&cut.edge.0) {
+            cut.edge = k;
+            for (f, pc) in &mut cut.face_pcurves {
+                *pc = pcurve_for_edge_on_face(ctx, k, *f)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn edge_face_intersections(
+    ctx: &Context,
+    edges: &[EdgeId],
+    faces: &[FaceId],
+    tol: &Tolerance,
+) -> Vec<(EdgeId, f64, Point3)> {
+    let mut out = Vec::new();
+    for &eid in edges {
+        let e = ctx.edge(eid);
+        let curve = ctx.curve3(e.curve);
+        for &fid in faces {
+            let Some(plane) = plane_of(ctx, fid) else {
+                continue;
+            };
+            let n = plane.normal();
+            let f = |t: f64| n.dot(curve.eval(t) - plane.p0);
+            let mut ts = Vec::new();
+            match curve {
+                Curve3::Line(_) => {
+                    let f0 = f(e.t0);
+                    let f1 = f(e.t1);
+                    if (f0 > 0.0) != (f1 > 0.0) {
+                        let t = e.t0 + (e.t1 - e.t0) * (f0 / (f0 - f1));
+                        ts.push(t);
+                    }
+                }
+                _ => {
+                    const N: usize = 64;
+                    let vals: Vec<f64> = (0..=N)
+                        .map(|i| f(e.t0 + (e.t1 - e.t0) * i as f64 / N as f64))
+                        .collect();
+                    for i in 1..=N {
+                        let (prev, val) = (vals[i - 1], vals[i]);
+                        let (prev_t, t) = (
+                            e.t0 + (e.t1 - e.t0) * (i - 1) as f64 / N as f64,
+                            e.t0 + (e.t1 - e.t0) * i as f64 / N as f64,
+                        );
+                        if val == 0.0 {
+                            // a crossing exactly at a sample (a circle through a plane at its
+                            // middle sample): count it once, at the first zero of a run, when
+                            // the signs on the two sides differ (a touch or an edge lying in
+                            // the plane is not a crossing)
+                            if i < N && prev != 0.0 {
+                                let before = prev;
+                                let after = vals[i + 1..].iter().copied().find(|v| *v != 0.0);
+                                if after.is_some_and(|a| a * before < 0.0) {
+                                    ts.push(t);
+                                }
+                            }
+                        } else if prev != 0.0 && prev * val < 0.0 {
+                            let mut lo = prev_t;
+                            let mut hi = t;
+                            let flo = prev;
+                            for _ in 0..70 {
+                                let mid = 0.5 * (lo + hi);
+                                let fm = f(mid);
+                                if flo * fm <= 0.0 {
+                                    hi = mid;
+                                } else {
+                                    lo = mid;
+                                }
+                            }
+                            ts.push(0.5 * (lo + hi));
+                        }
+                    }
+                }
+            }
+            for t in ts {
+                let edge_len = (e.t1 - e.t0).abs().max(1e-12);
+                if (t - e.t0).abs() <= 1e-9 * edge_len || (t - e.t1).abs() <= 1e-9 * edge_len {
+                    continue;
+                }
+                let p = curve.eval(t);
+                // The containment test runs in the face's *natural* uv. A
+                // planar ruled face (line extrusion) is a plane here, but its
+                // natural u is the normalized segment parameter, not world
+                // distance, so projecting with the plane frame mixes units and
+                // lets crossings far outside a small face test as inside.
+                let Some(uv) = project_to_surface(ctx.surface(ctx.face(fid).surface), p) else {
+                    continue;
+                };
+                if matches!(
+                    crate::brep::point_in_face(ctx, fid, uv, tol),
+                    Containment::Inside | Containment::OnBoundary
+                ) {
+                    out.push((eid, t, p));
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Edge splitting
+// ---------------------------------------------------------------------------
+
+/// The pcurve of a piece of a split edge. A piece that is a new edge on the parent curve
+/// shares the parent's pcurve (same parameter); a piece that reuses an edge which already
+/// existed (another curve, another parameter range) needs its own.
+fn piece_pcurve(
+    ctx: &mut Context,
+    piece: EdgeId,
+    lid: LoopId,
+    parent_pcurve: Curve2Id,
+    reused: &std::collections::HashSet<usize>,
+    loop_face: &std::collections::HashMap<usize, FaceId>,
+) -> Result<Curve2Id> {
+    if !reused.contains(&piece.0) {
+        return Ok(parent_pcurve);
+    }
+    let Some(&f) = loop_face.get(&lid.0) else {
+        return Ok(parent_pcurve);
+    };
+    // The parent's pcurve is kept when it already traces the reused edge (a seam coedge
+    // sits on a particular side of the chart and must keep its `u`).
+    let e = *ctx.edge(piece);
+    let surface = *ctx.surface(ctx.face(f).surface);
+    let curve = ctx.curve3(e.curve).clone();
+    let pc = ctx.curve2(parent_pcurve).clone();
+    let scale = curve
+        .eval(e.t0)
+        .distance(curve.eval(e.t1))
+        .max(crate::tolerance::MIN_SCALE);
+    let consistent = [0.0, 0.5, 1.0].into_iter().all(|k| {
+        let t = e.t0 + (e.t1 - e.t0) * k;
+        let uv = pc.eval(t);
+        surface.eval(uv.u, uv.v).distance(curve.eval(t)) <= 1e-9 * scale
+    });
+    if consistent {
+        return Ok(parent_pcurve);
+    }
+    let fresh = pcurve_for_edge_on_face(ctx, piece, f)?;
+    if matches!(surface, Surface::Plane(_) | Surface::Extrusion(_)) {
+        return Ok(fresh);
+    }
+    // On an angular chart a seam edge lies at `u = 0` on one side and `u = 2 pi` on the other:
+    // keep the side the parent's pcurve was on.
+    let (Curve2::Line(_), p0, p1) = (ctx.curve2(fresh).clone(), pc.eval(e.t0), pc.eval(e.t1))
+    else {
+        return Ok(fresh);
+    };
+    let near = |u: f64, pu: f64| {
+        let k = ((pu - u) / std::f64::consts::TAU).round();
+        if k != 0.0 && (pu - u - k * std::f64::consts::TAU).abs() <= 1e-6 {
+            u + k * std::f64::consts::TAU
+        } else {
+            u
+        }
+    };
+    let (a, b) = (ctx.curve2(fresh).eval(0.0), ctx.curve2(fresh).eval(1.0));
+    Ok(ctx.add_curve2(Curve2::line(
+        Point2::new(near(a.u, p0.u), a.v),
+        Point2::new(near(b.u, p1.u), b.v),
+    )))
+}
+
+fn split_edges(
+    ctx: &mut Context,
+    splits: &BTreeMap<EdgeId, Vec<f64>>,
+    snap: f64,
+    tol: &Tolerance,
+) -> Result<()> {
+    let loop_face: std::collections::HashMap<usize, FaceId> = ctx
+        .faces()
+        .flat_map(|(fid, f)| {
+            std::iter::once(f.outer)
+                .chain(f.inners.iter().copied())
+                .map(move |l| (l.0, fid))
+        })
+        .collect();
+    for (&eid, ts) in splits {
+        let e = *ctx.edge(eid);
+        let mut reused: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut flipped: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut ts: Vec<f64> = ts.clone();
+        let span = (e.t1 - e.t0).abs().max(1e-12);
+        // The edge's parameter may run backwards (t1 < t0, e.g. a meridian arc).
+        let (lo, hi) = (e.t0.min(e.t1), e.t0.max(e.t1));
+        ts.retain(|t| *t > lo + 1e-9 * span && *t < hi - 1e-9 * span);
+        ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        ts.dedup_by(|a, b| (*a - *b).abs() <= tol.eps_rel * span.max(crate::tolerance::MIN_SCALE));
+        if ts.is_empty() {
+            continue;
+        }
+        if e.t1 < e.t0 {
+            ts.reverse();
+        }
+        let curve = ctx.curve3(e.curve).clone();
+        let split_points: Vec<Point3> = ts.iter().map(|t| curve.eval(*t)).collect();
+        // Snap split points onto existing vertices: a crossing shared with the
+        // other operand must not become a second vertex at the same point, or
+        // the coplanar-group pass sees duplicate edges (spec §7.4).
+        let mut verts = vec![e.v0];
+        for p in split_points {
+            let v = if snap > 0.0 {
+                crate::patch::snap_vertex(ctx, p, snap)
+            } else {
+                ctx.add_vertex(p)
+            };
+            verts.push(v);
+        }
+        verts.push(e.v1);
+        let mut t_bounds = vec![e.t0];
+        t_bounds.extend(ts.iter().copied());
+        t_bounds.push(e.t1);
+        let mut chain = Vec::new();
+        for i in 0..t_bounds.len() - 1 {
+            if verts[i] == verts[i + 1] {
+                continue;
+            }
+            // Snapping can make a piece coincide with an edge that already
+            // exists (the flush cap outline); reuse it instead of duplicating.
+            // Only straight pieces: for a curved parent the existing edge may
+            // carry a different parameterization, which would break the
+            // coedge's pcurve.
+            let existing = matches!(ctx.curve3(e.curve), Curve3::Line(_))
+                .then(|| {
+                    ctx.edges().find_map(|(id, x)| {
+                        // A curved edge can join the same two vertices as the
+                        // straight piece (a cut arc and the chord below it).
+                        let same = (x.v0 == verts[i] && x.v1 == verts[i + 1]
+                            || x.v0 == verts[i + 1] && x.v1 == verts[i])
+                            && matches!(ctx.curve3(x.curve), Curve3::Line(_));
+                        if same { Some(id) } else { None }
+                    })
+                })
+                .flatten();
+            if let Some(id) = existing {
+                reused.insert(id.0);
+            }
+            if let Some(id) = existing {
+                // A reused edge may run the other way round.
+                if ctx.edge(id).v0 != verts[i] {
+                    flipped.insert(id.0);
+                }
+            }
+            chain.push(match existing {
+                Some(id) => id,
+                None => ctx.add_edge(
+                    e.curve,
+                    verts[i],
+                    verts[i + 1],
+                    t_bounds[i],
+                    t_bounds[i + 1],
+                    e.class,
+                ),
+            });
+        }
+        // Replace every coedge referencing the old edge.
+        let refs: Vec<(LoopId, usize, CoEdge)> = ctx
+            .loops()
+            .flat_map(|(lid, l)| {
+                l.coedges
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| ctx.coedge(**c).edge == eid)
+                    .map(|(i, c)| (lid, i, *ctx.coedge(*c)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        // Process from the back so indices stay valid.
+        for (lid, pos, coedge) in refs.into_iter().rev() {
+            let mut new_ids = Vec::new();
+            match coedge.orientation {
+                Orientation::Forward => {
+                    for &ne in &chain {
+                        let pc = piece_pcurve(ctx, ne, lid, coedge.pcurve, &reused, &loop_face)?;
+                        let o = if flipped.contains(&ne.0) {
+                            Orientation::Reverse
+                        } else {
+                            Orientation::Forward
+                        };
+                        new_ids.push(ctx.add_coedge(ne, o, pc));
+                    }
+                }
+                Orientation::Reverse => {
+                    for &ne in chain.iter().rev() {
+                        let pc = piece_pcurve(ctx, ne, lid, coedge.pcurve, &reused, &loop_face)?;
+                        let o = if flipped.contains(&ne.0) {
+                            Orientation::Forward
+                        } else {
+                            Orientation::Reverse
+                        };
+                        new_ids.push(ctx.add_coedge(ne, o, pc));
+                    }
+                }
+            }
+            ctx.loop_mut(lid).coedges.splice(pos..pos + 1, new_ids);
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// SSI and clipping
+// ---------------------------------------------------------------------------
+
+/// A plane equivalent of a planar surface: a plane, or the ruled surface of a
+/// straight line profile.
+fn planar_surface(surface: &Surface) -> Option<Plane> {
+    match surface {
+        Surface::Plane(p) => Some(*p),
+        Surface::Extrusion(e) => {
+            let Profile2::Line(l) = e.profile else {
+                return None;
+            };
+            let p0 = e.point2(l.p0);
+            let p1 = e.point2(l.p1);
+            let u_dir = (p1 - p0).normalize()?;
+            Some(Plane {
+                p0,
+                u_dir,
+                v_dir: e.dir,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn plane_of(ctx: &Context, f: FaceId) -> Option<Plane> {
+    planar_surface(ctx.surface(ctx.face(f).surface))
+}
+
+fn extrusion_of(surface: &Surface) -> Option<crate::geom::Extrusion> {
+    match surface {
+        Surface::Extrusion(e) => Some(*e),
+        _ => None,
+    }
+}
+
+/// Intersect a plane face with a ruled extrusion face. Emits cut edges whose
+/// curves are the analytic affine image of the profile segment.
+fn plane_extrusion_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if matches!(ext.profile, Profile2::Arc(_)) {
+        return plane_arc_wall_cuts(ctx, fp, fe, plane, ext, snap, cuts);
+    }
+    if let Profile2::Ellipse(e) = ext.profile {
+        return plane_ellipse_wall_cuts(ctx, fp, fe, plane, ext, &e, snap, cuts);
+    }
+    let n = plane.normal();
+    let c = n.dot(ext.dir);
+    if c.abs() <= 1e-12 {
+        return unsupported("boolean: plane parallel to extrusion direction");
+    }
+    let d = n.dot(plane.p0);
+    let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;
+    let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
+    let seg = ext.profile;
+    let (s0, s1) = seg.domain();
+    let inside = |s: f64| {
+        let q = seg.eval(s);
+        let t = t_at(q);
+        if t < -1e-9 || t > ext.height + 1e-9 {
+            return false;
+        }
+        let uv_r = Point2::new(s, t.clamp(0.0, ext.height));
+        let p = p3_at(q);
+        let Some(uv_p) = project_to_surface(ctx.surface(ctx.face(fp).surface), p) else {
+            return false;
+        };
+        inside_face(ctx, fe, uv_r) && inside_face(ctx, fp, uv_p)
+    };
+    const N: usize = 256;
+    let mut intervals = Vec::new();
+    let mut prev_s = s0;
+    let mut prev = inside(s0);
+    let mut start = if prev { Some(s0) } else { None };
+    for i in 1..=N {
+        let s = s0 + (s1 - s0) * i as f64 / N as f64;
+        let cur = inside(s);
+        if cur != prev {
+            let mut lo = prev_s;
+            let mut hi = s;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if inside(mid) == prev {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let boundary = 0.5 * (lo + hi);
+            if cur {
+                start = Some(boundary);
+            } else if let Some(a) = start.take() {
+                intervals.push((a, boundary));
+            }
+        }
+        prev_s = s;
+        prev = cur;
+    }
+    if let Some(a) = start {
+        intervals.push((a, s1));
+    }
+    for (a, b) in intervals {
+        if (b - a).abs() <= 1e-12 {
+            continue;
+        }
+        let lo = a.min(b);
+        let hi = a.max(b);
+        let sub = seg.as_curve2().subcurve(lo, hi);
+        let (curve3, pc_plane, pc_ruled) =
+            build_plane_extrusion_cut(&sub, lo, hi, plane, ext, &t_at, &p3_at)?;
+        let p_start = curve3.eval(0.0);
+        let p_end = curve3.eval(1.0);
+        add_curve_cut(
+            ctx, fp, fe, curve3, pc_plane, pc_ruled, p_start, p_end, snap, cuts,
+        )?;
+    }
+    Ok(())
+}
+
+/// A plane against an arc-profile wall (part of a cylinder): the same conics as
+/// the plane-cylinder section, clipped to both face domains. The wall is
+/// projected in its natural uv (the arc angle, unwrapped around the middle of
+/// the wall's range).
+fn plane_arc_wall_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let wall = Surface::Extrusion(*ext);
+    let Some(ProjectSurface::ArcWall(arc)) = ProjectSurface::from_surface(&wall) else {
+        return unsupported("boolean: arc profile in plane-extrusion SSI");
+    };
+    let cyl = arc.cylinder();
+    let n = plane.normal();
+    if n.dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
+        return plane_cylinder_rulings(ctx, fp, fe, plane, &cyl, snap, cuts);
+    }
+    let Some(ellipse) = plane_cylinder_ellipse(plane, &cyl) else {
+        return Ok(());
+    };
+    plane_ellipse_clipped_cuts(ctx, fp, fe, &ellipse, snap, cuts)
+}
+
+/// The section of a plane with an elliptic cylinder (the wall of an elliptical
+/// profile): `C0 + A cos t + B sin t` with conjugate semi-diameters, returned in
+/// principal-axis form. `None` when the plane contains the extrusion direction.
+fn plane_ellipse_wall_section(
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    e: &crate::geom::Ellipse2,
+) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let c = n.dot(ext.dir);
+    if c.abs() <= 1e-12 {
+        return None;
+    }
+    let (ex, ey) = e.axes();
+    let c3 = ext.point2(e.center);
+    let a3 = (ext.u_dir * ex.u + ext.v_dir * ex.v) * e.rx;
+    let b3 = (ext.u_dir * ey.u + ext.v_dir * ey.v) * e.ry;
+    let d = n.dot(plane.p0);
+    let c0 = c3 + ext.dir * ((d - n.dot(c3)) / c);
+    let a = a3 - ext.dir * (n.dot(a3) / c);
+    let b = b3 - ext.dir * (n.dot(b3) / c);
+    let phi = 0.5 * (-2.0 * a.dot(b)).atan2(b.dot(b) - a.dot(a));
+    let (sp, cp) = phi.sin_cos();
+    let a2 = a * cp + b * sp;
+    let b2 = a * (-sp) + b * cp;
+    let ref_dir = a2.normalize()?;
+    // `Ellipse3`'s second axis is `normal x ref_dir`: point the normal so it agrees
+    // with `b2`.
+    let normal = if n.cross(ref_dir).dot(b2) >= 0.0 {
+        n
+    } else {
+        -n
+    };
+    Some(Ellipse3 {
+        center: c0,
+        normal,
+        ref_dir,
+        a: a2.length(),
+        b: b2.length(),
+    })
+}
+
+/// A plane against an elliptical-arc wall: the section is an ellipse (or two rulings
+/// for a plane parallel to the extrusion direction), clipped to both faces like the
+/// plane-cylinder section; the wall is projected in its natural uv.
+#[allow(clippy::too_many_arguments)]
+fn plane_ellipse_wall_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fe: FaceId,
+    plane: &Plane,
+    ext: &crate::geom::Extrusion,
+    e: &crate::geom::Ellipse2,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if let Some(ellipse) = plane_ellipse_wall_section(plane, ext, e) {
+        return plane_ellipse_clipped_cuts(ctx, fp, fe, &ellipse, snap, cuts);
+    }
+    // Parallel to the extrusion direction: up to two ruling lines where the plane
+    // crosses the base ellipse.
+    let n = plane.normal();
+    let (ex, ey) = e.axes();
+    let c3 = ext.point2(e.center);
+    let a3 = (ext.u_dir * ex.u + ext.v_dir * ex.v) * e.rx;
+    let b3 = (ext.u_dir * ey.u + ext.v_dir * ey.v) * e.ry;
+    let (pa, pb) = (n.dot(a3), n.dot(b3));
+    let dd = n.dot(plane.p0) - n.dot(c3);
+    let r = pa.hypot(pb);
+    let scale = e.rx.max(e.ry);
+    if r <= 1e-12 * scale || (dd.abs() - r).abs() <= 1e-9 * scale || dd.abs() > r {
+        return Ok(());
+    }
+    let phi = pb.atan2(pa);
+    let delta = (dd / r).acos();
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fe))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for t in [phi + delta, phi - delta] {
+        let origin = c3 + a3 * t.cos() + b3 * t.sin();
+        for (ta, tb) in clip_line_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
+            let p0 = origin + ext.dir * ta;
+            let p1 = origin + ext.dir * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fp, fe, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_plane_extrusion_cut(
+    sub: &Curve2,
+    a: f64,
+    b: f64,
+    plane: &Plane,
+    _ext: &crate::geom::Extrusion,
+    t_at: &impl Fn(Point2) -> f64,
+    p3_at: &impl Fn(Point2) -> Point3,
+) -> Result<(Curve3, Curve2, Curve2)> {
+    let proj = |q: Point2| project_to_plane(plane, p3_at(q));
+    let mid = 0.5 * (a + b);
+    let third1 = a + (b - a) / 3.0;
+    let third2 = a + 2.0 * (b - a) / 3.0;
+    let build =
+        |c3: Curve3, pp: Vec<Point2>, pr: Vec<Point2>| -> Result<(Curve3, Curve2, Curve2)> {
+            let pc_p = match pp.as_slice() {
+                [p0, p1] => Curve2::line(*p0, *p1),
+                [p0, p1, p2] => Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                }),
+                [p0, p1, p2, p3] => Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                    p3: *p3,
+                }),
+                _ => return unsupported("boolean: unsupported profile degree"),
+            };
+            let pc_r = match pr.as_slice() {
+                [p0, p1] => Curve2::line(*p0, *p1),
+                [p0, p1, p2] => Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                }),
+                [p0, p1, p2, p3] => Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: *p0,
+                    p1: *p1,
+                    p2: *p2,
+                    p3: *p3,
+                }),
+                _ => return unsupported("boolean: unsupported profile degree"),
+            };
+            Ok((c3, pc_p, pc_r))
+        };
+    match *sub {
+        Curve2::Line(l) => {
+            let c3 = Curve3::line(p3_at(l.p0), p3_at(l.p1));
+            build(
+                c3,
+                vec![proj(l.p0), proj(l.p1)],
+                vec![Point2::new(a, t_at(l.p0)), Point2::new(b, t_at(l.p1))],
+            )
+        }
+        Curve2::Quad(q) => {
+            let c3 = Curve3::Quad(crate::geom::QuadBezier3 {
+                p0: p3_at(q.p0),
+                p1: p3_at(q.p1),
+                p2: p3_at(q.p2),
+            });
+            build(
+                c3,
+                vec![proj(q.p0), proj(q.p1), proj(q.p2)],
+                vec![
+                    Point2::new(a, t_at(q.p0)),
+                    Point2::new(mid, t_at(q.p1)),
+                    Point2::new(b, t_at(q.p2)),
+                ],
+            )
+        }
+        Curve2::Cubic(q) => {
+            let c3 = Curve3::Cubic(crate::geom::CubicBezier3 {
+                p0: p3_at(q.p0),
+                p1: p3_at(q.p1),
+                p2: p3_at(q.p2),
+                p3: p3_at(q.p3),
+            });
+            build(
+                c3,
+                vec![proj(q.p0), proj(q.p1), proj(q.p2), proj(q.p3)],
+                vec![
+                    Point2::new(a, t_at(q.p0)),
+                    Point2::new(third1, t_at(q.p1)),
+                    Point2::new(third2, t_at(q.p2)),
+                    Point2::new(b, t_at(q.p3)),
+                ],
+            )
+        }
+        Curve2::Arc(_) => unsupported("boolean: arc profile in plane-extrusion SSI"),
+        Curve2::Ellipse(_) => unsupported("boolean: elliptical profile in plane-extrusion SSI"),
+        Curve2::Ssi(_) => unsupported("boolean: SSI pcurve used as an extrusion profile"),
+        Curve2::Numeric(_) => unsupported("boolean: numeric pcurve used as an extrusion profile"),
+    }
+}
+
+fn inside_face(ctx: &Context, f: FaceId, uv: Point2) -> bool {
+    matches!(
+        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+        Containment::Inside | Containment::OnBoundary
+    )
+}
+
+fn add_curve_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve3: Curve3,
+    pc_a: Curve2,
+    pc_b: Curve2,
+    p0: Point3,
+    p1: Point3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(());
+    }
+    let mid = curve3.eval(0.5);
+    let existing = ctx.edges().find_map(|(id, e)| {
+        let ends_ok = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+        if !ends_ok || (e.t0 - 0.0).abs() > 1e-9 || (e.t1 - 1.0).abs() > 1e-9 {
+            return None;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5);
+        if em.distance(mid) <= snap {
+            Some(id)
+        } else {
+            None
+        }
+    });
+    if let Some(eid) = existing {
+        let swapped = ctx.edge(eid).v0 == vb;
+        let mut face_pcurves = Vec::new();
+        for (f, pc) in [(fa, pc_a), (fb, pc_b)] {
+            if !face_has_edge(ctx, f, eid) {
+                let pc = if swapped { pc.reversed() } else { pc };
+                face_pcurves.push((f, ctx.add_curve2(pc)));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            cuts.push(CutSeg {
+                edge: eid,
+                face_pcurves,
+            });
+        }
+        return Ok(());
+    }
+    let class = classify_edge_between_faces(ctx, fa, fb, &curve3, 0.0, 1.0);
+    let c3 = ctx.add_curve3(curve3);
+    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0, class);
+    let pca = ctx.add_curve2(pc_a);
+    let pcb = ctx.add_curve2(pc_b);
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(())
+}
+
+/// Project a 3D point into a surface's natural uv coordinates.
+fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
+    match surface {
+        Surface::Plane(pl) => Some(project_to_plane(pl, p)),
+        Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_) | Profile2::Ellipse(_)) => {
+            ProjectSurface::from_surface(surface)?.project_uv(p)
+        }
+        Surface::Extrusion(e) => {
+            let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
+            let s = match e.profile {
+                Profile2::Line(l) => {
+                    let d = l.p1 - l.p0;
+                    let len2 = d.dot(d);
+                    if len2 <= 0.0 {
+                        return None;
+                    }
+                    (q - l.p0).dot(d) / len2
+                }
+                _ => e.profile.closest_point(q).0,
+            };
+            let t = (p - e.origin).dot(e.dir);
+            Some(Point2::new(s, t))
+        }
+        Surface::Cylinder(c) => {
+            let local = p - c.p0;
+            let v = local.dot(c.axis);
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Cone(c) => {
+            let local = p - c.apex;
+            let v = local.dot(c.axis);
+            if v <= 0.0 {
+                return None;
+            }
+            let radial = local - c.axis * v;
+            Some(Point2::new(angle_uv(radial, c.axis, c.ref_dir)?, v))
+        }
+        Surface::Sphere(s) => {
+            let local = p - s.center;
+            let sin_v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0);
+            let v = sin_v.asin();
+            if v.cos().abs() < 1e-12 {
+                return Some(Point2::new(0.0, v));
+            }
+            Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
+        }
+        Surface::Torus(_) => surface.project_uv(p),
+    }
+}
+
+/// Seam-aware angle coordinate of `radial` about `axis`, with `ref_dir` at 0.
+fn angle_uv(radial: Point3, axis: Point3, ref_dir: Point3) -> Option<f64> {
+    let perp = axis.cross(ref_dir);
+    let x = radial.dot(ref_dir);
+    let y = radial.dot(perp);
+    if x.abs() < 1e-300 && y.abs() < 1e-300 {
+        return None;
+    }
+    Some(y.atan2(x).rem_euclid(std::f64::consts::TAU))
+}
+
+/// Intersection line of two planes: `(origin, unit direction)`.
+fn plane_plane_line(a: &Plane, b: &Plane, tol: &Tolerance) -> Option<(Point3, Point3)> {
+    let na = a.normal();
+    let nb = b.normal();
+    let dir = na.cross(nb);
+    let scale = na.length() * nb.length();
+    if dir.length() <= 1e-10 * scale.max(crate::tolerance::MIN_SCALE) {
+        return None;
+    }
+    let dir = dir.normalize()?;
+    let da = na.dot(a.p0);
+    let db = nb.dot(b.p0);
+    // Minimum-norm point satisfying both plane equations.
+    let p0 = (nb.cross(dir) * da + dir.cross(na) * db) / (dir.dot(na.cross(nb)));
+    let _ = tol;
+    Some((p0, dir))
+}
+
+/// Parameters (along `origin + t*dir`) of the boundary vertices of `faces` that lie
+/// on the line, sorted.
+fn vertices_on_line(
+    ctx: &Context,
+    faces: &[FaceId],
+    origin: Point3,
+    dir: Point3,
+    snap: f64,
+) -> Vec<f64> {
+    let mut ts: Vec<f64> = Vec::new();
+    for &f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = ctx.edge(ctx.coedge(cid).edge);
+                for v in [e.v0, e.v1] {
+                    let p = ctx.vertex(v).point;
+                    let t = (p - origin).dot(dir);
+                    if p.distance(origin + dir * t) <= snap {
+                        ts.push(t);
+                    }
+                }
+            }
+        }
+    }
+    ts.sort_by(|a, b| a.total_cmp(b));
+    ts.dedup_by(|a, b| (*a - *b).abs() <= snap);
+    ts
+}
+
+fn clip_line_to_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    origin: Point3,
+    dir: Point3,
+    scene_scale: f64,
+    tol: &Tolerance,
+) -> Vec<(f64, f64)> {
+    let ba = ctx.face_bbox(fa);
+    let bb = ctx.face_bbox(fb);
+    let b = ba.union(&bb).expand(scene_scale * 1e-6);
+    let mut tmin = f64::INFINITY;
+    let mut tmax = f64::NEG_INFINITY;
+    for corner in aabb_corners(&b) {
+        let t = (corner - origin).dot(dir);
+        tmin = tmin.min(t);
+        tmax = tmax.max(t);
+    }
+    if !tmin.is_finite() || !tmax.is_finite() || tmax - tmin <= 0.0 {
+        return Vec::new();
+    }
+    const N: usize = 512;
+    // Inside-or-on-the-boundary (`loose`), or strictly inside. A face boundary has
+    // a tolerance band around it; the crossing is the middle of the band, i.e.
+    // the mean of the two band edges, not the outer edge (which would put the
+    // endpoint up to 1e-9 of the face size beyond the face and then fail the
+    // same face-domain test on the cut's own pcurve).
+    let verdict = |t: f64, strict: bool| {
+        let p = origin + dir * t;
+        [fa, fb].into_iter().all(|f| {
+            project_to_surface(ctx.surface(ctx.face(f).surface), p).is_some_and(|uv| {
+                let c = crate::brep::point_in_face(ctx, f, uv, tol);
+                if strict {
+                    c == Containment::Inside
+                } else {
+                    c != Containment::Outside
+                }
+            })
+        })
+    };
+    let inside = |t: f64| verdict(t, false);
+    let step = (tmax - tmin) / N as f64;
+    let crossing = |lo0: f64, hi0: f64| {
+        let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
+            let s = verdict(lo, strict);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if verdict(mid, strict) == s {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let loose = bisect(false, lo0, hi0);
+        let (slo, shi) = (lo0 - step, hi0 + step);
+        if verdict(slo, true) != verdict(shi, true) {
+            0.5 * (loose + bisect(true, slo, shi))
+        } else {
+            loose
+        }
+    };
+    let mut intervals = Vec::new();
+    let mut prev_t = tmin;
+    let mut prev = inside(tmin);
+    let mut start = if prev { Some(tmin) } else { None };
+    for i in 1..=N {
+        let t = tmin + (tmax - tmin) * i as f64 / N as f64;
+        let cur = inside(t);
+        if cur != prev {
+            let boundary = crossing(prev_t, t);
+            if cur {
+                start = Some(boundary);
+            } else if let Some(s) = start.take() {
+                intervals.push((s, boundary));
+            }
+        }
+        prev_t = t;
+        prev = cur;
+    }
+    if let Some(s) = start {
+        intervals.push((s, tmax));
+    }
+    intervals
+}
+
+/// Plane x cylinder section as an exact ellipse. The cylinder parameter `u`
+/// maps linearly to the ellipse's eccentric anomaly.
+fn plane_cylinder_ellipse(plane: &Plane, cyl: &Cylinder) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    let scale = cyl.radius.max(crate::tolerance::MIN_SCALE);
+    if denom.abs() <= 1e-12 * scale {
+        return None;
+    }
+    let d = n.dot(plane.p0);
+    let perp = cyl.axis.cross(cyl.ref_dir);
+    let center = cyl.p0 + cyl.axis * ((d - n.dot(cyl.p0)) / denom);
+    let a_vec = cyl.ref_dir * cyl.radius - cyl.axis * (cyl.radius * n.dot(cyl.ref_dir) / denom);
+    let b_vec = perp * cyl.radius - cyl.axis * (cyl.radius * n.dot(perp) / denom);
+
+    let e1 = if a_vec.length() > 1e-12 {
+        a_vec.normalize()?
+    } else {
+        b_vec.normalize()?
+    };
+    let e2 = n.cross(e1);
+    let a1 = a_vec.dot(e1);
+    let a2 = a_vec.dot(e2);
+    let b1 = b_vec.dot(e1);
+    let b2 = b_vec.dot(e2);
+    let s11 = a1 * a1 + b1 * b1;
+    let s12 = a1 * a2 + b1 * b2;
+    let s22 = a2 * a2 + b2 * b2;
+    let tr = s11 + s22;
+    let det = s11 * s22 - s12 * s12;
+    let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+    let l1 = (tr / 2.0 + disc).max(0.0);
+    let l2 = (tr / 2.0 - disc).max(0.0);
+    let a = l1.sqrt();
+    let b = l2.sqrt();
+    if a <= 1e-12 || b <= 1e-12 {
+        return None;
+    }
+    let (vx, vy) = if s12.abs() > 1e-12 {
+        ((l1 - s22), s12)
+    } else if s11 >= s22 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let vlen = (vx * vx + vy * vy).sqrt();
+    let ref_dir = (e1 * (vx / vlen) + e2 * (vy / vlen)).normalize()?;
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a,
+        b,
+    })
+}
+
+fn ellipse_param(ellipse: &Ellipse3, p: Point3) -> f64 {
+    let rel = p - ellipse.center;
+    let x = rel.dot(ellipse.ref_dir) / ellipse.a;
+    let y = rel.dot(ellipse.normal.cross(ellipse.ref_dir)) / ellipse.b;
+    y.atan2(x)
+}
+
+fn cylinder_plane_point(plane: &Plane, cyl: &Cylinder, u: f64) -> Point3 {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    let radial = cyl.ref_dir * u.cos() + cyl.axis.cross(cyl.ref_dir) * u.sin();
+    let base = cyl.p0 + radial * cyl.radius;
+    let v = (n.dot(plane.p0) - n.dot(base)) / denom;
+    base + cyl.axis * v
+}
+
+fn add_ssi_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve: SsiCurve3,
+    surface_a: &Surface,
+    surface_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let p0 = curve.eval(curve.t0);
+    let p1 = curve.eval(curve.t1);
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(false);
+    }
+    let a3 = ctx.vertex(va).point;
+    let b3 = ctx.vertex(vb).point;
+    if a3.distance(b3) <= snap * 1e-3 {
+        return Ok(false);
+    }
+    let proj_a = ProjectSurface::from_surface(surface_a).ok_or_else(|| {
+        JefscadError::Unsupported("boolean: cannot project SSI onto face A".into())
+    })?;
+    let proj_b = ProjectSurface::from_surface(surface_b).ok_or_else(|| {
+        JefscadError::Unsupported("boolean: cannot project SSI onto face B".into())
+    })?;
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::Ssi(curve), curve.t0, curve.t1);
+    let c3 = ctx.add_curve3(Curve3::Ssi(curve));
+    let edge = ctx.add_edge(c3, va, vb, curve.t0, curve.t1, class);
+    let pca = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj_a,
+        curve,
+    }));
+    let pcb = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj_b,
+        curve,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "OPEN CUT {:?}->{:?} edge {:?} va {:?} vb {:?}",
+            p0, p1, edge, va, vb
+        );
+    }
+    Ok(true)
+}
+
+fn attach_ssi_pcurve(
+    ctx: &mut Context,
+    face: FaceId,
+    edge: EdgeId,
+    curve: SsiCurve3,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if face_has_edge(ctx, face, edge) {
+        return Ok(());
+    }
+    let surface = *ctx.surface(ctx.face(face).surface);
+    let proj = ProjectSurface::from_surface(&surface)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project SSI onto face".into()))?;
+    let pc = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+        surface: proj,
+        curve,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(face, pc)],
+    });
+    Ok(())
+}
+
+fn face_uv_range(ctx: &Context, face: FaceId) -> (f64, f64, f64, f64) {
+    let mut umin = f64::INFINITY;
+    let mut umax = f64::NEG_INFINITY;
+    let mut vmin = f64::INFINITY;
+    let mut vmax = f64::NEG_INFINITY;
+    for contour in crate::brep::face_uv_contours(ctx, face) {
+        for p in contour {
+            umin = umin.min(p.u);
+            umax = umax.max(p.u);
+            vmin = vmin.min(p.v);
+            vmax = vmax.max(p.v);
+        }
+    }
+    (umin, umax, vmin, vmax)
+}
+
+fn plane_cylinder_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let n = plane.normal();
+    let denom = n.dot(cyl.axis);
+    if denom.abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
+        // Plane parallel to the axis: empty or one/two ruling lines.
+        let dist = (n.dot(cyl.p0 - plane.p0)).abs();
+        if dist > cyl.radius + snap {
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    let Some(ellipse) = plane_cylinder_ellipse(plane, cyl) else {
+        return Ok(true);
+    };
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fc);
+    if !umin.is_finite() || umax - umin <= 1e-12 {
+        return Ok(true);
+    }
+    let u0 = umin;
+    let u1 = umax;
+    let um = 0.5 * (u0 + u1);
+    let p0 = cylinder_plane_point(plane, cyl, u0);
+    let pm = cylinder_plane_point(plane, cyl, um);
+    let t0 = ellipse_param(&ellipse, p0);
+    let tm = ellipse_param(&ellipse, pm);
+    let mut dt = tm - t0;
+    while dt > std::f64::consts::PI {
+        dt -= std::f64::consts::TAU;
+    }
+    while dt < -std::f64::consts::PI {
+        dt += std::f64::consts::TAU;
+    }
+    let slope = dt / (um - u0);
+    let t1 = t0 + slope * (u1 - u0);
+    // Reject a section that leaves the lateral face's axial range.
+    let (va, vb) = if slope >= 0.0 { (t0, t1) } else { (t1, t0) };
+    let mut outside = false;
+    for k in 0..=16 {
+        let t = va + (vb - va) * k as f64 / 16.0;
+        let p = ellipse.eval(t);
+        let v = (p - cyl.p0).dot(cyl.axis);
+        if v < vmin - snap || v > vmax + snap {
+            outside = true;
+            break;
+        }
+    }
+    if outside {
+        // The ellipse runs off the lateral face (past a cap rim): not an
+        // analytic whole-arc cut; the numeric marcher clips it to both faces.
+        return Ok(false);
+    }
+    let curve = SsiCurve3 {
+        kind: SsiKind::Ellipse(ellipse),
+        t0,
+        t1,
+    };
+    if !section_inside_plane_face(ctx, fp, &curve) {
+        return Ok(false);
+    }
+    // A section exactly on the top/bottom rim is not a transversal cut: the
+    // rim edge already exists, and the plane face only needs a coedge on it
+    // (the flush-cap case). Do not duplicate the edge.
+    let p0 = curve.eval(t0);
+    let p1 = curve.eval(t1);
+    let mut vlo = f64::INFINITY;
+    let mut vhi = f64::NEG_INFINITY;
+    for k in 0..=16 {
+        let p = curve.eval(t0 + (t1 - t0) * k as f64 / 16.0);
+        let v = (p - cyl.p0).dot(cyl.axis);
+        vlo = vlo.min(v);
+        vhi = vhi.max(v);
+    }
+    let on_rim = vhi - vlo <= 1e-7 * (vmax - vmin).max(crate::tolerance::MIN_SCALE)
+        && (((vlo - vmin).abs() <= snap) || ((vhi - vmax).abs() <= snap));
+    if on_rim {
+        let va = snap_vertex(ctx, p0, snap);
+        let vb = snap_vertex(ctx, p1, snap);
+        if va != vb {
+            let mid = curve.eval(0.5 * (t0 + t1));
+            let existing = ctx.edges().find_map(|(id, e)| {
+                let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+                if !same {
+                    return None;
+                }
+                let c3 = ctx.curve3(e.curve);
+                let em = c3.eval(0.5 * (e.t0 + e.t1));
+                (em.distance(mid) <= snap).then_some(id)
+            });
+            if let Some(eid) = existing {
+                // The pcurve is the *existing edge's* curve over the edge's own
+                // parameter range: the section's conic runs about the plane's
+                // normal, which can point against the rim's axis (a tool below
+                // the face), so its parameter would not match the edge's.
+                let own = match ctx.curve3(ctx.edge(eid).curve) {
+                    Curve3::Arc(a) => Some(SsiCurve3 {
+                        kind: SsiKind::Ellipse(Ellipse3 {
+                            center: a.center,
+                            normal: a.axis,
+                            ref_dir: a.ref_dir,
+                            a: a.radius,
+                            b: a.radius,
+                        }),
+                        t0: ctx.edge(eid).t0,
+                        t1: ctx.edge(eid).t1,
+                    }),
+                    _ => None,
+                };
+                attach_ssi_pcurve(ctx, fp, eid, own.unwrap_or(curve), cuts)?;
+                return Ok(true);
+            }
+        }
+    }
+    if let Some(eid) = existing_edge_for_curve(ctx, &curve, snap)
+        && attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?
+    {
+        return Ok(true);
+    }
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_cyl = *ctx.surface(ctx.face(fc).surface);
+    add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_cyl, snap, cuts)?;
+    Ok(true)
+}
+
+/// True when every sampled point of the analytic section `curve` lies in (or on
+/// the boundary of) the planar face `fp`. The analytic plane-quadric cuts are
+/// whole arcs; they are only valid when the plane face contains them. Otherwise
+/// the section has to be clipped to the face (a tool wall smaller than the
+/// section), which the numeric marcher does.
+fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3) -> bool {
+    let surface = ctx.surface(ctx.face(fp).surface);
+    for k in 0..=32 {
+        let t = curve.t0 + (curve.t1 - curve.t0) * k as f64 / 32.0;
+        let Some(uv) = surface.project_uv(curve.eval(t)) else {
+            return false;
+        };
+        if !matches!(
+            crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance),
+            Containment::Inside | Containment::OnBoundary
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Plane parallel to the cylinder's axis. A true plane face goes through the
+/// numeric marcher (it also produces the curved arcs that meet these lines at a
+/// singular crossing, and their endpoints are snapped together there). A planar
+/// *wall* (a straight-profile extrusion, e.g. a tool side) is not supported by
+/// the marcher's face-uv grid, so its rulings are computed directly.
+#[allow(clippy::too_many_arguments)]
+fn parallel_plane_cylinder_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane_surface: &Surface,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    if matches!(plane_surface, Surface::Extrusion(_)) {
+        return plane_cylinder_rulings(ctx, fp, fc, plane, cyl, snap, cuts);
+    }
+    let surf_cyl = *ctx.surface(ctx.face(fc).surface);
+    numeric_ssi_cuts(ctx, fp, fc, plane_surface, &surf_cyl, snap, cuts)
+}
+
+/// The base conic of a circular or elliptical extrusion wall as a 3D curve in the
+/// plane through its centre perpendicular to the extrusion direction:
+/// `(center, [(unit axis, radius); 2])`.
+fn wall_conic(e: &crate::geom::Extrusion) -> Option<(Point3, [(Point3, f64); 2])> {
+    use crate::geom::{Ellipse2, Profile2};
+    let ell = match e.profile {
+        Profile2::Arc(a) => Ellipse2 {
+            center: a.center,
+            rx: a.radius,
+            ry: a.radius,
+            rot: 0.0,
+            t0: a.t0,
+            t1: a.t1,
+        },
+        Profile2::Ellipse(el) => el,
+        _ => return None,
+    };
+    let (ex, ey) = ell.axes();
+    Some((
+        e.point2(ell.center),
+        [
+            (e.u_dir * ex.u + e.v_dir * ex.v, ell.rx),
+            (e.u_dir * ey.u + e.v_dir * ey.v, ell.ry),
+        ],
+    ))
+}
+
+/// A circular or elliptical wall of either kind (a cylinder or an extrusion of a
+/// conic): its base conic and extrusion direction.
+type ConicAxes = [(Point3, f64); 2];
+
+fn conic_wall_of(surface: &Surface) -> Option<(Point3, ConicAxes, Point3)> {
+    match surface {
+        Surface::Cylinder(c) => Some((
+            c.p0,
+            [(c.ref_dir, c.radius), (c.axis.cross(c.ref_dir), c.radius)],
+            c.axis,
+        )),
+        Surface::Extrusion(e) => wall_conic(e).map(|(c, a)| (c, a, e.dir)),
+        _ => None,
+    }
+}
+
+/// Two circular/elliptical walls with parallel axes meet in rulings, one through each
+/// crossing of their base conics (at most four). The crossings are found on the
+/// first conic (sign changes of the second's implicit function, bisected); each
+/// ruling is clipped to both faces and added as a line cut. Tangent conics touch
+/// along a ruling, which is contact, not a cut.
+fn parallel_wall_rulings(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let (Some((ca, [(xa, ra), (ya, sa)], dir)), Some((cb, [(xb, rb), (yb, sb)], _))) =
+        (conic_wall_of(surf_a), conic_wall_of(surf_b))
+    else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let on_a = |t: f64| ca + xa * (ra * t.cos()) + ya * (sa * t.sin());
+    let implicit_b = |p: Point3| {
+        let d = p - cb;
+        let d = d - dir * d.dot(dir);
+        let (u, v) = (d.dot(xb) / rb, d.dot(yb) / sb);
+        u * u + v * v - 1.0
+    };
+    const N: usize = 720;
+    let tau = std::f64::consts::TAU;
+    let vals: Vec<f64> = (0..N)
+        .map(|i| implicit_b(on_a(tau * i as f64 / N as f64)))
+        .collect();
+    let scene = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for i in 0..N {
+        let (f0, f1) = (vals[i], vals[(i + 1) % N]);
+        if (f0 > 0.0) == (f1 > 0.0) {
+            continue;
+        }
+        let (mut lo, mut hi) = (tau * i as f64 / N as f64, tau * (i + 1) as f64 / N as f64);
+        let flo = f0;
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if (implicit_b(on_a(mid)) > 0.0) == (flo > 0.0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let origin = on_a(0.5 * (lo + hi));
+        for (t0, t1) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
+            let p0 = origin + dir * t0;
+            let p1 = origin + dir * t1;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
+/// Two cylinders with parallel axes meet in at most two straight lines (the
+/// intersection of two circles, swept along the axis). Each line is clipped to
+/// both face domains and added as a line cut; tangent circles touch along a
+/// contact line, which is not a cut.
+fn parallel_cylinder_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    ca: &Cylinder,
+    cb: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let axis = ca.axis;
+    let d_vec = cb.p0 - ca.p0;
+    let d_vec = d_vec - axis * d_vec.dot(axis);
+    let d = d_vec.length();
+    let (r1, r2) = (ca.radius, cb.radius);
+    // Relative tolerance on tangency: dimensionless, against the radii.
+    let eps = 1e-9 * r1.max(r2);
+    if d <= eps || d >= r1 + r2 - eps || d <= (r1 - r2).abs() + eps {
+        return Ok(());
+    }
+    let Some(dir) = d_vec.normalize() else {
+        return Ok(());
+    };
+    let side = axis.cross(dir);
+    // Circle-circle intersection in the cross-section plane.
+    let x = (d * d + r1 * r1 - r2 * r2) / (2.0 * d);
+    let h2 = r1 * r1 - x * x;
+    if h2 <= 0.0 {
+        return Ok(());
+    }
+    let h = h2.sqrt();
+    let scene = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for sign in [-1.0, 1.0] {
+        let origin = ca.p0 + dir * x + side * (sign * h);
+        for (ta, tb) in clip_line_to_faces(ctx, fa, fb, origin, axis, scene, &tol) {
+            let p0 = origin + axis * ta;
+            let p1 = origin + axis * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
+/// Two spheres meet in one circle, in the plane perpendicular to the line of
+/// centres. Returned as an `Ellipse3` (a circle), or `None` when the spheres do
+/// not cross transversally (disjoint, nested, concentric, tangent).
+fn sphere_sphere_circle(a: &crate::geom::Sphere, b: &crate::geom::Sphere) -> Option<Ellipse3> {
+    let delta = b.center - a.center;
+    let d = delta.length();
+    let scale = a.radius.max(b.radius).max(crate::tolerance::MIN_SCALE);
+    // Relative to the radii: tangent spheres (d = ra + rb or |ra - rb|) touch.
+    let eps = 1e-9 * scale;
+    if d <= eps || d >= a.radius + b.radius - eps || d <= (a.radius - b.radius).abs() + eps {
+        return None;
+    }
+    let n = delta / d;
+    let x = (d * d + a.radius * a.radius - b.radius * b.radius) / (2.0 * d);
+    let rho2 = a.radius * a.radius - x * x;
+    if rho2 <= 0.0 {
+        return None;
+    }
+    // Any direction perpendicular to n; an irrational mix keeps the circle's
+    // half-arc split points off the spheres' seams and poles.
+    let probe = Point3::new(0.5773502691896258, 0.3090169943749474, 0.754709580222772);
+    let ref_dir = (probe - n * probe.dot(n)).normalize()?;
+    Some(Ellipse3 {
+        center: a.center + n * x,
+        normal: n,
+        ref_dir,
+        a: rho2.sqrt(),
+        b: rho2.sqrt(),
+    })
+}
+
+/// Sphere against sphere: the exact circle, clipped to both faces.
+fn sphere_sphere_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    circle: &Ellipse3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let tol = ctx.tolerance;
+    let surf_a = *ctx.surface(ctx.face(fa).surface);
+    let surf_b = *ctx.surface(ctx.face(fb).surface);
+    let mut breaks = Vec::new();
+    for surf in [&surf_a, &surf_b] {
+        if let Surface::Sphere(sph) = surf {
+            breaks.extend(sphere_boundary_params(circle, sph));
+        }
+    }
+    for (t0, t1) in clip_ellipse_to_faces_with(ctx, fa, fb, circle, &tol, &breaks) {
+        if t1 - t0 <= 1e-12 {
+            continue;
+        }
+        let (t0, t1) = (
+            refine_to_boundary(ctx, circle, t0, [fa, fb]),
+            refine_to_boundary(ctx, circle, t1, [fa, fb]),
+        );
+        let curve = SsiCurve3 {
+            kind: SsiKind::Ellipse(*circle),
+            t0,
+            t1,
+        };
+        if let Some(eid) = existing_edge_for_curve(ctx, &curve, snap)
+            && attach_existing_edge(ctx, [fa, fb], eid, &curve, snap, cuts)?
+        {
+            continue;
+        }
+        add_ssi_cut(ctx, fa, fb, curve, &surf_a, &surf_b, snap, cuts)?;
+    }
+    Ok(())
+}
+
+/// Plane parallel to a cylinder's axis: zero, one (tangent) or two straight
+/// rulings, each clipped to both face domains and added as a line cut.
+fn plane_cylinder_rulings(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cyl: &Cylinder,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let n = plane.normal();
+    let d = n.dot(cyl.p0 - plane.p0);
+    let r = cyl.radius;
+    let gap = r * r - d * d;
+    // Tangent (or missing) planes touch along at most a line: no cut. "Tangent"
+    // is relative to the radius; r*r - d*d cancels catastrophically near
+    // tangency, so compare the distance itself.
+    if r - d.abs() <= 1e-9 * r || gap <= 0.0 {
+        return Ok(());
+    }
+    let Some(w) = cyl.axis.cross(n).normalize() else {
+        return Ok(());
+    };
+    let centre = cyl.p0 - n * d;
+    let offset = gap.sqrt();
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fc))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for sign in [-1.0, 1.0] {
+        let origin = centre + w * (sign * offset);
+        for (ta, tb) in clip_line_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
+            let p0 = origin + cyl.axis * ta;
+            let p1 = origin + cyl.axis * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fp, fc, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
+/// Sub-arcs `(t0, t1)` of the closed conic `ellipse` (parameter range one full
+/// turn, an interval may extend past `2*pi`) whose points lie in both faces.
+/// A section lying entirely in both faces is returned as two half arcs so that
+/// no edge is a closed loop. Boundaries are found by bisection.
+fn clip_ellipse_to_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    ellipse: &Ellipse3,
+    tol: &Tolerance,
+) -> Vec<(f64, f64)> {
+    clip_ellipse_to_faces_with(ctx, fa, fb, ellipse, tol, &[])
+}
+
+/// Parameters at which a circle crosses a sphere's equator and its seam plane
+/// (the boundaries of its four faces, poles included: a pole lies on the seam
+/// plane). Exact, unlike the crossing found on a polygon of the face.
+fn sphere_boundary_params(ellipse: &Ellipse3, sphere: &crate::geom::Sphere) -> Vec<f64> {
+    let e1 = ellipse.ref_dir;
+    let e2 = ellipse.normal.cross(ellipse.ref_dir);
+    let seam_normal = sphere.axis.cross(sphere.ref_dir);
+    let mut out = Vec::new();
+    for n in [sphere.axis, seam_normal] {
+        let a = ellipse.a * n.dot(e1);
+        let b = ellipse.b * n.dot(e2);
+        let d = n.dot(sphere.center - ellipse.center);
+        let r = a.hypot(b);
+        if r <= 1e-14 * ellipse.a.max(ellipse.b) || d.abs() > r {
+            continue;
+        }
+        let phi = b.atan2(a);
+        let delta = (d / r).clamp(-1.0, 1.0).acos();
+        out.push(phi + delta);
+        out.push(phi - delta);
+    }
+    out
+}
+
+/// `clip_ellipse_to_faces` with exact boundary parameters: a crossing found on
+/// the polygon of a face is moved to the nearest of `breaks` (within a quarter
+/// radian). The polygon of a face is wrong by up to the sagitta everywhere and
+/// by much more at a pole, where its two corners are one point.
+fn clip_ellipse_to_faces_with(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    ellipse: &Ellipse3,
+    tol: &Tolerance,
+    breaks: &[f64],
+) -> Vec<(f64, f64)> {
+    let tau = std::f64::consts::TAU;
+    let snap_to_break = |t: f64| -> f64 {
+        let mut best: Option<(f64, f64)> = None;
+        for &b in breaks {
+            // nearest image of b to t
+            let bb = b + tau * ((t - b) / tau).round();
+            let d = (bb - t).abs();
+            if d <= 0.25 && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, bb));
+            }
+        }
+        best.map_or(t, |(_, bb)| bb)
+    };
+    // A point's verdict has a tolerance band around each face boundary
+    // (`OnBoundary`). The crossing with the boundary is the midpoint between the
+    // two band edges: where the point stops being strictly inside, and where it
+    // stops being inside-or-on-the-boundary. A band edge alone sits up to 1e-9 of
+    // the face size from the boundary and the edge's endpoints would then not
+    // match the boundary vertices.
+    let verdict = |t: f64, strict: bool| {
+        let p = ellipse.eval(t);
+        [fa, fb].into_iter().all(|f| {
+            let surface = ctx.surface(ctx.face(f).surface);
+            let Some(uv) = project_to_surface(surface, p) else {
+                return false;
+            };
+            // `u` of an angular surface is defined modulo 2*pi and projected
+            // into [0, 2*pi): a point just under 2*pi is also just beside u = 0.
+            // Test the periodic images so the tolerance band is symmetric
+            // around a seam boundary.
+            let images: &[f64] = if matches!(
+                surface,
+                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
+            ) {
+                &[0.0, -tau, tau]
+            } else {
+                &[0.0]
+            };
+            images.iter().any(|shift| {
+                let c = crate::brep::point_in_face(ctx, f, Point2::new(uv.u + shift, uv.v), tol);
+                if strict {
+                    c == Containment::Inside
+                } else {
+                    c != Containment::Outside
+                }
+            })
+        })
+    };
+    const N: usize = 720;
+    let states: Vec<bool> = (0..N)
+        .map(|i| verdict(tau * i as f64 / N as f64, true))
+        .collect();
+    if states.iter().all(|&b| b) {
+        return vec![(0.0, std::f64::consts::PI), (std::f64::consts::PI, tau)];
+    }
+    if states.iter().all(|&b| !b) {
+        return Vec::new();
+    }
+    // Crossing between sample i and i+1: bisect each band edge, take the middle.
+    let boundary = |i: usize| {
+        let step = tau / N as f64;
+        let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
+            let s = verdict(lo, strict);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if verdict(mid, strict) == s {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let t_i = step * i as f64;
+        let strict_root = bisect(true, t_i, t_i + step);
+        // The tolerance band may already contain the sample before/after the
+        // strict flip, so search the band edge in a wider bracket.
+        let (lo, hi) = (t_i - step, t_i + 2.0 * step);
+        let loose_root = if verdict(lo, false) != verdict(hi, false) {
+            bisect(false, lo, hi)
+        } else {
+            strict_root
+        };
+        snap_to_break(0.5 * (strict_root + loose_root))
+    };
+    // Start at a sample that is outside so intervals never wrap.
+    let first_out = states.iter().position(|&b| !b).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut start: Option<f64> = None;
+    for k in 0..N {
+        let i = (first_out + k) % N;
+        let j = (i + 1) % N;
+        let base = if i < first_out { tau } else { 0.0 };
+        if states[i] != states[j] {
+            let b = boundary(i) + base;
+            if states[j] {
+                start = Some(b);
+            } else if let Some(s) = start.take() {
+                out.push((s, b));
+            }
+        }
+    }
+    out
+}
+
+/// A clipped section ends where it meets the boundary of a face, found by
+/// bisection on a polygon of that boundary: off the true crossing by up to the
+/// polygon's sagitta. The other cut that meets the same boundary point (an
+/// analytic line, say) is exact, so the two endpoints would never merge.
+/// Move `t` onto the exact intersection with the nearest circular or straight
+/// boundary edge (Gauss-Newton on `E(t) - C(s)`); an endpoint that is not near
+/// any such edge (an arbitrary split of a full circle) is left alone.
+fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId; 2]) -> f64 {
+    let reach = 2e-3 * ellipse.a.max(ellipse.b);
+    let p = ellipse.eval(t);
+    let mut best: Option<(Curve3, f64, f64)> = None;
+    for f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = ctx.edge(ctx.coedge(cid).edge);
+                let curve = ctx.curve3(e.curve);
+                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_)) {
+                    continue;
+                }
+                let (s, d) = curve.closest_point(p);
+                if d <= reach && best.as_ref().is_none_or(|b| d < b.2) {
+                    best = Some((curve.clone(), s, d));
+                }
+            }
+        }
+    }
+    let Some((curve, mut s, _)) = best else {
+        return t;
+    };
+    let mut tt = t;
+    for _ in 0..8 {
+        let f = ellipse.eval(tt) - curve.eval(s);
+        let (de, dc) = (ellipse.dt(tt), curve.dt(s));
+        // Normal equations of J = [de, -dc].
+        let a11 = de.dot(de);
+        let a12 = -de.dot(dc);
+        let a22 = dc.dot(dc);
+        let b1 = -de.dot(f);
+        let b2 = dc.dot(f);
+        let det = a11 * a22 - a12 * a12;
+        if det.abs() <= 1e-18 * a11 * a22 {
+            return t;
+        }
+        let dt = (b1 * a22 - b2 * a12) / det;
+        let ds = (a11 * b2 - a12 * b1) / det;
+        tt += dt;
+        s += ds;
+        if dt.abs() < 1e-15 && ds.abs() < 1e-15 {
+            break;
+        }
+    }
+    let miss = (ellipse.eval(tt) - curve.eval(s)).length();
+    if miss <= 1e-9 * ellipse.a.max(ellipse.b) && (tt - t).abs() <= 0.05 {
+        tt
+    } else {
+        t
+    }
+}
+
+/// Plane sections that the whole-arc analytic cuts cannot take (the section
+/// leaves a face): clip the exact conic to both face domains and add each
+/// sub-arc as an analytic cut.
+fn plane_ellipse_clipped_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    ellipse: &Ellipse3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let tol = ctx.tolerance;
+    let surf_plane = *ctx.surface(ctx.face(fp).surface);
+    let surf_curved = *ctx.surface(ctx.face(fc).surface);
+    let intervals = clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol);
+    if intervals.is_empty() && matches!(surf_curved, Surface::Extrusion(_)) {
+        // The section may be exactly the rim of the plane's own face (a tool's cap
+        // on the wall it was cut through): then it is that existing edge, and the
+        // wall needs a trace of it.
+        for (eid, curve) in rim_edges_on_ellipse(ctx, fp, ellipse, snap) {
+            // Only the rim pieces that run along (or through) this wall face: a wall
+            // half does not take the other half's rim.
+            let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+            let surface = *ctx.surface(ctx.face(fc).surface);
+            let inside = project_to_surface(&surface, mid).is_some_and(|uv| {
+                crate::brep::point_in_face(ctx, fc, uv, &ctx.tolerance) != Containment::Outside
+            });
+            if inside {
+                attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?;
+            }
+        }
+    }
+    if intervals.is_empty() && !matches!(surf_curved, Surface::Extrusion(_)) {
+        // The section runs along the rim of the curved face (a boss standing on the plane
+        // and straddling the plane face's outline): the rim pieces lying inside the plane
+        // face are the cut, and they exist as edges already.
+        for (eid, curve) in rim_edges_on_ellipse(ctx, fc, ellipse, snap) {
+            let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+            let inside = project_to_surface(&surf_plane, mid).is_some_and(|uv| {
+                crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance) == Containment::Inside
+            });
+            if inside {
+                attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?;
+            }
+        }
+    }
+    for (t0, t1) in intervals {
+        if t1 - t0 <= 1e-12 {
+            continue;
+        }
+        let (mut t0, mut t1) = (
+            refine_to_boundary(ctx, ellipse, t0, [fp, fc]),
+            refine_to_boundary(ctx, ellipse, t1, [fp, fc]),
+        );
+        if let Surface::Sphere(sph) = &surf_curved {
+            t0 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t0);
+            t1 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t1);
+        }
+        let curve = SsiCurve3 {
+            kind: SsiKind::Ellipse(*ellipse),
+            t0,
+            t1,
+        };
+        if let Some(eid) = existing_edge_for_curve(ctx, &curve, snap)
+            && attach_existing_edge(ctx, [fp, fc], eid, &curve, snap, cuts)?
+        {
+            continue;
+        }
+        add_ssi_cut(ctx, fp, fc, curve, &surf_plane, &surf_curved, snap, cuts)?;
+    }
+    attach_coplanar_boundary_edges(ctx, fp, fc, &surf_plane, snap, cuts)?;
+    Ok(())
+}
+
+/// A section of a sphere that passes through a pole ends at the pole, but the clip finds its
+/// end on a polygon of the face, where the pole is one point of a whole edge: a few clip steps
+/// short of it. If the circle passes through a pole that is a vertex of the face and the end
+/// is within a clip step or two of it, the end is the pole.
+fn snap_to_sphere_pole(
+    ctx: &Context,
+    face: FaceId,
+    sphere: &crate::geom::Sphere,
+    ellipse: &Ellipse3,
+    t: f64,
+) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let second = ellipse.normal.cross(ellipse.ref_dir);
+    for sign in [1.0, -1.0] {
+        let pole = sphere.center + sphere.axis * (sphere.radius * sign);
+        let q = pole - ellipse.center;
+        let t_pole = (q.dot(second) / ellipse.b).atan2(q.dot(ellipse.ref_dir) / ellipse.a);
+        if ellipse.eval(t_pole).distance(pole) > 1e-9 * sphere.radius {
+            continue;
+        }
+        let tp = t_pole + tau * ((t - t_pole) / tau).round();
+        if (tp - t).abs() > 0.15 {
+            continue;
+        }
+        let f = ctx.face(face);
+        let has_vertex = std::iter::once(f.outer)
+            .chain(f.inners.iter().copied())
+            .flat_map(|l| ctx.loop_(l).coedges.clone())
+            .any(|c| {
+                let e = ctx.edge(ctx.coedge(c).edge);
+                [e.v0, e.v1]
+                    .iter()
+                    .any(|&v| ctx.vertex(v).point.distance(pole) <= 1e-6 * sphere.radius)
+            });
+        if has_vertex {
+            return tp;
+        }
+    }
+    t
+}
+
+/// Edges of the face `f` that lie on the conic `ellipse` (the rim of a cap that the
+/// section coincides with): `(edge, its curve)`.
+fn rim_edges_on_ellipse(
+    ctx: &Context,
+    f: FaceId,
+    ellipse: &Ellipse3,
+    snap: f64,
+) -> Vec<(EdgeId, SsiCurve3)> {
+    let on_conic = |p: Point3| {
+        let rel = p - ellipse.center;
+        if rel.dot(ellipse.normal).abs() > snap {
+            return false;
+        }
+        let a = rel.dot(ellipse.ref_dir) / ellipse.a;
+        let b = rel.dot(ellipse.normal.cross(ellipse.ref_dir)) / ellipse.b;
+        (a * a + b * b - 1.0).abs() <= 1e-9
+    };
+    let face = ctx.face(f);
+    let mut out = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let eid = ctx.coedge(cid).edge;
+            if out.iter().any(|(e, _)| *e == eid) {
+                continue;
+            }
+            let e = ctx.edge(eid);
+            let Some(curve) = edge_ssi_curve(ctx, eid) else {
+                continue;
+            };
+            let c3 = ctx.curve3(e.curve);
+            if (0..=4).all(|k| on_conic(c3.eval(e.t0 + (e.t1 - e.t0) * k as f64 / 4.0))) {
+                out.push((eid, curve));
+            }
+        }
+    }
+    out
+}
+
+/// Boundary edges of the curved face `fc` that already lie in the plane of `fp`
+/// (a tool face flush with a sphere's equator, say) need a pcurve on the plane
+/// face, not a new cut: the curve exists as an edge, only its trace on the plane
+/// is missing.
+fn attach_coplanar_boundary_edges(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    surf_plane: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let Some(plane) = planar_surface(surf_plane) else {
+        return Ok(());
+    };
+    let n = plane.normal();
+    let mut candidates: Vec<EdgeId> = Vec::new();
+    let face = ctx.face(fc);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let e = ctx.coedge(cid).edge;
+            if !candidates.contains(&e) {
+                candidates.push(e);
+            }
+        }
+    }
+    for eid in candidates {
+        let e = *ctx.edge(eid);
+        if e.v0 == e.v1 || face_has_edge(ctx, fp, eid) || face_has_edge_like(ctx, fp, eid, snap) {
+            continue;
+        }
+        let curve = ctx.curve3(e.curve).clone();
+        let samples = (0..=4).map(|k| curve.eval(e.t0 + (e.t1 - e.t0) * k as f64 / 4.0));
+        let samples: Vec<Point3> = samples.collect();
+        if !samples.iter().all(|p| n.dot(*p - plane.p0).abs() <= snap) {
+            continue;
+        }
+        let plane_face_uv = |p: Point3| project_to_surface(surf_plane, p);
+        if !samples.iter().all(|&p| {
+            plane_face_uv(p).is_some_and(|uv| {
+                !matches!(
+                    crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance),
+                    Containment::Outside
+                )
+            })
+        }) {
+            continue;
+        }
+        let pc = match &curve {
+            Curve3::Arc(a) => {
+                let ellipse = Ellipse3 {
+                    center: a.center,
+                    normal: a.axis,
+                    ref_dir: a.ref_dir,
+                    a: a.radius,
+                    b: a.radius,
+                };
+                let ssi = SsiCurve3 {
+                    kind: SsiKind::Ellipse(ellipse),
+                    t0: e.t0,
+                    t1: e.t1,
+                };
+                let Some(proj) = ProjectSurface::from_surface(surf_plane) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+                    surface: proj,
+                    curve: ssi,
+                }))
+            }
+            Curve3::Line(_) => pcurve_for_edge_on_face(ctx, eid, fp)?,
+            // a rim that is itself an exact ellipse (an elliptical profile's cap edge)
+            Curve3::Ssi(c) if matches!(c.kind, SsiKind::Ellipse(_)) => {
+                let Some(proj) = ProjectSurface::from_surface(surf_plane) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
+                    surface: proj,
+                    curve: SsiCurve3 {
+                        kind: c.kind,
+                        t0: e.t0,
+                        t1: e.t1,
+                    },
+                }))
+            }
+            _ => continue,
+        };
+        cuts.push(CutSeg {
+            edge: eid,
+            face_pcurves: vec![(fp, pc)],
+        });
+    }
+    Ok(())
+}
+
+/// A plane through the cone's apex cuts it in zero, one or two generator lines
+/// (or just the apex). Returns `true` when the plane passes through the apex (the
+/// case is then fully handled here, including "no lines").
+fn plane_cone_apex_lines(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    cone: &crate::geom::Cone,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let n = plane.normal();
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fc))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    if n.dot(cone.apex - plane.p0).abs() > 1e-9 * scene {
+        return Ok(false);
+    }
+    // Generator direction w(u) = axis + k (cos u ref + sin u perp), n . w = 0.
+    let k = cone.half_angle.tan();
+    let perp = cone.axis.cross(cone.ref_dir);
+    let na = n.dot(cone.axis);
+    let (nr, np) = (n.dot(cone.ref_dir), n.dot(perp));
+    let amp = (nr * nr + np * np).sqrt();
+    if amp <= 1e-14 || k <= 0.0 {
+        return Ok(true);
+    }
+    let c = -na / (k * amp);
+    if c.abs() >= 1.0 - 1e-12 {
+        // Tangent plane (one line) or no real section: contact only.
+        return Ok(true);
+    }
+    let phi = np.atan2(nr);
+    let delta = c.acos();
+    let tol = ctx.tolerance;
+    // The generators the plane contains are two lines; only those inside the face's angular
+    // range belong to it (near the apex the uv chart collapses, so a generator outside the
+    // range still looks inside there). `u` is taken on the branch the face lives on.
+    let (u_lo, u_hi, _, _) = face_uv_range(ctx, fc);
+    let tau = std::f64::consts::TAU;
+    let slack = 1e-7;
+    for u in [phi + delta, phi - delta] {
+        let branch = (-2..=2)
+            .map(|k| u + tau * k as f64)
+            .find(|&v| v >= u_lo - slack && v <= u_hi + slack);
+        let Some(u) = branch else { continue };
+        let w = cone.axis + (cone.ref_dir * u.cos() + perp * u.sin()) * k;
+        let Some(dir) = w.normalize() else {
+            continue;
+        };
+        let ivs = clip_line_to_faces(ctx, fp, fc, cone.apex, dir, scene, &tol);
+        for (ta, tb) in ivs {
+            // The apex is a corner of every cone face and the point-in-face test
+            // is unreliable in its immediate neighbourhood (the uv chart
+            // collapses there), so an interval that starts near the apex starts
+            // at it.
+            let ta = if ta <= 0.1 * scene { 0.0 } else { ta };
+            let tb = tb.max(0.0);
+            let p0 = cone.apex + dir * ta;
+            let p1 = cone.apex + dir * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            let v_of = |p: Point3| (p - cone.apex).dot(cone.axis);
+            let uv = (Point2::new(u, v_of(p0)), Point2::new(u, v_of(p1)));
+            add_cut_segment_uv(ctx, fp, fc, p0, p1, Some(uv), snap, &tol, cuts)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Axis line (point, unit direction) of a surface of revolution, `None` for a sphere
+/// (every line through its centre) and for non-revolved surfaces.
+fn revolution_axis(s: &Surface) -> Option<(Point3, Option<Point3>, Point3)> {
+    match s {
+        Surface::Cylinder(c) => Some((c.p0, Some(c.axis), c.ref_dir)),
+        Surface::Cone(c) => Some((c.apex, Some(c.axis), c.ref_dir)),
+        Surface::Torus(t) => Some((t.center, Some(t.axis), t.ref_dir)),
+        Surface::Sphere(sp) => Some((sp.center, None, sp.ref_dir)),
+        _ => None,
+    }
+}
+
+/// The meridian of a coaxial surface of revolution in the (r, z) half-plane.
+enum Meridian {
+    /// `r = alpha * z + beta`
+    Line { alpha: f64, beta: f64 },
+    /// `(r - cr)^2 + (z - cz)^2 = rho^2`
+    Circle { cr: f64, cz: f64, rho: f64 },
+}
+
+/// Two coaxial surfaces of revolution (cylinder, cone, sphere centred on the axis, torus)
+/// meet in circles about the axis: the crossings of their meridians in the (r, z)
+/// half-plane. `None` when the pair is not such a pair (not coaxial, or another surface
+/// kind, or two spheres, which have their own path); `Some(empty)` when the meridians do
+/// not cross (or only touch).
+fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<Ellipse3>> {
+    let (pa, axa, refa) = revolution_axis(a)?;
+    let (pb, axb, refb) = revolution_axis(b)?;
+    let (origin, w, ref_hint) = match (axa, axb) {
+        (Some(w), Some(wb)) => {
+            if w.cross(wb).length() > 1e-9 {
+                return None;
+            }
+            (pa, w, refa)
+        }
+        (Some(w), None) => (pa, w, refa),
+        (None, Some(w)) => (pb, w, refb),
+        (None, None) => return None,
+    };
+    // The circles' zero direction: the reference of the surface that owns the axis,
+    // made perpendicular to it (a sphere's own reference may lie along the axis).
+    let ref_dir = (ref_hint - w * ref_hint.dot(w)).normalize().or_else(|| {
+        let probe = if w.x.abs() < 0.9 {
+            Point3::new(1.0, 0.0, 0.0)
+        } else {
+            Point3::new(0.0, 1.0, 0.0)
+        };
+        (probe - w * probe.dot(w)).normalize()
+    })?;
+    let on_axis = |p: Point3| (p - origin).cross(w).length() <= 10.0 * snap;
+    if !on_axis(pa) || !on_axis(pb) {
+        return None;
+    }
+    let meridian = |s: &Surface| -> Option<Meridian> {
+        Some(match s {
+            Surface::Cylinder(c) => Meridian::Line {
+                alpha: 0.0,
+                beta: c.radius,
+            },
+            Surface::Cone(c) => {
+                let k = c.half_angle.tan() * c.axis.dot(w).signum();
+                let za = (c.apex - origin).dot(w);
+                Meridian::Line {
+                    alpha: k,
+                    beta: -k * za,
+                }
+            }
+            Surface::Sphere(sp) => Meridian::Circle {
+                cr: 0.0,
+                cz: (sp.center - origin).dot(w),
+                rho: sp.radius,
+            },
+            Surface::Torus(t) => Meridian::Circle {
+                cr: t.major_radius,
+                cz: (t.center - origin).dot(w),
+                rho: t.minor_radius,
+            },
+            _ => return None,
+        })
+    };
+    let (ma, mb) = (meridian(a)?, meridian(b)?);
+    let scale = [a, b]
+        .iter()
+        .map(|s| match s {
+            Surface::Cylinder(c) => c.radius,
+            Surface::Sphere(sp) => sp.radius,
+            Surface::Torus(t) => t.major_radius + t.minor_radius,
+            _ => 0.0,
+        })
+        .fold(snap * 1e3, f64::max);
+    let eps = 1e-9 * scale;
+    let line_circle = |alpha: f64, beta: f64, cr: f64, cz: f64, rho: f64| -> Vec<(f64, f64)> {
+        let q = beta - cr;
+        let roots = crate::geom::roots_quadratic(
+            alpha * alpha + 1.0,
+            2.0 * (alpha * q - cz),
+            q * q + cz * cz - rho * rho,
+        );
+        roots.into_iter().map(|z| (alpha * z + beta, z)).collect()
+    };
+    let points: Vec<(f64, f64)> = match (&ma, &mb) {
+        (
+            Meridian::Line {
+                alpha: a1,
+                beta: b1,
+            },
+            Meridian::Line {
+                alpha: a2,
+                beta: b2,
+            },
+        ) => {
+            if (a1 - a2).abs() <= 1e-12 {
+                Vec::new()
+            } else {
+                let z = (b2 - b1) / (a1 - a2);
+                vec![(a1 * z + b1, z)]
+            }
+        }
+        (Meridian::Line { alpha, beta }, Meridian::Circle { cr, cz, rho })
+        | (Meridian::Circle { cr, cz, rho }, Meridian::Line { alpha, beta }) => {
+            line_circle(*alpha, *beta, *cr, *cz, *rho)
+        }
+        (
+            Meridian::Circle {
+                cr: r1,
+                cz: z1,
+                rho: p1,
+            },
+            Meridian::Circle {
+                cr: r2,
+                cz: z2,
+                rho: p2,
+            },
+        ) => {
+            let (dr, dz) = (r2 - r1, z2 - z1);
+            let d = dr.hypot(dz);
+            if d <= eps {
+                Vec::new()
+            } else {
+                let x = (d * d + p1 * p1 - p2 * p2) / (2.0 * d);
+                let h2 = p1 * p1 - x * x;
+                if h2 <= (1e-9 * p1.max(*p2)).powi(2) {
+                    Vec::new()
+                } else {
+                    let h = h2.sqrt();
+                    let (ex, ez) = (dr / d, dz / d);
+                    vec![
+                        (r1 + x * ex - h * ez, z1 + x * ez + h * ex),
+                        (r1 + x * ex + h * ez, z1 + x * ez - h * ex),
+                    ]
+                }
+            }
+        }
+    };
+    Some(
+        points
+            .into_iter()
+            .filter(|&(r, _)| r > eps)
+            .map(|(r, z)| Ellipse3 {
+                center: origin + w * z,
+                normal: w,
+                ref_dir,
+                a: r,
+                b: r,
+            })
+            .collect(),
+    )
+}
+
+/// Whether any sample of the torus face `f` lies within a sample spacing of `bx`.
+fn torus_face_near_box(ctx: &Context, f: FaceId, bx: &crate::linalg::Aabb) -> bool {
+    let surface = *ctx.surface(ctx.face(f).surface);
+    let (u0, u1, v0, v1) = face_uv_range(ctx, f);
+    const N: usize = 64;
+    let at = |i: usize, j: usize| {
+        surface.eval(
+            u0 + (u1 - u0) * i as f64 / N as f64,
+            v0 + (v1 - v0) * j as f64 / N as f64,
+        )
+    };
+    let mut grid = Vec::with_capacity((N + 1) * (N + 1));
+    let mut spacing = 0.0_f64;
+    for i in 0..=N {
+        for j in 0..=N {
+            let p = at(i, j);
+            if i > 0 {
+                spacing = spacing.max(p.distance(at(i - 1, j)));
+            }
+            if j > 0 {
+                spacing = spacing.max(p.distance(at(i, j - 1)));
+            }
+            grid.push(p);
+        }
+    }
+    let pad = 1.01 * spacing;
+    grid.iter().any(|p| {
+        p.x >= bx.min.x - pad
+            && p.x <= bx.max.x + pad
+            && p.y >= bx.min.y - pad
+            && p.y <= bx.max.y + pad
+            && p.z >= bx.min.z - pad
+            && p.z <= bx.max.z + pad
+    })
+}
+
+/// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
+/// gives up to two concentric circles, a plane containing the axis two circles of the
+/// minor radius, a plane that misses the torus none. `None` for every other plane (a
+/// spiric or Villarceau section: not a circle, traced numerically).
+fn plane_torus_circles(plane: &Plane, t: &crate::geom::Torus) -> Option<Vec<Ellipse3>> {
+    let n = plane.normal();
+    let (big, small) = (t.major_radius, t.minor_radius);
+    let offset = (plane.p0 - t.center).dot(n);
+    // The largest value of n . (P - centre) over the torus is R |n_perp| + r.
+    let n_axial = n.dot(t.axis);
+    let n_perp = (n - t.axis * n_axial).length();
+    if offset.abs() > (big * n_perp + small) * (1.0 + 1e-9) {
+        return Some(Vec::new());
+    }
+    if n.cross(t.axis).length() <= 1e-10 {
+        let h = (plane.p0 - t.center).dot(t.axis);
+        if h.abs() >= small * (1.0 - 1e-12) {
+            // misses it, or touches along one circle (no transversal section)
+            return Some(Vec::new());
+        }
+        let s = (small * small - h * h).sqrt();
+        let center = t.center + t.axis * h;
+        return Some(
+            [big - s, big + s]
+                .into_iter()
+                .map(|radius| Ellipse3 {
+                    center,
+                    normal: t.axis,
+                    ref_dir: t.ref_dir,
+                    a: radius,
+                    b: radius,
+                })
+                .collect(),
+        );
+    }
+    if n_axial.abs() <= 1e-10 && offset.abs() <= 1e-9 * (big + small) {
+        let e = t.axis.cross(n).normalize().unwrap_or(t.ref_dir);
+        return Some(
+            [big, -big]
+                .into_iter()
+                .map(|d| Ellipse3 {
+                    center: t.center + e * d,
+                    normal: n,
+                    ref_dir: t.axis,
+                    a: small,
+                    b: small,
+                })
+                .collect(),
+        );
+    }
+    None
+}
+
+fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let d = n.dot(plane.p0);
+    let signed = d - n.dot(sphere.center);
+    if signed.abs() >= sphere.radius - 1e-12 * sphere.radius.max(crate::tolerance::MIN_SCALE) {
+        return None;
+    }
+    let radius = (sphere.radius * sphere.radius - signed * signed)
+        .max(0.0)
+        .sqrt();
+    let center = sphere.center + n * signed;
+    let ref_dir = n
+        .cross(sphere.axis)
+        .normalize()
+        .or_else(|| n.cross(sphere.ref_dir).normalize())?;
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a: radius,
+        b: radius,
+    })
+}
+
+fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let k = cone.half_angle.tan();
+    let fac = 1.0 + k * k;
+    let e1 = n
+        .cross(cone.axis)
+        .normalize()
+        .or_else(|| n.cross(cone.ref_dir).normalize())?;
+    let e2 = n.cross(e1);
+    let x0 = plane.p0 - cone.apex;
+    let a1 = e1.dot(cone.axis);
+    let a2 = e2.dot(cone.axis);
+    let xa = x0.dot(cone.axis);
+    let m11 = 1.0 - fac * a1 * a1;
+    let m12 = -fac * a1 * a2;
+    let m22 = 1.0 - fac * a2 * a2;
+    let b1 = x0.dot(e1) - fac * xa * a1;
+    let b2 = x0.dot(e2) - fac * xa * a2;
+    let c = x0.dot(x0) - fac * xa * xa;
+    let det = m11 * m22 - m12 * m12;
+    if det.abs() <= 1e-14 {
+        return None;
+    }
+    let cu = -(m22 * b1 - m12 * b2) / det;
+    let cv = -(-m12 * b1 + m11 * b2) / det;
+    let k0 = c + b1 * cu + b2 * cv;
+    if k0 >= -1e-12 {
+        return None;
+    }
+    let tr = m11 + m22;
+    let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+    let lmax = tr / 2.0 + disc;
+    let lmin = (tr / 2.0 - disc).max(0.0);
+    if lmin <= 1e-14 {
+        return None;
+    }
+    let a = (-k0 / lmin).sqrt();
+    let b = (-k0 / lmax).sqrt();
+    let (vx, vy) = if m12.abs() > 1e-14 {
+        (lmin - m22, m12)
+    } else if m11 <= m22 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let vlen = (vx * vx + vy * vy).sqrt();
+    let ref_dir = (e1 * (vx / vlen) + e2 * (vy / vlen)).normalize()?;
+    let center = cone.apex + x0 + e1 * cu + e2 * cv;
+    // Reject the other nappe of the implicit double cone.
+    for k in 0..=8 {
+        let t = std::f64::consts::TAU * k as f64 / 8.0;
+        let p = center + ref_dir * (a * t.cos()) + n.cross(ref_dir) * (b * t.sin());
+        if (p - cone.apex).dot(cone.axis) <= 0.0 {
+            return None;
+        }
+    }
+    Some(Ellipse3 {
+        center,
+        normal: n,
+        ref_dir,
+        a,
+        b,
+    })
+}
+
+fn strict_inside_face(ctx: &Context, face: FaceId, uv: Point2) -> bool {
+    matches!(
+        crate::brep::point_in_face(ctx, face, uv, &ctx.tolerance),
+        Containment::Inside
+    )
+}
+
+fn find_numeric_seeds(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+) -> Vec<(Point3, Point3)> {
+    let (umin, umax, vmin, vmax) = face_uv_range(ctx, fa);
+    if !umin.is_finite() || umax - umin <= 1e-12 || vmax - vmin <= 1e-12 {
+        return Vec::new();
+    }
+    let n: usize = 24;
+    // Sample positions are offset from the face's own rectangle, so the grid does
+    // not line up with the natural round fractions of the domain: a section circle
+    // at v = 60 degrees passed *exactly* through grid row 16 of 24 once, and the
+    // "touching, skip" rule then dropped every sign change across it.
+    let uv_at = |i: usize, j: usize| {
+        Point2::new(
+            umin + (umax - umin) * (i as f64 + 0.3141) / (n as f64 + 0.6283),
+            vmin + (vmax - vmin) * (j as f64 + 0.2718) / (n as f64 + 0.5436),
+        )
+    };
+    let mut grid: Vec<Vec<Option<(f64, Point3)>>> = vec![vec![None; n + 1]; n + 1];
+    for j in 0..=n {
+        for i in 0..=n {
+            let uv = uv_at(i, j);
+            if !strict_inside_face(ctx, fa, uv) {
+                continue;
+            }
+            let p = surf_a.eval(uv.u, uv.v);
+            if let Some(d) = crate::numeric::signed_distance(surf_b, p) {
+                grid[j][i] = Some((d, p));
+            }
+        }
+    }
+    // Both are 3D distances (a signed distance and a seed spacing), so they come
+    // from the face's 3D size. They used to come from the uv extents, where `u`
+    // is an angle: 1e-6 * 2*pi exceeded a 1e-6-radius model and every seed after
+    // the first was discarded as a duplicate.
+    let length = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let snap = 1e-9 * length;
+    let mut out: Vec<(Point3, Point3)> = Vec::new();
+    for j in 0..=n {
+        for i in 0..=n {
+            let Some((d0, _p0)) = grid[j][i] else {
+                continue;
+            };
+            for &(di, dj) in &[(1usize, 0usize), (0usize, 1usize)] {
+                if i + di > n || j + dj > n {
+                    continue;
+                }
+                let Some((d1, _p1)) = grid[j + dj][i + di] else {
+                    continue;
+                };
+                if d0.abs() <= snap || d1.abs() <= snap || (d0 > 0.0) == (d1 > 0.0) {
+                    continue;
+                }
+                let uv0 = uv_at(i, j);
+                let uv1 = uv_at(i + di, j + dj);
+                let mut lo = 0.0;
+                let mut hi = 1.0;
+                let mut flo = d0;
+                for _ in 0..60 {
+                    let mid = 0.5 * (lo + hi);
+                    let uv = uv0.lerp(uv1, mid);
+                    let p = surf_a.eval(uv.u, uv.v);
+                    let Some(d) = crate::numeric::signed_distance(surf_b, p) else {
+                        continue;
+                    };
+                    if (d > 0.0) == (flo > 0.0) {
+                        lo = mid;
+                        flo = d;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let uv = uv0.lerp(uv1, 0.5 * (lo + hi));
+                let p = surf_a.eval(uv.u, uv.v);
+                let Ok(seed) = crate::numeric::correct_point(*surf_a, *surf_b, p, &ctx.tolerance)
+                else {
+                    continue;
+                };
+                let Some(na) = crate::numeric::normal_at(surf_a, seed) else {
+                    continue;
+                };
+                let Some(nb) = crate::numeric::normal_at(surf_b, seed) else {
+                    continue;
+                };
+                let dir = na.cross(nb);
+                if dir.length() <= ctx.tolerance.eps_rel {
+                    continue;
+                }
+                let Some(uva) = surf_a.project_uv(seed) else {
+                    continue;
+                };
+                let Some(uvb) = surf_b.project_uv(seed) else {
+                    continue;
+                };
+                if !strict_inside_face(ctx, fa, uva) || !strict_inside_face(ctx, fb, uvb) {
+                    continue;
+                }
+                let Some(dir) = dir.normalize() else {
+                    continue;
+                };
+                if !out.iter().any(|(p, _)| p.distance(seed) <= 1e-6 * length) {
+                    out.push((seed, dir));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {
+    let Some(uv) = surface.project_uv(p) else {
+        return false;
+    };
+    matches!(
+        crate::brep::point_in_face(ctx, face, uv, &ctx.tolerance),
+        Containment::Inside | Containment::OnBoundary
+    )
+}
+
+fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
+    // Only angular `u` (cylinder, cone, sphere) is periodic. On a plane or an
+    // extrusion `u` is a length (or a normalized parameter): shifting it by 2*pi
+    // moves the pcurve 2*pi away from its 3D curve, and made models larger than
+    // ~1.6 units fail ("pcurve is inconsistent", error exactly 6.283).
+    if !matches!(
+        ctx.surface(ctx.face(face).surface),
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
+    ) {
+        return 0.0;
+    }
+    let (umin, _, _, _) = face_uv_range(ctx, face);
+    if umin > std::f64::consts::FRAC_PI_2 {
+        std::f64::consts::TAU
+    } else {
+        0.0
+    }
+}
+
+fn add_numeric_closed_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    curve: Arc<crate::numeric::NumericCurve>,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let closed = curve.close_curve();
+    let total = closed.domain().1;
+    if total <= 1e-12 {
+        return Ok(());
+    }
+    let half = 0.5 * total;
+    let p0 = closed.eval(0.0);
+    let ph = closed.eval(half);
+    let va = snap_vertex(ctx, p0, snap);
+    let vh = snap_vertex(ctx, ph, snap);
+    if va == vh {
+        return unsupported("boolean: numeric SSI closed curve has no extent");
+    }
+    let proj_a = ProjectSurface::from_surface(surf_a)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+    let proj_b = ProjectSurface::from_surface(surf_b)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+    let shift_a = numeric_u_shift(ctx, fa);
+    let shift_b = numeric_u_shift(ctx, fb);
+    for (a, b, v0, v1) in [(0.0, 0.5, va, vh), (0.5, 1.0, vh, va)] {
+        let sub = Arc::new(closed.subcurve(a, b));
+        let t1 = sub.domain().1;
+        let class =
+            classify_edge_between_faces(ctx, fa, fb, &Curve3::Numeric(sub.clone()), 0.0, t1);
+        let c3 = ctx.add_curve3(Curve3::Numeric(sub.clone()));
+        let edge = ctx.add_edge(c3, v0, v1, 0.0, t1, class);
+        let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+            surface: proj_a,
+            curve: sub.clone(),
+            u_shift: shift_a,
+        }));
+        let pcb = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+            surface: proj_b,
+            curve: sub,
+            u_shift: shift_b,
+        }));
+        cuts.push(CutSeg {
+            edge,
+            face_pcurves: vec![(fa, pca), (fb, pcb)],
+        });
+    }
+    Ok(())
+}
+
+fn clip_numeric_to_pair(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    curve: &crate::numeric::NumericCurve,
+    _step: f64,
+) -> Vec<(crate::numeric::NumericCurve, bool)> {
+    let closed = curve.close_curve();
+    let total = closed.domain().1;
+    if total <= 1e-12 {
+        return Vec::new();
+    }
+    let inside = |t: f64| {
+        let tt = if t >= total {
+            t - total
+        } else if t < 0.0 {
+            t + total
+        } else {
+            t
+        };
+        let p = closed.eval(tt);
+        face_contains_3d(ctx, fa, surf_a, p) && face_contains_3d(ctx, fb, surf_b, p)
+    };
+    let crossing = |t0: f64, t1: f64, in0: bool| {
+        let mut lo = t0;
+        let mut hi = t1;
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if inside(mid) == in0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let nodes = &closed.nodes;
+    let m = nodes.len() - 1;
+    let flags: Vec<bool> = nodes[..m].iter().map(|n| inside(n.t)).collect();
+    if flags.iter().all(|&b| b) {
+        return vec![(closed, true)];
+    }
+    let Some(start) = flags.iter().position(|&b| !b) else {
+        return Vec::new();
+    };
+    // Start the traversal at an outside node, so every inside run begins and
+    // ends at a real boundary crossing and the parameter wrap is handled once.
+    let mut seq: Vec<(f64, Point3)> = Vec::new();
+    for i in start..=m {
+        seq.push((nodes[i].t, nodes[i].point));
+    }
+    for i in 1..=start {
+        seq.push((nodes[i].t + total, nodes[i].point));
+    }
+    let mut intervals: Vec<(f64, f64)> = Vec::new();
+    let mut run_start: Option<f64> = None;
+    for w in seq.windows(2) {
+        let (t0, _) = w[0];
+        let (t1, _) = w[1];
+        let in0 = inside(t0);
+        let in1 = inside(t1);
+        match (in0, in1) {
+            (true, true) => {
+                if run_start.is_none() {
+                    run_start = Some(t0);
+                }
+            }
+            (true, false) => {
+                let start = run_start.take().unwrap_or(t0);
+                intervals.push((start, crossing(t0, t1, true)));
+            }
+            (false, true) => {
+                run_start = Some(crossing(t0, t1, false));
+            }
+            (false, false) => {}
+        }
+    }
+    let _ = run_start;
+    let mut out = Vec::new();
+    for (a, b) in intervals {
+        if b - a <= 1e-9 {
+            continue;
+        }
+        if a < total && b > total {
+            for (lo, hi) in [(a, total), (0.0, b - total)] {
+                if hi - lo > 1e-9 {
+                    let sub = closed.subcurve(lo / total, hi / total);
+                    if sub.domain().1 > 1e-12 {
+                        out.push((sub, false));
+                    }
+                }
+            }
+        } else {
+            let (lo, hi) = if a >= total {
+                (a - total, b - total)
+            } else {
+                (a, b.min(total))
+            };
+            if hi - lo > 1e-9 {
+                let sub = closed.subcurve(lo / total, hi / total);
+                if sub.domain().1 > 1e-12 {
+                    out.push((sub, false));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn numeric_ssi_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let seeds = find_numeric_seeds(ctx, fa, fb, surf_a, surf_b);
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!("NUMSSI {fa:?} {fb:?} seeds={}", seeds.len());
+    }
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let scale = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let step = 0.004 * scale;
+    let mut covered: Vec<Point3> = Vec::new();
+    let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
+    let mut march_failed = false;
+    for (seed, dir) in seeds {
+        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) {
+            continue;
+        }
+        let covered_by_edge = ctx.edges().any(|(id, e)| {
+            if !matches!(ctx.curve3(e.curve), Curve3::Numeric(_)) {
+                return false;
+            }
+            (face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+                && ctx.curve3(e.curve).closest_point(seed).1 <= step * 0.5
+        });
+        if covered_by_edge {
+            continue;
+        }
+        let Ok(curve) =
+            crate::numeric::march(*surf_a, *surf_b, seed, dir, step, 5000, &ctx.tolerance)
+        else {
+            march_failed = true;
+            continue;
+        };
+        for n in &curve.nodes {
+            covered.push(n.point);
+        }
+        let clipped = clip_numeric_to_pair(ctx, fa, fb, surf_a, surf_b, &curve, step);
+        segments.extend(clipped);
+    }
+    // The closed-curve path is exact and cheap when the SSI does not hit a
+    // singular crossing or leave the face pair. Otherwise fall back to the
+    // branch marcher, which handles open and singular-terminated arcs.
+    if !march_failed && !segments.is_empty() && segments.iter().all(|(_, closed)| *closed) {
+        for (curve, _closed) in segments {
+            add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
+        }
+        return Ok(());
+    }
+    numeric_branch_cuts(ctx, fa, fb, surf_a, surf_b, snap, cuts)
+}
+
+fn numeric_branch_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    use crate::numeric::{BranchTrace, MarchStop, NumericCurve, NumericNode};
+
+    let seeds = find_numeric_seeds(ctx, fa, fb, surf_a, surf_b);
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let scale = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let step = 0.004 * scale;
+    let covered_tol = 0.03 * scale;
+    let cluster_tol = 0.03 * scale;
+    let mut covered: Vec<Point3> = Vec::new();
+    let mut open: Vec<NumericBranchSegment> = Vec::new();
+    let mut closed: Vec<NumericCurve> = Vec::new();
+
+    for (seed, dir) in seeds {
+        if covered.iter().any(|p| p.distance(seed) <= covered_tol) {
+            continue;
+        }
+        let covered_by_edge = ctx.edges().any(|(id, e)| {
+            if !matches!(ctx.curve3(e.curve), Curve3::Numeric(_)) {
+                return false;
+            }
+            (face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+                && ctx.curve3(e.curve).closest_point(seed).1 <= step * 0.5
+        });
+        if covered_by_edge {
+            continue;
+        }
+
+        let inside_a = |p: Point3| face_contains_3d(ctx, fa, surf_a, p);
+        let inside_b = |p: Point3| face_contains_3d(ctx, fb, surf_b, p);
+        let mut back: Option<BranchTrace> = None;
+        let mut fwd: Option<BranchTrace> = None;
+        let mut closed_trace: Option<BranchTrace> = None;
+        for (k, d) in [dir, -dir].into_iter().enumerate() {
+            let trace = crate::numeric::march_branch(
+                *surf_a,
+                *surf_b,
+                seed,
+                d,
+                step,
+                5000,
+                &ctx.tolerance,
+                inside_a,
+                inside_b,
+            );
+            if std::env::var("JEF_DEBUG").is_ok() {
+                match &trace {
+                    Ok(t) => eprintln!(
+                        "BRANCH k={k} stop={:?} nodes={} first={:?} last={:?} seed={:?}",
+                        t.stop,
+                        t.curve.nodes.len(),
+                        t.curve.nodes.first().map(|n| n.point),
+                        t.curve.nodes.last().map(|n| n.point),
+                        seed
+                    ),
+                    Err(e) => eprintln!("BRANCH k={k} err={e}"),
+                }
+            }
+            let Ok(trace) = trace else {
+                continue;
+            };
+            if trace.stop == MarchStop::Closed {
+                closed_trace = Some(trace);
+                break;
+            }
+            if k == 0 {
+                back = Some(trace);
+            } else {
+                fwd = Some(trace);
+            }
+        }
+        if let Some(trace) = closed_trace {
+            let curve = trace.curve.close_curve();
+            for n in &curve.nodes {
+                covered.push(n.point);
+            }
+            closed.push(curve);
+            continue;
+        }
+        let (Some(back), Some(fwd)) = (back, fwd) else {
+            continue;
+        };
+
+        // `back` was marched along -dir, so reverse it to make both halves run
+        // from the far end through the seed to the other far end.
+        let mut nodes = back.curve.reversed().nodes;
+        let shift = nodes.last().map(|n| n.t).unwrap_or(0.0);
+        for n in fwd.curve.nodes.iter().skip(1) {
+            nodes.push(NumericNode {
+                t: shift + n.t,
+                point: n.point,
+            });
+        }
+        let curve = NumericCurve {
+            surface_a: fwd.curve.surface_a,
+            surface_b: fwd.curve.surface_b,
+            seed: nodes.first().map(|n| n.point).unwrap_or(seed),
+            closed: false,
+            nodes,
+        };
+        let Some(start_point) = curve.nodes.first().map(|n| n.point) else {
+            continue;
+        };
+        let Some(end_point) = curve.nodes.last().map(|n| n.point) else {
+            continue;
+        };
+        let segment = NumericBranchSegment {
+            curve,
+            start_kind: match back.stop {
+                MarchStop::Singular => NumericEndKind::Singular,
+                _ => NumericEndKind::Boundary,
+            },
+            end_kind: match fwd.stop {
+                MarchStop::Singular => NumericEndKind::Singular,
+                _ => NumericEndKind::Boundary,
+            },
+            start_tangent: back.tangent,
+            end_tangent: fwd.tangent,
+            start_point,
+            end_point,
+        };
+        for n in &segment.curve.nodes {
+            covered.push(n.point);
+        }
+        open.push(segment);
+    }
+
+    // Multiple branches meet at a singular crossing. Their terminal points are
+    // each close to the crossing but not identical; take the least-squares
+    // intersection of the terminal tangent lines as one canonical point.
+    let mut singular_ends: Vec<(usize, bool, Point3, Point3)> = Vec::new();
+    for (i, s) in open.iter().enumerate() {
+        if s.start_kind == NumericEndKind::Singular {
+            singular_ends.push((i, true, s.start_point, s.start_tangent));
+        }
+        if s.end_kind == NumericEndKind::Singular {
+            singular_ends.push((i, false, s.end_point, s.end_tangent));
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..singular_ends.len() {
+        let mut found = None;
+        for (g, group) in groups.iter().enumerate() {
+            if group
+                .iter()
+                .any(|&j| singular_ends[j].2.distance(singular_ends[i].2) <= cluster_tol)
+            {
+                found = Some(g);
+                break;
+            }
+        }
+        match found {
+            Some(g) => groups[g].push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    for group in groups {
+        let lines: Vec<(Point3, Point3)> = group
+            .iter()
+            .map(|&i| (singular_ends[i].2, singular_ends[i].3))
+            .collect();
+        let Some(point) = line_intersection_ls(&lines) else {
+            continue;
+        };
+        for &i in &group {
+            let (seg, is_start, _, _) = singular_ends[i];
+            if is_start {
+                open[seg].start_point = point;
+            } else {
+                open[seg].end_point = point;
+            }
+        }
+    }
+
+    for curve in closed {
+        add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
+    }
+    for mut segment in open {
+        // A singular crossing is a degree-4 node. Give every cut that touches
+        // one its singular endpoint as the edge start, so the DCEL orders all
+        // four rays with the forward endpoint tangent.
+        if segment.end_kind == NumericEndKind::Singular
+            && segment.start_kind != NumericEndKind::Singular
+        {
+            segment.curve = segment.curve.reversed();
+            std::mem::swap(&mut segment.start_point, &mut segment.end_point);
+            std::mem::swap(&mut segment.start_kind, &mut segment.end_kind);
+            std::mem::swap(&mut segment.start_tangent, &mut segment.end_tangent);
+        }
+        if segment.start_kind == NumericEndKind::Boundary {
+            segment.start_point = snap_boundary_endpoint(
+                ctx,
+                surf_a,
+                surf_b,
+                segment.start_point,
+                segment.start_tangent,
+                0.01 * scale,
+                1e-6 * scale,
+            );
+        }
+        if segment.end_kind == NumericEndKind::Boundary {
+            segment.end_point = snap_boundary_endpoint(
+                ctx,
+                surf_a,
+                surf_b,
+                segment.end_point,
+                segment.end_tangent,
+                0.01 * scale,
+                1e-6 * scale,
+            );
+        }
+        if let Some(first) = segment.curve.nodes.first_mut() {
+            first.point = segment.start_point;
+        }
+        if let Some(last) = segment.curve.nodes.last_mut() {
+            last.point = segment.end_point;
+        }
+        segment.curve.seed = segment.start_point;
+        add_numeric_open_cut(ctx, fa, fb, segment.curve, surf_a, surf_b, snap, cuts)?;
+    }
+    Ok(())
+}
+
+fn snap_boundary_endpoint(
+    ctx: &Context,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    p: Point3,
+    tangent: Point3,
+    tol: f64,
+    surface_tol: f64,
+) -> Point3 {
+    let dir = tangent.normalize();
+    let mut best: Option<(f64, Point3)> = None;
+    for (_, v) in ctx.vertices() {
+        let d = v.point.distance(p);
+        if d <= 1e-15 || d > tol {
+            continue;
+        }
+        let (Some(da), Some(db)) = (
+            crate::numeric::signed_distance(surf_a, v.point),
+            crate::numeric::signed_distance(surf_b, v.point),
+        ) else {
+            continue;
+        };
+        if da.abs() > surface_tol || db.abs() > surface_tol {
+            continue;
+        }
+        if let Some(dir) = dir {
+            let along = (v.point - p).dot(dir);
+            if along <= 0.0 || along < 0.9 * d {
+                continue;
+            }
+        }
+        if best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, v.point));
+        }
+    }
+    best.map(|(_, q)| q).unwrap_or(p)
+}
+
+fn line_intersection_ls(lines: &[(Point3, Point3)]) -> Option<Point3> {
+    if lines.len() < 2 {
+        return None;
+    }
+    let mut a = [[0.0_f64; 3]; 3];
+    let mut b = [0.0_f64; 3];
+    let mut used = 0usize;
+    for &(q, d) in lines {
+        let Some(d) = d.normalize() else {
+            continue;
+        };
+        let qi = [q.x, q.y, q.z];
+        let di = [d.x, d.y, d.z];
+        let dq = d.dot(q);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += if i == j { 1.0 } else { 0.0 } - di[i] * di[j];
+            }
+            b[i] += qi[i] - di[i] * dq;
+        }
+        used += 1;
+    }
+    if used < 2 {
+        return None;
+    }
+    solve3x3(a, b).map(|x| Point3::new(x[0], x[1], x[2]))
+}
+
+fn solve3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
+    for col in 0..3 {
+        let mut pivot = col;
+        for row in col + 1..3 {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][col].abs() <= 1e-14 {
+            return None;
+        }
+        if pivot != col {
+            a.swap(pivot, col);
+            b.swap(pivot, col);
+        }
+        for row in col + 1..3 {
+            let f = a[row][col] / a[col][col];
+            for c in col..3 {
+                a[row][c] -= f * a[col][c];
+            }
+            b[row] -= f * b[col];
+        }
+    }
+    let mut x = [0.0_f64; 3];
+    for i in (0..3).rev() {
+        let mut s = b[i];
+        for j in i + 1..3 {
+            s -= a[i][j] * x[j];
+        }
+        x[i] = s / a[i][i];
+    }
+    Some(x)
+}
+
+fn add_numeric_open_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    mut curve: crate::numeric::NumericCurve,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let (t0, t1) = curve.domain();
+    if t1 - t0 <= 1e-12 || curve.nodes.len() < 2 {
+        return Ok(());
+    }
+    // A numeric endpoint can sit a few ulps off a face boundary. Project it
+    // onto the boundary edge first so the split vertex and the edge curve are
+    // geometrically identical.
+    let p0 = project_to_face_boundary(ctx, &[fa, fb], curve.eval(t0), snap);
+    let p1 = project_to_face_boundary(ctx, &[fa, fb], curve.eval(t1), snap);
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(());
+    }
+    // Snapping may have merged this terminal with another branch's terminal.
+    // Make the curve endpoint exactly the shared vertex so the b-rep edge and
+    // its vertices agree.
+    let vp0 = ctx.vertex(va).point;
+    let vp1 = ctx.vertex(vb).point;
+    if let Some(first) = curve.nodes.first_mut() {
+        first.point = vp0;
+    }
+    if let Some(last) = curve.nodes.last_mut() {
+        last.point = vp1;
+    }
+    curve.seed = vp0;
+
+    let proj_a = ProjectSurface::from_surface(surf_a)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+    let proj_b = ProjectSurface::from_surface(surf_b)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+    let shift_a = numeric_u_shift(ctx, fa);
+    let shift_b = numeric_u_shift(ctx, fb);
+    let arc = Arc::new(curve);
+
+    let existing = ctx.edges().find_map(|(id, e)| {
+        let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+        if !same {
+            return None;
+        }
+        let c3 = ctx.curve3(e.curve);
+        if !matches!(c3, Curve3::Numeric(_)) {
+            return None;
+        }
+        let mid_old = c3.eval(0.5 * (e.t0 + e.t1));
+        let mid_new = arc.eval(0.5 * (t0 + t1));
+        (mid_old.distance(mid_new) <= snap * 10.0).then_some(id)
+    });
+    if let Some(edge) = existing {
+        let mut face_pcurves = Vec::new();
+        for (f, proj, shift) in [(fa, proj_a, shift_a), (fb, proj_b, shift_b)] {
+            if !face_has_edge(ctx, f, edge) {
+                let pc = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+                    surface: proj,
+                    curve: arc.clone(),
+                    u_shift: shift,
+                }));
+                face_pcurves.push((f, pc));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            cuts.push(CutSeg { edge, face_pcurves });
+        }
+        return Ok(());
+    }
+
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::Numeric(arc.clone()), 0.0, t1);
+    let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+    let edge = ctx.add_edge(c3, va, vb, 0.0, t1, class);
+    let pca = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+        surface: proj_a,
+        curve: arc.clone(),
+        u_shift: shift_a,
+    }));
+    let pcb = ctx.add_curve2(Curve2::Numeric(crate::geom::NumericPcurve2 {
+        surface: proj_b,
+        curve: arc,
+        u_shift: shift_b,
+    }));
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(())
+}
+
+fn project_to_face_boundary(ctx: &Context, faces: &[FaceId], p: Point3, snap: f64) -> Point3 {
+    let mut best: Option<(f64, Point3)> = None;
+    for &face in faces {
+        for lid in std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = *ctx.edge(ctx.coedge(cid).edge);
+                if e.v0 == e.v1 {
+                    continue;
+                }
+                let curve = ctx.curve3(e.curve);
+                // The distance to the *piece* of the curve this edge carries:
+                // an edge split from a longer one shares its curve with its
+                // neighbours, and the closest point of the whole curve may lie in
+                // another piece.
+                let (t, _) = curve.closest_point(p);
+                let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+                let q = curve.eval(t);
+                let d = q.distance(p);
+                if d <= snap && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+                    best = Some((d, q));
+                }
+            }
+        }
+    }
+    best.map(|(_, q)| q).unwrap_or(p)
+}
+
+fn split_face_boundary_at_many(
+    ctx: &mut Context,
+    face: FaceId,
+    points: &[Point3],
+    snap: f64,
+    tol: &Tolerance,
+) -> Result<Vec<VertexId>> {
+    let mut splits: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
+    for &p in points {
+        let mut best: Option<(EdgeId, f64, f64)> = None;
+        for lid in std::iter::once(&ctx.face(face).outer).chain(ctx.face(face).inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let edge = ctx.coedge(cid).edge;
+                let e = *ctx.edge(edge);
+                if e.v0 == e.v1 {
+                    continue;
+                }
+                // Distance to the piece of the curve this edge carries (see
+                // `project_to_face_boundary`).
+                let curve = ctx.curve3(e.curve);
+                let (t, _) = curve.closest_point(p);
+                let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+                let d = curve.eval(t).distance(p);
+                if d <= snap && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                    best = Some((edge, t, d));
+                }
+            }
+        }
+        if let Some((edge, t, _)) = best {
+            let e = *ctx.edge(edge);
+            let span = (e.t1 - e.t0).abs().max(1e-12);
+            if (t - e.t0).abs() > 1e-9 * span && (t - e.t1).abs() > 1e-9 * span {
+                splits.entry(edge).or_default().push(t);
+            }
+        }
+    }
+    if !splits.is_empty() {
+        split_edges(ctx, &splits, snap, tol)?;
+        ctx.rebuild_indices();
+    }
+    Ok(points.iter().map(|&p| snap_vertex(ctx, p, snap)).collect())
+}
+
+fn add_cut_segment(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    p0: Point3,
+    p1: Point3,
+    snap: f64,
+    tol: &Tolerance,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    add_cut_segment_uv(ctx, fa, fb, p0, p1, None, snap, tol, cuts)
+}
+
+/// `add_cut_segment` where the uv endpoints on face B may be given explicitly
+/// (a generator line through a cone's apex: the apex has no unique `u`).
+#[allow(clippy::too_many_arguments)]
+fn add_cut_segment_uv(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    p0: Point3,
+    p1: Point3,
+    uv_b: Option<(Point2, Point2)>,
+    snap: f64,
+    tol: &Tolerance,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let va = snap_vertex(ctx, p0, snap);
+    let vb = snap_vertex(ctx, p1, snap);
+    if va == vb {
+        return Ok(());
+    }
+    let a3 = ctx.vertex(va).point;
+    let b3 = ctx.vertex(vb).point;
+    if a3.distance(b3) <= snap * 1e-3 {
+        return Ok(());
+    }
+
+    // Reuse an existing edge with the same endpoints (flush/coincident case).
+    // The edge must also *be* this straight segment: a circular rim arc can join
+    // the same two vertices as the chord that cuts it off.
+    let chord_mid = a3.lerp(b3, 0.5);
+    let matches = |id: EdgeId| {
+        let e = ctx.edge(id);
+        let same = (e.v0 == va && e.v1 == vb) || (e.v0 == vb && e.v1 == va);
+        if !same {
+            return false;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+        em.distance(chord_mid) <= snap.max(1e-9 * a3.distance(b3))
+    };
+    // Several unused edges can join the same two vertices along the same segment (leftovers
+    // of a builder, an axis edge made once per sweep step): prefer the one a face of either
+    // operand actually uses, or the cut ends up on an edge no face has.
+    let existing = ctx
+        .edges()
+        .map(|(id, _)| id)
+        .filter(|&id| matches(id))
+        .find(|&id| face_has_edge(ctx, fa, id) || face_has_edge(ctx, fb, id))
+        .or_else(|| ctx.edges().map(|(id, _)| id).find(|&id| matches(id)));
+    if let Some(eid) = existing {
+        let mut face_pcurves = Vec::new();
+        for f in [fa, fb] {
+            if !face_has_edge(ctx, f, eid) {
+                let pc = pcurve_for_edge_on_face(ctx, eid, f)?;
+                face_pcurves.push((f, pc));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            cuts.push(CutSeg {
+                edge: eid,
+                face_pcurves,
+            });
+        }
+        return Ok(());
+    }
+
+    let surf_a = ctx.surface(ctx.face(fa).surface);
+    let surf_b = ctx.surface(ctx.face(fb).surface);
+    let uva0 = project_to_surface(surf_a, a3)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face A".into()))?;
+    let uva1 = project_to_surface(surf_a, b3)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face A".into()))?;
+    let (uvb0, uvb1) = match uv_b {
+        Some(pair) => pair,
+        None => (
+            project_to_surface(surf_b, a3).ok_or_else(|| {
+                JefscadError::Unsupported("boolean: cannot project onto face B".into())
+            })?,
+            project_to_surface(surf_b, b3).ok_or_else(|| {
+                JefscadError::Unsupported("boolean: cannot project onto face B".into())
+            })?,
+        ),
+    };
+    let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::line(a3, b3), 0.0, 1.0);
+    let c3 = ctx.add_curve3(Curve3::line(a3, b3));
+    let edge = ctx.add_edge(c3, va, vb, 0.0, 1.0, class);
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!("NEWCUT edge {edge:?} {va:?}->{vb:?} faces {fa:?} {fb:?}");
+    }
+    let pca = ctx.add_curve2(Curve2::line(uva0, uva1));
+    let pcb = ctx.add_curve2(Curve2::line(uvb0, uvb1));
+    let _ = tol;
+    cuts.push(CutSeg {
+        edge,
+        face_pcurves: vec![(fa, pca), (fb, pcb)],
+    });
+    Ok(())
+}
+
+fn snap_vertex(ctx: &mut Context, p: Point3, snap: f64) -> VertexId {
+    let mut best: Option<(VertexId, f64)> = None;
+    for (id, v) in ctx.vertices() {
+        let d = v.point.distance(p);
+        if d <= snap && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+            best = Some((id, d));
+        }
+    }
+    if let Some((id, _)) = best {
+        return id;
+    }
+    ctx.add_vertex(p)
+}
+
+fn face_has_edge(ctx: &Context, f: FaceId, e: EdgeId) -> bool {
+    let face = ctx.face(f);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            if ctx.coedge(cid).edge == e {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn pcurve_for_edge_on_face(ctx: &mut Context, e: EdgeId, f: FaceId) -> Result<Curve2Id> {
+    let surface = *ctx.surface(ctx.face(f).surface);
+    let edge = *ctx.edge(e);
+    let c = ctx.curve3(edge.curve).clone();
+    // A straight edge may be a piece of a longer line (an edge split at a vertex): its
+    // pcurve is the line's whole image, so that both are evaluated at the same parameter.
+    let (p0, p1) = if matches!(c, Curve3::Line(_)) {
+        let (d0, d1) = c.domain();
+        (c.eval(d0), c.eval(d1))
+    } else {
+        (c.eval(edge.t0), c.eval(edge.t1))
+    };
+    let uv0 = project_to_surface(&surface, p0)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face".into()))?;
+    let uv1 = project_to_surface(&surface, p1)
+        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face".into()))?;
+    Ok(ctx.add_curve2(Curve2::line(uv0, uv1)))
+}
+
+// ---------------------------------------------------------------------------
+// Arrangement and cycles
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct OutHalfEdge {
+    edge: EdgeId,
+    pcurve: Curve2Id,
+    orientation: Orientation,
+    start: VertexId,
+    end: VertexId,
+    points: Vec<Point2>,
+    angle: f64,
+}
+
+#[derive(Debug)]
+struct Candidate {
+    parent: FaceId,
+    surface: SurfaceId,
+    sense: FaceSense,
+    provenance: Provenance,
+    color: Option<Color>,
+    from_b: bool,
+    outer_pts: Vec<Point2>,
+    outer_hes: Vec<OutHalfEdge>,
+    holes: Vec<(Vec<Point2>, Vec<OutHalfEdge>)>,
+    hole_pts: Vec<Vec<Point2>>,
+}
+
+/// General face splitter: build a transient DCEL from the face boundary and
+/// every cut edge on the face, enumerate the directed cycles, assign holes by
+/// containment, and return one candidate per bounded region.
+///
+/// Preconditions (checked by the caller): every cut endpoint is already a
+/// b-rep vertex, and every boundary edge is already split at those endpoints.
+/// The DCEL itself is transient and may contain dangling half-edges.
+/// True when `cut` is a straight edge lying along the straight boundary edges of
+/// `face_id`: sample points along it (ends, quarter points, midpoint) each lie
+/// on some straight boundary edge. The boundary may be split into several edges
+/// at points where the cut is not, so each sample is matched independently.
+fn cut_runs_along_boundary(ctx: &Context, face_id: FaceId, cut: EdgeId) -> bool {
+    let line_chord = |e: &crate::brep::Edge| -> Option<(Point3, Point3)> {
+        matches!(ctx.curve3(e.curve), Curve3::Line(_))
+            .then(|| (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point))
+    };
+    let Some((c0, c1)) = line_chord(ctx.edge(cut)) else {
+        return false;
+    };
+    let eps = 1e-9
+        * ctx
+            .face_bbox(face_id)
+            .diagonal()
+            .max(crate::tolerance::MIN_SCALE);
+    let face = ctx.face(face_id);
+    let mut chords: Vec<(Point3, Point3)> = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let be = ctx.coedge(cid).edge;
+            if be != cut
+                && let Some(chord) = line_chord(ctx.edge(be))
+            {
+                chords.push(chord);
+            }
+        }
+    }
+    let near_boundary = |p: Point3| {
+        chords.iter().any(|&(b0, b1)| {
+            let d = b1 - b0;
+            let len2 = d.dot(d);
+            len2 > 0.0 && {
+                let t = ((p - b0).dot(d) / len2).clamp(0.0, 1.0);
+                p.distance(b0 + d * t) <= eps
+            }
+        })
+    };
+    (0..=4).all(|k| near_boundary(c0 + (c1 - c0) * (k as f64 / 4.0)))
+}
+
+fn split_face_candidates(
+    ctx: &Context,
+    face_id: FaceId,
+    cut_edges: &[(EdgeId, Curve2Id)],
+    from_b: bool,
+    tol: &Tolerance,
+) -> Result<Vec<Candidate>> {
+    use crate::dcel::Dcel;
+
+    fn points_of(hes: &[OutHalfEdge]) -> Vec<Point2> {
+        let mut pts: Vec<Point2> = Vec::new();
+        // Duplicate-point distance: 1e-12 of the loop's extent per axis (uv is
+        // anisotropic: each axis uses its own extent), so a few-1e-9 loop keeps its
+        // corners and a loop 2e4 across still merges the two ends of a circle that
+        // sin(pi) leaves 2e-12 apart.
+        let (mut lo, mut hi) = (
+            Point2::new(f64::INFINITY, f64::INFINITY),
+            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
+        for h in hes {
+            for p in &h.points {
+                lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+                hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+            }
+        }
+        let axis = |lo: f64, hi: f64| 1e-12 * (hi - lo).max(crate::tolerance::MIN_SCALE);
+        let (dup_u, dup_v) = (axis(lo.u, hi.u), axis(lo.v, hi.v));
+        let is_dup =
+            |a: Point2, b: Point2| (a.u - b.u).abs() <= dup_u && (a.v - b.v).abs() <= dup_v;
+        for h in hes {
+            for &p in &h.points {
+                let keep = match pts.last() {
+                    None => true,
+                    Some(q) => !is_dup(*q, p),
+                };
+                if keep {
+                    pts.push(p);
+                }
+            }
+        }
+        if pts.len() > 1 && is_dup(pts[0], *pts.last().unwrap()) {
+            pts.pop();
+        }
+        pts
+    }
+
+    fn contiguous(hes: &[OutHalfEdge]) -> bool {
+        if hes.is_empty() {
+            return false;
+        }
+        (0..hes.len()).all(|i| hes[i].end == hes[(i + 1) % hes.len()].start)
+    }
+
+    let face = ctx.face(face_id).clone();
+    let outer_sign = match face.sense {
+        FaceSense::Aligned => 1.0,
+        FaceSense::AntiAligned => -1.0,
+    };
+
+    // One pcurve per edge on this face. Boundary edges take precedence over
+    // cut edges when the same edge is already part of the loop.
+    let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = *ctx.coedge(cid);
+            let e = *ctx.edge(c.edge);
+            // A pole edge is a constant self-loop; it carries no area and the
+            // neighbouring meridian seams meet at the same pole vertex.
+            if e.v0 == e.v1 {
+                continue;
+            }
+            if seen.insert(c.edge.0) {
+                payloads.push((c.edge, c.pcurve));
+            }
+        }
+    }
+    for &(edge, pc) in cut_edges {
+        let e = *ctx.edge(edge);
+        if e.v0 == e.v1 || seen.contains(&edge.0) {
+            continue;
+        }
+        let curve2 = ctx.curve2(pc);
+        for k in 0..=16 {
+            let t = e.t0 + (e.t1 - e.t0) * k as f64 / 16.0;
+            let uv = curve2.eval(t);
+            // A cone's apex is a single point whose uv chart row is collapsed:
+            // a cut ending there is on the face by construction.
+            if matches!(ctx.surface(ctx.face(face_id).surface), Surface::Cone(_))
+                && uv.v.abs() <= 1e-9 * ctx.face_bbox(face_id).diagonal()
+            {
+                continue;
+            }
+            if !matches!(
+                crate::brep::point_in_face(ctx, face_id, uv, tol),
+                Containment::Inside | Containment::OnBoundary
+            ) {
+                return topology(format!(
+                    "boolean: cut pcurve leaves its face uv domain (cut {edge:?} on {face_id:?}, a {}, \
+                     at uv ({:.6e}, {:.6e}), sample {k}/16, cut runs {} -> {})",
+                    ctx.surface(ctx.face(face_id).surface).type_name(),
+                    uv.u,
+                    uv.v,
+                    fmt_point(ctx.curve3(e.curve).eval(e.t0)),
+                    fmt_point(ctx.curve3(e.curve).eval(e.t1))
+                ));
+            }
+        }
+        // A straight cut that runs along one of the face's own straight
+        // boundary edges (a wall whose end sits within roundoff of the other
+        // solid's face) adds no information; as a second, coincident half-edge
+        // it makes the cycle enumeration traverse the boundary repeatedly and
+        // the region unsampleable. Decided in 3D from the endpoints, because
+        // the uv boundary test uses one isotropic tolerance for anisotropic uv.
+        if cut_runs_along_boundary(ctx, face_id, edge) {
+            if std::env::var("JEF_DEBUG").is_ok() {
+                eprintln!("CUTSKIP {face_id:?} {edge:?} runs along boundary");
+            }
+            continue;
+        }
+        seen.insert(edge.0);
+        payloads.push((edge, pc));
+    }
+
+    // A sphere's pole is one vertex but a whole row of uv (and a boundary corner
+    // of each u-half face at both of its ends). Nodes are per (vertex, uv) there.
+    let is_sphere = matches!(ctx.surface(face.surface), Surface::Sphere(_));
+    let pole_key = |uv: Point2| -> i64 {
+        if is_sphere && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9 {
+            (uv.u * 1e6).round() as i64
+        } else {
+            0
+        }
+    };
+    let mut dcel = Dcel::new();
+    let mut node_of: BTreeMap<(VertexId, i64), crate::dcel::NodeId> = BTreeMap::new();
+    let mut node_vertices: Vec<VertexId> = Vec::new();
+    let mut pole_nodes: Vec<(f64, f64, crate::dcel::NodeId)> = Vec::new();
+    for (idx, &(edge, pc)) in payloads.iter().enumerate() {
+        let e = *ctx.edge(edge);
+        let curve2 = ctx.curve2(pc);
+        let (uv0, uv1) = (curve2.eval(e.t0), curve2.eval(e.t1));
+        let mut node_for = |v: VertexId, uv: Point2| {
+            let key = (v, pole_key(uv));
+            *node_of.entry(key).or_insert_with(|| {
+                let id = dcel.add_node(uv, ctx.vertex(v).point);
+                node_vertices.push(v);
+                if key.1 != 0
+                    || (is_sphere && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9)
+                {
+                    pole_nodes.push((uv.v, uv.u, id));
+                }
+                id
+            })
+        };
+        let n0 = node_for(e.v0, uv0);
+        let n1 = node_for(e.v1, uv1);
+        // `Dcel` orders the rays leaving a node by these directions: `dir_a` leaves `a`
+        // along the edge, `dir_b` leaves `b` back along it. An edge runs from `t0` to
+        // `t1`, which may be a decreasing parameter, so the forward tangent is `dt` times
+        // the sign of `t1 - t0`.
+        let sgn = if e.t1 >= e.t0 { 1.0 } else { -1.0 };
+        let dir_a = curve2
+            .dt(e.t0)
+            .normalize()
+            .map(|d| Point2::new(sgn * d.u, sgn * d.v));
+        let dir_b = curve2
+            .dt(e.t1)
+            .normalize()
+            .map(|d| Point2::new(-sgn * d.u, -sgn * d.v));
+        dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
+    }
+    // The pole itself is not an edge of the face, but the arrangement needs the
+    // segments of the pole row between its nodes to close the regions.
+    let n_real = payloads.len();
+    for sign in [-1.0, 1.0] {
+        let mut row: Vec<(f64, crate::dcel::NodeId)> = pole_nodes
+            .iter()
+            .filter(|(v, _, _)| v.signum() == sign)
+            .map(|&(_, u, id)| (u, id))
+            .collect();
+        row.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+            eprintln!(
+                "  POLEROW {face_id:?} sign {sign} nodes {:?}",
+                row.iter().map(|r| r.0).collect::<Vec<_>>()
+            );
+        }
+        for (k, pair) in row.windows(2).enumerate() {
+            if pair[1].0 - pair[0].0 <= 1e-9 {
+                continue;
+            }
+            let forward = Some(Point2::new(1.0, 0.0));
+            let backward = Some(Point2::new(-1.0, 0.0));
+            dcel.add_edge_with_tangents(
+                pair[0].1,
+                pair[1].1,
+                n_real + k + ((sign > 0.0) as usize) * 1000,
+                forward,
+                backward,
+            );
+        }
+    }
+    if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+        for (idx, &(edge, pc)) in payloads.iter().enumerate() {
+            let e = *ctx.edge(edge);
+            let c2 = ctx.curve2(pc);
+            eprintln!(
+                "  PAYLOAD {face_id:?} #{idx} edge {:?} v {:?}->{:?} t=[{:.4},{:.4}] uv {:?} -> {:?}",
+                edge,
+                e.v0,
+                e.v1,
+                e.t0,
+                e.t1,
+                c2.eval(e.t0),
+                c2.eval(e.t1)
+            );
+        }
+    }
+    dcel.build();
+
+    // Enumerate every directed cycle. Positive (`area * outer_sign > 0`) cycles
+    // are bounded regions; negative ones are the reverse traversal of a loop
+    // and may become holes of a containing positive cycle.
+    let mut positives: Vec<(Vec<OutHalfEdge>, Vec<Point2>, f64)> = Vec::new();
+    let mut negatives: Vec<(Vec<OutHalfEdge>, Vec<Point2>)> = Vec::new();
+    for cycle in dcel.cycles() {
+        let mut hes = Vec::with_capacity(cycle.half_edges.len());
+        for &he in &cycle.half_edges {
+            let h = *dcel.half_edge(he);
+            let e = *dcel.edge(h.edge);
+            if e.payload >= n_real {
+                // a segment of the pole row: not an edge of the face
+                continue;
+            }
+            let (edge, pc) = payloads[e.payload];
+            let oe = *ctx.edge(edge);
+            let origin = node_vertices[h.origin.0];
+            let orientation = if oe.v0 == origin {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            let (start, end) = match orientation {
+                Orientation::Forward => (oe.v0, oe.v1),
+                Orientation::Reverse => (oe.v1, oe.v0),
+            };
+            let curve2 = ctx.curve2(pc);
+            let n = 16;
+            let mut points = Vec::with_capacity(n + 1);
+            for k in 0..=n {
+                let f = k as f64 / n as f64;
+                let t = match orientation {
+                    Orientation::Forward => oe.t0 + (oe.t1 - oe.t0) * f,
+                    Orientation::Reverse => oe.t1 + (oe.t0 - oe.t1) * f,
+                };
+                points.push(curve2.eval(t));
+            }
+            let angle = angle_of(&points);
+            hes.push(OutHalfEdge {
+                edge,
+                pcurve: pc,
+                orientation,
+                start,
+                end,
+                points,
+                angle,
+            });
+        }
+        if !contiguous(&hes) {
+            return topology("boolean: DCEL cycle emitted a non-contiguous loop");
+        }
+        let mut pts = points_of(&hes);
+        let mut area = polygon_area(&pts);
+        // The arrangement walks bounded regions counter-clockwise in uv. An
+        // `AntiAligned` face keeps its loops clockwise in uv, so its cycles are
+        // reversed to that convention (`outer_sign` is the convention's sign).
+        let bounded = area > 0.0;
+        if outer_sign < 0.0 {
+            hes = reverse_cycle(&hes);
+            pts = points_of(&hes);
+            area = polygon_area(&pts);
+        }
+        if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+            eprintln!(
+                "  CYCLE {face_id:?} hes={} area={area:.6} edges={:?} npts={}",
+                hes.len(),
+                hes.iter()
+                    .map(|h| (h.edge.0, h.orientation))
+                    .collect::<Vec<_>>(),
+                pts.len()
+            );
+        }
+        if area.abs() <= uv_area_eps(&pts) {
+            continue;
+        }
+        if bounded {
+            positives.push((hes, pts, area));
+        } else {
+            negatives.push((hes, pts));
+        }
+    }
+
+    if std::env::var("JEF_DEBUG").is_ok() {
+        eprintln!(
+            "  CYCLES {face_id:?} payloads={} positives={} negatives={} areas={:?}",
+            payloads.len(),
+            positives.len(),
+            negatives.len(),
+            positives.iter().map(|p| p.2).collect::<Vec<_>>()
+        );
+    }
+    let mut out = Vec::new();
+    for pi in 0..positives.len() {
+        let (outer_hes, outer_pts, area) = positives[pi].clone();
+        let mut holes = Vec::new();
+        let mut hole_pts = Vec::new();
+        for (neg_hes, neg_pts) in &negatives {
+            let Some(probe) = neg_pts.first().copied() else {
+                continue;
+            };
+            if std::env::var("JEF_DEBUG_DCEL").is_ok() {
+                eprintln!(
+                    "  HOLE? {face_id:?} probe {probe:?} vs outer#{pi} -> {:?} (outer npts {})",
+                    pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
+                    outer_pts.len()
+                );
+            }
+            if !matches!(
+                pip2d::classify_sampled(probe, std::slice::from_ref(&outer_pts), tol),
+                Ok(Containment::Inside)
+            ) {
+                continue;
+            }
+            // Only the smallest containing positive cycle claims the hole.
+            let claimed = (0..positives.len()).any(|j| {
+                j != pi
+                    && positives[j].2.abs() < area.abs()
+                    && matches!(
+                        pip2d::classify_sampled(probe, std::slice::from_ref(&positives[j].1), tol),
+                        Ok(Containment::Inside)
+                    )
+            });
+            if !claimed {
+                holes.push((neg_pts.clone(), neg_hes.clone()));
+                hole_pts.push(neg_pts.clone());
+            }
+        }
+        out.push(Candidate {
+            parent: face_id,
+            surface: face.surface,
+            sense: face.sense,
+            provenance: face.prov,
+            color: face.color.clone(),
+            from_b,
+            outer_pts,
+            outer_hes,
+            holes,
+            hole_pts,
+        });
+    }
+    Ok(out)
+}
+
+/// The same closed cycle walked the other way round.
+fn reverse_cycle(hes: &[OutHalfEdge]) -> Vec<OutHalfEdge> {
+    hes.iter()
+        .rev()
+        .map(|h| {
+            let mut points = h.points.clone();
+            points.reverse();
+            let angle = angle_of(&points);
+            OutHalfEdge {
+                edge: h.edge,
+                pcurve: h.pcurve,
+                orientation: match h.orientation {
+                    Orientation::Forward => Orientation::Reverse,
+                    Orientation::Reverse => Orientation::Forward,
+                },
+                start: h.end,
+                end: h.start,
+                points,
+                angle,
+            }
+        })
+        .collect()
+}
+
+fn angle_of(points: &[Point2]) -> f64 {
+    for w in points.windows(2) {
+        let d = w[1] - w[0];
+        if d.length() > 1e-12 {
+            return d.v.atan2(d.u);
+        }
+    }
+    0.0
+}
+
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
+struct UvSeg {
+    a: Point2,
+    b: Point2,
+}
+
+#[allow(dead_code)]
+fn uv_intersection(a: UvSeg, b: UvSeg, tol: f64) -> Option<(f64, f64)> {
+    let r = a.b - a.a;
+    let s = b.b - b.a;
+    let den = r.cross(s);
+    if den.abs() <= tol {
+        return None;
+    }
+    let q = b.a - a.a;
+    let t = q.cross(s) / den;
+    let u = q.cross(r) / den;
+    if t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0 {
+        Some((t, u))
+    } else {
+        None
+    }
+}
+
+/// Canonical 2D uv noding: split every segment at pairwise intersections and
+/// return the shared crossing points plus the split segments.
+#[allow(dead_code)]
+fn node_uv_segments(segments: &[UvSeg], tol: f64) -> (Vec<UvSeg>, Vec<Point2>) {
+    let mut crossings: Vec<Point2> = Vec::new();
+    let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); segments.len()];
+    for i in 0..segments.len() {
+        for j in (i + 1)..segments.len() {
+            if let Some((t, u)) = uv_intersection(segments[i], segments[j], tol) {
+                let p = segments[i].a + (segments[i].b - segments[i].a) * t;
+                let cp = crossings
+                    .iter()
+                    .find(|q| q.distance(p) <= tol)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        crossings.push(p);
+                        p
+                    });
+                cuts[i].push(t);
+                cuts[j].push(u);
+                let _ = cp;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, seg) in segments.iter().enumerate() {
+        let mut ts = cuts[i].clone();
+        ts.push(0.0);
+        ts.push(1.0);
+        ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        ts.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+        for w in ts.windows(2) {
+            let a = seg.a + (seg.b - seg.a) * w[0];
+            let b = seg.a + (seg.b - seg.a) * w[1];
+            if a.distance(b) > tol {
+                out.push(UvSeg { a, b });
+            }
+        }
+    }
+    (out, crossings)
+}
+
+/// Emit the positive DCEL regions of one face as real b-rep faces.
+///
+/// `cut_edges` are edges already created for this face; the face boundary must
+/// already contain the split vertices at every cut endpoint. The DCEL is
+/// transient; every emitted loop is contiguity-checked before a Face is added.
+#[allow(dead_code)] // used by the face-splitting gates and the numeric path
+fn emit_face_pieces(
+    ctx: &mut Context,
+    face_id: FaceId,
+    cut_edges: &[(EdgeId, Curve2Id)],
+) -> Result<Vec<FaceId>> {
+    let candidates = split_face_candidates(ctx, face_id, cut_edges, false, &ctx.tolerance)?;
+    let mut faces = Vec::new();
+    for c in candidates {
+        let outer = emit_loop(ctx, &c.outer_hes, true);
+        let inners = c
+            .holes
+            .iter()
+            .map(|(_, hes)| emit_loop(ctx, hes, false))
+            .collect();
+        faces.push(ctx.add_face_with_color(
+            c.surface,
+            outer,
+            inners,
+            c.sense,
+            c.provenance,
+            c.color.clone(),
+        ));
+    }
+    Ok(faces)
+}
+
+/// Split an outer loop into two loops with an open cut path./// Split an outer loop into two loops with an open cut path. The cut coedges
+/// must form a contiguous path from one loop vertex to another. The cut is
+/// inserted once in each direction; boundary chains keep their coedges.
+#[allow(dead_code)] // wired into open numeric cuts in the next step
+fn split_loop_with_cut(
+    ctx: &mut Context,
+    outer: LoopId,
+    cut: &[CoEdgeId],
+) -> Result<Option<(LoopId, LoopId)>> {
+    if cut.is_empty() {
+        return Ok(None);
+    }
+    let coedges = ctx.loop_(outer).coedges.clone();
+    if coedges.len() < 3 {
+        return Ok(None);
+    }
+    let start_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v0,
+            Orientation::Reverse => e.v1,
+        }
+    };
+    let end_of = |ctx: &Context, cid: CoEdgeId| {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        match c.orientation {
+            Orientation::Forward => e.v1,
+            Orientation::Reverse => e.v0,
+        }
+    };
+    let a = start_of(ctx, cut[0]);
+    let b = end_of(ctx, *cut.last().unwrap());
+    if a == b {
+        return Ok(None);
+    }
+    let starts: Vec<_> = coedges.iter().map(|&c| start_of(ctx, c)).collect();
+    let Some(i) = starts.iter().position(|&v| v == a) else {
+        return Ok(None);
+    };
+    let Some(j) = starts.iter().position(|&v| v == b) else {
+        return Ok(None);
+    };
+    if i == j {
+        return Ok(None);
+    }
+    let mut chain1 = Vec::new();
+    let mut k = i;
+    while k != j {
+        chain1.push(coedges[k]);
+        k = (k + 1) % coedges.len();
+    }
+    let mut chain2 = Vec::new();
+    let mut k = j;
+    while k != i {
+        chain2.push(coedges[k]);
+        k = (k + 1) % coedges.len();
+    }
+    let mut loop1 = chain1;
+    for &cid in cut.iter().rev() {
+        let c = *ctx.coedge(cid);
+        loop1.push(ctx.add_coedge(c.edge, c.orientation.flipped(), c.pcurve));
+    }
+    let mut loop2 = chain2;
+    for &cid in cut {
+        let c = *ctx.coedge(cid);
+        loop2.push(ctx.add_coedge(c.edge, c.orientation, c.pcurve));
+    }
+    let l1 = ctx.add_loop(loop1, true);
+    let l2 = ctx.add_loop(loop2, true);
+    Ok(Some((l1, l2)))
+}
+
+fn reverse_hes(hes: &mut Vec<OutHalfEdge>) {
+    hes.reverse();
+    for h in hes.iter_mut() {
+        h.orientation = h.orientation.flipped();
+        std::mem::swap(&mut h.start, &mut h.end);
+        h.points.reverse();
+        h.angle = angle_of(&h.points);
+    }
+}
+
+fn polygon_area(pts: &[Point2]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..pts.len() {
+        a += 0.5 * pts[i].cross(pts[(i + 1) % pts.len()]);
+    }
+    a
+}
+
+// ---------------------------------------------------------------------------
+// Emission and reassembly
+// ---------------------------------------------------------------------------
+
+fn emit_loop(ctx: &mut Context, hes: &[OutHalfEdge], is_outer: bool) -> LoopId {
+    let mut coedges = Vec::with_capacity(hes.len());
+    for h in hes {
+        coedges.push(ctx.add_coedge(h.edge, h.orientation, h.pcurve));
+    }
+    ctx.add_loop(coedges, is_outer)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4.5 — coplanar groups (§7.3) over the patch identity table (§7.4)
+// ---------------------------------------------------------------------------
+
+/// True when some planar face of A coincides with one of B *and* both
+/// boundaries are straight lines, i.e. the coplanar-group pass will run.
+fn has_straight_coincident_pair(ctx: &Context, a: SolidSetId, b: SolidSetId, snap: f64) -> bool {
+    let a_faces = ctx.faces_of_set(a);
+    let b_faces = ctx.faces_of_set(b);
+    for &fb in &b_faces {
+        let Some(pb) = plane_of(ctx, fb) else {
+            continue;
+        };
+        if !face_is_straight(ctx, fb) {
+            continue;
+        }
+        for &fa in &a_faces {
+            let Some(pa) = plane_of(ctx, fa) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) || !face_is_straight(ctx, fa) {
+                continue;
+            }
+            if faces_overlap(ctx, fa, fb)
+                && pair_overlap_area(ctx, fa, fb, &Tolerance::default())
+                    > positive_overlap_area(ctx, fa, fb)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Area of the shared footprint of two coplanar, straight-line faces.
+fn pair_overlap_area(ctx: &Context, fa: FaceId, fb: FaceId, tol: &Tolerance) -> f64 {
+    let Some(plane) = plane_of(ctx, fa) else {
+        return 0.0;
+    };
+    let a = face_loops_uv(ctx, fa, &plane);
+    let b = face_loops_uv(ctx, fb, &plane);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    match crate::coplanar::combine(&a, &b, crate::coplanar::RegionOp::Intersection, tol) {
+        Ok(r) => crate::coplanar::area(&r.loops).abs(),
+        Err(_) => 0.0,
+    }
+}
+
+/// Only straight-line member boundaries are handled by outline algebra.
+fn face_is_straight(ctx: &Context, f: FaceId) -> bool {
+    let face = ctx.face(f);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            if !matches!(ctx.curve3(e.curve), Curve3::Line(_)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The face's loops as closed `uv` chains in `plane`, following its coedges.
+fn face_loops_uv(ctx: &Context, f: FaceId, plane: &Plane) -> Vec<Vec<Point2>> {
+    let face = ctx.face(f);
+    let mut out = Vec::new();
+    let dedup = 1e-9 * ctx.face_bbox(f).diagonal().max(crate::tolerance::MIN_SCALE);
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        let mut pts: Vec<Point2> = Vec::new();
+        for &cid in &ctx.loop_(*lid).coedges {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            let (a, b) = match c.orientation {
+                Orientation::Forward => (e.v0, e.v1),
+                Orientation::Reverse => (e.v1, e.v0),
+            };
+            for v in [a, b] {
+                let p = uv_of_point(plane, ctx.vertex(v).point);
+                if pts.last().map(|q| q.distance(p)).unwrap_or(f64::INFINITY) > dedup {
+                    pts.push(p);
+                }
+            }
+        }
+        if pts.len() > 1 && pts.first().unwrap().distance(*pts.last().unwrap()) <= dedup {
+            pts.pop();
+        }
+        if pts.len() >= 3 {
+            out.push(pts);
+        }
+    }
+    out
+}
+
+fn uv_of_point(plane: &Plane, p: Point3) -> Point2 {
+    Point2::new(
+        (p - plane.p0).dot(plane.u_dir),
+        (p - plane.p0).dot(plane.v_dir),
+    )
+}
+
+fn plane_point(plane: &Plane, uv: Point2) -> Point3 {
+    plane.p0 + plane.u_dir * uv.u + plane.v_dir * uv.v
+}
+
+/// What to do with a candidate region of a coplanar face that lies on the other
+/// operand's coplanar face (a curved-outline contact, spec §7.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OverlapAction {
+    /// The region is interior contact or removed material: drop it.
+    Drop,
+    /// The region is part of the result as it is: keep it without classifying
+    /// (a classification sample on the other boundary would be ambiguous).
+    Keep,
+}
+
+/// A coplanar pair with a curved outline, resolved by whole-outline containment
+/// rather than by outline algebra.
+#[derive(Clone, Copy, Debug)]
+struct OverlapRule {
+    fa: FaceId,
+    fb: FaceId,
+    /// Action for A's candidate regions lying on `fb`.
+    a: Option<OverlapAction>,
+    /// Action for B's candidate regions lying on `fa`.
+    b: Option<OverlapAction>,
+}
+
+/// Two quadric surfaces that are the same surface (same axis line and radius,
+/// same centre and radius, same apex, axis and half-angle).
+fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
+    let near =
+        |x: f64, y: f64, scale: f64| (x - y).abs() <= 1e-9 * scale.max(crate::tolerance::MIN_SCALE);
+    match (a, b) {
+        (Surface::Cylinder(x), Surface::Cylinder(y)) => {
+            if x.axis.cross(y.axis).length() > 1e-9 || !near(x.radius, y.radius, x.radius) {
+                return false;
+            }
+            let d = y.p0 - x.p0;
+            let off = d - x.axis * d.dot(x.axis);
+            off.length() <= 10.0 * snap
+        }
+        (Surface::Sphere(x), Surface::Sphere(y)) => {
+            x.center.distance(y.center) <= 10.0 * snap && near(x.radius, y.radius, x.radius)
+        }
+        (Surface::Torus(x), Surface::Torus(y)) => {
+            x.center.distance(y.center) <= 10.0 * snap
+                && x.axis.cross(y.axis).length() <= 1e-9
+                && near(x.major_radius, y.major_radius, x.major_radius)
+                && near(x.minor_radius, y.minor_radius, x.major_radius)
+        }
+        (Surface::Cone(x), Surface::Cone(y)) => {
+            x.apex.distance(y.apex) <= 10.0 * snap
+                && x.axis.cross(y.axis).length() <= 1e-9
+                && x.axis.dot(y.axis) > 0.0
+                && (x.half_angle - y.half_angle).abs() <= 1e-9
+        }
+        (Surface::Extrusion(x), Surface::Extrusion(y)) => same_conic_wall(x, y, snap),
+        _ => false,
+    }
+}
+
+/// Two extrusion walls with circular or elliptical profiles that are the same
+/// cylinder: the same axis line and the same cross-section (up to the choice of
+/// semi-axes), whatever the parameterisation.
+fn same_conic_wall(x: &crate::geom::Extrusion, y: &crate::geom::Extrusion, snap: f64) -> bool {
+    let conic = wall_conic;
+    let (Some((cx, ax)), Some((cy, ay))) = (conic(x), conic(y)) else {
+        return false;
+    };
+    if x.dir.cross(y.dir).length() > 1e-9 {
+        return false;
+    }
+    let d = cy - cx;
+    if (d - x.dir * d.dot(x.dir)).length() > 10.0 * snap {
+        return false;
+    }
+    let near = |p: f64, q: f64| (p - q).abs() <= 1e-9 * p.abs().max(q.abs());
+    let parallel = |p: Point3, q: Point3| p.cross(q).length() <= 1e-9;
+    // same axes in the same order, or (a circle, or swapped semi-axes) swapped
+    let direct = near(ax[0].1, ay[0].1)
+        && near(ax[1].1, ay[1].1)
+        && parallel(ax[0].0, ay[0].0)
+        && parallel(ax[1].0, ay[1].0);
+    let swapped = near(ax[0].1, ay[1].1)
+        && near(ax[1].1, ay[0].1)
+        && parallel(ax[0].0, ay[1].0)
+        && parallel(ax[1].0, ay[0].0);
+    direct || swapped
+}
+
+/// Outward normal of the face `f` at the 3D point `p` on its surface.
+fn outward_normal_at(ctx: &Context, f: FaceId, p: Point3) -> Option<Point3> {
+    let face = ctx.face(f);
+    let surf = ctx.surface(face.surface);
+    let uv = project_to_surface(surf, p)?;
+    let n = surf.normal(uv.u, uv.v)?;
+    Some(match face.sense {
+        FaceSense::Aligned => n,
+        FaceSense::AntiAligned => -n,
+    })
+}
+
+/// How two coplanar faces' footprints relate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Footprints {
+    /// No area in common (they abut along a curve or at points).
+    Touch,
+    /// `fb`'s footprint lies inside `fa`'s.
+    BInA,
+    /// `fa`'s footprint lies inside `fb`'s.
+    AInB,
+    /// Both (the same outline).
+    Equal,
+    /// Neither contains the other.
+    Partial,
+    /// Neither contains the other, but both faces are split along the other's
+    /// boundary.
+    PartialSplit,
+}
+
+/// Boundary of a face sampled in 3D (finely along curved pcurves).
+fn boundary_points_3d(ctx: &Context, f: FaceId) -> Vec<Point3> {
+    let surf = ctx.surface(ctx.face(f).surface);
+    face_uv_contours(ctx, f)
+        .into_iter()
+        .flatten()
+        .map(|p| surf.eval(p.u, p.v))
+        .collect()
+}
+
+/// Containment of `pts` (on the same surface as `other`) in the face `other`:
+/// `(none outside, any strictly inside)`. An angular `u` is only defined modulo
+/// 2π, so its periodic images are tried and the best verdict is taken.
+fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) {
+    let surf = ctx.surface(ctx.face(other).surface);
+    let angular = matches!(
+        surf,
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
+    );
+    let tau = std::f64::consts::TAU;
+    let shifts: &[f64] = if angular { &[0.0, -tau, tau] } else { &[0.0] };
+    let mut none_outside = true;
+    let mut any_inside = false;
+    for &p in pts {
+        let Some(uv) = project_to_surface(surf, p) else {
+            // A cone's apex has no uv; it is on every face's boundary there.
+            if let Surface::Cone(c) = surf
+                && p.distance(c.apex)
+                    <= 1e-9
+                        * ctx
+                            .face_bbox(other)
+                            .diagonal()
+                            .max(crate::tolerance::MIN_SCALE)
+            {
+                continue;
+            }
+            return (false, false);
+        };
+        let mut best = Containment::Outside;
+        for &shift in shifts {
+            match crate::brep::point_in_face(
+                ctx,
+                other,
+                Point2::new(uv.u + shift, uv.v),
+                &ctx.tolerance,
+            ) {
+                Containment::Inside => {
+                    best = Containment::Inside;
+                    break;
+                }
+                Containment::OnBoundary => best = Containment::OnBoundary,
+                Containment::Outside => {}
+            }
+        }
+        match best {
+            Containment::Inside => any_inside = true,
+            Containment::OnBoundary => {}
+            Containment::Outside => none_outside = false,
+        }
+    }
+    (none_outside, any_inside)
+}
+
+fn footprint_relation(ctx: &Context, fa: FaceId, fb: FaceId) -> Footprints {
+    let pa = boundary_points_3d(ctx, fa);
+    let pb = boundary_points_3d(ctx, fb);
+    let (b_none_out, b_any_in) = points_vs_face(ctx, &pb, fa);
+    let (a_none_out, a_any_in) = points_vs_face(ctx, &pa, fb);
+    // fb inside fa: every fb boundary point is in fa and fa's boundary does not
+    // run through fb's interior (it could, around a hole of fa inside fb).
+    let b_in_a = b_none_out && !a_any_in;
+    let a_in_b = a_none_out && !b_any_in;
+    match (b_in_a, a_in_b) {
+        (true, true) => Footprints::Equal,
+        (true, false) => Footprints::BInA,
+        (false, true) => Footprints::AInB,
+        (false, false) => {
+            if !a_any_in && !b_any_in {
+                Footprints::Touch
+            } else {
+                Footprints::Partial
+            }
+        }
+    }
+}
+
+/// The rule for a coplanar pair with a curved outline in a union, an
+/// intersection, or an anti-aligned difference (§7.1). `Ok(None)` means the pair
+/// only touches. Returns the faces to drop whole alongside the rule, and whether
+/// the two outlines are the same curves (their rim edges must then be welded so
+/// the operands share them).
+fn curved_overlap_rule(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    aligned: bool,
+    op: BoolOp,
+    both_split: bool,
+) -> Result<Option<(OverlapRule, Vec<FaceId>, bool)>> {
+    use OverlapAction::{Drop, Keep};
+    let rel = footprint_relation(ctx, fa, fb);
+    if rel == Footprints::Touch {
+        return Ok(None);
+    }
+    let partial = || {
+        unsupported(
+            "boolean: coplanar faces with curved outlines that overlap only partly are not implemented",
+        )
+    };
+    // Two faces on a shared quadric are cut along each other's boundary by the
+    // other operand's caps, so every candidate region lies wholly on or off the
+    // other face and a partial overlap resolves like the others (a coplanar
+    // curved outline gets no such cuts where the outlines cross).
+    let rel = if rel == Footprints::Partial && both_split {
+        Footprints::PartialSplit
+    } else {
+        rel
+    };
+    let (a, b, skip): (Option<OverlapAction>, Option<OverlapAction>, Vec<FaceId>) =
+        match (op, aligned) {
+            // Touching (opposite normals): union fuses the faces, intersection has
+            // no volume there, difference leaves A's face as it is.
+            (BoolOp::Union, false) => match rel {
+                Footprints::BInA => (Some(Drop), None, vec![fb]),
+                Footprints::AInB => (None, Some(Drop), vec![fa]),
+                Footprints::Equal => (None, None, vec![fa, fb]),
+                Footprints::PartialSplit => (Some(Drop), Some(Drop), vec![]),
+                _ => return partial(),
+            },
+            (BoolOp::Intersection, false) => (None, None, vec![fa, fb]),
+            (BoolOp::Difference, false) => (Some(Keep), None, vec![fb]),
+            // Same side (equal normals): union and intersection keep one copy of the
+            // overlap.
+            (BoolOp::Union | BoolOp::Intersection, true) => match rel {
+                Footprints::BInA | Footprints::Equal => (Some(Keep), None, vec![fb]),
+                Footprints::AInB => (None, Some(Keep), vec![fa]),
+                Footprints::PartialSplit => (Some(Keep), Some(Drop), vec![]),
+                _ => return partial(),
+            },
+            // The flush-tool rule handles this one.
+            (BoolOp::Difference, true) => return Ok(None),
+        };
+    let weld = rel == Footprints::Equal && op == BoolOp::Union && !aligned;
+    Ok(Some((OverlapRule { fa, fb, a, b }, skip, weld)))
+}
+
+/// An existing edge that is the same curve as the section `curve` (same two
+/// vertices, same middle). A section that coincides with a rim of the plane's
+/// own face (a cap of the other solid sitting on this wall) is that edge, not a
+/// second edge between the same vertices.
+fn existing_edge_for_curve(ctx: &Context, curve: &SsiCurve3, snap: f64) -> Option<EdgeId> {
+    let (p0, p1) = (curve.eval(curve.t0), curve.eval(curve.t1));
+    let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+    ctx.edges().find_map(|(id, e)| {
+        let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+        let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+            || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+        if !ends || e.v0 == e.v1 {
+            return None;
+        }
+        let em = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+        (em.distance(mid) <= snap).then_some(id)
+    })
+}
+
+/// Whether `f` already has an edge along the same curve as `eid` (a coincident
+/// twin of it).
+fn face_has_edge_like(ctx: &Context, f: FaceId, eid: EdgeId, snap: f64) -> bool {
+    let e0 = ctx.edge(eid);
+    let (p0, p1) = (ctx.vertex(e0.v0).point, ctx.vertex(e0.v1).point);
+    let mid = ctx.curve3(e0.curve).eval(0.5 * (e0.t0 + e0.t1));
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = ctx.edge(ctx.coedge(c).edge);
+            let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+            let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+                || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+            ends && e.v0 != e.v1
+                && ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1)).distance(mid) <= snap
+        })
+}
+
+/// Whether the face already has an edge that is the same curve as `curve`.
+fn face_has_matching_edge(ctx: &Context, f: FaceId, curve: &SsiCurve3, snap: f64) -> bool {
+    let (p0, p1) = (curve.eval(curve.t0), curve.eval(curve.t1));
+    let mid = curve.eval(0.5 * (curve.t0 + curve.t1));
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = ctx.edge(ctx.coedge(c).edge);
+            let (q0, q1) = (ctx.vertex(e.v0).point, ctx.vertex(e.v1).point);
+            let ends = (q0.distance(p0) <= snap && q1.distance(p1) <= snap)
+                || (q0.distance(p1) <= snap && q1.distance(p0) <= snap);
+            ends && e.v0 != e.v1
+                && ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1)).distance(mid) <= snap
+        })
+}
+
+/// Give both faces a trace of the existing edge `eid` (in the edge's own
+/// parameter) where they have no edge along this curve yet. A face that already
+/// bounds the curve with an edge of its own keeps it (the two operands' rims on
+/// a shared surface are two coincident edges; the face that is dropped does not
+/// need the other's).
+fn attach_existing_edge(
+    ctx: &mut Context,
+    faces: [FaceId; 2],
+    eid: EdgeId,
+    curve: &SsiCurve3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let mut face_pcurves = Vec::new();
+    for f in faces {
+        if face_has_edge(ctx, f, eid) || face_has_matching_edge(ctx, f, curve, snap) {
+            continue;
+        }
+        let surface = *ctx.surface(ctx.face(f).surface);
+        let Some(pc) = edge_trace_on_surface(ctx, eid, &surface) else {
+            return Ok(false);
+        };
+        face_pcurves.push((f, ctx.add_curve2(pc)));
+    }
+    if !face_pcurves.is_empty() {
+        cuts.push(CutSeg {
+            edge: eid,
+            face_pcurves,
+        });
+    }
+    Ok(true)
+}
+
+/// An existing edge as an exact curve over its own parameter range, when it is an
+/// arc, a line or an exact conic.
+fn edge_ssi_curve(ctx: &Context, eid: EdgeId) -> Option<SsiCurve3> {
+    let e = ctx.edge(eid);
+    let kind = match ctx.curve3(e.curve) {
+        Curve3::Arc(a) => SsiKind::Ellipse(Ellipse3 {
+            center: a.center,
+            normal: a.axis,
+            ref_dir: a.ref_dir,
+            a: a.radius,
+            b: a.radius,
+        }),
+        Curve3::Line(l) => SsiKind::Line(*l),
+        // a rim that is itself an exact conic (an elliptical profile's cap edge)
+        Curve3::Ssi(c) => c.kind,
+        _ => return None,
+    };
+    Some(SsiCurve3 {
+        kind,
+        t0: e.t0,
+        t1: e.t1,
+    })
+}
+
+/// The trace of edge `eid` on a surface, in the edge's own parameter.
+fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Option<Curve2> {
+    let curve = edge_ssi_curve(ctx, eid)?;
+    let proj = ProjectSurface::from_surface(surface)?;
+    Some(Curve2::Ssi(SsiPcurve2 {
+        surface: proj,
+        curve,
+    }))
+}
+
+/// Make the rim edges of `fb` (coplanar, same outline as `fa`) the rim edges of
+/// `fa`: vertices are merged and every other face that used a rim edge of `fb`
+/// (its wall) now uses the matching edge of `fa`, with a trace recomputed in
+/// the edge's own parameter. Both caps are about to be dropped, so the walls of
+/// the two solids must share these edges.
+fn weld_equal_rims(ctx: &mut Context, fa: FaceId, fb: FaceId, snap: f64) -> Result<()> {
+    let rim = |ctx: &Context, f: FaceId| -> Vec<EdgeId> {
+        let face = ctx.face(f);
+        let mut out = Vec::new();
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = ctx.coedge(cid).edge;
+                if !out.contains(&e) {
+                    out.push(e);
+                }
+            }
+        }
+        out
+    };
+    let edges_a = rim(ctx, fa);
+    let edges_b = rim(ctx, fb);
+    let cannot = || unsupported("boolean: cannot weld the rims of coincident coplanar faces");
+    for eb in edges_b {
+        let b = *ctx.edge(eb);
+        let (pb0, pb1) = (ctx.vertex(b.v0).point, ctx.vertex(b.v1).point);
+        let mid_b = ctx.curve3(b.curve).eval(0.5 * (b.t0 + b.t1));
+        let found = edges_a.iter().copied().find(|&ea| {
+            let a = ctx.edge(ea);
+            let (pa0, pa1) = (ctx.vertex(a.v0).point, ctx.vertex(a.v1).point);
+            let ends = (pa0.distance(pb0) <= snap && pa1.distance(pb1) <= snap)
+                || (pa0.distance(pb1) <= snap && pa1.distance(pb0) <= snap);
+            ends && ctx
+                .curve3(a.curve)
+                .eval(0.5 * (a.t0 + a.t1))
+                .distance(mid_b)
+                <= snap
+        });
+        let Some(ea) = found else {
+            return cannot();
+        };
+        if ea == eb {
+            continue;
+        }
+        let a = *ctx.edge(ea);
+        let (pa0, pa1) = (ctx.vertex(a.v0).point, ctx.vertex(a.v1).point);
+        let same_dir = pa0.distance(pb0) <= snap && pa1.distance(pb1) <= snap;
+        let (to_v0, to_v1) = if same_dir { (a.v0, a.v1) } else { (a.v1, a.v0) };
+        // Merge the vertices.
+        let edge_ids: Vec<EdgeId> = ctx.edges().map(|(id, _)| id).collect();
+        for id in edge_ids {
+            let e = ctx.edge_mut(id);
+            if e.v0 == b.v0 {
+                e.v0 = to_v0;
+            } else if e.v0 == b.v1 {
+                e.v0 = to_v1;
+            }
+            if e.v1 == b.v0 {
+                e.v1 = to_v0;
+            } else if e.v1 == b.v1 {
+                e.v1 = to_v1;
+            }
+        }
+        // Re-point the walls' coedges.
+        let mut work: Vec<(CoEdgeId, FaceId)> = Vec::new();
+        for (lid, l) in ctx.loops() {
+            let Some(face) = ctx.face_of_loop(lid) else {
+                continue;
+            };
+            if face == fb || face == fa {
+                continue;
+            }
+            for &cid in &l.coedges {
+                if ctx.coedge(cid).edge == eb {
+                    work.push((cid, face));
+                }
+            }
+        }
+        for (cid, face) in work {
+            let start_point = match ctx.coedge(cid).orientation {
+                Orientation::Forward => pb0,
+                Orientation::Reverse => pb1,
+            };
+            let orientation = if pa0.distance(start_point) <= snap {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            let surface = *ctx.surface(ctx.face(face).surface);
+            let Some(pc) = edge_trace_on_surface(ctx, ea, &surface) else {
+                return cannot();
+            };
+            let pcid = ctx.add_curve2(pc);
+            let c = ctx.coedge_mut(cid);
+            c.edge = ea;
+            c.orientation = orientation;
+            c.pcurve = pcid;
+        }
+    }
+    ctx.rebuild_indices();
+    Ok(())
+}
+
+/// Resolve one coincident pair by the §7.1 algebra, using the patch table for
+/// identity. `None` means the group contributes no face (anti-aligned
+/// intersection, or an empty region).
+enum MergeOutcome {
+    Done(Vec<FaceId>),
+    /// The region has a shape this pass does not handle yet; the caller keeps
+    /// the legacy rule instead.
+    NotHandled,
+    /// The pair is coplanar but only abuts (§7.1 does not apply): leave both
+    /// faces to the normal arrangement and classification.
+    Ignore,
+}
+
+/// The §7.1 table for two coplanar faces whose cells lie wholly on or off each other:
+/// what happens to A's cells on B's face (`a`) and B's cells on A's face (`b`). Cells
+/// off the other face are classified against the other solid as usual.
+fn partial_cell_rule(fa: FaceId, fb: FaceId, op: BoolOp, aligned: bool) -> OverlapRule {
+    use OverlapAction::{Drop, Keep};
+    let (a, b) = match (op, aligned) {
+        // Same side: one copy of the overlap (A's), B's is dropped.
+        (BoolOp::Union | BoolOp::Intersection, true) => (Some(Keep), Some(Drop)),
+        // Touching, opposite sides: A's face stays as it is, B's is removed.
+        (BoolOp::Difference, false) => (Some(Keep), Some(Drop)),
+        // Union fuses the faces (both vanish into the interior), an intersection has no
+        // volume there, and a flush aligned tool removes A's patch.
+        _ => (Some(Drop), Some(Drop)),
+    };
+    OverlapRule { fa, fb, a, b }
+}
+
+/// True when a cell of `fa` or `fb` that lies outside the other face's outline is
+/// inside the other solid. The whole-face outline algebra assumes it is outside.
+fn remainder_inside_other(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    cuts: &[CutSeg],
+    a: SolidSetId,
+    b: SolidSetId,
+    tol: &Tolerance,
+) -> Result<bool> {
+    for (f, from_b, other_face, other_set) in [(fa, false, fb, b), (fb, true, fa, a)] {
+        let face_cuts: Vec<(EdgeId, Curve2Id)> = cuts
+            .iter()
+            .flat_map(|c| {
+                c.face_pcurves
+                    .iter()
+                    .filter(|(ff, _)| *ff == f)
+                    .map(|(_, pc)| (c.edge, *pc))
+            })
+            .collect();
+        for c in split_face_candidates(ctx, f, &face_cuts, from_b, tol)? {
+            let Some(sample) = sample_region(&c.outer_pts, &c.hole_pts) else {
+                continue;
+            };
+            if !point_in_face_domain(ctx, c.parent, sample) {
+                continue;
+            }
+            let p3 = surface_point(ctx, c.parent, sample);
+            if point_on_face(ctx, other_face, p3) {
+                continue;
+            }
+            if pis::classify_set(p3, ctx, other_set, tol)? == Containment::Inside {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn merge_coplanar_group(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    aligned: bool,
+    op: BoolOp,
+    tol: &Tolerance,
+    snap: f64,
+    area_contact: bool,
+) -> Result<MergeOutcome> {
+    let Some(plane) = plane_of(ctx, fa) else {
+        return Ok(MergeOutcome::NotHandled);
+    };
+    let loops_a = face_loops_uv(ctx, fa, &plane);
+    let loops_b = face_loops_uv(ctx, fb, &plane);
+    if loops_a.is_empty() || loops_b.is_empty() {
+        return Ok(MergeOutcome::NotHandled);
+    }
+    // Outline overlap decides whether the pair is a patch or an abutment.
+    let overlap = crate::coplanar::combine(
+        &loops_a,
+        &loops_b,
+        crate::coplanar::RegionOp::Intersection,
+        tol,
+    )?;
+    let abutting = crate::coplanar::area(&overlap.loops).abs() <= 1e-9 * snap.max(1e-12);
+    if abutting {
+        // Abutting coplanar faces are only merged when the operands already
+        // meet in a face somewhere; otherwise merging them would glue solids
+        // that only touch along a curve or point (§7.5). Anti-aligned abutments
+        // are a fold in any case, so one face cannot carry both normals.
+        if !area_contact || !aligned {
+            return Ok(MergeOutcome::Ignore);
+        }
+    }
+    // The result as `(region, source face, reversed)` pieces. A union of faces
+    // with opposite normals is *two* pieces — what is left of each face outside
+    // the contact patch — because one face cannot carry both normals; a
+    // reversed piece is traversed the other way round in the shared frame.
+    let mut pieces: Vec<(crate::coplanar::Region, FaceId, bool)> = Vec::new();
+    if matches!((op, aligned), (BoolOp::Difference, false)) {
+        // A's footprint is untouched by an anti-aligned neighbour (§7.1).
+        pieces.push((
+            crate::coplanar::Region {
+                loops: loops_a.clone(),
+                crossings: Vec::new(),
+            },
+            fa,
+            false,
+        ));
+    } else if matches!((op, aligned), (BoolOp::Union, false)) {
+        let only_a = crate::coplanar::combine(
+            &loops_a,
+            &loops_b,
+            crate::coplanar::RegionOp::Difference,
+            tol,
+        )?;
+        let mut only_b = crate::coplanar::combine(
+            &loops_b,
+            &loops_a,
+            crate::coplanar::RegionOp::Difference,
+            tol,
+        )?;
+        // `fb`'s outer loops run the other way round in `fa`'s frame.
+        for l in &mut only_b.loops {
+            l.reverse();
+        }
+        pieces.push((only_a, fa, false));
+        pieces.push((only_b, fb, true));
+    } else {
+        let region_op = match (op, aligned) {
+            (BoolOp::Difference, true) => crate::coplanar::RegionOp::Difference,
+            (BoolOp::Union, true) => crate::coplanar::RegionOp::Union,
+            (BoolOp::Intersection, true) => crate::coplanar::RegionOp::Intersection,
+            // Anti-aligned intersection: contact only, no volume, no face.
+            _ => return Ok(MergeOutcome::Done(Vec::new())),
+        };
+        pieces.push((
+            crate::coplanar::combine(&loops_a, &loops_b, region_op, tol)?,
+            fa,
+            false,
+        ));
+    }
+    pieces.retain(|(r, _, _)| !r.loops.is_empty());
+    if pieces.is_empty() {
+        return Ok(MergeOutcome::Done(Vec::new()));
+    }
+
+    // ── build the identity table ──────────────────────────────────────────
+    let surface = ctx.face(fa).surface;
+    let mut table =
+        crate::patch::SurfaceTable::new(crate::patch::SurfaceMap::new(surface, None), snap);
+    // Crossings first: they decide where member edges get split.
+    for (region, _, _) in &pieces {
+        for p in &region.crossings {
+            table.vertex(plane_point(&plane, *p));
+        }
+    }
+    // Then every member edge, with all interned vertices offered as splits.
+    let member_edges: Vec<(EdgeId, f64, f64)> = [fa, fb]
+        .into_iter()
+        .flat_map(|f| {
+            let face = ctx.face(f);
+            let mut v = Vec::new();
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.edge(ctx.coedge(cid).edge);
+                    v.push((ctx.coedge(cid).edge, e.t0, e.t1));
+                }
+            }
+            v
+        })
+        .collect();
+    for &(eid, t0, t1) in &member_edges {
+        let all: Vec<usize> = (0..table.vertices().len()).collect();
+        table.add_member_edge(ctx, eid, t0, t1, &all);
+    }
+    // Finally the region loops, resolved into table indices.
+    #[allow(clippy::type_complexity)]
+    let resolved: Vec<(Vec<Vec<usize>>, Vec<Vec<usize>>)> = pieces
+        .iter()
+        .map(|(region, _, _)| {
+            let loop_verts: Vec<Vec<usize>> = region
+                .loops
+                .iter()
+                .map(|l| {
+                    l.iter()
+                        .map(|p| table.vertex(plane_point(&plane, *p)))
+                        .collect()
+                })
+                .collect();
+            let loop_edges: Vec<Vec<usize>> = loop_verts
+                .iter()
+                .map(|l| {
+                    (0..l.len())
+                        .map(|i| table.segment(l[i], l[(i + 1) % l.len()]))
+                        .collect()
+                })
+                .collect();
+            (loop_verts, loop_edges)
+        })
+        .collect();
+
+    // ── commit, then emit ─────────────────────────────────────────────────
+    let ids = table.commit(ctx)?;
+    let mut faces = Vec::new();
+    for ((region, source, _reversed), (loop_verts, loop_edges)) in pieces.iter().zip(&resolved) {
+        let face = ctx.face(*source).clone();
+        faces.extend(emit_patch_face(
+            ctx,
+            face.surface,
+            face.sense,
+            face.prov,
+            face.color.clone(),
+            &plane,
+            &region.loops,
+            loop_verts,
+            loop_edges,
+            &ids,
+            tol,
+        )?);
+    }
+    Ok(MergeOutcome::Done(faces))
+}
+
+/// Emit the merged face(s) from the resolved loops. Pcurves are derived here by
+/// projecting each edge's curve over its full parameter domain; none are stored
+/// in the table (§7.4).
+#[allow(clippy::too_many_arguments)]
+fn emit_patch_face(
+    ctx: &mut Context,
+    surface: SurfaceId,
+    sense: FaceSense,
+    prov: Provenance,
+    color: Option<Color>,
+    plane: &Plane,
+    loops_uv: &[Vec<Point2>],
+    loop_verts: &[Vec<usize>],
+    loop_edges: &[Vec<usize>],
+    ids: &crate::patch::Committed,
+    tol: &Tolerance,
+) -> Result<Vec<FaceId>> {
+    let surf = *ctx.surface(surface);
+    // Outer loops wind counter-clockwise in `plane`'s frame when the face's
+    // outward normal agrees with the plane's normal.
+    let outward = match sense {
+        FaceSense::Aligned => surf.normal(0.0, 0.0),
+        FaceSense::AntiAligned => surf.normal(0.0, 0.0).map(|n| -n),
+    };
+    let ccw = outward.is_none_or(|n| n.dot(plane.normal()) > 0.0);
+    let mut outers: Vec<(usize, LoopId)> = Vec::new();
+    let mut holes: Vec<(usize, LoopId)> = Vec::new();
+    for (li, uv) in loops_uv.iter().enumerate() {
+        if loop_edges[li].len() != uv.len() {
+            continue;
+        }
+        let area = crate::coplanar::signed_area(uv);
+        let mut coedges = Vec::with_capacity(uv.len());
+        let mut ok = true;
+        for i in 0..uv.len() {
+            let eid = ids.edge[loop_edges[li][i]];
+            let start = ids.vert[loop_verts[li][i]];
+            let e = *ctx.edge(eid);
+            let orientation = if e.v0 == start {
+                Orientation::Forward
+            } else {
+                Orientation::Reverse
+            };
+            let c3 = ctx.curve3(e.curve).clone();
+            let (d0, d1) = c3.domain();
+            let (Some(ua), Some(ub)) = (
+                project_to_surface(&surf, c3.eval(d0)),
+                project_to_surface(&surf, c3.eval(d1)),
+            ) else {
+                ok = false;
+                break;
+            };
+            let pc = ctx.add_curve2(Curve2::line(ua, ub));
+            coedges.push(ctx.add_coedge(eid, orientation, pc));
+        }
+        if !ok || coedges.len() < 3 {
+            continue;
+        }
+        let is_outer = (area > 0.0) == ccw;
+        let lid = ctx.add_loop(coedges, is_outer);
+        if is_outer {
+            outers.push((li, lid));
+        } else {
+            holes.push((li, lid));
+        }
+    }
+    if outers.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Assign each hole to the innermost outer that contains it. The loop
+    // winding already encodes nesting depth (the 2D pass walks every region
+    // boundary with the region on its left), so an island inside a hole comes
+    // out counter-clockwise and is classified as an outer here.
+    let mut faces = Vec::new();
+    let mut owner: Vec<Option<usize>> = vec![None; holes.len()];
+    for (hi, (hole_li, _)) in holes.iter().enumerate() {
+        let probe = loops_uv[*hole_li][0];
+        let mut best: Option<(usize, f64)> = None;
+        for (oi, (outer_li, _)) in outers.iter().enumerate() {
+            if crate::pip2d::classify_sampled(
+                probe,
+                std::slice::from_ref(&loops_uv[*outer_li]),
+                tol,
+            )? == Containment::Outside
+            {
+                continue;
+            }
+            let area = crate::coplanar::signed_area(&loops_uv[*outer_li]).abs();
+            if best.map(|(_, a)| area < a).unwrap_or(true) {
+                best = Some((oi, area));
+            }
+        }
+        owner[hi] = best.map(|(oi, _)| oi);
+    }
+    for (oi, (_, outer_lid)) in outers.iter().enumerate() {
+        let inners: Vec<LoopId> = holes
+            .iter()
+            .enumerate()
+            .filter(|(hi, _)| owner[*hi] == Some(oi))
+            .map(|(_, (_, lid))| *lid)
+            .collect();
+        faces.push(ctx.add_face_with_color(
+            surface,
+            *outer_lid,
+            inners,
+            sense,
+            prov,
+            color.clone(),
+        ));
+    }
+    let _ = plane;
+    Ok(faces)
+}
+
+fn fmt_point(p: Point3) -> String {
+    format!("({:.6e}, {:.6e}, {:.6e})", p.x, p.y, p.z)
+}
+
+fn fmt_bbox(b: &Aabb) -> String {
+    if b.is_empty() {
+        "empty".to_string()
+    } else {
+        format!("{} .. {}", fmt_point(b.min), fmt_point(b.max))
+    }
+}
+
+fn surface_label(ctx: &Context, f: FaceId) -> String {
+    match ctx.surface(ctx.face(f).surface) {
+        Surface::Plane(p) => format!("plane n={}", fmt_point(p.normal())),
+        Surface::Extrusion(_) => "extrusion wall".to_string(),
+        Surface::Cylinder(_) => "cylinder".to_string(),
+        Surface::Cone(_) => "cone".to_string(),
+        Surface::Sphere(_) => "sphere".to_string(),
+        Surface::Torus(_) => "torus".to_string(),
+    }
+}
+
+/// Where an unmatched edge is and which faces use it, so an "open result"
+/// can be traced back to a region of the model instead of an arena index.
+fn describe_bad_edge(ctx: &Context, edge: usize, users: &[FaceId], bad_count: usize) -> String {
+    let Some((_, e)) = ctx.edges().find(|(id, _)| id.0 == edge) else {
+        return String::new();
+    };
+    let curve = ctx.curve3(e.curve);
+    let mut text = format!(
+        "; the edge runs from {} to {}",
+        fmt_point(curve.eval(e.t0)),
+        fmt_point(curve.eval(e.t1))
+    );
+    let shown: Vec<String> = users
+        .iter()
+        .take(4)
+        .map(|&f| format!("{f:?} ({})", surface_label(ctx, f)))
+        .collect();
+    text.push_str(&format!(", used by {}", shown.join(", ")));
+    if users.len() > 4 {
+        text.push_str(&format!(" and {} more", users.len() - 4));
+    }
+    if bad_count > 1 {
+        text.push_str(&format!("; {} edges are unmatched in total", bad_count));
+    }
+    text.push_str(
+        ". Common causes: a cut tool leaves the solid through another face, is tangent or \
+         coincident with a face, or is very small or thin relative to the model",
+    );
+    text
+}
+
+fn reassemble(
+    mut ctx: Context,
+    faces: Vec<FaceId>,
+    tol: &Tolerance,
+) -> Result<(Context, SolidSetId)> {
+    if faces.is_empty() {
+        let set = ctx.add_solid_set(Vec::new(), 0);
+        return Ok((ctx, set));
+    }
+
+    // Every edge referenced by the new faces must have exactly two coedges.
+    let mut edge_coedges: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut edge_faces: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
+    for &f in &faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                let e = ctx.coedge(cid).edge.0;
+                *edge_coedges.entry(e).or_insert(0) += 1;
+                let users = edge_faces.entry(e).or_default();
+                if !users.contains(&f) {
+                    users.push(f);
+                }
+            }
+        }
+    }
+    let bad: Vec<(usize, usize)> = edge_coedges
+        .iter()
+        .filter(|(_, c)| **c != 2)
+        .map(|(e, c)| (*e, *c))
+        .collect();
+    if let Some(&(e, count)) = bad.first() {
+        return topology(format!(
+            "open result: edge {e} has {count} coedges{}",
+            describe_bad_edge(&ctx, e, &edge_faces[&e], bad.len())
+        ));
+    }
+
+    // Connected components of faces sharing an edge.
+    let mut adjacency: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
+    for &f in &faces {
+        let face = ctx.face(f);
+        let mut edges = Vec::new();
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                edges.push(ctx.coedge(cid).edge.0);
+            }
+        }
+        for e in edges {
+            adjacency.entry(e).or_default().push(f);
+        }
+    }
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut components: Vec<Vec<FaceId>> = Vec::new();
+    for &f in &faces {
+        if seen.contains(&f.0) {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut stack = vec![f];
+        seen.insert(f.0);
+        while let Some(cur) = stack.pop() {
+            comp.push(cur);
+            let face = ctx.face(cur);
+            for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let e = ctx.coedge(cid).edge.0;
+                    if let Some(neighbors) = adjacency.get(&e) {
+                        for &n in neighbors {
+                            if seen.insert(n.0) {
+                                stack.push(n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        components.push(comp);
+    }
+
+    // Shell sign from a planar divergence-theorem volume.
+    let mut outers: Vec<(ShellId, Aabb, f64)> = Vec::new();
+    let mut inners: Vec<(ShellId, Aabb, f64)> = Vec::new();
+    for comp in &components {
+        let vol = component_volume(&ctx, comp);
+        let mut bbox = Aabb::empty();
+        for &f in comp {
+            bbox = bbox.union(&ctx.face_bbox(f));
+        }
+        let shell = ctx.add_shell(comp.clone(), vol >= 0.0);
+        if vol >= 0.0 {
+            outers.push((shell, bbox, vol));
+        } else {
+            inners.push((shell, bbox, vol));
+        }
+    }
+
+    let mut solids = Vec::new();
+    for (shell, _bbox, _vol) in &outers {
+        let mut voids = Vec::new();
+        for (inner, ibbox, _) in &inners {
+            if bbox_contains(_bbox, ibbox) {
+                voids.push(*inner);
+            }
+        }
+        solids.push(ctx.add_solid(*shell, voids));
+    }
+    let set = ctx.add_solid_set(solids, 0);
+    let _ = tol;
+    Ok((ctx, set))
+}
+
+/// Smallest uv-polygon area treated as non-degenerate: 1e-15 for loops whose
+/// uv bounding box has unit area or more (the historical absolute value), and
+/// proportionally smaller for smaller loops, so a face a few 1e-8 across is not
+/// dropped as a zero-area region.
+fn uv_area_eps(pts: &[Point2]) -> f64 {
+    let Some(first) = pts.first() else {
+        return 0.0;
+    };
+    let (mut lo, mut hi) = (*first, *first);
+    for p in pts {
+        lo = Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+        hi = Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+    }
+    1e-15 * ((hi.u - lo.u) * (hi.v - lo.v)).min(1.0)
+}
+
+fn component_volume(ctx: &Context, faces: &[FaceId]) -> f64 {
+    let mut vol = 0.0;
+    for &f in faces {
+        let face = ctx.face(f);
+        let surface = ctx.surface(face.surface);
+        let mut area_region = 0.0;
+        let mut region_eps = 0.0f64;
+        let mut weighted = Point2::new(0.0, 0.0);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            let pts = loop_points_uv(ctx, *lid);
+            let a = polygon_area(&pts).abs();
+            let eps = uv_area_eps(&pts);
+            region_eps = region_eps.max(eps);
+            if a <= eps {
+                continue;
+            }
+            let mut cx = 0.0;
+            let mut cy = 0.0;
+            for i in 0..pts.len() {
+                let p = pts[i];
+                let q = pts[(i + 1) % pts.len()];
+                let cr = p.cross(q);
+                cx += (p.u + q.u) * cr;
+                cy += (p.v + q.v) * cr;
+            }
+            let cent = Point2::new(
+                cx / (6.0 * polygon_area(&pts)),
+                cy / (6.0 * polygon_area(&pts)),
+            );
+            if ctx.loop_(*lid).is_outer {
+                area_region += a;
+                weighted = weighted + cent * a;
+            } else {
+                area_region -= a;
+                weighted = weighted - cent * a;
+            }
+        }
+        if area_region.abs() <= region_eps {
+            continue;
+        }
+        let centroid = weighted / area_region;
+        let p3 = surface.eval(centroid.u, centroid.v);
+        let Some(n) = surface.normal(centroid.u, centroid.v) else {
+            continue;
+        };
+        let n = match face.sense {
+            FaceSense::Aligned => n,
+            FaceSense::AntiAligned => -n,
+        };
+        let jac = surface
+            .du(centroid.u, centroid.v)
+            .cross(surface.dv(centroid.u, centroid.v))
+            .length();
+        vol += area_region * jac * p3.dot(n) / 3.0;
+    }
+    vol
+}
+
+fn loop_points_uv(ctx: &Context, lid: LoopId) -> Vec<Point2> {
+    let mut pts = Vec::new();
+    for &cid in &ctx.loop_(lid).coedges {
+        let c = ctx.coedge(cid);
+        let e = ctx.edge(c.edge);
+        let curve = ctx.curve2(c.pcurve);
+        let n = 16;
+        for i in 0..n {
+            let f = i as f64 / n as f64;
+            let t = match c.orientation {
+                Orientation::Forward => e.t0 + (e.t1 - e.t0) * f,
+                Orientation::Reverse => e.t1 + (e.t0 - e.t1) * f,
+            };
+            pts.push(curve.eval(t));
+        }
+    }
+    pts
+}
+
+// ---------------------------------------------------------------------------
+// Sampling helpers
+// ---------------------------------------------------------------------------
+
+fn sample_region_candidates(outer: &[Point2], holes: &[Vec<Point2>]) -> Vec<Point2> {
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    let mut vs: Vec<f64> = outer.iter().map(|p| p.v).collect();
+    for h in holes {
+        vs.extend(h.iter().map(|p| p.v));
+    }
+    vs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    vs.dedup();
+    if vs.len() < 2 {
+        return Vec::new();
+    }
+    let tol = Tolerance::default();
+    let contours: Vec<Vec<Point2>> = std::iter::once(outer.to_vec())
+        .chain(holes.iter().cloned())
+        .collect();
+    let (mut u_lo, mut u_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in outer {
+        u_lo = u_lo.min(p.u);
+        u_hi = u_hi.max(p.u);
+    }
+    let u_extent = (u_hi - u_lo).max(crate::tolerance::MIN_SCALE);
+    let v_extent = (vs[vs.len() - 1] - vs[0]).max(crate::tolerance::MIN_SCALE);
+    let mut found: Vec<(f64, Point2)> = Vec::new();
+    for w in vs.windows(2) {
+        let v = 0.5 * (w[0] + w[1]);
+        let mut xs = Vec::new();
+        for contour in &contours {
+            for i in 0..contour.len() {
+                let a = contour[i];
+                let b = contour[(i + 1) % contour.len()];
+                if (a.v > v) != (b.v > v) {
+                    let u = a.u + (v - a.v) / (b.v - a.v) * (b.u - a.u);
+                    xs.push(u);
+                }
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in xs.chunks(2) {
+            if pair.len() == 2 {
+                // The middle of the span first; the quarter points are fallbacks
+                // (the middle can lie on the other solid's boundary, as a face
+                // half way round a cylinder does for a tangent cylinder).
+                for (rank, frac) in [0.5, 0.25, 0.75].into_iter().enumerate() {
+                    let p = Point2::new(pair[0] + frac * (pair[1] - pair[0]), v);
+                    if !matches!(
+                        pip2d::classify_sampled(p, &contours, &tol),
+                        Ok(Containment::Inside)
+                    ) {
+                        continue;
+                    }
+                    // Prefer the sample farthest from every contour. Thin lobes
+                    // otherwise put the scanline midpoint right on a corner, where
+                    // PIS can misclassify a point that is actually interior.
+                    // Distances in the uv box scaled to a unit square: u is an angle
+                    // and v a length on an angular surface, so a raw Euclidean
+                    // distance favours whichever axis has the smaller unit.
+                    let mut clearance = f64::INFINITY;
+                    let norm = |q: Point2| Point2::new(q.u / u_extent, q.v / v_extent);
+                    for contour in &contours {
+                        for i in 0..contour.len() {
+                            let a = contour[i];
+                            let b = contour[(i + 1) % contour.len()];
+                            clearance =
+                                clearance.min(point_segment_distance(norm(p), norm(a), norm(b)));
+                        }
+                    }
+                    // Off-centre points rank below every centred one.
+                    let key = if rank == 0 {
+                        clearance
+                    } else {
+                        clearance * 1e-6
+                    };
+                    found.push((key, p));
+                }
+            }
+        }
+    }
+    // Farthest from every contour first; the rest are fallbacks for a sample
+    // that happens to lie on the other solid's boundary.
+    found.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+fn sample_region(outer: &[Point2], holes: &[Vec<Point2>]) -> Option<Point2> {
+    sample_region_candidates(outer, holes).into_iter().next()
+}
+
+fn point_segment_distance(p: Point2, a: Point2, b: Point2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    if len2 <= 1e-30 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+fn planes_coincident(a: &Plane, b: &Plane, snap: f64) -> bool {
+    let na = a.normal();
+    let nb = b.normal();
+    let la = na.length();
+    let lb = nb.length();
+    if la <= 0.0 || lb <= 0.0 {
+        return false;
+    }
+    if na.cross(nb).length() > 1e-9 * la * lb {
+        return false;
+    }
+    let n = na / la;
+    (n.dot(b.p0 - a.p0)).abs() <= snap * 10.0
+}
+
+fn outward_normal(ctx: &Context, f: FaceId) -> Point3 {
+    let face = ctx.face(f);
+    let n = ctx
+        .surface(face.surface)
+        .normal(0.0, 0.0)
+        .unwrap_or(Point3::ZERO);
+    match face.sense {
+        FaceSense::Aligned => n,
+        FaceSense::AntiAligned => -n,
+    }
+}
+
+fn faces_overlap(ctx: &Context, fa: FaceId, fb: FaceId) -> bool {
+    // Cheap reject: coplanar faces that cannot meet cannot overlap or abut.
+    // The faces are coplanar to within the snap distance, so their boxes can
+    // miss each other by rounding (a rotated tool cap sits ~1e-17 off the die
+    // face). A zero margin made that depend on the face's orientation.
+    let (box_a, box_b) = (ctx.face_bbox(fa), ctx.face_bbox(fb));
+    let margin = 1e-9
+        * box_a
+            .diagonal()
+            .max(box_b.diagonal())
+            .max(crate::tolerance::MIN_SCALE);
+    if !bbox_overlap(&box_a, &box_b, margin) {
+        return false;
+    }
+    for (this, other) in [(fa, fb), (fb, fa)] {
+        let contours = face_uv_contours(ctx, this);
+        let surf = ctx.surface(ctx.face(this).surface);
+        let osurf = ctx.surface(ctx.face(other).surface);
+        for c in contours {
+            // Every sample, not every fourth: coplanar faces that merely abut
+            // share only an edge, and a sparse sample can miss it, which would
+            // leave the shared crease unmerged (§7.1 face contact).
+            for p in c.iter() {
+                let p3 = surf.eval(p.u, p.v);
+                if let Some(uv) = project_to_surface(osurf, p3)
+                    && inside_face(ctx, other, uv)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn point_on_face(ctx: &Context, f: FaceId, p: Point3) -> bool {
+    let surf = ctx.surface(ctx.face(f).surface);
+    let Some(uv) = project_to_surface(surf, p) else {
+        return false;
+    };
+    // `project_uv` returns parameters even for a point far off the surface.
+    // Check the actual surface distance before treating the projection as a
+    // coincidence.
+    let scale = ctx.face_bbox(f).diagonal().max(crate::tolerance::MIN_SCALE);
+    if surf.eval(uv.u, uv.v).distance(p) > 10.0 * ctx.tolerance.eps_rel * scale {
+        return false;
+    }
+    inside_face(ctx, f, uv)
+}
+
+fn point_in_face_domain(ctx: &Context, face: FaceId, uv: Point2) -> bool {
+    matches!(
+        pip2d::classify_sampled(uv, &face_uv_contours(ctx, face), &ctx.tolerance),
+        Ok(Containment::Inside) | Ok(Containment::OnBoundary)
+    )
+}
+
+fn surface_point(ctx: &Context, face: FaceId, uv: Point2) -> Point3 {
+    ctx.surface(ctx.face(face).surface).eval(uv.u, uv.v)
+}
+
+fn project_to_plane(p: &Plane, x: Point3) -> Point2 {
+    Point2::new((x - p.p0).dot(p.u_dir), (x - p.p0).dot(p.v_dir))
+}
+
+fn bbox_overlap(a: &Aabb, b: &Aabb, margin: f64) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    a.max.x + margin >= b.min.x
+        && b.max.x + margin >= a.min.x
+        && a.max.y + margin >= b.min.y
+        && b.max.y + margin >= a.min.y
+        && a.max.z + margin >= b.min.z
+        && b.max.z + margin >= a.min.z
+}
+
+fn aabb_corners(b: &Aabb) -> Vec<Point3> {
+    let mut out = Vec::with_capacity(8);
+    for &x in &[b.min.x, b.max.x] {
+        for &y in &[b.min.y, b.max.y] {
+            for &z in &[b.min.z, b.max.z] {
+                out.push(Point3::new(x, y, z));
+            }
+        }
+    }
+    out
+}
+
+/// Smallest coplanar overlap area that counts as area contact (as opposed to
+/// edge or point contact): a fixed fraction of the smaller face's extent
+/// squared, so the decision does not depend on the model's units.
+fn positive_overlap_area(ctx: &Context, fa: FaceId, fb: FaceId) -> f64 {
+    let scale = ctx
+        .face_bbox(fa)
+        .diagonal()
+        .min(ctx.face_bbox(fb).diagonal())
+        .max(crate::tolerance::MIN_SCALE);
+    1e-9 * scale * scale
+}
+
+fn bbox_contains(outer: &Aabb, inner: &Aabb) -> bool {
+    let m = 1e-9
+        * outer
+            .diagonal()
+            .max(inner.diagonal())
+            .max(crate::tolerance::MIN_SCALE);
+    outer.min.x <= inner.min.x + m
+        && outer.min.y <= inner.min.y + m
+        && outer.min.z <= inner.min.z + m
+        && outer.max.x >= inner.max.x - m
+        && outer.max.y >= inner.max.y - m
+        && outer.max.z >= inner.max.z - m
+}
+
+impl Orientation {
+    fn flipped(self) -> Self {
+        match self {
+            Self::Forward => Self::Reverse,
+            Self::Reverse => Self::Forward,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::EdgeClass;
+    use crate::compiler::{build_cuboid, build_extrusion};
+    use crate::linalg::Mat4;
+    use crate::mesher::{MeshParams, mesh_solid_set};
+    use crate::path::PathData;
+
+    fn merged_cube_box(
+        box_size: (f64, f64, f64),
+        xform: Mat4,
+    ) -> (Context, SolidSetId, SolidSetId) {
+        let a = {
+            let mut c = Context::new(Tolerance::default());
+            let s = build_cuboid(&mut c, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+            (c, s)
+        };
+        let b = {
+            let mut c = Context::new(Tolerance::default());
+            let (dx, dy, dz) = box_size;
+            let s = build_cuboid(&mut c, dx, dy, dz, xform).unwrap();
+            (c, s)
+        };
+        let mut ctx = Context::new(Tolerance::default());
+        let ma = ctx.import_context(&a.0);
+        let mb = ctx.import_context(&b.0);
+        (ctx, ma.solid_set(a.1), mb.solid_set(b.1))
+    }
+
+    #[test]
+    fn cube_minus_box_matches_analytic_volume() {
+        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 10.0), Mat4::translation(0.0, 0.0, 15.0));
+        let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let mut ctx = ctx;
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight(), "not watertight");
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - 7875.0).abs() < 1e-6 * 7875.0);
+    }
+
+    #[test]
+    fn cube_minus_flush_glyph() {
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'A').unwrap();
+        let path = path.prepare_glyph(20.0, 0.15).unwrap();
+        let area = path.area().unwrap().abs();
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight(), "flush glyph mesh not watertight");
+        let expected = 8000.0 - area;
+        assert!(
+            (mesh.volume() - expected).abs() < 0.01 * expected,
+            "volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cube_minus_poke_glyph() {
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'A').unwrap();
+        let path = path.prepare_glyph(20.0, 0.15).unwrap();
+        let area = path.area().unwrap().abs();
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let b = build_extrusion(&mut ctx, &path, 3.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight(), "poke glyph mesh not watertight");
+        let expected = 8000.0 - area;
+        assert!(
+            (mesh.volume() - expected).abs() < 0.01 * expected,
+            "volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn open_paths_are_not_involved() {
+        // Guard: an extrusion cube minus a translated extrusion.
+        let mut ctx = Context::new(Tolerance::default());
+        let path = PathData::new()
+            .start_contour(-2.5, -2.5)
+            .unwrap()
+            .line_to(2.5, -2.5)
+            .unwrap()
+            .line_to(2.5, 2.5)
+            .unwrap()
+            .line_to(-2.5, 2.5)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let a = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let b =
+            build_extrusion(&mut ctx, &path, 10.0, Mat4::translation(10.0, 10.0, 15.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight());
+        assert!((mesh.volume() - 7875.0).abs() < 1e-6 * 7875.0);
+    }
+
+    #[test]
+    fn union_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(5.0, 0.0, 0.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
+            .unwrap();
+        assert!(mesh.is_watertight(), "union mesh not watertight");
+        assert!(mesh.is_manifold(), "union mesh not manifold");
+        // Two 1000-cubes overlapping in a 5x10x10 box.
+        let expected = 1000.0 + 1000.0 - 500.0;
+        assert!(
+            (mesh.volume() - expected).abs() < 1e-6 * expected,
+            "union volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    #[test]
+    fn difference_overlapping_cubes() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        let b = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::translation(5.0, 0.0, 0.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = crate::mesher::mesh_solid_set(&ctx, set, &crate::mesher::MeshParams::default())
+            .unwrap();
+        assert!(mesh.is_watertight(), "difference mesh not watertight");
+        let expected = 500.0;
+        assert!(
+            (mesh.volume() - expected).abs() < 1e-6 * expected,
+            "difference volume {} vs {}",
+            mesh.volume(),
+            expected
+        );
+    }
+
+    /// Cuboids as separate solids, combined into one solid set per call.
+    fn solid_set_of_cubes(ctx: &mut Context, cubes: &[(f64, f64)]) -> SolidSetId {
+        let mut solids = Vec::new();
+        for &(size, x) in cubes {
+            let set = build_cuboid(ctx, size, size, size, Mat4::translation(x, 0.0, 0.0)).unwrap();
+            solids.extend(ctx.solid_set(set).solids.iter().copied());
+        }
+        ctx.add_solid_set(solids, 0)
+    }
+
+    fn set_volume(ctx: &mut Context, set: SolidSetId) -> (usize, f64) {
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        (ctx.solid_set(set).solids.len(), mesh.volume())
+    }
+
+    /// Run the no-op guard as if the boolean had returned operand A unchanged.
+    fn unchanged_difference_guard(a_size: f64, b: (f64, f64)) -> Result<()> {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(a_size, 0.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[b]);
+        ctx.rebuild_indices();
+        let before = shape_counts(&ctx, a);
+        ensure_not_silent_noop(&mut ctx, b, a, BoolOp::Difference, before)
+    }
+
+    #[test]
+    fn guard_rejects_an_unchanged_result_when_the_tool_is_inside() {
+        // B's vertices (4..6, 2, 2) etc. lie strictly inside A.
+        let err = unchanged_difference_guard(10.0, (2.0, 4.0)).unwrap_err();
+        assert!(
+            err.to_string().contains("had no effect"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn guard_allows_legitimate_no_ops() {
+        // Tool outside, touching a face, and touching along a face region:
+        // no vertex strictly inside A.
+        for tool in [(10.0, 100.0), (10.0, 10.0), (2.0, 10.0)] {
+            let r = unchanged_difference_guard(10.0, tool);
+            assert!(r.is_ok(), "tool {tool:?} wrongly rejected: {r:?}");
+        }
+    }
+
+    #[test]
+    fn guard_ignores_union_and_intersection() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(2.0, 4.0)]);
+        ctx.rebuild_indices();
+        let before = shape_counts(&ctx, a);
+        for op in [BoolOp::Union, BoolOp::Intersection] {
+            assert!(ensure_not_silent_noop(&mut ctx, b, a, op, before).is_ok());
+        }
+    }
+
+    #[test]
+    fn real_differences_pass_the_guard() {
+        // Notch (changes topology), outside tool, touching tool, containing tool.
+        for (tool, volume) in [
+            ((2.0, 4.0), 1000.0 - 8.0),
+            ((10.0, 100.0), 1000.0),
+            ((10.0, 10.0), 1000.0),
+        ] {
+            let mut ctx = Context::new(Tolerance::default());
+            let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0)]);
+            let b = solid_set_of_cubes(&mut ctx, &[tool]);
+            let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference)
+                .unwrap_or_else(|e| panic!("tool {tool:?}: {e}"));
+            let (_, v) = set_volume(&mut ctx, set);
+            assert!((v - volume).abs() < 1e-6 * volume, "tool {tool:?}: {v}");
+        }
+    }
+
+    #[test]
+    fn disjoint_solids_are_not_run_through_the_pipeline() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 200.0)]);
+        let faces_before = ctx.faces().count();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        // No face was split, created or copied: the operands are passed through.
+        assert_eq!(ctx.faces().count(), faces_before);
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 3);
+        assert!((volume - 3000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn partitioned_difference_only_cuts_the_overlapping_group() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        // One subtractor overlaps the first cube, one is far from everything.
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 2);
+        assert!((volume - 1500.0).abs() < 1e-6 * 1500.0, "volume {volume}");
+    }
+
+    #[test]
+    fn partitioned_intersection_drops_unmatched_solids() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        assert_eq!(solids, 1);
+        assert!((volume - 500.0).abs() < 1e-6 * 500.0, "volume {volume}");
+    }
+
+    #[test]
+    fn partitioned_union_merges_only_the_overlapping_group() {
+        let mut ctx = Context::new(Tolerance::default());
+        let a = solid_set_of_cubes(&mut ctx, &[(10.0, 0.0), (10.0, 100.0)]);
+        let b = solid_set_of_cubes(&mut ctx, &[(10.0, 5.0), (10.0, 300.0)]);
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Union).unwrap();
+        let (solids, volume) = set_volume(&mut ctx, set);
+        // (cube0 U cube@5) is one solid of volume 1500, plus two untouched cubes.
+        assert_eq!(solids, 3);
+        assert!((volume - 3500.0).abs() < 1e-6 * 3500.0, "volume {volume}");
+    }
+
+    #[test]
+    fn curved_surface_projection_round_trips() {
+        use crate::compiler::{build_cone_exact, build_cylinder_exact, build_sphere_exact};
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl = build_cylinder_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let cone = build_cone_exact(&mut ctx, 3.0, 10.0, Mat4::identity()).unwrap();
+        let sph = build_sphere_exact(&mut ctx, 5.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        for set in [cyl, cone, sph] {
+            for f in ctx.faces_of_set(set) {
+                let surface = *ctx.surface(ctx.face(f).surface);
+                if matches!(
+                    surface,
+                    Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+                ) {
+                    let (u, v) = surface.domain();
+                    let u = if u.1.is_finite() {
+                        (u.0 + u.1) * 0.5
+                    } else {
+                        1.0
+                    };
+                    let v = (v.0.max(-1.0) + v.1.min(1.0)) * 0.5;
+                    let p = surface.eval(u, v);
+                    let uv = project_to_surface(&surface, p).unwrap();
+                    assert!(
+                        surface.eval(uv.u, uv.v).distance(p) < 1e-9,
+                        "projection did not round-trip on {}",
+                        surface.type_name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plane_cylinder_section_is_a_circle() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cyl = Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 3.0,
+        };
+        let e = plane_cylinder_ellipse(&plane, &cyl).unwrap();
+        assert!((e.a - 3.0).abs() < 1e-9 && (e.b - 3.0).abs() < 1e-9);
+        assert!((e.center.z - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plane_sphere_section_is_a_circle() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 3.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let sphere = crate::geom::Sphere {
+            center: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 5.0,
+        };
+        let e = plane_sphere_ellipse(&plane, &sphere).unwrap();
+        assert!((e.a - 4.0).abs() < 1e-9 && (e.b - 4.0).abs() < 1e-9);
+        assert!((e.center.z - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plane_cone_section_is_an_ellipse() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cone = crate::geom::Cone {
+            apex: Point3::new(0.0, 0.0, 10.0),
+            axis: Point3::new(0.0, 0.0, -1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            half_angle: (3.0_f64 / 10.0).atan(),
+        };
+        let e = plane_cone_ellipse(&plane, &cone).unwrap();
+        assert!((e.a - 1.5).abs() < 1e-7 && (e.b - 1.5).abs() < 1e-7);
+        assert!(e.a >= e.b);
+    }
+
+    #[test]
+    fn cylinder_cut_in_two_is_two_watertight_solids() {
+        let mut ctx = Context::new(Tolerance::default());
+        let cyl =
+            crate::compiler::build_cylinder_exact(&mut ctx, 5.0, 20.0, Mat4::identity()).unwrap();
+        let block = build_cuboid(
+            &mut ctx,
+            20.0,
+            20.0,
+            2.0,
+            Mat4::translation(-10.0, -10.0, 9.0),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, cyl, block, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 2);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        let expected = std::f64::consts::PI * 25.0 * 18.0;
+        assert!((mesh.volume() - expected).abs() / expected < 0.01);
+    }
+
+    #[test]
+    fn plane_curved_pcurves_round_trip() {
+        let plane = Plane {
+            p0: Point3::new(0.0, 0.0, 5.0),
+            u_dir: Point3::new(1.0, 0.0, 0.0),
+            v_dir: Point3::new(0.0, 1.0, 0.0),
+        };
+        let cyl = Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 3.0,
+        };
+        let sphere = crate::geom::Sphere {
+            center: Point3::ZERO,
+            axis: Point3::new(0.0, 0.0, 1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            radius: 5.0,
+        };
+        let cone = crate::geom::Cone {
+            apex: Point3::new(0.0, 0.0, 10.0),
+            axis: Point3::new(0.0, 0.0, -1.0),
+            ref_dir: Point3::new(1.0, 0.0, 0.0),
+            half_angle: (3.0_f64 / 10.0).atan(),
+        };
+        let cases: Vec<(Ellipse3, ProjectSurface, ProjectSurface)> = vec![
+            (
+                plane_cylinder_ellipse(&plane, &cyl).unwrap(),
+                ProjectSurface::Plane(plane),
+                ProjectSurface::Cylinder(cyl),
+            ),
+            (
+                {
+                    let p = Plane {
+                        p0: Point3::new(0.0, 0.0, 3.0),
+                        u_dir: Point3::new(1.0, 0.0, 0.0),
+                        v_dir: Point3::new(0.0, 1.0, 0.0),
+                    };
+                    plane_sphere_ellipse(&p, &sphere).unwrap()
+                },
+                ProjectSurface::Plane(Plane {
+                    p0: Point3::new(0.0, 0.0, 3.0),
+                    u_dir: Point3::new(1.0, 0.0, 0.0),
+                    v_dir: Point3::new(0.0, 1.0, 0.0),
+                }),
+                ProjectSurface::Sphere(sphere),
+            ),
+            (
+                plane_cone_ellipse(
+                    &Plane {
+                        p0: Point3::new(0.0, 0.0, 5.0),
+                        u_dir: Point3::new(1.0, 0.0, 0.0),
+                        v_dir: Point3::new(0.0, 1.0, 0.0),
+                    },
+                    &cone,
+                )
+                .unwrap(),
+                ProjectSurface::Plane(plane),
+                ProjectSurface::Cone(cone),
+            ),
+        ];
+        for (ellipse, pa, pb) in cases {
+            let curve = SsiCurve3 {
+                kind: SsiKind::Ellipse(ellipse),
+                t0: 0.0,
+                t1: std::f64::consts::TAU,
+            };
+            for k in 0..=16 {
+                let t = std::f64::consts::TAU * k as f64 / 16.0;
+                let p = curve.eval(t);
+                for surf in [pa, pb] {
+                    let uv = Curve2::Ssi(SsiPcurve2 {
+                        surface: surf,
+                        curve,
+                    })
+                    .eval(t);
+                    let q = match surf {
+                        ProjectSurface::Plane(s) => s.p0 + s.u_dir * uv.u + s.v_dir * uv.v,
+                        ProjectSurface::Cylinder(c) => {
+                            c.p0 + c.ref_dir * (c.radius * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
+                                + c.axis * uv.v
+                        }
+                        ProjectSurface::Cone(c) => {
+                            let k = c.half_angle.tan();
+                            c.apex
+                                + c.axis * uv.v
+                                + c.ref_dir * (uv.v * k * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (uv.v * k * uv.u.sin())
+                        }
+                        ProjectSurface::Sphere(s) => {
+                            s.center
+                                + s.ref_dir * (s.radius * uv.v.cos() * uv.u.cos())
+                                + s.axis.cross(s.ref_dir) * (s.radius * uv.v.cos() * uv.u.sin())
+                                + s.axis * (s.radius * uv.v.sin())
+                        }
+                        ProjectSurface::LineWall(w) => {
+                            let q2 = w.p0 + (w.p1 - w.p0) * uv.u;
+                            w.origin + w.u_dir * q2.u + w.v_dir * q2.v + w.dir * uv.v
+                        }
+                        ProjectSurface::EllipseWall(w) => {
+                            let (ex, ey) = w.ellipse.axes();
+                            let p2 = w.ellipse.center
+                                + ex * (w.ellipse.rx * uv.u.cos())
+                                + ey * (w.ellipse.ry * uv.u.sin());
+                            w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
+                        }
+                        ProjectSurface::ArcWall(w) => {
+                            let c = w.cylinder();
+                            c.p0 + c.ref_dir * (c.radius * uv.u.cos())
+                                + c.axis.cross(c.ref_dir) * (c.radius * uv.u.sin())
+                                + c.axis * uv.v
+                        }
+                        ProjectSurface::Torus(t) => Surface::Torus(t).eval(uv.u, uv.v),
+                    };
+                    assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sphere_sphere_numeric_intersection_is_one_solid() {
+        use crate::compiler::build_sphere_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a = build_sphere_exact(&mut ctx, 8.0, Mat4::identity()).unwrap();
+        let b = build_sphere_exact(&mut ctx, 4.0, Mat4::translation(1.0, 2.5, 3.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        assert!(
+            mesh.quality().triangle_count < 10_000,
+            "sphere-sphere triangle count {} should stay bounded",
+            mesh.quality().triangle_count
+        );
+        let d = 16.25_f64.sqrt();
+        let expected =
+            std::f64::consts::PI * (12.0 - d).powi(2) * (d * d + 24.0 * d - 48.0) / (12.0 * d);
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {} err {}%",
+            mesh.volume(),
+            expected,
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 3.0).abs() < 1e-6);
+        assert!((bbox.min.y + 1.5).abs() < 1e-6);
+        assert!((bbox.min.z + 1.0).abs() < 1e-6);
+        assert!((bbox.max.x - 5.0).abs() < 1e-6);
+        assert!((bbox.max.y - 6.5).abs() < 1e-6);
+        assert!((bbox.max.z - 7.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cube_minus_cylinder_at_top_face() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let cube = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let cyl =
+            build_cylinder_exact(&mut ctx, 3.0, 5.0, Mat4::translation(10.0, 10.0, 15.0)).unwrap();
+        let (mut ctx, set) = boolean(ctx, cube, cyl, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        let expected = 8000.0 - 45.0 * std::f64::consts::PI;
+        assert!((mesh.volume() - expected).abs() / expected < 0.01);
+
+        let result_faces = ctx.faces_of_set(set);
+        let mut plane_cylinder = 0;
+        let mut cylinder_cylinder = 0;
+        for e in ctx.edges_of_set(set) {
+            let faces: Vec<_> = ctx
+                .faces_of_edge(e)
+                .iter()
+                .copied()
+                .filter(|f| result_faces.contains(f))
+                .collect();
+            if faces.len() != 2 {
+                continue;
+            }
+            let a = ctx.surface(ctx.face(faces[0]).surface);
+            let b = ctx.surface(ctx.face(faces[1]).surface);
+            let plane_cyl = (matches!(a, Surface::Plane(_)) && matches!(b, Surface::Cylinder(_)))
+                || (matches!(a, Surface::Cylinder(_)) && matches!(b, Surface::Plane(_)));
+            let cyl_cyl = matches!(a, Surface::Cylinder(_)) && matches!(b, Surface::Cylinder(_));
+            if plane_cyl {
+                assert!(
+                    ctx.edge(e).class.is_feature(),
+                    "plane/cylinder cut edge must be a feature"
+                );
+                plane_cylinder += 1;
+            }
+            if cyl_cyl {
+                assert!(
+                    !ctx.edge(e).class.is_feature(),
+                    "cylinder/cylinder seam must stay smooth"
+                );
+                cylinder_cylinder += 1;
+            }
+        }
+        assert!(plane_cylinder > 0, "expected plane/cylinder cut edges");
+        assert!(cylinder_cylinder > 0, "expected cylinder seam edges");
+    }
+
+    #[test]
+    fn steinmetz_centered_intersection_is_one_solid() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight(), "Steinmetz mesh not watertight");
+        assert!(mesh.is_manifold(), "Steinmetz mesh not manifold");
+        let quality = mesh.quality();
+        assert!(
+            (quality.total_area - 16.0).abs() / 16.0 < 0.01,
+            "Steinmetz area {} expected 16",
+            quality.total_area
+        );
+        assert!(
+            quality.triangle_count < 1000,
+            "Steinmetz triangle count {} should be bounded by deflection",
+            quality.triangle_count
+        );
+        let expected = 16.0 / 3.0;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {expected} err {}%",
+            mesh.volume(),
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.y + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.z + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.x - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.y - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.z - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+    }
+
+    #[test]
+    fn steinmetz_corner_normals_are_independent_per_face() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        let indexed = mesh.to_indexed();
+        let corners = indexed
+            .corner_normals
+            .as_ref()
+            .expect("Steinmetz corner normals missing");
+        assert_eq!(corners.len(), indexed.triangles.len() * 3);
+
+        let mut by_vertex: BTreeMap<u32, Vec<Point3>> = BTreeMap::new();
+        for (i, tri) in indexed.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let normal = corners[i * 3 + k];
+                assert!((normal.length() - 1.0).abs() < 1e-9);
+                by_vertex.entry(tri[k]).or_default().push(normal);
+            }
+        }
+
+        // At least one shared vertex must keep different normals for different
+        // incident faces. Top/bottom normals are allowed to coincide; the
+        // requirement is independent storage, not distinctness everywhere.
+        let has_distinct = by_vertex.values().any(|normals| {
+            normals
+                .iter()
+                .any(|a| normals.iter().any(|b| a.dot(*b) < 1.0 - 1e-9))
+        });
+        assert!(has_distinct, "Steinmetz corner normals appear averaged");
+    }
+
+    #[test]
+    fn steinmetz_deflection_refinement_converges_area() {
+        use crate::compiler::build_cylinder_exact;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let coarse = mesh_solid_set(&ctx, set, &params).unwrap();
+        let fine_params = MeshParams {
+            linear_deflection: params.linear_deflection * 0.5,
+            ..params
+        };
+        let fine = mesh_solid_set(&ctx, set, &fine_params).unwrap();
+        let coarse_error = (coarse.quality().total_area - 16.0).abs();
+        let fine_error = (fine.quality().total_area - 16.0).abs();
+        assert!(
+            fine.quality().triangle_count > coarse.quality().triangle_count,
+            "finer deflection did not add triangles"
+        );
+        assert!(
+            fine_error <= coarse_error + 1e-9,
+            "finer area error {fine_error} worse than coarse {coarse_error}"
+        );
+    }
+
+    #[test]
+    fn steinmetz_truncated_intersection_is_one_solid() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 1.0, Mat4::translation(0.0, 0.0, -0.5)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Intersection).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        assert_eq!(ctx.solid_set(set).solids.len(), 1);
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(
+            mesh.is_watertight(),
+            "truncated Steinmetz mesh not watertight"
+        );
+        assert!(mesh.is_manifold(), "truncated Steinmetz mesh not manifold");
+        assert!(
+            mesh.quality().triangle_count < 2000,
+            "truncated Steinmetz triangle count {} should be bounded by deflection",
+            mesh.quality().triangle_count
+        );
+        let expected = 3.097_601_416_8;
+        assert!(
+            (mesh.volume() - expected).abs() / expected < 0.01,
+            "volume {} expected {expected} err {}%",
+            mesh.volume(),
+            (mesh.volume() - expected).abs() / expected * 100.0
+        );
+        let expected_area = 8.0 * std::f64::consts::PI / 3.0 + 16.0 - 7.0 * 3.0_f64.sqrt();
+        let area = mesh.quality().total_area;
+        assert!(
+            (area - expected_area).abs() / expected_area < 0.01,
+            "area {area} expected {expected_area} err {}%",
+            (area - expected_area).abs() / expected_area * 100.0
+        );
+        let bbox = mesh.bbox();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.y + 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.min.z + 0.5).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.x - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.y - 1.0).abs() < 1e-6, "bbox {bbox:?}");
+        assert!((bbox.max.z - 0.5).abs() < 1e-6, "bbox {bbox:?}");
+    }
+
+    #[test]
+    fn loop_split_with_cut_keeps_two_coedges_and_contiguity() {
+        use crate::compiler::build_cuboid;
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let top = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Plane(p) if (p.p0.z - 10.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let face = ctx.face(top).clone();
+        let coedges = ctx.loop_(face.outer).coedges.clone();
+        assert_eq!(coedges.len(), 4);
+        let start_of = |ctx: &Context, cid: CoEdgeId| -> VertexId {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v0,
+                Orientation::Reverse => e.v1,
+            }
+        };
+        let a = start_of(&ctx, coedges[0]);
+        let b = start_of(&ctx, coedges[2]);
+        let pa = ctx.vertex(a).point;
+        let pb = ctx.vertex(b).point;
+        let plane = match ctx.surface(face.surface) {
+            Surface::Plane(p) => *p,
+            _ => unreachable!(),
+        };
+        let uv = |p: Point3| {
+            Point2::new(
+                (p - plane.p0).dot(plane.u_dir),
+                (p - plane.p0).dot(plane.v_dir),
+            )
+        };
+        let c3 = ctx.add_curve3(Curve3::line(pa, pb));
+        let edge = ctx.add_edge(c3, a, b, 0.0, 1.0, EdgeClass::Feature);
+        let pc = ctx.add_curve2(Curve2::line(uv(pa), uv(pb)));
+        let cut = ctx.add_coedge(edge, Orientation::Forward, pc);
+        let (l1, l2) = split_loop_with_cut(&mut ctx, face.outer, &[cut])
+            .unwrap()
+            .unwrap();
+        ctx.rebuild_indices();
+        let c1 = ctx.loop_(l1).coedges.clone();
+        let c2 = ctx.loop_(l2).coedges.clone();
+        assert_eq!(c1.len(), 3);
+        assert_eq!(c2.len(), 3);
+        let end_of = |ctx: &Context, cid: CoEdgeId| -> VertexId {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v1,
+                Orientation::Reverse => e.v0,
+            }
+        };
+        for loop_ in [&c1, &c2] {
+            for i in 0..loop_.len() {
+                let j = (i + 1) % loop_.len();
+                assert_eq!(end_of(&ctx, loop_[i]), start_of(&ctx, loop_[j]));
+            }
+        }
+        let cut_uses: Vec<_> = c1
+            .iter()
+            .chain(c2.iter())
+            .filter(|&&cid| ctx.coedge(cid).edge == edge)
+            .map(|&cid| ctx.coedge(cid).orientation)
+            .collect();
+        assert_eq!(cut_uses.len(), 2);
+        assert_ne!(cut_uses[0], cut_uses[1]);
+    }
+
+    #[test]
+    fn uv_crossing_chords_node_to_four_regions() {
+        let rect = [
+            UvSeg {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(4.0, 0.0),
+            },
+            UvSeg {
+                a: Point2::new(4.0, 0.0),
+                b: Point2::new(4.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(4.0, 3.0),
+                b: Point2::new(0.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(0.0, 3.0),
+                b: Point2::new(0.0, 0.0),
+            },
+        ];
+        let chords = [
+            UvSeg {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(4.0, 3.0),
+            },
+            UvSeg {
+                a: Point2::new(0.0, 3.0),
+                b: Point2::new(4.0, 0.0),
+            },
+        ];
+        let mut segs = rect.to_vec();
+        segs.extend_from_slice(&chords);
+        let (noded, crossings) = node_uv_segments(&segs, 1e-9);
+        assert_eq!(crossings.len(), 1);
+        assert!(crossings[0].distance(Point2::new(2.0, 1.5)) < 1e-9);
+        // 4 boundary + 4 chord halves.
+        assert_eq!(noded.len(), 8);
+        // V = 4 corners + 1 crossing; E = 8; interior faces = E - V + 1.
+        let v = 5usize;
+        let e = noded.len();
+        assert_eq!(e - v + 1, 4);
+        assert!(noded.iter().all(|s| s.a.distance(s.b) > 1e-9));
+    }
+
+    #[test]
+    fn planar_crossing_emits_four_faces_from_dcel() {
+        use crate::compiler::build_cuboid;
+        use crate::dcel::Dcel;
+        use std::collections::BTreeMap;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 10.0, 10.0, 10.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let top = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Plane(p) if (p.p0.z - 10.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let face = ctx.face(top).clone();
+        let plane = match ctx.surface(face.surface) {
+            Surface::Plane(p) => *p,
+            _ => unreachable!(),
+        };
+        let uv = |p: Point3| {
+            Point2::new(
+                (p - plane.p0).dot(plane.u_dir),
+                (p - plane.p0).dot(plane.v_dir),
+            )
+        };
+        let coedges = ctx.loop_(face.outer).coedges.clone();
+        let mut nodes: BTreeMap<VertexId, crate::dcel::NodeId> = BTreeMap::new();
+        let mut node_vertices: Vec<VertexId> = Vec::new();
+        let mut dcel = Dcel::new();
+        let mut payloads: Vec<(EdgeId, Curve2Id)> = Vec::new();
+        let node_for = |ctx: &Context,
+                        dcel: &mut Dcel,
+                        v: VertexId,
+                        nodes: &mut BTreeMap<VertexId, crate::dcel::NodeId>,
+                        node_vertices: &mut Vec<VertexId>| {
+            *nodes.entry(v).or_insert_with(|| {
+                let p = ctx.vertex(v).point;
+                let id = dcel.add_node(uv(p), p);
+                node_vertices.push(v);
+                id
+            })
+        };
+        for &cid in &coedges {
+            let c = *ctx.coedge(cid);
+            let e = *ctx.edge(c.edge);
+            payloads.push((c.edge, c.pcurve));
+            let idx = payloads.len() - 1;
+            let n0 = node_for(&ctx, &mut dcel, e.v0, &mut nodes, &mut node_vertices);
+            let n1 = node_for(&ctx, &mut dcel, e.v1, &mut nodes, &mut node_vertices);
+            dcel.add_edge(n0, n1, idx);
+        }
+        let center = ctx.add_vertex(plane.p0 + plane.u_dir * 5.0 + plane.v_dir * 5.0);
+        let center_node = dcel.add_node(Point2::new(5.0, 5.0), ctx.vertex(center).point);
+        node_vertices.push(center);
+        nodes.insert(center, center_node);
+        let corners: Vec<VertexId> = coedges
+            .iter()
+            .map(|&cid| {
+                let c = ctx.coedge(cid);
+                let e = ctx.edge(c.edge);
+                match c.orientation {
+                    Orientation::Forward => e.v0,
+                    Orientation::Reverse => e.v1,
+                }
+            })
+            .collect();
+        let center_uv = Point2::new(5.0, 5.0);
+        for &corner in &corners {
+            let pc = ctx.vertex(corner).point;
+            let c3 = ctx.add_curve3(Curve3::line(ctx.vertex(center).point, pc));
+            let edge = ctx.add_edge(c3, center, corner, 0.0, 1.0, EdgeClass::Feature);
+            let pcurve = ctx.add_curve2(Curve2::line(center_uv, uv(pc)));
+            payloads.push((edge, pcurve));
+            let idx = payloads.len() - 1;
+            let cn = node_for(&ctx, &mut dcel, corner, &mut nodes, &mut node_vertices);
+            dcel.add_edge(center_node, cn, idx);
+        }
+        dcel.build();
+        let positive = dcel.positive_cycles();
+        assert_eq!(positive.len(), 4);
+        let start_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v0,
+                Orientation::Reverse => e.v1,
+            }
+        };
+        let end_of = |ctx: &Context, cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            match c.orientation {
+                Orientation::Forward => e.v1,
+                Orientation::Reverse => e.v0,
+            }
+        };
+        let mut total_area = 0.0;
+        let mut cut_uses: BTreeMap<usize, Vec<Orientation>> = BTreeMap::new();
+        for cycle in &positive {
+            let mut loop_coedges = Vec::new();
+            for &he in &cycle.half_edges {
+                let h = *dcel.half_edge(he);
+                let e = *dcel.edge(h.edge);
+                let (edge, pcurve) = payloads[e.payload];
+                let origin = node_vertices[h.origin.0];
+                let oe = *ctx.edge(edge);
+                let orientation = if oe.v0 == origin {
+                    Orientation::Forward
+                } else {
+                    Orientation::Reverse
+                };
+                cut_uses.entry(edge.0).or_default().push(orientation);
+                loop_coedges.push(ctx.add_coedge(edge, orientation, pcurve));
+            }
+            let lid = ctx.add_loop(loop_coedges.clone(), true);
+            for i in 0..loop_coedges.len() {
+                let j = (i + 1) % loop_coedges.len();
+                assert_eq!(
+                    end_of(&ctx, loop_coedges[i]),
+                    start_of(&ctx, loop_coedges[j])
+                );
+            }
+            let area = crate::brep::face_area_in_uv(&ctx, lid);
+            assert!(area > 0.0);
+            total_area += area;
+        }
+        assert!((total_area - 100.0).abs() < 1e-9);
+        for (eid, uses) in cut_uses {
+            if eid >= coedges.len() && ctx.edge(EdgeId(eid)).v0 == center {
+                assert_eq!(uses.len(), 2);
+                assert_ne!(uses[0], uses[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn cylinder_face_splits_both_points_on_each_seam() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        ctx.rebuild_indices();
+        let face = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) && {
+                    let (_, u1, _, _) = face_uv_range(&ctx, f);
+                    u1 <= std::f64::consts::PI + 1e-6
+                }
+            })
+            .unwrap();
+        let tol = Tolerance::default();
+        let pts = [
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(-1.0, 0.0, 1.0),
+            Point3::new(-1.0, 0.0, -1.0),
+        ];
+        let verts = split_face_boundary_at_many(&mut ctx, face, &pts, 1e-6, &tol).unwrap();
+        assert_eq!(verts.len(), 4);
+        let unique: std::collections::BTreeSet<_> = verts.iter().copied().collect();
+        assert_eq!(unique.len(), 4);
+        assert_eq!(ctx.loop_(ctx.face(face).outer).coedges.len(), 8);
+    }
+
+    #[test]
+    fn cylinder_half_face_dcel_emits_four_faces() {
+        use crate::compiler::build_cylinder_exact;
+        use crate::geom::{NumericPcurve2, ProjectSurface};
+        use crate::numeric::{NumericCurve, NumericNode};
+        use std::sync::Arc;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        ctx.rebuild_indices();
+        let face = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .find(|&f| {
+                matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) && {
+                    let (_, u1, _, _) = face_uv_range(&ctx, f);
+                    u1 <= std::f64::consts::PI + 1e-6
+                }
+            })
+            .unwrap();
+        let a_surf = *ctx.surface(ctx.face(face).surface);
+        let b_surf = Surface::Cylinder(Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(1.0, 0.0, 0.0),
+            ref_dir: Point3::new(0.0, 1.0, 0.0),
+            radius: 1.0,
+        });
+        let proj = ProjectSurface::from_surface(&a_surf).unwrap();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let tol = Tolerance::default();
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let inside = |q: Point3| {
+            let Some(uv) = proj.project_uv(q) else {
+                return false;
+            };
+            uv.u >= -1e-9
+                && uv.u <= std::f64::consts::PI + 1e-9
+                && uv.v >= -1e-9
+                && uv.v <= 4.0 + 1e-9
+        };
+        let mut curves = Vec::new();
+        let mut ends = Vec::new();
+        for t in branches {
+            let q = crate::numeric::continue_from(a_surf, b_surf, p, t, 1e-3, &tol).unwrap();
+            let trace = crate::numeric::march_segment(
+                a_surf,
+                b_surf,
+                q,
+                t,
+                0.01,
+                5000,
+                &tol,
+                inside,
+                |_| true,
+            )
+            .unwrap();
+            let end = trace.nodes.last().unwrap().point;
+            ends.push(end);
+            let gap = p.distance(q);
+            let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+            for n in &trace.nodes {
+                nodes.push(NumericNode {
+                    t: n.t + gap,
+                    point: n.point,
+                });
+            }
+            curves.push(NumericCurve {
+                surface_a: a_surf,
+                surface_b: b_surf,
+                seed: p,
+                closed: false,
+                nodes,
+            });
+        }
+        let snap = 1e-6;
+        let endpoints = split_face_boundary_at_many(&mut ctx, face, &ends, snap, &tol).unwrap();
+        let p_vertex = ctx.add_vertex(p);
+        let mut cut_edges = Vec::new();
+        for (curve, &end_vertex) in curves.into_iter().zip(&endpoints) {
+            let arc = Arc::new(curve.clone());
+            let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+            let edge = ctx.add_edge(
+                c3,
+                p_vertex,
+                end_vertex,
+                0.0,
+                curve.domain().1,
+                EdgeClass::Feature,
+            );
+            let pc = ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                surface: proj,
+                curve: arc,
+                u_shift: 0.0,
+            }));
+            cut_edges.push((edge, pc));
+        }
+        ctx.rebuild_indices();
+        let faces = emit_face_pieces(&mut ctx, face, &cut_edges).unwrap();
+        assert_eq!(faces.len(), 4);
+        let mut total = 0.0;
+        let mut uses: std::collections::BTreeMap<EdgeId, Vec<Orientation>> =
+            std::collections::BTreeMap::new();
+        for &f in &faces {
+            let cf = ctx.face(f).clone();
+            total += crate::brep::face_area_in_uv(&ctx, cf.outer);
+            for lid in std::iter::once(&cf.outer).chain(cf.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let c = *ctx.coedge(cid);
+                    if cut_edges.iter().any(|(ce, _)| *ce == c.edge) {
+                        uses.entry(c.edge).or_default().push(c.orientation);
+                    }
+                }
+            }
+        }
+        assert!(
+            (total - std::f64::consts::PI * 4.0).abs() < 1e-3,
+            "area {total}"
+        );
+        assert_eq!(uses.len(), 4);
+        for (_, o) in uses {
+            assert_eq!(o.len(), 2);
+            assert_ne!(o[0], o[1]);
+        }
+    }
+
+    #[test]
+    fn cylinder_pair_shares_crossing_vertices_and_cut_edges() {
+        use crate::compiler::build_cylinder_exact;
+        use crate::geom::{NumericPcurve2, ProjectSurface};
+        use crate::numeric::{NumericCurve, NumericNode};
+        use std::sync::Arc;
+
+        let mut ctx = Context::new(Tolerance::default());
+        let a_set =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b_set = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let find_face = |ctx: &Context, set| {
+            ctx.faces_of_set(set)
+                .into_iter()
+                .find(|&f| {
+                    if !matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) {
+                        return false;
+                    }
+                    let surf = ctx.surface(ctx.face(f).surface);
+                    let uv = surf.project_uv(p).unwrap();
+                    matches!(
+                        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+                        Containment::Inside | Containment::OnBoundary
+                    )
+                })
+                .unwrap()
+        };
+        let a_face = find_face(&ctx, a_set);
+        let b_face = find_face(&ctx, b_set);
+        let a_surf = *ctx.surface(ctx.face(a_face).surface);
+        let b_surf = Surface::Cylinder(Cylinder {
+            p0: Point3::ZERO,
+            axis: Point3::new(1.0, 0.0, 0.0),
+            ref_dir: Point3::new(0.0, 1.0, 0.0),
+            radius: 1.0,
+        });
+        let proj_a = ProjectSurface::from_surface(&a_surf).unwrap();
+        let b_face_surf = *ctx.surface(ctx.face(b_face).surface);
+        let proj_b = ProjectSurface::from_surface(&b_face_surf).unwrap();
+        let tol = Tolerance::default();
+        let root2 = 2.0_f64.sqrt();
+        let branches = [
+            Point3::new(1.0, 0.0, 1.0) * (1.0 / root2),
+            Point3::new(1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, -1.0) * (1.0 / root2),
+            Point3::new(-1.0, 0.0, 1.0) * (1.0 / root2),
+        ];
+        let inside = |q: Point3| {
+            let Some(uv) = proj_a.project_uv(q) else {
+                return false;
+            };
+            uv.u >= -1e-9
+                && uv.u <= std::f64::consts::PI + 1e-9
+                && uv.v >= -1e-9
+                && uv.v <= 4.0 + 1e-9
+        };
+        let mut curves = Vec::new();
+        let mut ends = Vec::new();
+        for t in branches {
+            let q = crate::numeric::continue_from(a_surf, b_surf, p, t, 1e-3, &tol).unwrap();
+            let tr = crate::numeric::march_segment(
+                a_surf,
+                b_surf,
+                q,
+                t,
+                0.01,
+                5000,
+                &tol,
+                inside,
+                |_| true,
+            )
+            .unwrap();
+            let end = tr.nodes.last().unwrap().point;
+            ends.push(end);
+            let gap = p.distance(q);
+            let mut nodes = vec![NumericNode { t: 0.0, point: p }];
+            for n in &tr.nodes {
+                nodes.push(NumericNode {
+                    t: n.t + gap,
+                    point: n.point,
+                });
+            }
+            curves.push(NumericCurve {
+                surface_a: a_surf,
+                surface_b: b_surf,
+                seed: p,
+                closed: false,
+                nodes,
+            });
+        }
+        let snap = 1e-6;
+        let av = split_face_boundary_at_many(&mut ctx, a_face, &ends, snap, &tol).unwrap();
+        let bv = split_face_boundary_at_many(&mut ctx, b_face, &ends, snap, &tol).unwrap();
+        assert_eq!(av, bv, "A and B must reuse the same crossing vertices");
+        let unique: std::collections::BTreeSet<_> = av.iter().copied().collect();
+        assert_eq!(unique.len(), 4);
+        let pv = ctx.add_vertex(p);
+        let mut cuts_a = Vec::new();
+        let mut cuts_b0 = Vec::new();
+        for (curve, &end_vertex) in curves.into_iter().zip(&av) {
+            let arc = Arc::new(curve.clone());
+            let c3 = ctx.add_curve3(Curve3::Numeric(arc.clone()));
+            let edge = ctx.add_edge(
+                c3,
+                pv,
+                end_vertex,
+                0.0,
+                curve.domain().1,
+                EdgeClass::Feature,
+            );
+            let e = ctx.edge(edge);
+            assert_eq!(e.v0, pv);
+            assert_eq!(e.v1, end_vertex);
+            cuts_a.push((
+                edge,
+                ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                    surface: proj_a,
+                    curve: arc.clone(),
+                    u_shift: 0.0,
+                })),
+            ));
+            cuts_b0.push((
+                edge,
+                ctx.add_curve2(Curve2::Numeric(NumericPcurve2 {
+                    surface: proj_b,
+                    curve: arc.clone(),
+                    u_shift: 0.0,
+                })),
+            ));
+        }
+        ctx.rebuild_indices();
+        let mut cand = Vec::new();
+        cand.extend(
+            emit_face_pieces(&mut ctx, a_face, &cuts_a)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f, b_set)),
+        );
+        cand.extend(
+            emit_face_pieces(&mut ctx, b_face, &cuts_b0)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f, a_set)),
+        );
+        let keep = |ctx: &Context, face: FaceId, other| {
+            let contours = crate::brep::face_uv_contours(ctx, face);
+            let Some(sample) = sample_region(&contours[0], &contours[1..]) else {
+                return false;
+            };
+            let p3 = ctx.surface(ctx.face(face).surface).eval(sample.u, sample.v);
+            matches!(
+                pis::classify_set(p3, ctx, other, &ctx.tolerance),
+                Ok(Containment::Inside)
+            )
+        };
+        let kept: Vec<_> = cand
+            .into_iter()
+            .filter(|&(f, other)| keep(&ctx, f, other))
+            .map(|(f, _)| f)
+            .collect();
+        assert!(!kept.is_empty());
+        let cut_ids: std::collections::BTreeSet<_> = cuts_a.iter().map(|(e, _)| *e).collect();
+        let mut uses: std::collections::BTreeMap<EdgeId, Vec<Orientation>> =
+            std::collections::BTreeMap::new();
+        for &f in &kept {
+            let cf = ctx.face(f).clone();
+            for lid in std::iter::once(&cf.outer).chain(cf.inners.iter()) {
+                for &cid in &ctx.loop_(*lid).coedges {
+                    let c = *ctx.coedge(cid);
+                    if cut_ids.contains(&c.edge) {
+                        uses.entry(c.edge).or_default().push(c.orientation);
+                    }
+                }
+            }
+        }
+        assert_eq!(uses.len(), 4);
+        for (_, o) in uses {
+            assert_eq!(o.len(), 2);
+            assert_ne!(o[0], o[1]);
+        }
+    }
+
+    #[test]
+    fn diagnose_b1_boundary_split() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let _a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let cyl: Vec<_> = ctx
+            .faces_of_set(b)
+            .into_iter()
+            .filter(|&f| matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)))
+            .collect();
+        assert_eq!(cyl.len(), 2);
+        let pts = [
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(-1.0, 0.0, 1.0),
+            Point3::new(-1.0, 0.0, -1.0),
+        ];
+        for f in cyl {
+            let before = ctx.loop_(ctx.face(f).outer).coedges.len();
+            let _ = split_face_boundary_at_many(&mut ctx, f, &pts, 1e-6, &Tolerance::default());
+            let after = ctx.loop_(ctx.face(f).outer).coedges.len();
+            eprintln!(
+                "B face {:?} uv {:?} coedges {} -> {}",
+                f,
+                face_uv_range(&ctx, f),
+                before,
+                after
+            );
+        }
+    }
+
+    #[test]
+    fn diagnose_ssi_side_classification() {
+        use crate::compiler::build_cylinder_exact;
+        let mut ctx = Context::new(Tolerance::default());
+        let a =
+            build_cylinder_exact(&mut ctx, 1.0, 4.0, Mat4::translation(0.0, 0.0, -2.0)).unwrap();
+        let b = build_cylinder_exact(
+            &mut ctx,
+            1.0,
+            4.0,
+            Mat4::translation(-2.0, 0.0, 0.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+        ctx.rebuild_indices();
+        let p = Point3::new(0.5, 0.75_f64.sqrt(), 0.5);
+        let find = |ctx: &Context, set| {
+            ctx.faces_of_set(set)
+                .into_iter()
+                .find(|&f| {
+                    if !matches!(ctx.surface(ctx.face(f).surface), Surface::Cylinder(_)) {
+                        return false;
+                    }
+                    let uv = ctx.surface(ctx.face(f).surface).project_uv(p).unwrap();
+                    matches!(
+                        crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance),
+                        Containment::Inside | Containment::OnBoundary
+                    )
+                })
+                .unwrap()
+        };
+        for (label, set, other) in [("A", a, b), ("B", b, a)] {
+            let mut inside = 0;
+            let mut outside = 0;
+            let f = find(&ctx, set);
+            let surf = *ctx.surface(ctx.face(f).surface);
+            let uv = surf.project_uv(p).unwrap();
+            for (du, dv) in [(0.02, 0.0), (-0.02, 0.0), (0.0, 0.02), (0.0, -0.02)] {
+                let q = surf.eval(uv.u + du, uv.v + dv);
+                let c = pis::classify_set(q, &ctx, other, &ctx.tolerance).unwrap();
+                match c {
+                    Containment::Inside => inside += 1,
+                    Containment::Outside => outside += 1,
+                    _ => {}
+                }
+            }
+            assert!(inside > 0 && outside > 0, "{label} should have both sides");
+        }
+    }
+}
