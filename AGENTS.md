@@ -30,12 +30,12 @@ the normative design; start at `spec/index.md`.
 
 **Status (2026-12-12):** the code is the agent-built rewrite formerly called
 jefscad2, absorbed as the primary line on 2026-12-12; the hand-written v1 is
-at the tag `archive/v1`. About 32k lines of Rust; `cargo test` 222 passed /
-2 ignored, `pytest` 0 failures, 22 xfailed, 42 skipped. Planar, curved and
-coincident booleans, revolve and torus, non-uniform scale and STEP export
-work. Next: the agent-kit migration, then polytope dice robust enough to
-print, and renaming the crate from `jefscad2` (`backlog.md`); after that, a
-non-manifold-edge policy for solids touching along an edge, the NURBS
+at the tag `archive/v1`. The container moved to agent-kit the same day. About
+32k lines of Rust; `cargo test` 222 passed / 2 ignored, `pytest` 0 failures,
+22 xfailed, 42 skipped. Planar, curved and coincident booleans, revolve and
+torus, non-uniform scale and STEP export work. Next: polytope dice robust
+enough to print, and renaming the crate from `jefscad2` (`backlog.md`); after
+that, a non-manifold-edge policy for solids touching along an edge, the NURBS
 fallback, or the documentation and stubs.
 
 ## System layout

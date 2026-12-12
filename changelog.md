@@ -3,6 +3,26 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-12 — container migrated to agent-kit
+
+Brief: control `dispatch/jefscad/brief-2026-12-12-absorb-jefscad2.md`, done in
+this repo (Parts 2 and 3; Part 4, retiring jefscad2, is jef's).
+
+- **The container is generated now.** v1's hand-written `.devcontainer/` is
+  replaced by one rendered from `agentkit.toml` (kind `project`; agents pi and
+  Claude Code; unsupervised; extras `rust` and `python-notebook`), merged in
+  PR #8. It starts with `agentkit up` and is entered with `agentkit shell`.
+- **No mail credential in the container.** `~/.msmtprc` is gone; notifications
+  go through `notify-jef` and agentd's outbox. The repo-scoped PAT and the
+  Claude login volume are unchanged; pi now uses the bot's spend-capped key.
+- **`python-notebook` kept** because its setup script leaves `pyproject.toml`
+  and `uv.lock` untouched. No `Dockerfile.local` was needed.
+- **Checks in the new container pass,** and the tests match the baseline
+  (`notes/checks-2026-12-12-agentkit.md`).
+- Both PRs (#7 the absorption, #8 the migration) landed on `dev` as merge
+  commits; their branches are deleted. `notes/from-control/` is deleted: the
+  brief is done here.
+
 ## 2026-12-12 — jefscad2 absorbed as jefscad's primary line
 
 Brief: control `dispatch/jefscad/brief-2026-12-12-absorb-jefscad2.md`.
