@@ -1,5 +1,5 @@
 [package]
-name = "jefscad2"
+name = "jefscad"
 version = "0.1.0"
 edition = "2024"
 description = "Analytic b-rep CSG kernel with a Python authoring API"
