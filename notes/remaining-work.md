@@ -1,10 +1,9 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-11-25  
-Baseline: `cargo test` 200 passed / 2 ignored (207 with `--features
-extension-module --lib`); `pytest` 985 collected = 961 passed / 24 xfailed, ~1m40s
-(the extension is now built optimised).
+Last updated: 2026-12-12 (absorbed into jefscad; no code change since 2026-11-26)  
+Baseline: `cargo test` 222 passed / 2 ignored; `pytest` 2448 collected, 0
+failures, 22 xfailed, 42 skipped, ~5 min (the 2026-11-26 gap close-out run).
 
 See `notes/coverage/` for the feature/surface/intersection coverage matrices
 (what exists, what is tested, what is missing).
@@ -26,16 +25,26 @@ Suggested definitions:
 1. ~~`Node` debug/tree output~~ (done 2026-11-01).
 2. ~~MeshViewer QOL: camera, limits, lighting~~ (done 2026-11-01).
 3. ~~Color metadata through b-rep → mesh → viewer~~ (done 2026-11-01).
-4. SSI completeness and tolerance robustness. Planar/extrusion scale
-   robustness and small-part booleans are DONE 2026-11-24 (see below); the
-   curved-SSI half remains.
-5. Surface breadth: torus, revolution, arc profiles (done), elliptic extrusions (done), ellipsoid/elliptic cone,
-   NURBS fallback — each end-to-end before its SSI cases.
-6. STEP export.
-7. Full rustdoc/Sphinx/ReadTheDocs/stubs.
+4. **Polytope dice robust enough to print — the MVP.** The workflow exists
+   (`convex_hull`, `jefscad.dice`, `examples/dice-polytope.py`); open from
+   that run (`notes/design-decisions.md`, "Dice-polytope helper run"):
+   multi-island engraving is order-sensitive (the one-difference workaround
+   holds), small text on oblique faces can leave sliver faces, and planar
+   caps need a robust constrained triangulation rather than bridging
+   fallbacks.
+5. SSI completeness: a non-manifold-edge policy for solids touching along an
+   edge, extrusion-vs-curved, plane–cone non-ellipse sections, coincident
+   curved faces, degeneracy coverage (track 4).
+6. Surface breadth: the constrained NURBS fallback, general `Revolution`
+   for Bézier / elliptical profiles (track 5).
+7. STEP export beyond the first slice (done 2026-11-26): a real CAD-kernel
+   read, numeric intersection curves, the Tier 3 surfaces (track 6).
+8. Full rustdoc/Sphinx/ReadTheDocs/stubs (track 7).
 
-Items 4 and 5 are coupled. Item 6 should follow item 5 because STEP maps the
-surface taxonomy. Documentation is last, except for incremental doc comments and
+The crate rename (`jefscad2` → `jefscad`) is in `backlog.md`, not here.
+
+Items 5 and 6 are coupled. Item 7's Tier 3 surfaces follow item 6 because
+STEP maps the surface taxonomy. Documentation is last, except for incremental doc comments and
 type stubs during development.
 
 ---
@@ -299,11 +308,14 @@ Minimum first slice:
 
 Then expand to torus, revolution, and NURBS surfaces.
 
-- [ ] Decide flavor, units, and `Node` vs `Mesh` entry points.
-- [ ] Implement the entity writer and entity-ID allocation.
-- [ ] Support the current surface/curve taxonomy.
-- [ ] Add colors when track 2 is available.
-- [ ] Add structural tests and a documented manual CAD-import check.
+- [x] Decide flavor, units, and entry point: AP242, `units="mm"` default
+      (mm/cm/m/in), from a `Node`. A faceted `Mesh` entry point is still open.
+- [x] Implement the entity writer and entity-ID allocation.
+- [x] Support the current surface/curve taxonomy (plane, cylinder, cone,
+      sphere, torus, extrusion); numeric SSI curves give a named error.
+- [x] Add colors (styled items, one per distinct face color).
+- [x] Structural tests (`tests/step_reader.py`, 28 parts × 3 scales).
+- [ ] A documented manual CAD-import check (no CAD kernel has read the files).
 - [ ] Expand to the Tier 3 surfaces.
 
 Main risk: validation without a CAD-kernel dependency. Plan for an internal

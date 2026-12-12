@@ -1,3 +1,5 @@
+> **Historical.** A log of jefscad2's runs, 2026-10-18 to 2026-11-26, kept as written; the "Run" header below is the first run's. Current status: the Project summary in `AGENTS.md` and `changelog.md`; open work: `notes/remaining-work.md`.
+
 # Run status
 
 - **Run:** unsupervised, 2026-10-18, branch `agent/run-2026-10-18`
