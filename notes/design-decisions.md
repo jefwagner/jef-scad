@@ -1,5 +1,81 @@
 # Design decisions made during the run
 
+## From v1 (`archive/v1`)
+
+jefscad v1, the hand-written first implementation, was replaced by this code
+on 2026-12-12; its design narrative is at the tag `archive/v1`, under
+`architecture/`. `spec/` was written from that narrative and already carries
+most of it in normative form. This section keeps what `spec/` states without
+its reasons. What v1 decided that this code contradicts is listed in
+`changelog.md` (2026-12-12), not here.
+
+### Why jefscad
+
+From `archive/v1:architecture/braindump.md` and `archive/v1:architecture/index.md`.
+Three OpenSCAD pain points:
+
+1. **Meshing at creation.** OpenSCAD facets each primitive when it is made, so
+   a non-uniform scale stretches a polygon, not a circle. Here a circle stays a
+   circle (or an exact ellipse) until export, and smoothness is a mesh-time
+   parameter.
+2. **No STEP.** Without it, CNC services and other CAD tools are out of reach.
+   The b-rep maps onto STEP's analytic entities, with rational NURBS only where
+   STEP has none.
+3. **Slivers.** Differencing solids of the same thickness leaves a film from
+   floating-point error, worked around in OpenSCAD with hand-placed epsilons.
+   Here coincident faces are handled by rule and near-coincident entities snap
+   under one global tolerance.
+
+And one choice of means: CSG is authored in **Python**, a real language with
+functions and loops, not a custom DSL.
+
+### Tolerance: why relative, global, and separate from exact predicates
+
+From `archive/v1:architecture/architecture.md`, "Tolerance model". The rules
+are `spec/geometry.md` §7–§8; these are the reasons.
+
+- **Not one absolute tolerance.** Floating-point error swings about seven
+  orders of magnitude across coordinates from 1e-5 to 1e5. A small constant
+  fails to recognise engine-made equal points at large scale (phantom slivers);
+  a large one snaps distinct small features together. That is OpenSCAD's
+  failure at unusual scales.
+- **Relative to local feature size, not to coordinates.** A 1 mm feature on a
+  part 1e6 from the origin must be compared at 1 mm, so `ref_scale` comes from
+  the local geometry (§7.1), never from coordinate magnitudes.
+- **Not per-entity (OpenCASCADE-style).** Per-entity tolerance serves
+  long-lived, evolving models, and it brings the pathology where tolerances
+  only grow. jefscad's comparisons are mostly between entities made by the same
+  operation, with correlated errors, which one global relative tolerance
+  handles. The trigger to reconsider: a real model that misclassifies because
+  a 1-ulp primitive vertex is compared against a 1e-8 intersection point.
+- **Tolerance and exact predicates are different tools.** Tolerance is a
+  deliberate decision to model two near things as one (coincidence, sliver
+  removal). A predicate must know a sign for certain, and tolerance makes it
+  worse exactly where it matters. The fix there is adaptive exact arithmetic
+  (Shewchuk-style) at the few sites that need it, not a pervasive numeric type.
+  v1 considered pervasive rounded-interval arithmetic and set it aside for this
+  reason; this code has no interval-arithmetic dependency. `spec/geometry.md`
+  §8 keeps the predicate signatures as the seam for that upgrade.
+
+### NURBS fallback: scope
+
+From `archive/v1:architecture/architecture.md`, "NURBS scope". `spec/geometry.md`
+§5 names the fallback (Tier 3) for an elliptic cone, ellipsoid or elliptic
+torus. When it is built:
+
+- **Only the engine creates NURBS surfaces**, as the image of a circular
+  surface under a non-uniform scale. Authors never construct one.
+- **So the type can be constrained:** a low-degree rational conic form with a
+  fixed structure. No author-supplied knot vectors, no knot insertion, no
+  control-point or weight editing.
+- **It is exact.** Rational NURBS represent conics exactly, so "a circle stays
+  a circle" holds through the fallback.
+- **STEP import is the case that would need general NURBS** (a
+  `b_spline_surface` of unknown origin). That is a separate, later problem
+  (`backlog.md`).
+
+## Decisions from the runs
+
 - **`Extrusion.profile` stores the profile `Curve2` inline** rather than a
   `Curve2Id`. This keeps `geom` independent of the b-rep arenas; the compiler
   still registers pcurves separately when needed. `geometry.md` names a
