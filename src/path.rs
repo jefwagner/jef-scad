@@ -568,14 +568,26 @@ fn representative_point(c: &Contour, diag: f64, tol: &Tolerance) -> Result<Point
 
 fn point_in_contour_approx(p: Point2, c: &Contour) -> bool {
     // Even-odd ray cast along +u over a 32-sample polyline per segment.
+    //
+    // The polyline is closed by construction: each segment continues from the
+    // previous segment's last sample instead of re-evaluating its own start,
+    // and the last sample joins the first. Adjacent segments can disagree at a
+    // joint by an ulp (curves translated or scaled separately, an arc ending
+    // at cos 2π, sin 2π); with an open polyline, a ray through such a joint
+    // counts one crossing too few or too many. The half-open crossing rule is
+    // exact for a closed polyline wherever the ray falls, including exactly at
+    // a vertex height, which is where a translated copy of the same glyph puts
+    // it ("11": the start of one "1" is level with the twin's vertex).
     let mut inside = false;
     let mut first: Option<Point2> = None;
-    let mut last = Point2::new(0.0, 0.0);
+    let mut prev = Point2::new(0.0, 0.0);
     for seg in &c.segments {
         let (t0, t1) = seg.domain();
         let n = 32;
-        let mut prev = seg.eval(t0);
-        first.get_or_insert(prev);
+        if first.is_none() {
+            prev = seg.eval(t0);
+            first = Some(prev);
+        }
         for i in 1..=n {
             let t = t0 + (t1 - t0) * i as f64 / n as f64;
             let cur = seg.eval(t);
@@ -584,12 +596,8 @@ fn point_in_contour_approx(p: Point2, c: &Contour) -> bool {
             }
             prev = cur;
         }
-        last = prev;
     }
-    // A contour closed only up to roundoff (an arc ending at cos 2π, sin 2π)
-    // has a gap of a few ulps between its last and first points; a ray passing
-    // through that gap must still count the crossing.
-    if first.is_some_and(|first| crosses_ray(p, last, first)) {
+    if first.is_some_and(|first| crosses_ray(p, prev, first)) {
         inside = !inside;
     }
     inside
@@ -969,5 +977,43 @@ mod tests {
         let nesting = p.validate_winding().unwrap();
         assert!(nesting[0].is_outer && !nesting[1].is_outer);
         assert!((p.area().unwrap() - 3.0 * pi).abs() < 1e-12);
+    }
+    #[test]
+    fn a_ray_through_an_ulp_gap_at_a_joint_still_counts_parity() {
+        // The ray from (0.5, 0) runs exactly level with the joint at y = 0 on
+        // the right-hand side, where the two segments miss each other by an
+        // ulp. The point is inside; an open polyline counted zero crossings.
+        let eps = f64::EPSILON;
+        let c = Contour {
+            start: Point2::new(0.0, -1.0),
+            segments: vec![
+                Curve2::line(Point2::new(0.0, -1.0), Point2::new(2.0, -1.0)),
+                Curve2::line(Point2::new(2.0, -1.0), Point2::new(2.0, eps)),
+                Curve2::line(Point2::new(2.0, 0.0), Point2::new(2.0, 1.0)),
+                Curve2::line(Point2::new(2.0, 1.0), Point2::new(0.0, 1.0)),
+                Curve2::line(Point2::new(0.0, 1.0), Point2::new(0.0, -1.0)),
+            ],
+            closed: true,
+        };
+        assert!(point_in_contour_approx(Point2::new(0.5, 0.0), &c));
+        assert!(!point_in_contour_approx(Point2::new(-0.5, 0.0), &c));
+    }
+
+    #[test]
+    fn repeated_glyphs_are_separate_outers_at_every_size() {
+        // "11": each "1" starts on a vertical edge, so its representative
+        // point's ray runs level with the twin's matching vertex.
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        for text in ["11", "111", "1111", "88"] {
+            for size in [0.05, 0.1, 0.3, 1.0, 1e-3, 1e3] {
+                let p = crate::font::text_path(&font, text, Some(size), 0.15).unwrap();
+                let nesting = p.validate_winding().unwrap();
+                let outers = nesting.iter().filter(|n| n.is_outer).count();
+                let glyphs = text.chars().count();
+                assert_eq!(outers, glyphs, "{text:?} at {size}");
+                assert_eq!(p.components().unwrap().len(), glyphs, "{text:?} at {size}");
+            }
+        }
     }
 }

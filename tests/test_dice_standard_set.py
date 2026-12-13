@@ -231,7 +231,6 @@ def test_union_of_the_glyph_tools_of_a_two_digit_label():
     assert mesh.is_watertight() and mesh.is_manifold()
 
 
-@pytest.mark.xfail(strict=True, reason=_NESTING)
 def test_repeated_glyph_splits_into_two_components():
     path = js.font_text(FONT, "11", target_size=0.3, margin=0.15)
     assert len(path.components()) == 2
