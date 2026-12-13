@@ -2669,7 +2669,7 @@ mod tests {
         let straight = cubic([a, (2.0, 1.0), (3.0, 0.0), b]);
         assert!(approx(
             straight.signed_area(),
-            0.5 * (1.0 * -1.0 - 2.0 * 4.0),
+            0.5 * Point2::new(1.0, 2.0).cross(Point2::new(4.0, -1.0)),
             1e-12
         ));
         // Degree-elevated quadratic: same area as the quadratic it came from.
