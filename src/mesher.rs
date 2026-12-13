@@ -749,6 +749,12 @@ impl<'a> MeshBuilder<'a> {
         {
             return Ok(None);
         }
+        // Both side columns must carry the same v samples as the grid; a face
+        // whose sides are sampled differently (a short edge on one side, a
+        // pole-to-equator meridian on the other) is not a structured patch.
+        if col_lo.len() != n_v + 1 || col_hi.len() != n_v + 1 {
+            return Ok(None);
+        }
         // A cone apex has no horizontal edge of its own: the collapsed row is
         // implied by the two seam endpoints.
         if row_lo.is_none() {
