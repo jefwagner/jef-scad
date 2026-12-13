@@ -1522,7 +1522,13 @@ fn plane_extrusion_cuts(
     let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
     let seg = ext.profile;
     let (s0, s1) = seg.domain();
-    let inside = |s: f64| {
+    // Inside-or-on-the-boundary (`loose`), or strictly inside both faces. As in
+    // `clip_line_to_faces`, a crossing with a face boundary is the middle of the
+    // tolerance band (the mean of the two band edges), not its outer edge, which
+    // lies up to 1e-9 of the face size outside the face: the cut's endpoint would
+    // then fail the face-domain test on its own pcurve, and miss the vertex where
+    // a ruling of a parallel wall meets the same boundary.
+    let verdict = |s: f64, strict: bool| {
         let q = seg.eval(s);
         let t = t_at(q);
         if t < -1e-9 || t > ext.height + 1e-9 {
@@ -1533,9 +1539,40 @@ fn plane_extrusion_cuts(
         let Some(uv_p) = project_to_surface(ctx.surface(ctx.face(fp).surface), p) else {
             return false;
         };
-        inside_face(ctx, fe, uv_r) && inside_face(ctx, fp, uv_p)
+        let ok = |f: FaceId, uv: Point2| {
+            let c = crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance);
+            if strict {
+                c == Containment::Inside
+            } else {
+                c != Containment::Outside
+            }
+        };
+        ok(fe, uv_r) && ok(fp, uv_p)
     };
+    let inside = |s: f64| verdict(s, false);
     const N: usize = 256;
+    let step = (s1 - s0) / N as f64;
+    let crossing = |lo0: f64, hi0: f64| {
+        let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
+            let side = verdict(lo, strict);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if verdict(mid, strict) == side {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let loose = bisect(false, lo0, hi0);
+        let (slo, shi) = ((lo0 - step).max(s0), (hi0 + step).min(s1));
+        if verdict(slo, true) != verdict(shi, true) {
+            0.5 * (loose + bisect(true, slo, shi))
+        } else {
+            loose
+        }
+    };
     let mut intervals = Vec::new();
     let mut prev_s = s0;
     let mut prev = inside(s0);
@@ -1544,17 +1581,7 @@ fn plane_extrusion_cuts(
         let s = s0 + (s1 - s0) * i as f64 / N as f64;
         let cur = inside(s);
         if cur != prev {
-            let mut lo = prev_s;
-            let mut hi = s;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                if inside(mid) == prev {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let boundary = 0.5 * (lo + hi);
+            let boundary = crossing(prev_s, s);
             if cur {
                 start = Some(boundary);
             } else if let Some(a) = start.take() {
@@ -3002,9 +3029,14 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
             for &cid in &ctx.loop_(*lid).coedges {
                 let e = ctx.edge(ctx.coedge(cid).edge);
                 let curve = ctx.curve3(e.curve);
-                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_)) {
-                    continue;
-                }
+                // A Bézier boundary (a glyph or other curved outline) is tested by
+                // point-in-face as a 16-chord polyline per segment, so the clipped
+                // endpoint can sit a chord's sag away from it: reach that far.
+                let reach = match curve {
+                    Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_) => reach,
+                    Curve3::Quad(_) | Curve3::Cubic(_) => reach.max(1e-2 * curve.bbox().diagonal()),
+                    Curve3::Numeric(_) => continue,
+                };
                 let (s, d) = curve.closest_point(p);
                 if d <= reach && best.as_ref().is_none_or(|b| d < b.2) {
                     best = Some((curve.clone(), s, d));

@@ -220,8 +220,10 @@ marcher:
   are contact, not a cut.
 - **A cap plane against a cylinder wall** whose section leaves the cap: the exact
   ellipse clipped to both faces, with each clipped endpoint moved onto the exact
-  crossing with the nearest circular or straight boundary edge
-  (`refine_to_boundary`), so it merges with the analytic cuts that end there.
+  crossing with the nearest circular, straight or Bézier boundary edge
+  (`refine_to_boundary`), so it merges with the analytic cuts that end there. A
+  Bézier edge is classified as a sampled polyline, so its reach is its chord
+  sag (1% of the edge's size) rather than 2e-3 of the conic's radius.
 
 A section that coincides with an *existing* edge reuses that edge. Region samples
 used for classification are chosen with distances measured in the unit-scaled uv box

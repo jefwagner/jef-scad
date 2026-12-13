@@ -86,6 +86,33 @@ CASES = {
         0.5 * math.sqrt(0.5) + (2 / 3 - (math.sqrt(0.5) - math.sqrt(0.5) ** 3 / 3)),
         False,
     ),
+    # S-EX-EX: parabolic wall against parabolic wall and against line walls.
+    "dome-dome": (
+        lambda k: js.extrude(_dome(k, 0.5, -0.25), 2 * k),
+        DOME_AREA,
+        _parabola_parabola_area(),
+        False,
+    ),
+    "cubic-dome-dome": (
+        lambda k: js.extrude(_dome(k, 0.5, -0.25, cubic=True), 2 * k),
+        DOME_AREA,
+        _parabola_parabola_area(),
+        True,
+    ),
+    # Parabolic wall against a cylinder (S-EX-CY, parallel axes).
+    "dome-cylinder": (
+        lambda k: js.cylinder(0.5 * k, 2 * k).translate(0.0, 1.0 * k, 0.0),
+        math.pi * 0.25,
+        _disc_dome_area(0.0, 1.0, 0.5),
+        False,
+    ),
+    # Parabolic wall against a circular arc wall (two arcs).
+    "dome-arc-wall": (
+        lambda k: js.extrude(_circle(k, 0.8, 0.5, 0.4), 2 * k),
+        math.pi * 0.16,
+        _disc_dome_area(0.8, 0.5, 0.4),
+        False,
+    ),
 }
 
 OPS = {

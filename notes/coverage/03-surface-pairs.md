@@ -11,13 +11,14 @@ Types: PL plane, WL line-profile extrusion wall (treated as PL via
 |  | PL/WL | EX (quad/cubic) | EX (arc) | CY | CO | SP |
 |---|---|---|---|---|---|---|
 | **PL/WL** | line, A ✅ | profile image, A ✅ | ellipse / circle arc, A ✅ (state 6) | see below | see below | see below |
-| **EX (quad/cubic)** | — | ❌ unsupported pair | ❌ | ❌ | ❌ | ❌ |
-| **EX (arc)** | — | — | ❌ | ❌ | ❌ | ❌ |
+| **EX (quad/cubic)** | — | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ❌ | ❌ |
+| **EX (arc)** | — | — | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ❌ | ❌ |
 | **CY** | — | — | — | N 🟡 | N 🟡 | N 🟡 |
 | **CO** | — | — | — | — | N 🟡 | N 🟡 |
 | **SP** | — | — | — | — | — | N 🟡 |
 
-Cells with ❌ in the EX rows fall through to
+"∥" is a pair with parallel ruling directions (S-EX-EX-RULED, below); a pair
+whose directions cross is still ❌. Cells with ❌ in the EX rows fall through to
 `unsupported("boolean: unsupported surface pair")` (or the arc-profile error).
 
 ## Plane with each surface
@@ -28,7 +29,7 @@ Cells with ❌ in the EX rows fall through to
 | S-PL-EXL | plane–wall (line profile) | line | via `planar_surface` → S-PL-PL | ✅ | `test_boolean_planar`, glyph tests |
 | S-PL-EXQ | plane–extrusion (quad/cubic profile) | same-degree Bézier image, or isoline | A `plane_extrusion_cuts` | ✅ ✅scale | `test_boolean_glyph`, `test_engrave_*`, `test_scale_robust` |
 | S-PL-EXA | plane–extrusion (arc profile) | ellipse / circle arc, clipped to both faces | A: the wall is treated as a cylinder (`ArcWall::cylinder`), `plane_cylinder_ellipse` + `plane_ellipse_clipped_cuts`; natural uv via `ProjectSurface::ArcWall` | ✅ ✅scale 1e-3, 1e3 (stadium, D, ring; side, end, join, caps, tilted, pockets) | `test_plane_arc_extrusion::test_plane_tool_on_arc_extrusion` (21 cases × 3 scales), `test_arc_extrusion_as_tool` |
-| S-PL-EXP | plane ∥ extrusion direction | rulings | A `plane_cylinder_rulings` for arc walls; ❌ still unsupported for quad/cubic profiles ("plane parallel to extrusion direction") | 🟡 arc ✅ | `test_plane_arc_extrusion` (straight-side, through-slab, pocket cases) |
+| S-PL-EXP | plane ∥ extrusion direction | rulings | A `plane_cylinder_rulings` for arc walls; `parallel_ruled_cuts` for quad/cubic profiles (2026-12-13) | ✅ ✅scale 1e-3, 1e3 | `test_plane_arc_extrusion` (straight-side, through-slab, pocket cases); `test_parallel_ruled_walls[dome-box-*]` (3 ops × 3 scales) |
 | S-PL-CY-O | plane–cylinder, oblique/perpendicular | ellipse / circle, clipped to both faces, seam-split | A `plane_cylinder_cuts` | ✅ ✅scale | `test_plane_curved` (cyl-* cases, ×1e-3/1e3) |
 | S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
 | S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cyl-tangent-box` |
@@ -67,7 +68,8 @@ Interior pockets (a closed section entirely inside one curved face):
 
 | ID | Pair | Status |
 |---|---|---|
-| S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls) | ❌ unsupported surface pair |
+| S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls), crossing directions | ❌ unsupported surface pair |
+| S-EX-EX-RULED | parallel ruled walls: quad/cubic wall against a quad/cubic, line, arc or elliptical wall, a cylinder, or a plane ∋ the direction | rulings through the 2D crossings of the cross-sections (`parallel_ruled_cuts`, `src/section2d.rs`; spec §3.2 "Parallel ruled walls"); tangent = contact; overlapping curved walls a named error | ✅ ×3 scales `test_parallel_ruled_walls` (dome-dome, cubic-dome-dome, dome-cylinder, dome-arc-wall, dome-box; 3 ops; two-glyph tool unions "10", "60", "00", "69"); `section2d` unit tests; the dice xfails d12 oblique, d100 regular and the two-digit tool union (2026-12-13) |
 | S-EX-EX-PAR | elliptic/circular walls with parallel axes | rulings (`parallel_wall_rulings`); equal walls = same surface | ✅ ×3 scales `test_ellipse_pairs` |
 | S-PL-EXE | plane–elliptical wall | exact ellipse via conjugate semi-diameters | ✅ ×3 scales `test_plane_ellipse_extrusion` (tangent-top xfail) |
 | S-EX-CY / CO / SP | curved extrusion with an analytic quadric | ❌ unsupported surface pair |
