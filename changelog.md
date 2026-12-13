@@ -3,6 +3,27 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-13 — multi-digit dice labels engrave; three exact bugs fixed
+
+Goal: control `dispatch/jefscad/goal-2026-12-13-multi-digit-labels.md`
+(copied to `notes/goal-2026-12-13-multi-digit-labels.md`), run on
+`agent/2026-12-13-multi-digit-labels`; summary in
+`notes/unsupervised-2026-12-13-multi-digit-labels.md`. Roadmap items 1–2.
+
+- **Three small exact bugs:** the cubic Bézier signed area (coefficient
+  order); "11" nested as a hole (the nesting ray ran level with the twin's
+  vertex through an ulp gap in the sampled outline); a mesher panic on a
+  sphere minus a box in a rotated frame (an unchecked index).
+- **Booleans between parallel ruled walls:** extrusions of any profile,
+  cylinders and planes sharing a direction meet in rulings through the 2D
+  crossings of their cross-sections (`src/section2d.rs`; spec §3.2). With it,
+  exact endpoints where such cuts meet curved outlines, and refinement of
+  trimmed Bézier walls in the mesher.
+- **Dice:** all seven standard dice, regular and sheared, two sizes,
+  multi-digit labels included, engrave into correct solids (28 of 28 probe
+  runs, `notes/dice-2026-12-multi-digit.md`). 7 strict xfails unmarked.
+  Next: mesh quality (sliver caps), then print-ready dice.
+
 ## 2026-12-13 — renamed to jefscad; state evaluated, roadmap refreshed
 
 Brief: control `dispatch/jefscad/brief-2026-12-12-rename-and-evaluate.md`

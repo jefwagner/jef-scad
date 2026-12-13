@@ -28,19 +28,22 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-13):** the code is the agent-built rewrite formerly called
-jefscad2, absorbed as the primary line on 2026-12-12 and renamed `jefscad`; the
-hand-written v1 is at the tag `archive/v1`. About 32k lines of Rust; `cargo
-test` 222 passed / 2 ignored, `pytest` 2402 passed, 42 skipped, 29 xfailed, 1
-xpassed. An evaluation from code and tests (`notes/state-2026-12.md`) found
-planar, curved and coincident booleans, revolve and torus, non-uniform scale of
-cylinders and extrusions, and STEP export working; single-glyph dice (d4–d10,
-d12) engrave into correct solids on regular and oblique blanks, but multi-digit
-labels fail (no boolean between parallel curved extrusions; a repeated glyph
-nested as a hole), and every die's caps mesh with slivers. Five kernel bugs
-are in `backlog.md` with minimal cases. Next (`notes/remaining-work.md`): the
-three small exact bugs (cubic signed area, "11" nesting, a mesher panic), then
-multi-digit labels, then mesh quality — together, print-ready dice.
+**Status (2026-12-13, after the multi-digit run):** the code is the
+agent-built rewrite formerly called jefscad2, absorbed as the primary line on
+2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
+`archive/v1`. About 33k lines of Rust; `cargo test` 231 passed / 2 ignored,
+`pytest` 2491 passed, 38 skipped, 22 xfailed, 1 xpassed. The evaluation
+(`notes/state-2026-12.md`) found planar, curved and coincident booleans,
+revolve and torus, non-uniform scale of cylinders and extrusions, and STEP
+export working. The run `agent/2026-12-13-multi-digit-labels` then fixed the
+three small exact bugs (cubic signed area, "11" nesting, a mesher panic) and
+added booleans between parallel ruled walls (any profile, cylinders, planes
+containing the direction): every die of the standard set, d4–d20 and d100
+(00–90), regular and oblique, engraves its labels, multi-digit ones included,
+into a correct solid (`notes/dice-2026-12-multi-digit.md`: 28 of 28 probe runs;
+no xfails left in `tests/test_dice_standard_set.py`). Every die's caps still
+mesh with slivers. Next (`notes/remaining-work.md`): mesh quality for printing,
+which needs a threshold agreed with jef, and with it print-ready dice.
 
 ## System layout
 

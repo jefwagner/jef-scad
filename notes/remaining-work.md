@@ -1,11 +1,13 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-13, rewritten from the evaluation `notes/state-2026-12.md`
-(brief `brief-2026-12-12-rename-and-evaluate`). Each status below cites the
-report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 222 passed / 2 ignored; `pytest` 2402 passed, 42 skipped,
-29 xfailed, 1 xpassed (~4 min).
+Last updated: 2026-12-13, after the run `agent/2026-12-13-multi-digit-labels`
+(order items 1–2 landed: `notes/unsupervised-2026-12-13-multi-digit-labels.md`,
+`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
+`notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
+status below cites the report item that holds its evidence, as "(state N)".  
+Baseline: `cargo test` 231 passed / 2 ignored; `pytest` 2491 passed, 38 skipped,
+22 xfailed, 1 xpassed (~5 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -28,53 +30,47 @@ Definitions:
 
 ## Suggested order
 
-Agreed with jef, 2026-12-13. Items 1–3 together are "print-ready dice".
+Agreed with jef, 2026-12-13. The first two items of that order (the three small
+exact bugs; multi-digit dice labels) landed the same day (Completed, below);
+mesh quality is what remains of "print-ready dice".
 
-1. **Three small, exact bugs** (`backlog.md`), each pinned by a test: cubic
-   Bézier signed area (`tests/test_path_area.py`, strict xfails); a repeated
-   glyph nested as a hole, "11" (`test_repeated_glyph_splits_into_two_components`,
-   strict xfail); the mesher panic on a sphere minus a box in a rotated frame.
-2. **Multi-digit dice labels — the MVP blocker:** the boolean between parallel
-   extrusions with curved walls (S-EX-EX for glyph walls), including "plane
-   parallel to extrusion direction" for quad/cubic profiles (S-PL-EXP). Done
-   when the strict xfails `test_d12_oblique_engraves`, `test_d100_regular_engraves`
-   and `test_union_of_the_glyph_tools_of_a_two_digit_label` flip (state 2).
-3. **Mesh quality for printing:** caps mesh with minimum angles near 0°
-   (state 2). Try `Mesh.refine`; agree a threshold and pin it in a test; decide
-   whether a real d4 (three numbers per face) is in scope.
-4. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
+1. **Mesh quality for printing:** caps mesh with minimum angles near 0°
+   (state 2; unchanged by the multi-digit run, `notes/dice-2026-12-multi-digit.md`).
+   Try `Mesh.refine`; agree a threshold and pin it in a test; decide whether a
+   real d4 (three numbers per face) is in scope.
+2. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
    `backlog.md`), next to the dice path; with jef's approval, make the transform
    test's oracle stop swallowing panics and give `test_boolean_errors` a new
    failing input.
-5. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
+3. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
    xfails (state 1c).
-6. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
+4. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
    xfails, and the two extreme-scale xfails (state 1c).
-7. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
+5. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
    (state 3).
-8. **Surface breadth:** the general `Revolution` surface, then the constrained
+6. **Surface breadth:** the general `Revolution` surface, then the constrained
    NURBS fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
-9. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
+7. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
    any time), then the Tier 3 surfaces and `Mesh` export (state 4).
-10. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
-    `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
+8. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
+   `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
 
 
 ## Open work
 
 ### Dice MVP
 
-- **Partial — single-glyph dice work; multi-digit labels do not** (state 2).
-  d4, d6, d8, d10 and d12 regular engrave into closed, consistently oriented
-  single solids with the expected volume, on regular and sheared blanks, at the
-  auto-fit and a small explicit size, in any order
-  (`tests/test_dice_standard_set.py`). Multi-digit labels fail on 3 of 6
-  die/blank pairs at auto size and 5 of 6 at the small size, for two separate
-  reasons: no boolean between parallel curved extrusions (order item 2), and a
-  repeated glyph nested as a hole (order item 1).
+- **Done — single- and multi-digit labels engrave** (Completed, below). All
+  seven dice (d4–d20, d100), regular and oblique, auto and small size, engrave
+  into closed, manifold single solids with the expected volume
+  (`notes/dice-2026-12-multi-digit.md`, 28 of 28 `one` runs OK, against 20 in
+  the evaluation;
+  `tests/test_dice_standard_set.py`, no xfails left).
 - **Open — mesh quality** (state 2). Every die's caps mesh closed and manifold,
-  but the smallest triangle angle is 0.000–0.021° (default mesh) and 0.15–1.6°
-  (`mesh(delaunay=True)`). `Mesh.refine` not yet tried; no threshold agreed.
+  but the smallest triangle angle is 0.000–0.016° with the default mesh and
+  0.104–1.6° with `mesh(delaunay=True)` over the 28 probe runs
+  (`notes/dice-2026-12-multi-digit.md`). `Mesh.refine` not yet tried;
+  no threshold agreed. Order item 1.
 - **Open decision — a real d4** carries three numbers per face; the probe used
   one (state 2).
 - The earlier claim that multi-island engraving is sensitive to the order of
@@ -83,10 +79,11 @@ Agreed with jef, 2026-12-13. Items 1–3 together are "print-ready dice".
 
 ### Kernel bugs found by the evaluation
 
-All in `backlog.md` with a minimal case: cubic Bézier signed area (state 5);
-"11" nesting (state 2); a mesher panic, unions of mirrored primitives, and
+Open, in `backlog.md` with a minimal case: unions of mirrored primitives and
 coincident unions in a rotated frame (state 1d); the transform test's oracle
 swallowing panics and `test_boolean_errors` without a failing input (state 1d).
+Fixed 2026-12-13 (Completed): cubic Bézier signed area, "11" nesting, the
+mesher panic.
 
 ### Booleans: surface–surface intersections (track 4)
 
@@ -94,9 +91,9 @@ swallowing panics and `test_boolean_errors` without a failing input (state 1d).
   pair" for curved glyph walls and elliptical walls alike (state 3;
   `notes/probes-2026-12/ssi_probe.py`,
   `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`).
-- **Partial — extrusion × extrusion (non-planar):** parallel elliptical walls work
-  (`test_ellipse_pairs`, 3 scales); curved glyph walls do not — the dice
-  blocker (state 2, 3).
+- **Partial — extrusion × extrusion (non-planar):** parallel walls of any profile
+  work (Completed); walls whose directions cross are still an "unsupported
+  surface pair" (no case needs them yet).
 - **Partial — curved × curved (numeric):** everyday positions pass at three
   scales; open are a section tangent to a sphere's seam and a tool through or
   near a cone apex (state 1c, 3).
@@ -138,6 +135,34 @@ swallowing panics and `test_boolean_errors` without a failing input (state 1d).
 
 ## Completed
 
+Landed in the run `agent/2026-12-13-multi-digit-labels` (2026-12-13), with
+evidence:
+
+- **Cubic Bézier signed area** — `cubic_power` returned its coefficients in the
+  wrong order; `tests/test_path_area.py` (marks removed), Rust
+  `cubic_signed_area_matches_the_closed_form`.
+- **A repeated glyph nested as a hole ("11")** — the nesting ray ran level with
+  the twin glyph's vertex through a 1-ulp gap in the sampled outline; the
+  outline is now closed by construction. `test_repeated_glyph_splits_into_two_components`
+  (mark removed), `tests/test_repeated_glyphs.py` ("11", "111", "1111" at
+  0.05–1.0), Rust `repeated_glyphs_are_separate_outers_at_every_size`.
+- **The mesher panic** on a sphere minus a box built in a rotated frame — an
+  unchecked index in the structured-patch path;
+  `tests/test_rotated_sphere_minus_box.py` (3 angles); the four `sphere-minus-box`
+  oracle skips in `test_boolean_transform` now run and pass (skips 42 → 38).
+- **Booleans between parallel ruled walls** (S-EX-EX-RULED, S-PL-EXP for
+  quad/cubic profiles) — rulings through the 2D crossings of the cross-sections
+  (`src/section2d.rs`, `parallel_ruled_cuts`; spec `boolean-ops.md` §3.2
+  "Parallel ruled walls"; `notes/spec-decisions.md`). With it, three fixes on
+  the paths the rulings meet: clipped plane–extrusion endpoints at the middle of
+  the tolerance band, `refine_to_boundary` onto Bézier edges, and refinement of
+  trimmed Bézier walls in the mesher. `tests/test_parallel_ruled_walls.py`
+  (5 wall pairs × 3 ops × 3 scales, 4 two-glyph tool unions × 3 scales).
+- **Multi-digit dice labels** — `test_d12_oblique_engraves`,
+  `test_d100_regular_engraves`, `test_d20_regular_engraves`,
+  `test_union_of_the_glyph_tools_of_a_two_digit_label` (marks removed); the dice
+  probe, all 28 `one` runs OK (`notes/dice-2026-12-multi-digit.md`).
+
 Found done by the evaluation (2026-12-13), with evidence:
 
 - **Plane–plane, plane–extrusion (line, quad, cubic, arc), plane–cylinder /
@@ -154,7 +179,8 @@ Found done by the evaluation (2026-12-13), with evidence:
   spheres, cones and oblique maps are named errors (state 4).
 - **STEP export (AP242)** — `tests/test_step_export.py`, 118 tests, a 32-part
   corpus at three scales; numeric curves a named error (state 4).
-- **Single-glyph polytope dice** — `tests/test_dice_standard_set.py` (state 2).
+- **Single-glyph polytope dice** — `tests/test_dice_standard_set.py` (state 2);
+  multi-digit since the run above.
 - **Transform of a boolean or select result** — partial: mapping a result works
   (`test_boolean_transform`); building in a rotated or mirrored frame has the
   bugs above (state 1d, 6).

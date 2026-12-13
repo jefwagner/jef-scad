@@ -9,7 +9,9 @@ and the bugs it schedules. Triaged 2026-12-13 against `notes/state-2026-12.md`.
 Each has a minimal case. No kernel change was made in the evaluation
 (decision 4 of the brief).
 
-- [ ] **Cubic Bézier signed area is wrong** (state 5). A closed contour
+- [x] **Cubic Bézier signed area is wrong** (state 5). Fixed 2026-12-13:
+      `cubic_power` returned its coefficients highest power first; the
+      integration read them lowest first. Marks removed. Was: a closed contour
       (0, 0) → (3, 0) over the controls (0, 2) and (3, 2), closed by the base
       line, has area −3.6; `Path2D.area()` gives +9.0, and −6.3 for the
       reverse. Lines and quadratics are exact. `Curve2::signed_area`, cubic
@@ -17,7 +19,11 @@ Each has a minimal case. No kernel change was made in the evaluation
       `cubic_to` paths and CFF/OpenType fonts can be misoriented. Pinned:
       `tests/test_path_area.py` (strict xfails). v1 had a 2× bug here too
       (`archive/v1:backlog.md`).
-- [ ] **A repeated glyph is nested as a hole** (state 2).
+- [x] **A repeated glyph is nested as a hole** (state 2). Fixed 2026-12-13:
+      the hypothesis held, refined. The ray runs level with the twin's
+      vertex, and the sampled outline was open there by an ulp; it is now
+      closed by construction (`point_in_contour_approx`). Marks removed;
+      `tests/test_repeated_glyphs.py`. Was:
       `js.font_text("tests/data/DejaVuSans.ttf", "11", target_size=0.3,
       margin=0.15).components()` gives 1 component (2 at size 1.0); extruding
       it fails with "contour 1 winding does not match nesting". Hypothesis, not
@@ -26,7 +32,9 @@ Each has a minimal case. No kernel change was made in the evaluation
       `src/path.rs:551`) through the matching vertex of the other, identical
       glyph. Pinned: `test_repeated_glyph_splits_into_two_components`,
       `test_d20_regular_engraves` (strict xfails).
-- [ ] **A mesher panic** (state 1d). `js.difference(js.sphere(1.0).rotate_z(0.7),
+- [x] **A mesher panic** (state 1d). Fixed 2026-12-13: an unchecked index
+      in the structured-patch path (the b-rep was sound);
+      `tests/test_rotated_sphere_minus_box.py`. Was: `js.difference(js.sphere(1.0).rotate_z(0.7),
       js.cuboid(2, 2, 2).rotate_z(0.7)).mesh()` panics at
       `src/mesher.rs:765` (`MeshBuilder::mesh_face`, "index out of bounds: the
       len is 2 but the index is 16"); rotating only one operand works.

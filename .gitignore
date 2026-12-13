@@ -21,3 +21,5 @@ notes/__marimo__/
 .devcontainer/.env
 .devcontainer/.pi-env
 
+# Agent worktrees (unsupervised runs)
+worktree/

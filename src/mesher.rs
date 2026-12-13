@@ -462,13 +462,14 @@ impl<'a> MeshBuilder<'a> {
         // clipping gives a coarse triangulation; first clean its diagonals in
         // the face UV chart, then split those faces at their uv centroids,
         // leaving shared boundary edges untouched.
-        // An arc-profile wall is a piece of a cylinder and is treated like one
-        // when it is trimmed (a partial-height region): ear clipping alone
-        // would leave chords across the curved wall.
+        // A curved-profile wall (arc, ellipse, quadratic or cubic) is treated
+        // like a cylinder when it is trimmed (a partial-height region, or a
+        // hole where a parallel wall crossed it): ear clipping alone would
+        // leave chords across the curved wall.
         let trimmed_arc_wall = !used_strip
             && matches!(
                 surface,
-                crate::geom::Surface::Extrusion(e) if matches!(e.profile, crate::geom::Profile2::Arc(_) | crate::geom::Profile2::Ellipse(_))
+                crate::geom::Surface::Extrusion(e) if !matches!(e.profile, crate::geom::Profile2::Line(_))
             );
         if !used_standard_patch
             && (trimmed_arc_wall
@@ -489,7 +490,11 @@ impl<'a> MeshBuilder<'a> {
                         crate::geom::Profile2::Arc(a) => a.radius.abs(),
                         // mean radius of the ellipse: the chart's u is the eccentric anomaly
                         crate::geom::Profile2::Ellipse(e) => 0.5 * (e.rx + e.ry),
-                        _ => 1.0,
+                        // u is the Bézier parameter in [0, 1]: scale by the length.
+                        crate::geom::Profile2::Quad(_) | crate::geom::Profile2::Cubic(_) => {
+                            e.profile.as_curve2().length_estimate()
+                        }
+                        crate::geom::Profile2::Line(_) => 1.0,
                     },
                     // A cone's circumference grows with `v`: use its mean radius.
                     crate::geom::Surface::Cone(c) => {
@@ -747,6 +752,12 @@ impl<'a> MeshBuilder<'a> {
         if let Some(row) = row_hi.as_ref()
             && !fill_row(&mut grid, n_v, row)
         {
+            return Ok(None);
+        }
+        // Both side columns must carry the same v samples as the grid; a face
+        // whose sides are sampled differently (a short edge on one side, a
+        // pole-to-equator meridian on the other) is not a structured patch.
+        if col_lo.len() != n_v + 1 || col_hi.len() != n_v + 1 {
             return Ok(None);
         }
         // A cone apex has no horizontal edge of its own: the collapsed row is

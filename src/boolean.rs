@@ -22,6 +22,7 @@ use crate::geom::{
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::pip2d::{self, Containment};
 use crate::pis;
+use crate::section2d::Section;
 use crate::tolerance::Tolerance;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -527,6 +528,10 @@ fn boolean_core(
                 && ca.axis.cross(cb.axis).length() <= 1e-9
             {
                 parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
+            } else if let (Some(da), Some(db)) = (ruling_dir(&surf_a), ruling_dir(&surf_b))
+                && da.cross(db).length() <= 1e-9 * da.length() * db.length()
+            {
+                parallel_ruled_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else if let Some(circles) = coaxial_revolved_circles(&surf_a, &surf_b, snap) {
                 if std::env::var("JEF_DEBUG").is_ok() {
                     eprintln!("COAXIAL {fa:?} {fb:?} circles={circles:?}");
@@ -1506,14 +1511,24 @@ fn plane_extrusion_cuts(
     let n = plane.normal();
     let c = n.dot(ext.dir);
     if c.abs() <= 1e-12 {
-        return unsupported("boolean: plane parallel to extrusion direction");
+        // The plane contains the extrusion direction: it meets the wall in
+        // rulings through the crossings of its trace with the profile.
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        let surf_e = *ctx.surface(ctx.face(fe).surface);
+        return parallel_ruled_cuts(ctx, fp, fe, &surf_p, &surf_e, snap, cuts);
     }
     let d = n.dot(plane.p0);
     let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;
     let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
     let seg = ext.profile;
     let (s0, s1) = seg.domain();
-    let inside = |s: f64| {
+    // Inside-or-on-the-boundary (`loose`), or strictly inside both faces. As in
+    // `clip_line_to_faces`, a crossing with a face boundary is the middle of the
+    // tolerance band (the mean of the two band edges), not its outer edge, which
+    // lies up to 1e-9 of the face size outside the face: the cut's endpoint would
+    // then fail the face-domain test on its own pcurve, and miss the vertex where
+    // a ruling of a parallel wall meets the same boundary.
+    let verdict = |s: f64, strict: bool| {
         let q = seg.eval(s);
         let t = t_at(q);
         if t < -1e-9 || t > ext.height + 1e-9 {
@@ -1524,9 +1539,40 @@ fn plane_extrusion_cuts(
         let Some(uv_p) = project_to_surface(ctx.surface(ctx.face(fp).surface), p) else {
             return false;
         };
-        inside_face(ctx, fe, uv_r) && inside_face(ctx, fp, uv_p)
+        let ok = |f: FaceId, uv: Point2| {
+            let c = crate::brep::point_in_face(ctx, f, uv, &ctx.tolerance);
+            if strict {
+                c == Containment::Inside
+            } else {
+                c != Containment::Outside
+            }
+        };
+        ok(fe, uv_r) && ok(fp, uv_p)
     };
+    let inside = |s: f64| verdict(s, false);
     const N: usize = 256;
+    let step = (s1 - s0) / N as f64;
+    let crossing = |lo0: f64, hi0: f64| {
+        let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
+            let side = verdict(lo, strict);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if verdict(mid, strict) == side {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let loose = bisect(false, lo0, hi0);
+        let (slo, shi) = ((lo0 - step).max(s0), (hi0 + step).min(s1));
+        if verdict(slo, true) != verdict(shi, true) {
+            0.5 * (loose + bisect(true, slo, shi))
+        } else {
+            loose
+        }
+    };
     let mut intervals = Vec::new();
     let mut prev_s = s0;
     let mut prev = inside(s0);
@@ -1535,17 +1581,7 @@ fn plane_extrusion_cuts(
         let s = s0 + (s1 - s0) * i as f64 / N as f64;
         let cur = inside(s);
         if cur != prev {
-            let mut lo = prev_s;
-            let mut hi = s;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                if inside(mid) == prev {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let boundary = 0.5 * (lo + hi);
+            let boundary = crossing(prev_s, s);
             if cur {
                 start = Some(boundary);
             } else if let Some(a) = start.take() {
@@ -2508,6 +2544,147 @@ fn parallel_wall_rulings(
     Ok(())
 }
 
+/// The ruling direction of a wall swept along a line: an extrusion of any
+/// profile or a cylinder. (A plane contains every direction in it; it enters
+/// `parallel_ruled_cuts` from `plane_extrusion_cuts`.)
+fn ruling_dir(surface: &Surface) -> Option<Point3> {
+    match surface {
+        Surface::Extrusion(e) => Some(e.dir),
+        Surface::Cylinder(c) => Some(c.axis),
+        _ => None,
+    }
+}
+
+/// An orthonormal frame of the plane perpendicular to a ruling direction.
+struct SectionFrame {
+    origin: Point3,
+    e1: Point3,
+    e2: Point3,
+}
+
+impl SectionFrame {
+    fn new(origin: Point3, dir: Point3) -> Option<Self> {
+        let dir = dir.normalize()?;
+        let probe = if dir.x.abs() < 0.9 {
+            Point3::new(1.0, 0.0, 0.0)
+        } else {
+            Point3::new(0.0, 1.0, 0.0)
+        };
+        let e1 = (probe - dir * probe.dot(dir)).normalize()?;
+        let e2 = dir.cross(e1);
+        Some(Self { origin, e1, e2 })
+    }
+
+    fn point(&self, p: Point3) -> Point2 {
+        let r = p - self.origin;
+        Point2::new(r.dot(self.e1), r.dot(self.e2))
+    }
+
+    fn vector(&self, v: Point3) -> Point2 {
+        Point2::new(v.dot(self.e1), v.dot(self.e2))
+    }
+
+    fn lift(&self, q: Point2) -> Point3 {
+        self.origin + self.e1 * q.u + self.e2 * q.v
+    }
+}
+
+/// The cross-section of a ruled wall (or of a plane containing the ruling
+/// direction) in `frame`. Projection along the direction is affine: a Bézier
+/// profile stays a Bézier, a circular or elliptical arc becomes a conic given
+/// by conjugate semi-diameters.
+fn ruled_section(surface: &Surface, frame: &SectionFrame, dir: Point3) -> Option<Section> {
+    use crate::geom::Profile2;
+    match surface {
+        Surface::Plane(pl) => Some(Section::Line {
+            p: frame.point(pl.p0),
+            d: frame.vector(pl.normal().cross(dir)),
+        }),
+        Surface::Extrusion(e) => {
+            let at = |q: Point2| frame.point(e.point2(q));
+            let along = |q: Point2| frame.vector(e.u_dir * q.u + e.v_dir * q.v);
+            Some(match e.profile {
+                Profile2::Line(l) => Section::Bezier(vec![at(l.p0), at(l.p1)]),
+                Profile2::Quad(q) => Section::Bezier(vec![at(q.p0), at(q.p1), at(q.p2)]),
+                Profile2::Cubic(c) => Section::Bezier(vec![at(c.p0), at(c.p1), at(c.p2), at(c.p3)]),
+                Profile2::Arc(a) => Section::Conic {
+                    c: at(a.center),
+                    a: along(Point2::new(a.radius, 0.0)),
+                    b: along(Point2::new(0.0, a.radius)),
+                },
+                Profile2::Ellipse(el) => {
+                    let (ex, ey) = el.axes();
+                    Section::Conic {
+                        c: at(el.center),
+                        a: along(ex * el.rx),
+                        b: along(ey * el.ry),
+                    }
+                }
+            })
+        }
+        Surface::Cylinder(c) => Some(Section::Conic {
+            c: frame.point(c.p0),
+            a: frame.vector(c.ref_dir * c.radius),
+            b: frame.vector(c.axis.cross(c.ref_dir) * c.radius),
+        }),
+        _ => None,
+    }
+}
+
+/// Two ruled walls with a common direction (extrusions of any profile,
+/// cylinders, or a plane containing the direction) meet only in rulings, one
+/// through each transversal crossing of their cross-sections
+/// (`section2d::crossings`). Each ruling is clipped to both faces and added as
+/// a line cut. Tangent sections touch along a ruling, which is contact, not a
+/// cut; sections that overlap along a stretch are coincident walls, not
+/// implemented here (a named error).
+fn parallel_ruled_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let Some(dir) = ruling_dir(surf_a)
+        .or_else(|| ruling_dir(surf_b))
+        .and_then(|d| d.normalize())
+    else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let boxes = ctx.face_bbox(fa).union(&ctx.face_bbox(fb));
+    let scene = boxes.diagonal().max(crate::tolerance::MIN_SCALE);
+    let Some(frame) = SectionFrame::new(boxes.min.lerp(boxes.max, 0.5), dir) else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let (Some(sa), Some(sb)) = (
+        ruled_section(surf_a, &frame, dir),
+        ruled_section(surf_b, &frame, dir),
+    ) else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let Ok(points) = crate::section2d::crossings(&sa, &sb, scene) else {
+        return unsupported(
+            "boolean: coincident walls with curved profiles (parallel extrusions whose \
+             profiles overlap along a stretch) are not implemented",
+        );
+    };
+    let tol = ctx.tolerance;
+    for q in points {
+        let origin = frame.lift(q);
+        for (t0, t1) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
+            let p0 = origin + dir * t0;
+            let p1 = origin + dir * t1;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
 /// Two cylinders with parallel axes meet in at most two straight lines (the
 /// intersection of two circles, swept along the axis). Each line is clipped to
 /// both face domains and added as a line cut; tangent circles touch along a
@@ -2852,9 +3029,14 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
             for &cid in &ctx.loop_(*lid).coedges {
                 let e = ctx.edge(ctx.coedge(cid).edge);
                 let curve = ctx.curve3(e.curve);
-                if !matches!(curve, Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_)) {
-                    continue;
-                }
+                // A Bézier boundary (a glyph or other curved outline) is tested by
+                // point-in-face as a 16-chord polyline per segment, so the clipped
+                // endpoint can sit a chord's sag away from it: reach that far.
+                let reach = match curve {
+                    Curve3::Arc(_) | Curve3::Line(_) | Curve3::Ssi(_) => reach,
+                    Curve3::Quad(_) | Curve3::Cubic(_) => reach.max(1e-2 * curve.bbox().diagonal()),
+                    Curve3::Numeric(_) => continue,
+                };
                 let (s, d) = curve.closest_point(p);
                 if d <= reach && best.as_ref().is_none_or(|b| d < b.2) {
                     best = Some((curve.clone(), s, d));

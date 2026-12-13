@@ -473,12 +473,15 @@ fn quad_power(p0: f64, p1: f64, p2: f64) -> (f64, f64, f64) {
     (p0 - 2.0 * p1 + p2, 2.0 * (p1 - p0), p0)
 }
 
+/// Power-basis coefficients of a cubic Bézier, lowest power first
+/// (`[c0, c1, c2, c3]` for `c0 + c1 t + c2 t² + c3 t³`), the order
+/// `poly_derivative` and `poly_mul` use.
 fn cubic_power(p0: f64, p1: f64, p2: f64, p3: f64) -> [f64; 4] {
     [
-        -p0 + 3.0 * p1 - 3.0 * p2 + p3,
-        3.0 * p0 - 6.0 * p1 + 3.0 * p2,
-        -3.0 * p0 + 3.0 * p1,
         p0,
+        -3.0 * p0 + 3.0 * p1,
+        3.0 * p0 - 6.0 * p1 + 3.0 * p2,
+        -p0 + 3.0 * p1 - 3.0 * p2 + p3,
     ]
 }
 
@@ -2637,6 +2640,46 @@ mod tests {
 
     fn approx(a: f64, b: f64, eps: f64) -> bool {
         (a - b).abs() <= eps
+    }
+
+    fn cubic(p: [(f64, f64); 4]) -> Curve2 {
+        let [p0, p1, p2, p3] = p.map(|(u, v)| Point2::new(u, v));
+        Curve2::Cubic(CubicBezier2 { p0, p1, p2, p3 })
+    }
+
+    #[test]
+    fn cubic_signed_area_matches_the_closed_form() {
+        // (0,0) -> (3,0) over (0,2), (3,2): x = 9t² - 6t³, y = 6t(1-t).
+        // Closed by the base line (zero contribution on y = 0), the contour
+        // encloses ∫ y dx = 108/30 = 3.6, traversed clockwise.
+        let cw = cubic([(0.0, 0.0), (0.0, 2.0), (3.0, 2.0), (3.0, 0.0)]);
+        assert!(
+            approx(cw.signed_area(), -3.6, 1e-12),
+            "{}",
+            cw.signed_area()
+        );
+        let ccw = cubic([(3.0, 0.0), (3.0, 2.0), (0.0, 2.0), (0.0, 0.0)]);
+        assert!(
+            approx(ccw.signed_area(), 3.6, 1e-12),
+            "{}",
+            ccw.signed_area()
+        );
+        // A cubic that is a straight line contributes exactly ½ p0 × p3.
+        let (a, b) = ((1.0, 2.0), (4.0, -1.0));
+        let straight = cubic([a, (2.0, 1.0), (3.0, 0.0), b]);
+        assert!(approx(
+            straight.signed_area(),
+            0.5 * Point2::new(1.0, 2.0).cross(Point2::new(4.0, -1.0)),
+            1e-12
+        ));
+        // Degree-elevated quadratic: same area as the quadratic it came from.
+        let q = Curve2::Quad(QuadBezier2 {
+            p0: Point2::new(3.0, 0.0),
+            p1: Point2::new(1.5, 2.0),
+            p2: Point2::new(0.0, 0.0),
+        });
+        let elev = cubic([(3.0, 0.0), (2.0, 4.0 / 3.0), (1.0, 4.0 / 3.0), (0.0, 0.0)]);
+        assert!(approx(elev.signed_area(), q.signed_area(), 1e-12));
     }
 
     #[test]
