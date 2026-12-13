@@ -11,7 +11,7 @@ the docs refresh from `notes/state-2026-12.md` with jef's verdicts, on
       "partial overlap of curved outlines is unsupported". Done when `pytest`
       gives 2402 passed, 42 skipped, 29 xfailed, 1 xpassed (only
       `ell-tangent-top-0.001` left).
-- [ ] **Rewrite the roadmap and the backlog from the report**:
+- [x] **Rewrite the roadmap and the backlog from the report**:
       `notes/remaining-work.md` with done items in the completed section and
       their evidence, open items with what's known, and the agreed Suggested
       order (1 small exact bugs … 10 docs); `backlog.md` with the rename entry

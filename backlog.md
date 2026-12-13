@@ -1,23 +1,70 @@
 # backlog
 
 Raw ideas and mid-session discoveries, triaged in planning (`tdd-plan`). The
-roadmap is `notes/remaining-work.md`; this file holds what isn't on it yet.
+roadmap is `notes/remaining-work.md`; this file holds what isn't on it yet,
+and the bugs it schedules. Triaged 2026-12-13 against `notes/state-2026-12.md`.
 
-- [ ] **Rename `jefscad2` → `jefscad`** in crate, package and import names
-      (absorb brief, decision 6; a separate item after the merge). Where it
-      shows: `Cargo.toml` package `jefscad2`, the `src/lib.rs` doc header,
-      `spec/index.md`'s title, and `pyproject.toml`'s project name
-      (`workspace`). The Python import is already `jefscad`.
+## Bugs found by the evaluation
+
+Each has a minimal case. No kernel change was made in the evaluation
+(decision 4 of the brief).
+
+- [ ] **Cubic Bézier signed area is wrong** (state 5). A closed contour
+      (0, 0) → (3, 0) over the controls (0, 2) and (3, 2), closed by the base
+      line, has area −3.6; `Path2D.area()` gives +9.0, and −6.3 for the
+      reverse. Lines and quadratics are exact. `Curve2::signed_area`, cubic
+      arm (`src/geom.rs:306–318`). Signed area drives winding and nesting, so
+      `cubic_to` paths and CFF/OpenType fonts can be misoriented. Pinned:
+      `tests/test_path_area.py` (strict xfails). v1 had a 2× bug here too
+      (`archive/v1:backlog.md`).
+- [ ] **A repeated glyph is nested as a hole** (state 2).
+      `js.font_text("tests/data/DejaVuSans.ttf", "11", target_size=0.3,
+      margin=0.15).components()` gives 1 component (2 at size 1.0); extruding
+      it fails with "contour 1 winding does not match nesting". Hypothesis, not
+      established: `PathData::nesting` (`src/path.rs:439`) casts a +x ray from
+      each contour's nudged start point (`representative_point`,
+      `src/path.rs:551`) through the matching vertex of the other, identical
+      glyph. Pinned: `test_repeated_glyph_splits_into_two_components`,
+      `test_d20_regular_engraves` (strict xfails).
+- [ ] **A mesher panic** (state 1d). `js.difference(js.sphere(1.0).rotate_z(0.7),
+      js.cuboid(2, 2, 2).rotate_z(0.7)).mesh()` panics at
+      `src/mesher.rs:765` (`MeshBuilder::mesh_face`, "index out of bounds: the
+      len is 2 but the index is 16"); rotating only one operand works.
+      `notes/probes-2026-12/oracle_probe.py`.
+- [ ] **Unions of mirrored primitives sharing faces fail** (state 1d).
+      `js.union(js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(1, 2, 1).scale(-1,
+      1, 1)).mesh()`: "open result: edge 2 has 1 coedges". Mirroring the union
+      afterwards works. `oracle_probe.py`.
+- [ ] **Coincident unions built in a rotated frame fail** (state 1d). The
+      transform test's `lshape` under `rotate-oblique`: "face loop 0 has a
+      zero-length edge"; `three-boxes` under `rotate-translate`: "open result".
+      Next to the dice path (labels on oblique faces). `oracle_probe.py`.
+
+## Test gaps
+
+- [ ] **The transform test's oracle swallows panics** (state 1d).
+      `_oracle` in `tests/test_boolean_transform.py` catches `BaseException`,
+      so the panic above showed up as a skip. Changing it changes an
+      acceptance test: jef's call.
+- [ ] **`test_boolean_errors` has no failing input** (state 1d). Its example
+      (a sphere minus a cylinder tangent to the equator) now succeeds, so the
+      "open result" message format is untested. Pick an input that is
+      unsupported by design rather than by bug, or it will go stale again.
+
+## Wanted
+
 - [ ] **LICENSE, README.md, DEVELOPMENT.md.** v1 had all three; the merged
       tree has none (they are at `archive/v1`). Decide what the merged
-      project carries.
+      project carries. The README overlaps the roadmap's documentation
+      quickstart (state 5).
 - [ ] **Text shaping** (kerning, ligatures) for multi-glyph dice labels,
-      e.g. `rustybuzz`. Outline-only today. From
-      `archive/v1:architecture/index.md`.
+      e.g. `rustybuzz`. Layout uses horizontal advances only
+      (`src/font.rs:27, 62`). Low priority: dice labels are one or two glyphs
+      (state 5). From `archive/v1:architecture/index.md`.
+
+## Deferred
+
 - [ ] **STEP import** would need general NURBS (`b_spline_surface` of
       unknown origin), unlike the engine-only fallback
-      (`notes/design-decisions.md`, "NURBS fallback: scope").
-- [ ] **A regression test for cubic Bézier signed area** against the exact
-      rational coefficients. v1 had a 2× bug there
-      (`archive/v1:backlog.md`); `Curve2::signed_area` integrates exactly
-      and looks right, but no test covers the cubic case.
+      (`notes/design-decisions.md`, "NURBS fallback: scope"). Behind the NURBS
+      fallback, which is not started (state 4, 5).
