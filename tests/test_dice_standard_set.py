@@ -205,7 +205,6 @@ _NESTING = (
 )
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason=_NESTING)
 def test_d20_regular_engraves():
     _check(*_engrave("d20", False, False))
 
