@@ -1,5 +1,8 @@
 # Wall shading and planar triangulation slivers
 
+> **Superseded in part, 2026-12-13:** cap slivers remain (min angle
+> 0.000–0.021° on every die). See `notes/state-2026-12.md`, item 2.
+
 Status: complete — per-face-vertex normals and planar cap-sliver cleanup are
 implemented and validated
 Reported: during WebGL viewer acceptance (V2)  

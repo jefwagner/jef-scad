@@ -1,6 +1,6 @@
 # Coverage matrices
 
-Status: v1.1, 2026-11-25. Audited from `src/` and `tests/` at `main` 6ef3b37; probe results and the arc-extrusion rows updated by the 2026-11-25 `agent/arc-extrusion` run.
+Status: v1.2, 2026-12-13: stale cells corrected from `notes/state-2026-12.md`, item 6 (each marked "(state 6)"). v1.1, 2026-11-25. Audited from `src/` and `tests/` at `main` 6ef3b37; probe results and the arc-extrusion rows updated by the 2026-11-25 `agent/arc-extrusion` run.
 Purpose: one place that answers "what can the kernel build, what can it
 intersect, and what proves it?" Each run's `goal.md` should name cells from
 these tables. `notes/remaining-work.md` stays the roadmap; this is the map.
@@ -39,16 +39,26 @@ which cells moved.
 Future automation (not done): tag tests with a cell ID (pytest marker) and
 generate the status column from a test run so it cannot go stale.
 
-## Biggest gaps (as of this draft)
+## Biggest gaps (2026-12-13, from `notes/state-2026-12.md`)
 
-1. Curved × curved surface pairs (03): sphere/cylinder/cone with cylinders and
-   spheres in the everyday positions work; open: a section tangent to a sphere's
-   equator or seam, a tool through the cone's apex, curved extrusion walls.
-2. Plane through a cone apex at large scale; cone seam (03, S-PL-CO).
-3. Non-uniform scale of a sphere or cone (02): named errors, so no ellipsoid or
-   elliptic cone exists (extrusions and cylinders are done 2026-11-26).
-4. Revolve of Bézier / elliptical profiles (general `Revolution` surface), tilted planes against a torus, non-coaxial torus pairs, partial-sweep end caps flush with a cutter that also crosses the interior (a planar limitation, 03); elliptical walls against sphere/cone/crossing cylinder.
-5. Extrusion × extrusion with curved profiles (03, S-EX-EX).
-6. Partial overlap of two coplanar faces with curved outlines (05, X-COPL-C: a
-   boss over the plate edge) needs curved outline algebra.
-7. Pinched results of internally tangent cylinders (03, S-CY-CY-ST).
+In the roadmap's Suggested order (`notes/remaining-work.md`):
+
+1. Extrusion × extrusion with curved profiles (03, S-EX-EX) and a plane parallel
+   to a quad/cubic extrusion (S-PL-EXP): two glyph tools on one face fail, so
+   multi-digit dice labels do (state 2, the MVP blocker).
+2. Five bugs with minimal cases in `backlog.md`: cubic Bézier signed area (01),
+   a repeated glyph nested as a hole, a mesher panic, unions of mirrored
+   primitives, coincident unions built in a rotated frame (02) (state 1d, 2, 5).
+3. Mesh quality: every die's caps mesh closed but with minimum angles near 0°
+   (state 2).
+4. Non-manifold contact: pinched results of internally tangent cylinders
+   (S-CY-CY-ST) and sweep wedges touching along the axis (S-CP-SWEEP) (state 1c).
+5. Tangency and the cone apex: a section tangent to a sphere's seam (S-SP-CY-X),
+   a tool through or near the apex (S-CO-CY-Z), a plane tangent to an
+   elliptical wall (S-PL-EXE) (state 1c).
+6. Extrusion × cylinder / cone / sphere (03, S-EX-CY / CO / SP): a named error
+   (state 3).
+7. General `Revolution` surface and the NURBS fallback (01 P-BZ-RV, P-EL-RV; 02)
+   (state 4).
+8. Non-uniform scale of a sphere or cone (02): named errors, no ellipsoid or
+   elliptic cone (state 4).

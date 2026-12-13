@@ -7,6 +7,8 @@ Active roadmap:
 
 - `remaining-work.md` — running inventory of remaining features, QOL work,
   open decisions, and deferred issues.
+- `state-2026-12.md` — the 2026-12 evaluation: what works, judged from code
+  and tests, with jef's verdicts; probes in `probes-2026-12/`.
 
 Active multi-step plans:
 
@@ -17,8 +19,10 @@ Completed plans:
 - `mesh-dcel-plan.md` — internal half-edge mesh plus b-rep `EdgeClass`
   (Phases 0–5 complete; Phase 6 moved to `viewer-plan.md`).
 - `mesh-triangulation-slivers.md` — wall shading via per-corner normals and
-  planar cap-sliver cleanup (complete).
+  planar cap-sliver cleanup; superseded in part: cap slivers remain
+  (`state-2026-12.md`, item 2).
 
-Deferred issues:
+Resolved issues:
 
-- `scale-sensitivity-booleans.md` — unit-scale engraving booleans fail where 10×/20× work; hard-coded tolerances, disjoint-tool union/difference, and bbox-based text fitting are the suspected causes.
+- `scale-sensitivity-booleans.md` — unit-scale engraving booleans failed where
+  10×/20× worked; resolved 2026-11-24 (see its "Resolution").

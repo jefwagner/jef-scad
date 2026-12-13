@@ -13,7 +13,7 @@ that face's uv domain (`Curve2`). Both must agree (checked by
 | Numeric (`NumericCurve`) | `NumericPcurve2` | curved–curved marched curves |
 | Hyperbola / parabola | — (no exact type; goes through Numeric) | plane–cone off-ellipse |
 | Degenerate (point) | full-uv segment | sphere poles, cone apex |
-| Elliptical arc as a profile segment | — | ⬜ not implemented |
+| Elliptical arc as a profile segment | not audited | ✅ built: `Path2D.ellipse_arc_to`, elliptical extrusions (state 6) |
 
 ## Pcurve projection per face surface
 
@@ -25,8 +25,8 @@ that face's uv domain (`Curve2`). Both must agree (checked by
 | Numeric | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 
 Evidence: `cargo test` `boolean::plane_curved_pcurves_round_trip`,
-`geom` pcurve tests, `test_plane_curved.py`. The remaining pcurve defect is
-the crossing-cylinder seam case (xfail `cylinder-minus-crossing-cylinder`).
+`geom` pcurve tests, `test_plane_curved.py`. The crossing-cylinder seam case (`cylinder-minus-crossing-cylinder`) passes
+(state 6).
 
 ## Edge-level invariants (need tests named per cell if we want to track them)
 

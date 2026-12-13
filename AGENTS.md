@@ -28,14 +28,19 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-12):** the code is the agent-built rewrite formerly called
-jefscad2, absorbed as the primary line on 2026-12-12; the hand-written v1 is
-at the tag `archive/v1`. The container moved to agent-kit the same day. About
-32k lines of Rust; `cargo test` 222 passed / 2 ignored, `pytest` 0 failures,
-22 xfailed, 42 skipped. Planar, curved and coincident booleans, revolve and
-torus, non-uniform scale and STEP export work. Next: polytope dice robust
-enough to print; after that, a non-manifold-edge policy for solids touching
-along an edge, the NURBS fallback, or the documentation and stubs.
+**Status (2026-12-13):** the code is the agent-built rewrite formerly called
+jefscad2, absorbed as the primary line on 2026-12-12 and renamed `jefscad`; the
+hand-written v1 is at the tag `archive/v1`. About 32k lines of Rust; `cargo
+test` 222 passed / 2 ignored, `pytest` 2402 passed, 42 skipped, 29 xfailed, 1
+xpassed. An evaluation from code and tests (`notes/state-2026-12.md`) found
+planar, curved and coincident booleans, revolve and torus, non-uniform scale of
+cylinders and extrusions, and STEP export working; single-glyph dice (d4–d10,
+d12) engrave into correct solids on regular and oblique blanks, but multi-digit
+labels fail (no boolean between parallel curved extrusions; a repeated glyph
+nested as a hole), and every die's caps mesh with slivers. Five kernel bugs
+are in `backlog.md` with minimal cases. Next (`notes/remaining-work.md`): the
+three small exact bugs (cubic signed area, "11" nesting, a mesher panic), then
+multi-digit labels, then mesh quality — together, print-ready dice.
 
 ## System layout
 

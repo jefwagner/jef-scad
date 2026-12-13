@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | cuboid | `cuboid(dx,dy,dz)` | 6 Plane | line | `test_primitives::test_cuboid_mesh` |
 | extrusion | `extrude(path, h)` | 2 Plane caps + walls (`Extrusion`) | line, quad, cubic (cap rims and vertical lines) | `test_primitives::test_extruded_*`, `test_boolean_glyph` |
-| pyramid | `pyramid(path, h)` | planes | line | ✅ `test_probes::pyramid-volume`, `pyramid-rotated`, `cube-minus-pyramid`, `pyramid-minus-offcenter-cube`; ❌ `pyramid-minus-cube` (symmetric cube: classification sample on boundary) |
+| pyramid | `pyramid(path, h)` | planes | line | ✅ `test_probes::pyramid-volume`, `pyramid-rotated`, `cube-minus-pyramid`, `pyramid-minus-offcenter-cube`; ✅ `pyramid-minus-cube` (state 6) |
 | convex hull | `convex_hull(points)` | planes | line | `test_hull.py` |
 | cylinder | `cylinder(r, h)` | Cylinder (2 half-faces), 2 Plane caps | arc (rims, 2 half arcs each), line (seam) | `test_curved::test_cylinder_volume` |
 | cone | `cone(r, h)` | Cone (2 half-faces), 1 Plane cap; apex point | arc, line (seam), apex vertex | `test_curved::test_cone_volume` |
@@ -24,15 +24,15 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 
 | Solid | translate/rotate | uniform scale | non-uniform scale | shear | reflect |
 |---|---|---|---|---|---|
-| cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ❌ "reflected transforms" |
-| extrusion / glyph | ✅ | ✅ | ✅ profile mapped by the 2x2 part (ellipse walls) `test_non_uniform_scale` | ❌ named "oblique" | ❌ named "reflect" |
-| cylinder | ✅ | ✅ | ✅ elliptic extrusion (xy-uniform stays a cylinder) | ❌ | ❌ |
+| cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ✅ (state 6); booleans of mirrored primitives sharing faces fail (`backlog.md`) |
+| extrusion / glyph | ✅ | ✅ | ✅ profile mapped by the 2x2 part (ellipse walls) `test_non_uniform_scale` | ❌ named "oblique" | ✅ (state 6) |
+| cylinder | ✅ | ✅ | ✅ elliptic extrusion (xy-uniform stays a cylinder) | ❌ | ✅ (state 6) |
 | cone, sphere | ✅ | ✅ | ❌ named errors ("cone", "sphere"); xy-uniform cone ✅ | ❌ | ❌ |
 | pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
 Closed 2026-11-26 (`tests/test_non_uniform_scale.py`): extrusions and cylinders
 scale non-uniformly through elliptical-arc profile segments; sphere (ellipsoid),
-cone (elliptic cone), oblique and reflected maps give named errors. An elliptic cone
+cone (elliptic cone) and oblique maps give named errors; reflections work (state 6). An elliptic cone
 or ellipsoid still needs a new surface kind or NURBS.
 
 
@@ -50,9 +50,9 @@ part built in place, solid and face counts.
 
 | map | planar parts | cylinder / extrusion / revolve parts | sphere left in the result | rotate then non-uniform |
 |---|---|---|---|---|
-| translate, rotate, uniform scale, mirror | ✅ | ✅ | ✅ | n/a |
+| translate, rotate, uniform scale, mirror | ✅ mapping a result (state 6: *building* coincident unions in a rotated or mirrored frame fails, and a sphere minus a box panics: `backlog.md`) | ✅ | ✅ | n/a |
 | axis-aligned non-uniform scale | ✅ | ✅ (cylinder to elliptic wall, arcs to ellipses) | ❌ named "sphere" | n/a |
-| rotation followed by a non-uniform scale | ✅ (planes: any affine) | ❌ named "shears ... oblique" (a circle's image needs a parameter shift) | ❌ named | ❌ |
+| rotation followed by a non-uniform scale | ✅ (planes: any affine) | ✅ for an in-plane rotation (`test_rotate_then_stretch_a_boolean_result`); ❌ named "oblique" for a tilt then an off-axis scale (state 6) | ❌ named | ❌ |
 | curved-curved intersection curve on an elliptic wall (Steinmetz stretched) | | ❌ named | | |
 
 Primitives under a reflection: ✅ for cuboid, cylinder, sphere, cone, extrusion, revolve (the world

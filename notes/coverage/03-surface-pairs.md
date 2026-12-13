@@ -10,7 +10,7 @@ Types: PL plane, WL line-profile extrusion wall (treated as PL via
 
 |  | PL/WL | EX (quad/cubic) | EX (arc) | CY | CO | SP |
 |---|---|---|---|---|---|---|
-| **PL/WL** | line, A ✅ | profile image, A ✅ | ❌ | see below | see below | see below |
+| **PL/WL** | line, A ✅ | profile image, A ✅ | ellipse / circle arc, A ✅ (state 6) | see below | see below | see below |
 | **EX (quad/cubic)** | — | ❌ unsupported pair | ❌ | ❌ | ❌ | ❌ |
 | **EX (arc)** | — | — | ❌ | ❌ | ❌ | ❌ |
 | **CY** | — | — | — | N 🟡 | N 🟡 | N 🟡 |
@@ -31,12 +31,12 @@ Cells with ❌ in the EX rows fall through to
 | S-PL-EXP | plane ∥ extrusion direction | rulings | A `plane_cylinder_rulings` for arc walls; ❌ still unsupported for quad/cubic profiles ("plane parallel to extrusion direction") | 🟡 arc ✅ | `test_plane_arc_extrusion` (straight-side, through-slab, pocket cases) |
 | S-PL-CY-O | plane–cylinder, oblique/perpendicular | ellipse / circle, clipped to both faces, seam-split | A `plane_cylinder_cuts` | ✅ ✅scale | `test_plane_curved` (cyl-* cases, ×1e-3/1e3) |
 | S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
-| S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | 🟡 ✅ unit scale; ❌ roundoff-dependent at 1e-3 | `test_plane_curved::cyl-tangent-box` (xfail @1e-3) |
+| S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cyl-tangent-box` |
 | S-PL-SP | plane–sphere | circle clipped to 4 faces | A `plane_sphere_ellipse` + `plane_ellipse_clipped_cuts` | ✅ ✅scale | `test_plane_curved` sph-* |
 | S-PL-SP-T | plane tangent to sphere | point | — | ✅ difference above/below and point-contact union | `test_probes::plane-tangent-sphere-*` |
 | S-PL-CO-E | plane–cone, ellipse | ellipse | A `plane_cone_ellipse` | ✅ ✅scale | `test_plane_curved` cone-perpendicular, -oblique-ellipse, -near-apex-cap |
-| S-PL-CO-H | plane–cone, hyperbola/parabola | hyperbola, parabola | N (falls to `numeric_ssi_cuts`) | ✅ unit scale; ❌ at 1e3 (seam near apex) | `test_plane_curved::cone-parallel-hyperbola` (xfail @1e3) |
-| S-PL-CO-A | plane through apex | 2 generator lines (or 1 / point) | A `plane_cone_apex_lines` | ✅ unit scale; ❌ at 1e3 | `test_plane_curved::cone-through-axis` (xfail @1e3) |
+| S-PL-CO-H | plane–cone, hyperbola/parabola | hyperbola, parabola | N (falls to `numeric_ssi_cuts`) | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cone-parallel-hyperbola` |
+| S-PL-CO-A | plane through apex | 2 generator lines (or 1 / point) | A `plane_cone_apex_lines` | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cone-through-axis` |
 | S-PL-CO-2N | plane meeting both nappes | — | — | ➖ solids are a single nappe | — |
 
 Interior pockets (a closed section entirely inside one curved face):
@@ -51,7 +51,7 @@ Interior pockets (a closed section entirely inside one curved face):
 | S-SP-SP-S | sphere(5)−sphere(3)@(4,0,0) and diagonal (circle through a pole and a seam): difference, union, intersection | `test_curved_curved::spheres-5-3-*`, `test_scale_curved::spheres-5-3-symmetric` ✅scale | ✅ |
 | S-SP-CY-I | sphere ∩ cylinder through | `test_curved_pairs::sphere-cap-cylinder` | ✅ |
 | S-SP-CY-D | sphere − offset cylinder hole | `test_curved_pairs::sphere-minus-offset-hole` | ✅ |
-| S-SP-CY-X | sphere − crossing/offset cylinder (x, y, z axes, oblique, blind, through the centre, side clip; union, intersection) | `test_curved_curved::ball-*`, `test_curved_pairs::sphere-minus-crossing-cylinder` ✅×3 scales; ❌ when the section loop is tangent to the equator or a seam meridian (`ball-hole-x-tangent-to-equator`, `ball-hole-z-tangent-to-seam`) | ✅/🟡 |
+| S-SP-CY-X | sphere − crossing/offset cylinder (x, y, z axes, oblique, blind, through the centre, side clip; union, intersection) | `test_curved_curved::ball-*`, `test_curved_pairs::sphere-minus-crossing-cylinder` ✅×3 scales; ❌ when the section loop is tangent to a seam meridian (`ball-hole-z-tangent-to-seam`); tangent to the equator ✅ ×3 scales (`ball-hole-x-tangent-to-equator`, state 6) | ✅/🟡 |
 | S-CY-CY-P | cylinder − parallel cylinder (inside, off-axis, breaking out, rotated, blind, cavity; union, intersection) | `test_curved_curved::bar-*`, `test_curved_pairs::cylinder-minus-parallel-cylinder` ✅×3 scales, `test_scale_curved::bar-off-axis-bore` 1e-6..1e6 | ✅ |
 | S-CY-CY-X | cylinder − crossing cylinder (different radii) | `test_curved_pairs::cylinder-minus-crossing-cylinder` — passes since the arc bbox fix (`angle_in_range` for backward sweeps) and finer cap polygons; the earlier xfail was a symptom | ✅ |
 | S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
@@ -102,7 +102,7 @@ end-to-end parts.
 | S-CP-TOUCH | slab touching an L along two walls (difference) | ✅ |
 | S-CP-CURVED | disc / stadium / boss over a plate edge (aligned and stacked) | ✅ except below |
 | S-CP-CURVED-C | disc whose centre is on the plate's wall (a-b, intersection) | ❌ open result (rim arc has no midpoint split) xfail |
-| S-CP-CURVED-S | disc over the plate edge at 1e-3 (a-b, intersection) | ❌ xfail (absolute tolerance, to be audited) |
+| S-CP-CURVED-S | disc over the plate edge at 1e-3 (a-b, intersection) | ✅ (state 6: `disc-on-plate-edge-aligned-*-0.001` pass) |
 | S-CP-SWEEP | tube / cone sweep (270°) cut flush with an end cap or through the axis | ✅ ×3 scales (volumes) |
 | S-CP-SWEEP-SP | sphere / torus sweep cut by a plane through the axis | ❌ xfail (open result at the pole / span-boundary meridian) |
 

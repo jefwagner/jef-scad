@@ -1,366 +1,165 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-12 (absorbed into jefscad; no code change since 2026-11-26)  
-Baseline: `cargo test` 222 passed / 2 ignored; `pytest` 2448 collected, 0
-failures, 22 xfailed, 42 skipped, ~5 min (the 2026-11-26 gap close-out run).
+Last updated: 2026-12-13, rewritten from the evaluation `notes/state-2026-12.md`
+(brief `brief-2026-12-12-rename-and-evaluate`). Each status below cites the
+report item that holds its evidence, as "(state N)".  
+Baseline: `cargo test` 222 passed / 2 ignored; `pytest` 2402 passed, 42 skipped,
+29 xfailed, 1 xpassed (~4 min).
 
-See `notes/coverage/` for the feature/surface/intersection coverage matrices
-(what exists, what is tested, what is missing).
+See `notes/coverage/` for the coverage matrices (what exists, what is tested,
+what is missing) and `backlog.md` for the bugs found by the evaluation, each
+with a minimal case. The per-track checklists this file carried until
+2026-12-12 are in git history (`git show 73c6f62:notes/remaining-work.md`) and
+in the dated run notes.
 
 This file is the single running inventory of work not yet finished. Update it
-when an item lands: tick the item, move it to the completed section, and record
-any decision that changes later work. Keep detailed design history in the
-per-topic notes and link to it rather than duplicating it here.
+when an item lands: move it to the completed section with its evidence, and
+record any decision that changes later work. An item is done only on evidence
+from the code: a named test that passes, or a probe.
 
-Suggested definitions:
+Definitions:
 
 - **Done** — implemented, tested, and reflected in the public API/docs.
 - **Partial** — some cases work, but the stated scope is not complete.
 - **Deferred** — understood, not scheduled; the reason is recorded.
 - **Open decision** — needs a product/design choice before implementation.
 
+
 ## Suggested order
 
-1. ~~`Node` debug/tree output~~ (done 2026-11-01).
-2. ~~MeshViewer QOL: camera, limits, lighting~~ (done 2026-11-01).
-3. ~~Color metadata through b-rep → mesh → viewer~~ (done 2026-11-01).
-4. **Polytope dice robust enough to print — the MVP.** The workflow exists
-   (`convex_hull`, `jefscad.dice`, `examples/dice-polytope.py`); open from
-   that run (`notes/design-decisions.md`, "Dice-polytope helper run"):
-   multi-island engraving is order-sensitive (the one-difference workaround
-   holds), small text on oblique faces can leave sliver faces, and planar
-   caps need a robust constrained triangulation rather than bridging
-   fallbacks.
-5. SSI completeness: a non-manifold-edge policy for solids touching along an
-   edge, extrusion-vs-curved, plane–cone non-ellipse sections, coincident
-   curved faces, degeneracy coverage (track 4).
-6. Surface breadth: the constrained NURBS fallback, general `Revolution`
-   for Bézier / elliptical profiles (track 5).
-7. STEP export beyond the first slice (done 2026-11-26): a real CAD-kernel
-   read, numeric intersection curves, the Tier 3 surfaces (track 6).
-8. Full rustdoc/Sphinx/ReadTheDocs/stubs (track 7).
+Agreed with jef, 2026-12-13. Items 1–3 together are "print-ready dice".
 
-Items 5 and 6 are coupled. Item 7's Tier 3 surfaces follow item 6 because
-STEP maps the surface taxonomy. Documentation is last, except for incremental doc comments and
-type stubs during development.
+1. **Three small, exact bugs** (`backlog.md`), each pinned by a test: cubic
+   Bézier signed area (`tests/test_path_area.py`, strict xfails); a repeated
+   glyph nested as a hole, "11" (`test_repeated_glyph_splits_into_two_components`,
+   strict xfail); the mesher panic on a sphere minus a box in a rotated frame.
+2. **Multi-digit dice labels — the MVP blocker:** the boolean between parallel
+   extrusions with curved walls (S-EX-EX for glyph walls), including "plane
+   parallel to extrusion direction" for quad/cubic profiles (S-PL-EXP). Done
+   when the strict xfails `test_d12_oblique_engraves`, `test_d100_regular_engraves`
+   and `test_union_of_the_glyph_tools_of_a_two_digit_label` flip (state 2).
+3. **Mesh quality for printing:** caps mesh with minimum angles near 0°
+   (state 2). Try `Mesh.refine`; agree a threshold and pin it in a test; decide
+   whether a real d4 (three numbers per face) is in scope.
+4. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
+   `backlog.md`), next to the dice path; with jef's approval, make the transform
+   test's oracle stop swallowing panics and give `test_boolean_errors` a new
+   failing input.
+5. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
+   xfails (state 1c).
+6. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
+   xfails, and the two extreme-scale xfails (state 1c).
+7. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
+   (state 3).
+8. **Surface breadth:** the general `Revolution` surface, then the constrained
+   NURBS fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
+9. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
+   any time), then the Tier 3 surfaces and `Mesh` export (state 4).
+10. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
+    `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
 
----
 
-## 1. Diagnostics: `Node` debug and pretty print — DONE 2026-11-01
+## Open work
 
-Current state: implemented on `agent/run-2026-11-01-node-debug`.
+### Dice MVP
 
-- [x] **One-line debug expression** — `repr(node)` prints a complete,
-      copy-pasteable lowercase Python expression:
-      `union(cone(radius=2, height=5).translate(1, 0, 0).rotate((0, 1, 0), 0.5), cuboid(dx=10, dy=10, dz=10).scale(2))`.
-- [x] **Tree pretty print** — `str(node)` shows a Unicode box-drawing hierarchy;
-      transforms are chains attached to their node, not tree levels.
-- [x] **Path2D diagnostics** — `repr(path)` is a builder-chain expression;
-      `str(path)` is a contour/segment/bounds summary.
-- [x] **Large payloads** — `str` truncates long transform chains, hull point
-      lists, and boolean child lists with `... (+N more)`; `repr` is complete.
+- **Partial — single-glyph dice work; multi-digit labels do not** (state 2).
+  d4, d6, d8, d10 and d12 regular engrave into closed, consistently oriented
+  single solids with the expected volume, on regular and sheared blanks, at the
+  auto-fit and a small explicit size, in any order
+  (`tests/test_dice_standard_set.py`). Multi-digit labels fail on 3 of 6
+  die/blank pairs at auto size and 5 of 6 at the small size, for two separate
+  reasons: no boolean between parallel curved extrusions (order item 2), and a
+  repeated glyph nested as a hole (order item 1).
+- **Open — mesh quality** (state 2). Every die's caps mesh closed and manifold,
+  but the smallest triangle angle is 0.000–0.021° (default mesh) and 0.15–1.6°
+  (`mesh(delaunay=True)`). `Mesh.refine` not yet tried; no threshold agreed.
+- **Open decision — a real d4** carries three numbers per face; the probe used
+  one (state 2).
+- The earlier claim that multi-island engraving is sensitive to the order of
+  the cuts is not reproduced: success depends on the glyph pairs in a label,
+  not the order (state 2).
 
-Resolved decisions:
+### Kernel bugs found by the evaluation
 
-- `__repr__` is the debug expression; `__str__` is the tree. No extra public
-  `tree()`/`debug_repr()` methods.
-- Transforms are collapsed into per-node chains, not shown as tree levels.
-- The expression uses lowercase Python API spelling so it is valid copy-paste
-  Python (`eval(repr(node), vars(jefscad))`).
-- The AST stores transform commands; `Mat4` is constructed only when compiling
-  to the b-rep. Floats use `ryu`; tree connectors are UTF-8 Unicode.
+All in `backlog.md` with a minimal case: cubic Bézier signed area (state 5);
+"11" nesting (state 2); a mesher panic, unions of mirrored primitives, and
+coincident unions in a rotated frame (state 1d); the transform test's oracle
+swallowing panics and `test_boolean_errors` without a failing input (state 1d).
 
-Dependencies: none. Completed before the color/MeshViewer tracks.
+### Booleans: surface–surface intersections (track 4)
 
----
+- **Open — extrusion × cylinder / cone / sphere:** "boolean: unsupported surface
+  pair" for curved glyph walls and elliptical walls alike (state 3;
+  `notes/probes-2026-12/ssi_probe.py`,
+  `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`).
+- **Partial — extrusion × extrusion (non-planar):** parallel elliptical walls work
+  (`test_ellipse_pairs`, 3 scales); curved glyph walls do not — the dice
+  blocker (state 2, 3).
+- **Partial — curved × curved (numeric):** everyday positions pass at three
+  scales; open are a section tangent to a sphere's seam and a tool through or
+  near a cone apex (state 1c, 3).
+- **Open — non-manifold-edge policy:** internally tangent cylinders (pinched
+  cap) and sweep wedges touching along the axis (state 1c).
+- **Partial — degeneracy coverage:** many tangent / pole / seam cases pass; 20
+  of the 22 original xfails are this family, plus truncated Steinmetz at 1e-6
+  and a cap loop at scale 1000 (state 1c, 3).
+- **Partial — torus / revolution pairs:** coaxial revolved pairs and planes ⟂ or ∋
+  the axis work; a tilted plane against a torus is a named error; a cone
+  meridian through a torus profile vertex is an xfail; non-coaxial pairs not
+  established (state 3, 4).
 
-## 2. Node colors carried into meshes and the viewer — DONE 2026-11-01
+### Surfaces (track 5)
 
-Current state: implemented on `agent/run-2026-11-01-colors`.
+- **Open — general `Revolution` surface** for Bézier / elliptical profiles
+  (named errors today) (state 4).
+- **Open, not started — constrained rational NURBS fallback** (the only mention
+  in `src/` is a comment); it would also give ellipsoids, elliptic cones and
+  horn/spindle tori (named errors today) (state 4).
+- **Open decision** (kept from before): priority between the NURBS fallback and
+  narrower analytic surfaces (state 4).
 
-- [x] Opaque `Color` type with `space`, `components`, `rgb`, `rgb01`, and `hex`
-      accessors. sRGB hex/RGB, OKLab, and OKLCh authoring/display; the internal
-      tagged component vector is extensible to OKHSV/OKHLS/CMYK/CMYKW.
-- [x] `Face.color` and `MeshFace.color`, propagated through `import_context`,
-      face splitting, boolean reassembly, coincident-face merging, refinement,
-      and legalization.
-- [x] `Node.color(Color)` as node-entry metadata, not a separate AST node.
-      Boolean/select result colors override child colors.
-- [x] `Mesh.face_colors` per-triangle accessor.
-- [x] Viewer payload v3 with a per-triangle RGBA color array; WebGL and canvas
-      fallbacks both render explicit colors and preserve the default blue for
-      uncolored faces.
-- [x] Tests for inheritance through union/intersection/difference, transforms,
-      selection, overrides, coincidence, refinement, and viewer payloads.
+### STEP (track 6)
 
-Resolved decisions:
+- **Open — a documented manual CAD-kernel read.** No CAD kernel is in the
+  container; needs jef on the host (state 4).
+- **Open — Tier 3 surfaces, `Mesh` export.** **Deferred — STEP import**, behind
+  the NURBS fallback (`backlog.md`) (state 4).
 
-- Per-face color with authoring helpers layered on top.
-- Strict left/first-operand color for coincident faces, including `None`.
-- `Color` objects use accessors; raw hex/numeric values are not accepted by
-  `Node.color`.
-- Default blue is preserved for uncolored faces; alpha is out of scope.
+### Documentation (track 7)
 
-Dependencies: viewer payload changes overlap track 3. Colors are independent of
-SSI/surface work.
+- **Open — everything** (state 4): rustdoc (658 `missing_docs` warnings, no
+  lint), `.pyi` stubs, Sphinx and ReadTheDocs, a README quickstart (with
+  LICENSE and DEVELOPMENT, `backlog.md`). Open decision (kept): republish the
+  spec through Sphinx or only link it. Schedule after the API settles; keep doc
+  comments and stubs incremental before then.
 
----
 
-## 3. MeshViewer QOL — DONE 2026-11-01
+## Completed
 
-Current state: implemented on `agent/run-2026-11-01-viewer-qol`.
+Found done by the evaluation (2026-12-13), with evidence:
 
-- [x] **Initial camera** — true isometric default with `+z` up:
-      `yaw=-π/4`, `pitch=atan(1/√2)`, `zoom=1`.
-- [x] **Initial zoom / fit** — projected-bounds fit with canvas aspect ratio and
-      margin; visible Fit button; double-click reset.
-- [x] **Camera persistence** — per-widget `camera` dict trait
-      (`yaw`, `pitch`, `zoom`), constructor `camera=`, automatic trait updates
-      on pointer-up/wheel-end/Fit/reset, and `get_camera()`.
-- [x] **Marimo persistence pattern** — documented and demonstrated in
-      `examples/mesh-viewer-camera.py` with `mo.state` and a save button.
-- [x] **Angle limits** — pitch elevation `[-π/2, +π/2]` reaches top and bottom
-      views; yaw is unbounded/periodic; zoom clamps to `[0.1, 10]`.
-- [x] **Camera-relative lighting** — view-space headlight/upper-left by default,
-      optional world-fixed `lighting="world"`.
-- [x] Mesh updates auto-fit only before the first user interaction; afterward
-      they preserve the camera.
+- **Plane–plane, plane–extrusion (line, quad, cubic, arc), plane–cylinder /
+  cone / sphere** — at three scales, no xfails (state 3).
+- **Plane–cone parabola / hyperbola** — numeric SSI;
+  `test_plane_curved[cone-parallel-hyperbola]` at 1, 1e-3, 1e3 (state 3).
+- **Coincident curved faces** — identical and coaxial quadrics, stacked
+  cylinders, partial overlap of curved coplanar outlines; spec
+  `boolean-ops.md` §7.6; `test_coincident`, `test_coincident_partial` (state 1a,
+  3). Pinched results stay open (non-manifold policy).
+- **Torus, `js.revolve` of lines and arcs** — `test_revolve` at 1e-6..1e6
+  (state 4).
+- **Non-uniform scale of cylinders and extrusions** — `test_non_uniform_scale`;
+  spheres, cones and oblique maps are named errors (state 4).
+- **STEP export (AP242)** — `tests/test_step_export.py`, 118 tests, a 32-part
+  corpus at three scales; numeric curves a named error (state 4).
+- **Single-glyph polytope dice** — `tests/test_dice_standard_set.py` (state 2).
+- **Transform of a boolean or select result** — partial: mapping a result works
+  (`test_boolean_transform`); building in a rotated or mirrored frame has the
+  bugs above (state 1d, 6).
 
-Resolved decisions:
-
-- Camera persistence is per notebook via explicit `camera=`/`mo.state`, not
-  automatic across cell re-runs.
-- Each `MeshViewer` owns its own camera; there is no global camera store.
-- The orbit camera uses elevation semantics, not the old x-rotation pitch.
-
-Dependencies: per-face color and payload v3 landed in track 2; this track
-builds on that shader/payload path.
-
----
-
-## 4. Remaining surface–surface intersections for booleans
-
-Current dispatch supports:
-
-- plane–plane;
-- plane–extrusion (line/quadratic/cubic profiles);
-- plane–cylinder, plane–cone, plane–sphere;
-- curved–curved numeric SSI for cylinder/cone/sphere pairs;
-- a numeric fallback for degenerate plane–cylinder cases.
-
-Known missing or weak areas:
-
-- Extrusion vs non-planar faces: extrusion × cylinder/cone/sphere,
-  extrusion × extrusion, and curved-profile extrusions.
-- Plane–cone parabola/hyperbola sections are unsupported; the numeric SSI path
-  is the intended fallback.
-- Coincident curved faces and partial curved coincidence are limited or
-  unsupported.
-- Torus/revolution/NURBS pairs once those surfaces exist.
-- Tangent, seam-crossing, pole, multi-branch, and near-degenerate numeric cases.
-- No curved–curved polyline fallback is permitted by the spec; degeneracies must
-  return a clean error rather than a chord chain.
-
-Capture this as an SSI support matrix:
-
-| Surface A | Surface B | Status | Tests |
-|---|---|---|---|
-| plane | plane | done | existing |
-| plane | extrusion | done (line/quad/cubic/arc) | existing, `tests/test_plane_arc_extrusion.py` |
-| plane | cylinder/cone/sphere | done (ellipse cases) | existing |
-| cylinder/cone/sphere | cylinder/cone/sphere | partial numeric | Steinmetz/bicylinder |
-| plane | cone (parabola/hyperbola) | missing | — |
-| extrusion | cylinder/cone/sphere | missing | — |
-| extrusion | extrusion (non-planar) | missing | — |
-| any | torus/revolution/NURBS | missing | — |
-| coincident curved | coincident curved | partial/unsupported | — |
-
-- [ ] Add the support matrix and keep it current.
-- [x] Plane-bounded tools against cylinder / sphere / cone — done 2026-11-25
-      (`agent/plane-curved-ssi`): 23-case matrix plus scaled and end-to-end tests
-      (`tests/test_plane_curved.py`); exact-conic clipping, apex lines, flush
-      equator, planar-wall pcurves. Open: plane through a cone's apex and the
-      cone seam at large scale (DCEL node vs uv segment at the apex).
-- [x] Curved–curved leftovers — done 2026-11-25 (`agent/curved-curved`): ball with a
-      hole (any axis, blind, oblique), bar with a parallel bore, cone bores,
-      symmetric sphere pairs; sphere–sphere, parallel cylinders analytic. Open:
-      a section tangent to a sphere's equator or seam, a tool through the cone's
-      apex (`tests/test_curved_curved.py`).
-- [ ] Close the extrusion-vs-curved and extrusion-vs-extrusion cases (planar walls
-      done; curved profiles remain).
-- [x] Arc profile segments in the extrusion builder and plane SSI — done 2026-11-25
-      (`agent/arc-extrusion`): stadium/D/ring/rounded-rectangle extrusions build,
-      plane × arc wall via the plane–cylinder conic and `ProjectSurface::ArcWall`;
-      strip meshing for partial-height walls; matrices at three scales. Open: a
-      touching union with a curved outline (`boss-on-top`), arc wall × any curved
-      surface, `d-hole-at-edge` at 1e-3.
-- [x] Coverage matrices (`notes/coverage/`) and the probe pass (`tests/test_probes.py`)
-      — 2026-11-25. Biggest probe findings: coincident curved surfaces fail
-      (identical sphere/cylinder/cone), tangent cylinders fail, cone–cylinder
-      parallel axes (3 coedges).
-- [x] Coincident faces — done 2026-11-25 (`agent/coincident-faces`): touching and
-      contained coplanar faces with curved outlines (boss on a plate, stacked
-      cylinders), coincident quadrics (identical, coaxial equal-radius), tangent
-      contact, the straight partial-overlap union; spec §7.6. Open: partial overlap
-      of two *curved* coplanar outlines (boss over the plate edge), pinched results
-      of internally tangent cylinders (difference, union).
-- [x] Partial overlap of coplanar faces — done 2026-11-26 (`agent/coincident-partial`):
-      flush/partial overlaps of straight outlines (L/T shapes minus flush cutters, steps,
-      pockets, chained unions) and of curved outlines (boss, stadium, disc over a plate edge)
-      by a per-cell §7.1 rule, vertex/edge welding of shared corners, cut lines split at
-      boundary vertices; the partial-tube flush xfail is fixed. Open: a disc whose centre is on
-      the plate's wall (a-b, intersection), the disc/plate-edge case at 1e-3, sphere/torus
-      sweeps cut by a plane through the axis (`tests/test_coincident_partial.py`).
-- [ ] Add numeric fallback for plane–cone non-ellipse sections.
-- [ ] Define and test coincident curved-face semantics.
-- [ ] Expand degeneracy coverage: tangency, poles, seams, multiple branches.
-- [x] Revisit the open `notes/scale-sensitivity-booleans.md` failures as part of
-      this track — resolved 2026-11-24 on `scale-robust-booleans`: units bug in
-      `edge_face_intersections`, relative tolerances on the planar path,
-      bbox-connected group partitioning, richer boolean errors, shape-aware text
-      fit and `EngravingWarning`. See that note's "Resolution" and
-      `notes/tolerance-audit.md`.
-- [x] Curved-SSI scale audit — done 2026-11-25 (`agent/anisotropic-uv`): six
-      curved configurations pass from 1e-6 to 1e6 (`tests/test_scale_curved.py`),
-      after fixing mixed-unit thresholds in `numeric.rs`, `geom.rs`
-      (`roots_quadratic`, `NumericPcurve2`) and `boolean.rs`. One xfail cell:
-      truncated Steinmetz at 1e-6. Remaining absolute thresholds not reached by
-      any case are listed in `notes/tolerance-audit.md`.
-- [x] Squares/labels scale range — done 2026-11-25: per-axis uv tolerances in
-      `pip2d::classify_sampled`; squares 1e-10 .. 1e10, labels 1e-8 .. 1e8.
-- [x] Silent no-op difference — now an error (`ensure_not_silent_noop`,
-      2026-11-24 `compile-cache`).
-- [x] Flush (zero-overcut) tool caps — fixed 2026-11-24 (`compile-cache`):
-      cuts along a face's own boundary are ignored.
-- [x] Compile caching — done 2026-11-24 (`compile-cache`): per-node memoization;
-      full pytest 3m28s -> 1m20s.
-
-The hard part is not only computing the intersection curve; it is feeding open
-and closed numeric cuts through face splitting, classification, and shell
-reassembly without breaking watertightness.
-
----
-
-## 5. Remaining surface types
-
-Current `Surface` enum: `Plane`, `Extrusion`, `Cylinder`, `Cone`, `Sphere`.
-
-Missing or partial from the spec:
-
-- ~~Torus~~ — done 2026-11-26 (ring torus; STEP mapping, horn/spindle open).
-- ~~`js.revolve` for lines and circular arcs~~ — done 2026-11-26; Bézier / elliptical
-  profiles need the general `Revolution` surface (Tier 3).
-- **Rational NURBS fallback** — for non-uniformly scaled arcs/cones/spheres and
-  the general Tier 3 constrained-NURBS fallback.
-- ~~Arc profile segments in extrusions~~ — done 2026-11-25 (planes only).
-- ~~Elliptic cylinder via extrusion of an ellipse~~ — done 2026-11-26.
-- **Non-uniform transform substitution** — cylinder/extrusion done 2026-11-26;
-  cone/sphere/revolution → NURBS fallback or new quadric still open.
-- Elliptical walls against sphere / cone / crossing-axis cylinder; tangent box face on an ellipse end (xfail); scaling a boolean result.
-
-- [x] Torus end-to-end — 2026-11-26.
-- [x] `js.revolve` (lines and circular arcs, as analytic faces) — 2026-11-26.
-- [ ] General `Revolution` surface for Bézier / elliptical profiles.
-- [x] Arc profile extrusions (planar tools) — 2026-11-25.
-- [x] Elliptic extrusion from non-uniformly scaled cylinders — 2026-11-26.
-- [ ] Implement the constrained rational NURBS fallback.
-- [ ] For each new surface, add its SSI matrix rows in track 4.
-
-Open decision: priority between true NURBS fallback and narrower analytic
-surfaces. True NURBS is the largest item in this track and should not block
-torus/revolution if those have independent value.
-
-Dependencies: track 4 depends on these surfaces for full coverage; implement each
-surface end-to-end (mesh/raycast/PIS) before adding its boolean cases.
-
----
-
-## 6. STEP export — first slice DONE 2026-11-26 (`agent/step-export`)
-
-`Node.export_step` writes AP242 B-reps with exact surfaces (see `spec/meshing-export.md` §6.4,
-`notes/step-validation.md`). Open: STEP import; an exact form for numeric intersection curves (they
-give a named error today: a B-spline interpolation would be an approximation); a read by a real CAD
-kernel (the in-repo reader is the only check; the OCP gate could not run here); `Mesh` export.
-The original scope notes follow.
-
-Out of scope in the original run; now a planned feature.
-
-Scope questions to settle first:
-
-- STEP flavor: AP214 or AP242.
-- Units: likely millimetres.
-- Export from a b-rep `Node` only, or also a faceted `Mesh`?
-- Include face colors via styled items if track 2 has landed.
-- Import is not in scope; export only.
-
-Minimum first slice:
-
-- Header and units.
-- Cartesian points/directions/vectors.
-- Lines, circles, ellipses, and relevant B-spline curves.
-- Plane, cylindrical, conical, spherical, and extrusion surfaces.
-- Advanced faces, edge curves, oriented edges, closed shells, manifold solid
-  brep.
-- Structural tests plus a manual FreeCAD/other CAD import gate.
-
-Then expand to torus, revolution, and NURBS surfaces.
-
-- [x] Decide flavor, units, and entry point: AP242, `units="mm"` default
-      (mm/cm/m/in), from a `Node`. A faceted `Mesh` entry point is still open.
-- [x] Implement the entity writer and entity-ID allocation.
-- [x] Support the current surface/curve taxonomy (plane, cylinder, cone,
-      sphere, torus, extrusion); numeric SSI curves give a named error.
-- [x] Add colors (styled items, one per distinct face color).
-- [x] Structural tests (`tests/step_reader.py`, 28 parts × 3 scales).
-- [ ] A documented manual CAD-import check (no CAD kernel has read the files).
-- [ ] Expand to the Tier 3 surfaces.
-
-Main risk: validation without a CAD-kernel dependency. Plan for an internal
-structural oracle and a manual import check rather than silently claiming CAD
-interoperability.
-
----
-
-## 7. Full Rustdoc and Sphinx/ReadTheDocs documentation
-
-Current state: Rust has partial doc comments; there are no `.pyi` stubs, no
-Sphinx config, and no ReadTheDocs config.
-
-- [ ] Rustdoc: document every public item; enable `#![warn(missing_docs)]`; add
-      examples/doctests; gate on `cargo doc --no-deps`.
-- [ ] Python: generate `.pyi` stubs and keep them in sync with the Rust/PyO3
-      signatures.
-- [ ] Sphinx: `docs/conf.py`, autodoc/autosummary, API reference, quickstart,
-      examples, and either include or link the normative `spec/` pages.
-- [ ] ReadTheDocs: `.readthedocs.yaml`, requirements, `sphinx-build -W`, hosted
-      project configuration.
-- [ ] Add a short README quickstart.
-
-Open decision: whether the normative spec is republished through Sphinx or only
-linked. Keep the spec as the source of truth either way.
-
-Dependencies: schedule after the API stabilizes (colors, camera arguments,
-export entry points). Maintain doc comments and stubs incrementally before then.
-
----
-
-## Other known gaps and deferred issues
-
-- **Completed:** `mesh-triangulation-slivers.md` — per-corner normals and the
-  planar cap-sliver cleanup are complete.
-- **Done (2026-11-24):** `scale-sensitivity-booleans.md` — unit-scale engraving
-  now works (the dominant cause was a plane-frame vs natural-uv units mismatch,
-  not an epsilon). Remaining items are listed under track 4 above.
-- **Done 2026-11-26:** transform of a boolean or select result (`agent/boolean-transform`): the
-  rule table in `geom.rs` + `Context::transform_set`; reflections of primitives too; the conic
-  parameter shift for a rotation followed by a non-uniform scale (`agent/gap-closeout`). Open:
-  ellipsoid / elliptic cone / torus under non-uniform scale (NURBS fallback, Tier 3), a
-  curved-curved intersection curve on an elliptic wall, a sheared cylinder axis.
-- **Open:** revolve of Bézier / elliptical profiles; tilted planes against a torus; a cone meridian through a torus profile vertex; two wedges of a sweep that touch along the axis (cone / sphere at 1.83 pi cut by `x<0`: a non-manifold edge); the disc-on-wall, sphere/torus sweep and cone cases are fixed 2026-11-26.
-- **Open:** no generated Python type stubs yet.
-
-## Completed / historical
+Earlier (not re-evaluated; their tests pass in the baseline):
 
 - Scale-robust booleans (2026-11-24, branch `scale-robust-booleans`) — fixed the
   uv units bug behind the unit-scale d8 failures; relative tolerances on the
@@ -382,3 +181,4 @@ export entry points). Maintain doc comments and stubs incrementally before then.
 - `mesh-dcel-plan.md` — internal half-edge mesh plus b-rep `EdgeClass`.
 - `viewer-plan.md` — WebGL-primary mesh viewer with canvas fallback.
 - `mesh-triangulation-slivers.md` — shading and planar cap-sliver cleanup.
+  Superseded in part: slivers remain on every die's caps (state 2, 4).
