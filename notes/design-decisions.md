@@ -574,6 +574,10 @@ torus. When it is built:
 
 ## Dice-polytope helper run
 
+> **Superseded in part, 2026-12-13:** order sensitivity is not reproduced; caps
+> triangulate robustly but with slivers on every die; multi-digit labels fail
+> for other reasons. See `notes/state-2026-12.md`, item 2.
+
 - **Coplanar facet merging must happen before topology construction.** The hull
   builder enumerates supporting planes from point triples, groups coplanar
   triples by outward plane, then takes the 2D convex hull of the points on each

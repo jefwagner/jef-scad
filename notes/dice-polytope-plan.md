@@ -1,5 +1,9 @@
 # Dice + convex-polytope helper plan
 
+> **Superseded in part, 2026-12-13:** the workflow is built; its closing lessons
+> on triangulation and slivers are superseded. See `notes/state-2026-12.md`,
+> item 2.
+
 Status: proposed (pair mode). Goal is a marimo notebook that can
 
 1. build a die from an arbitrary convex hull of points,

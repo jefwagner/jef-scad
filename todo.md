@@ -19,7 +19,7 @@ the docs refresh from `notes/state-2026-12.md` with jef's verdicts, on
       mesher panic, mirrored-primitive unions, coincident unions in a rotated
       frame, the "11" nesting, the transform test's oracle swallowing panics
       and `test_boolean_errors`' lost example — each citing the report.
-- [ ] **Correct the coverage matrices and mark superseded notes**: the 16 stale
+- [x] **Correct the coverage matrices and mark superseded notes**: the 16 stale
       cells and two caveats in `notes/coverage/02`–`05`, the README's "Biggest
       gaps" rewritten from the report; a dated "superseded by
       `notes/state-2026-12.md`" line on the dice section of

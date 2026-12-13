@@ -9,7 +9,7 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | ID | Case | Status | Evidence |
 |---|---|---|---|
 | X-COPL | coplanar faces, straight outline algebra | ✅ ✅scale | `test_tier2::test_flush_pocket_contained_outline`, `test_union_contained_outline`, `test_nested_region_island_in_hole`, `test_scale_robust::test_flush_tool_cap` |
-| X-COPL-C | coplanar faces with curved outlines | 🟡 ✅ flush cuts (glyph engraving, `slot-flush-top`); ✅ touching/contained unions, intersections and differences (boss on a plate: circle, stadium, rounded rectangle; stacked cylinders; below the plate); ❌ partial overlap of two curved outlines | `test_coincident::boss-*`, `stacked-*`, `round-rect-boss-union` (✅ ×3 scales); xfail `boss-overhanging-union`, `stacked-stadiums-shifted-union` |
+| X-COPL-C | coplanar faces with curved outlines | ✅ flush cuts (glyph engraving, `slot-flush-top`); ✅ touching/contained unions, intersections and differences (boss on a plate: circle, stadium, rounded rectangle; stacked cylinders; below the plate); ✅ partial overlap of two curved outlines (state 6) | `test_coincident::boss-*`, `stacked-*`, `round-rect-boss-union` (✅ ×3 scales); `boss-overhanging-union`, `stacked-stadiums-shifted-union` ✅ ×3 scales |
 | X-KISS | kissing solids (face contact) | ✅ | `test_tier2::test_kissing_cubes_union`, `test_kissing_cubes_intersection_is_empty` |
 | X-EDGE | edge-on-edge / point contact | ✅ | `test_tier2::test_curve_and_point_contact` |
 | X-COCY | coincident cylindrical / spherical / conical surfaces | ✅ identical (all ops), coaxial equal-radius: longer, shorter, sub-range, overlapping, half of itself | `test_coincident::*-identical-*`, `cylinder-minus-*`, `overlapping-cylinders-*` (✅ ×3 scales; `test_scale_curved` ×11) |
@@ -25,10 +25,10 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 |---|---|---|---|
 | D-SEAM-CY | cut crossing the cylinder `u` seam | ✅ | `test_plane_curved::cyl-side-segment-seam` |
 | D-SEAM-SP | cut crossing the sphere seam / hemisphere boundary | ✅ | `sph-cap-seam-side`, `sph-half-through-center` |
-| D-SEAM-CO | cut crossing the cone seam | 🟡 unit scale ✅; ❌ near apex at 1e3 | `cone-parallel-hyperbola` |
+| D-SEAM-CO | cut crossing the cone seam | ✅ ✅scale 1e-3, 1e3 (state 6) | `cone-parallel-hyperbola` |
 | D-POLE | section through/near a sphere pole | ✅ | `sph-cap-near-pole` |
 | D-APEX | cut through the cone apex | 🟡 | S-PL-CO-A |
-| D-SEAM-CC | curved–curved cut across a seam | ❌ | S-CY-CY-X |
+| D-SEAM-CC | curved–curved cut across a seam | ✅ (state 6); a section tangent to a seam stays ❌ (S-SP-CY-X) | S-CY-CY-X |
 | D-CAP | cut crossing a cap rim | ✅ | `cyl-steep-crosses-caps`, `cyl-cap-corner` |
 
 ## Result topology
@@ -47,7 +47,7 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 |---|---|---|---|
 | K-PLANAR | planar booleans, squares 1e-10..1e10, labels 1e-8..1e8 | ✅ | `test_scale_robust` |
 | K-CURVED | curved pairs 1e-6..1e6 | 🟡 (steinmetz-trunc 1e-6 xfail) | `test_scale_curved` |
-| K-PL-CV | plane–curved matrix at 1e-3, 1e3 | 🟡 (3 xfail) | `test_plane_curved` scaled params |
+| K-PL-CV | plane–curved matrix at 1e-3, 1e3 | ✅ (state 6: no xfails) | `test_plane_curved` scaled params |
 | K-ANISO | anisotropic uv (thin cylinders, fine cones) | ✅ | `cargo test` pip2d anisotropic tests, `test_scale_robust` |
 | K-MESH | mesher legalization is scale invariant | ✅ cyl/cone | `test_plane_curved` scaled |
 
