@@ -93,9 +93,7 @@ CASES = {
     ),
 }
 
-KNOWN_FAILURES: dict = {
-    "sphere-minus-crossing-cylinder": "open result: edge with 3 coedges at the crossing of the sections",
-}
+KNOWN_FAILURES: dict = {}
 
 
 def params():

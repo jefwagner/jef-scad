@@ -4,7 +4,7 @@ Session goal: Part 3 of `notes/from-control/brief-2026-12-12-rename-and-evaluate
 the docs refresh from `notes/state-2026-12.md` with jef's verdicts, on
 `agent/state-evaluation`, closing the brief in one PR into `dev`.
 
-- [ ] **Bring the contract in line with the code**: drop the `KNOWN` xfail
+- [x] **Bring the contract in line with the code**: drop the `KNOWN` xfail
       entries whose tests now pass (`test_coincident.py`: boss-overhanging-union,
       stacked-stadiums-shifted-union; `test_curved_pairs.py`:
       sphere-minus-crossing-cylinder), and fix `spec/boolean-ops.md` §7.6's

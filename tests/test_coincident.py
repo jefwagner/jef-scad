@@ -220,18 +220,12 @@ CASES = {
 }
 
 # Root causes (see notes/run-status.md, "Coincident faces, Step 1").
-_PARTIAL_CURVED = (
-    "ValueError: boolean: coplanar faces with curved outlines that overlap only partly are not "
-    "implemented (neither outline contains the other: needs curved outline algebra)"
-)
 _PINCHED = (
     "RuntimeError: face loops 0 and 1 intersect: an internally tangent cylinder pinches a cap "
     "face (its hole touches the outer loop at one point) and the difference is a solid "
     "that touches itself along the contact line; neither is representable (non-manifold)"
 )
 KNOWN: dict = {
-    "boss-overhanging-union": _PARTIAL_CURVED,
-    "stacked-stadiums-shifted-union": _PARTIAL_CURVED,
     "cylinder-in-cylinder-difference": _PINCHED,
     "cylinder-in-cylinder-union": _PINCHED,
 }

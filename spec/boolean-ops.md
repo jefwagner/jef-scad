@@ -448,9 +448,10 @@ lies on the other solid's boundary is replaced by another point of its region
 (off-centre points rank after centred ones), and only an unrecoverable region is
 an error. The *result* of an internally tangent cylinder in a difference or union is
 a pinched face / a solid that touches itself along a line and is not supported.
-Unsupported: a partial overlap of two coplanar faces with curved outlines
-(`boss` partly beyond the plate edge), placements through a seam or join vertex,
-and pinched results.
+Unsupported: placements through a seam or join vertex, and pinched results. A
+partial overlap of two coplanar faces with curved outlines (`boss` partly beyond
+the plate edge) is resolved by the cell rule of §7.1 (2026-11-26,
+`tests/test_coincident.py`, `tests/test_coincident_partial.py`).
 
 ### 7.2 Dice flush case
 
