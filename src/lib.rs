@@ -1,4 +1,4 @@
-//! jefscad2 — an analytic boundary-representation CSG kernel.
+//! jefscad — an analytic boundary-representation CSG kernel.
 //!
 //! The crate is compiled both as an `rlib` (for `cargo test`) and as the
 //! `_jefscad` extension module (for the Python package). `pyo3` is optional so

@@ -41,8 +41,6 @@ Suggested definitions:
    read, numeric intersection curves, the Tier 3 surfaces (track 6).
 8. Full rustdoc/Sphinx/ReadTheDocs/stubs (track 7).
 
-The crate rename (`jefscad2` → `jefscad`) is in `backlog.md`, not here.
-
 Items 5 and 6 are coupled. Item 7's Tier 3 surfaces follow item 6 because
 STEP maps the surface taxonomy. Documentation is last, except for incremental doc comments and
 type stubs during development.

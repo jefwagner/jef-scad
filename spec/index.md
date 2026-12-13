@@ -1,8 +1,8 @@
-# jefscad2 — normative specification
+# jefscad — normative specification
 
-This directory is the **sole source of truth** for the from-scratch jefscad2
-implementation. The original `~/projects/jefscad` repository is not available in
-the run container; nothing here may assume access to its code, tests, or notes.
+This directory is the **sole source of truth** for the jefscad implementation
+(the from-scratch rewrite formerly called jefscad2; the hand-written v1 is at
+the tag `archive/v1`).
 
 Read this page first, then the pages it links. `goal.md` controls scope and
 process; the spec controls design.
