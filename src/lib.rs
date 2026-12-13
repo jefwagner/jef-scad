@@ -37,6 +37,7 @@ pub mod quality;
 pub mod raycast;
 pub mod refine;
 pub mod revolve;
+pub mod section2d;
 pub mod solver;
 pub mod step;
 pub mod tolerance;

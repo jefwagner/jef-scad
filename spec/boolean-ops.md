@@ -100,9 +100,9 @@ Let `c = n·dir`.
     3D curve is the profile at a fixed height. This is the dice case.
   - Otherwise it is still an affine image of the profile (with a varying height).
 - `|c| <= angular tolerance`: the plane is parallel to the extrusion direction.
-  Either it misses the profile plane (no intersection) or contains a ruling line
-  (degenerate/tangent); emit no transversal SSI. Report a degeneracy only if the
-  caller requires a crossing.
+  It meets the wall in rulings, one through each transversal crossing of its
+  trace with the profile: the parallel ruled walls rule below. A trace tangent
+  to the profile touches along a ruling, which is contact, not a cut.
 - If the profile segment is an arc, the affine image is an **elliptical arc**
   (a circle when the plane is perpendicular to the extrusion direction). The
   wall is a piece of a cylinder, so the section is the plane–cylinder conic
@@ -116,7 +116,8 @@ Let `c = n·dir`.
   arcs, holes drawn with clockwise arcs), mesh, and take planar tools. Supported:
   plane × arc wall, with the wall cut at any height and angle, across caps, ends
   and the join of a line and an arc, at any scale. Unsupported: an arc wall against
-  another extrusion wall, a cylinder, cone or sphere (`unsupported surface pair`);
+  a non-parallel extrusion wall or cylinder, a cone or a sphere (`unsupported
+  surface pair`);
   a tool face through an exact join vertex or a hole's seam vertex (degenerate,
   treat as untested); a *touching* union of coplanar faces with curved outlines
   (`coincident faces in union/intersection are not implemented`).
@@ -195,6 +196,20 @@ marcher:
   order and sign) are the same surface and follow the coincident-pair rules. An
   elliptical wall against a sphere, a cone or a cylinder with a crossing axis is an
   unsupported surface pair.
+- **Parallel ruled walls**: two surfaces swept along a common direction `d` (an
+  extrusion of any profile segment, a cylinder, or a plane containing `d`) meet
+  only in rulings along `d`, one through each transversal crossing of their
+  cross-sections in a plane perpendicular to `d` (`parallel_ruled_cuts`,
+  `section2d`). Projection along `d` is affine, so a cross-section is a line (a
+  plane), a conic by conjugate semi-diameters (a cylinder, an arc or elliptical
+  wall, taken whole), or a Bézier of the profile's degree. Crossings are found
+  in 2D: sign changes of the line's or conic's implicit function along the other
+  section, bisected; two Béziers by convex-hull subdivision and Newton. Each
+  ruling is clipped to both faces. Tangent sections touch (contact, no cut);
+  sections that overlap along a stretch (coincident curved walls) are a named
+  error. Two conic walls keep their own closed form (`parallel_wall_rulings`),
+  two cylinders theirs (`parallel_cylinder_cuts`). This is the glyph-against-glyph
+  case of a multi-digit dice label.
 - **Sphere–sphere**: one circle, in the plane perpendicular to the line of centres at
   `x = (d² + ra² − rb²) / 2d`, radius `sqrt(ra² − x²)`. It is clipped to both faces
   like a plane section, and the clip's crossings with each sphere's equator and seam
@@ -234,6 +249,7 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 |---|---|---|
 | plane × plane | 1 | `Line` |
 | plane × extrusion | 1 | affine image of the profile: line / quad / cubic, `IsolineOnExtrusion`, `BezierOnExtrusion`, or `Ellipse` for an arc profile |
+| parallel ruled walls (extrusion × extrusion / cylinder / plane ∋ `d`) | 1 | rulings (`Line`) through the 2D crossings of the cross-sections |
 | plane × cylinder | 2 | `Ellipse` (circle when perpendicular) |
 | plane × sphere | 2 | `Ellipse` with `a == b` |
 | plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Numeric`; a plane through the apex gives generator `Line`s |

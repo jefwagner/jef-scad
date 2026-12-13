@@ -48,3 +48,23 @@ Keep this file current if the spec changes before the run.
 - **Acceptance tiers are declared downward.** If Tier 2 features exist but a
   Tier 1 acceptance test fails, the run reports Tier 1 (or lower), not “mostly
   Tier 2”.
+- **Parallel ruled walls intersect in 2D, analytically (2026-12-13).** The spec
+  fixed the conic case (`parallel_wall_rulings`: elliptical and circular walls
+  with parallel axes) but not walls with Bézier profiles, so glyph-against-glyph
+  booleans (multi-digit dice labels) were an "unsupported surface pair", and a
+  plane containing the extrusion direction against a quad or cubic wall was an
+  error ("plane parallel to extrusion direction"). Chosen: the analytic
+  reduction. Two surfaces swept along one direction meet only in rulings, so
+  the problem is the 2D crossing of their cross-sections. Projection along the
+  direction is affine, which keeps a Bézier a Bézier and a conic a conic, so
+  the sections are exact (`src/section2d.rs`). Line or conic against anything
+  uses the implicit function's sign changes, bisected (as the conic case
+  already did); Bézier against Bézier uses convex-hull subdivision and Newton.
+  Not the numeric marcher: the rulings are exact `Line` edges, the 2D roots
+  converge to roundoff, and the marcher has no seed or step control for a
+  ruled pair (its curves are straight lines). Tangent sections are contact
+  (even-order roots give no sign change; a Bézier pair checks the tangents'
+  cross product). Sections overlapping along a stretch (coincident curved
+  walls) are a named error, not attempted: no case needs it yet. Spec:
+  `boolean-ops.md` §3.2, "Parallel ruled walls". Run
+  `agent/2026-12-13-multi-digit-labels`.

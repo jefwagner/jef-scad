@@ -209,17 +209,14 @@ def test_d20_regular_engraves():
     _check(*_engrave("d20", False, False))
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason=_PARALLEL)
 def test_d100_regular_engraves():
     _check(*_engrave("d100", False, False))
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason=_PARALLEL)
 def test_d12_oblique_engraves():
     _check(*_engrave("d12", True, False))
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason=_PARALLEL)
 def test_union_of_the_glyph_tools_of_a_two_digit_label():
     """d100 face 6, "60": each glyph's tool cuts the die alone; their union fails."""
     node, faces, labels, depth = _die("d100", False)

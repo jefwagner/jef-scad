@@ -22,6 +22,7 @@ use crate::geom::{
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::pip2d::{self, Containment};
 use crate::pis;
+use crate::section2d::Section;
 use crate::tolerance::Tolerance;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -527,6 +528,10 @@ fn boolean_core(
                 && ca.axis.cross(cb.axis).length() <= 1e-9
             {
                 parallel_cylinder_cuts(&mut ctx, fa, fb, ca, cb, snap, &mut cuts)?;
+            } else if let (Some(da), Some(db)) = (ruling_dir(&surf_a), ruling_dir(&surf_b))
+                && da.cross(db).length() <= 1e-9 * da.length() * db.length()
+            {
+                parallel_ruled_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else if let Some(circles) = coaxial_revolved_circles(&surf_a, &surf_b, snap) {
                 if std::env::var("JEF_DEBUG").is_ok() {
                     eprintln!("COAXIAL {fa:?} {fb:?} circles={circles:?}");
@@ -1506,7 +1511,11 @@ fn plane_extrusion_cuts(
     let n = plane.normal();
     let c = n.dot(ext.dir);
     if c.abs() <= 1e-12 {
-        return unsupported("boolean: plane parallel to extrusion direction");
+        // The plane contains the extrusion direction: it meets the wall in
+        // rulings through the crossings of its trace with the profile.
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        let surf_e = *ctx.surface(ctx.face(fe).surface);
+        return parallel_ruled_cuts(ctx, fp, fe, &surf_p, &surf_e, snap, cuts);
     }
     let d = n.dot(plane.p0);
     let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;
@@ -2496,6 +2505,147 @@ fn parallel_wall_rulings(
             }
         }
         let origin = on_a(0.5 * (lo + hi));
+        for (t0, t1) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
+            let p0 = origin + dir * t0;
+            let p1 = origin + dir * t1;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+        }
+    }
+    Ok(())
+}
+
+/// The ruling direction of a wall swept along a line: an extrusion of any
+/// profile or a cylinder. (A plane contains every direction in it; it enters
+/// `parallel_ruled_cuts` from `plane_extrusion_cuts`.)
+fn ruling_dir(surface: &Surface) -> Option<Point3> {
+    match surface {
+        Surface::Extrusion(e) => Some(e.dir),
+        Surface::Cylinder(c) => Some(c.axis),
+        _ => None,
+    }
+}
+
+/// An orthonormal frame of the plane perpendicular to a ruling direction.
+struct SectionFrame {
+    origin: Point3,
+    e1: Point3,
+    e2: Point3,
+}
+
+impl SectionFrame {
+    fn new(origin: Point3, dir: Point3) -> Option<Self> {
+        let dir = dir.normalize()?;
+        let probe = if dir.x.abs() < 0.9 {
+            Point3::new(1.0, 0.0, 0.0)
+        } else {
+            Point3::new(0.0, 1.0, 0.0)
+        };
+        let e1 = (probe - dir * probe.dot(dir)).normalize()?;
+        let e2 = dir.cross(e1);
+        Some(Self { origin, e1, e2 })
+    }
+
+    fn point(&self, p: Point3) -> Point2 {
+        let r = p - self.origin;
+        Point2::new(r.dot(self.e1), r.dot(self.e2))
+    }
+
+    fn vector(&self, v: Point3) -> Point2 {
+        Point2::new(v.dot(self.e1), v.dot(self.e2))
+    }
+
+    fn lift(&self, q: Point2) -> Point3 {
+        self.origin + self.e1 * q.u + self.e2 * q.v
+    }
+}
+
+/// The cross-section of a ruled wall (or of a plane containing the ruling
+/// direction) in `frame`. Projection along the direction is affine: a Bézier
+/// profile stays a Bézier, a circular or elliptical arc becomes a conic given
+/// by conjugate semi-diameters.
+fn ruled_section(surface: &Surface, frame: &SectionFrame, dir: Point3) -> Option<Section> {
+    use crate::geom::Profile2;
+    match surface {
+        Surface::Plane(pl) => Some(Section::Line {
+            p: frame.point(pl.p0),
+            d: frame.vector(pl.normal().cross(dir)),
+        }),
+        Surface::Extrusion(e) => {
+            let at = |q: Point2| frame.point(e.point2(q));
+            let along = |q: Point2| frame.vector(e.u_dir * q.u + e.v_dir * q.v);
+            Some(match e.profile {
+                Profile2::Line(l) => Section::Bezier(vec![at(l.p0), at(l.p1)]),
+                Profile2::Quad(q) => Section::Bezier(vec![at(q.p0), at(q.p1), at(q.p2)]),
+                Profile2::Cubic(c) => Section::Bezier(vec![at(c.p0), at(c.p1), at(c.p2), at(c.p3)]),
+                Profile2::Arc(a) => Section::Conic {
+                    c: at(a.center),
+                    a: along(Point2::new(a.radius, 0.0)),
+                    b: along(Point2::new(0.0, a.radius)),
+                },
+                Profile2::Ellipse(el) => {
+                    let (ex, ey) = el.axes();
+                    Section::Conic {
+                        c: at(el.center),
+                        a: along(ex * el.rx),
+                        b: along(ey * el.ry),
+                    }
+                }
+            })
+        }
+        Surface::Cylinder(c) => Some(Section::Conic {
+            c: frame.point(c.p0),
+            a: frame.vector(c.ref_dir * c.radius),
+            b: frame.vector(c.axis.cross(c.ref_dir) * c.radius),
+        }),
+        _ => None,
+    }
+}
+
+/// Two ruled walls with a common direction (extrusions of any profile,
+/// cylinders, or a plane containing the direction) meet only in rulings, one
+/// through each transversal crossing of their cross-sections
+/// (`section2d::crossings`). Each ruling is clipped to both faces and added as
+/// a line cut. Tangent sections touch along a ruling, which is contact, not a
+/// cut; sections that overlap along a stretch are coincident walls, not
+/// implemented here (a named error).
+fn parallel_ruled_cuts(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    surf_a: &Surface,
+    surf_b: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let Some(dir) = ruling_dir(surf_a)
+        .or_else(|| ruling_dir(surf_b))
+        .and_then(|d| d.normalize())
+    else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let boxes = ctx.face_bbox(fa).union(&ctx.face_bbox(fb));
+    let scene = boxes.diagonal().max(crate::tolerance::MIN_SCALE);
+    let Some(frame) = SectionFrame::new(boxes.min.lerp(boxes.max, 0.5), dir) else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let (Some(sa), Some(sb)) = (
+        ruled_section(surf_a, &frame, dir),
+        ruled_section(surf_b, &frame, dir),
+    ) else {
+        return unsupported("boolean: unsupported surface pair");
+    };
+    let Ok(points) = crate::section2d::crossings(&sa, &sb, scene) else {
+        return unsupported(
+            "boolean: coincident walls with curved profiles (parallel extrusions whose \
+             profiles overlap along a stretch) are not implemented",
+        );
+    };
+    let tol = ctx.tolerance;
+    for q in points {
+        let origin = frame.lift(q);
         for (t0, t1) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
             let p0 = origin + dir * t0;
             let p1 = origin + dir * t1;
