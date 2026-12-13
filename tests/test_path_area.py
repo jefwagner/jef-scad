@@ -32,13 +32,11 @@ def test_quadratic_area_is_exact():
 # integral of y dx = 108 * integral t^2 (1 - t)^2 dt = 108 / 30 = 3.6.
 
 
-@pytest.mark.xfail(strict=True, reason=_CUBIC)
 def test_clockwise_cubic_area_is_exact():
     cw = js.Path2D().start_contour(0.0, 0.0).cubic_to(0.0, 2.0, 3.0, 2.0, 3.0, 0.0).close()
     assert cw.area() == pytest.approx(-3.6, rel=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason=_CUBIC)
 def test_counter_clockwise_cubic_area_is_exact():
     ccw = js.Path2D().start_contour(3.0, 0.0).cubic_to(3.0, 2.0, 0.0, 2.0, 0.0, 0.0).close()
     assert ccw.area() == pytest.approx(3.6, rel=1e-12)
