@@ -3,6 +3,31 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-13 — renamed to jefscad; state evaluated, roadmap refreshed
+
+Brief: control `dispatch/jefscad/brief-2026-12-12-rename-and-evaluate.md`
+(Parts 1–3 here; Part 0 was jef's, on the host).
+
+- **The rename** (PR #10): Cargo package `jefscad2` → `jefscad`, Python
+  project `workspace` → `jefscad`; `_jefscad` and `import jefscad` unchanged.
+  Checks matched the baseline.
+- **Part 0:** all 15 branches left on jefscad2's remote are in `d33618a`; the
+  4 deleted ones landed as linear commits on its `main`.
+- **The evaluation** (`notes/state-2026-12.md`, probes in
+  `notes/probes-2026-12/`): every xfail, skip and ignored test; the dice MVP on
+  a standard set (d4–d100, regular and sheared, two sizes, four orders);
+  track 4; tracks 5–7; the backlog; the coverage matrices. The roadmap
+  understated the kernel far more than it overstated it. Found: multi-digit
+  dice labels fail (two causes), caps mesh with slivers, and five bugs (cubic
+  signed area, "11" nesting, a mesher panic, mirrored unions, rotated
+  coincident unions). Order sensitivity of engraving was not reproduced.
+- **Tests:** `test_dice_standard_set.py` and `test_path_area.py` pin what
+  holds and the confirmed gaps (strict xfails); 7 stale xfail marks removed.
+- **Docs:** `remaining-work.md` rewritten with a new Suggested order;
+  `backlog.md`, the coverage matrices and spec §7.6 corrected; superseded
+  notes marked.
+- `notes/from-control/` is deleted: the brief is done here.
+
 ## 2026-12-12 — container migrated to agent-kit
 
 Brief: control `dispatch/jefscad/brief-2026-12-12-absorb-jefscad2.md`, done in
