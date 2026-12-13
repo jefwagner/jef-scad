@@ -1,0 +1,269 @@
+"""Dice MVP probe for notes/state-2026-12.md, item 2.
+
+Run from the repo root:  uv run python notes/probes-2026-12/dice_probe.py [mode ...]
+
+Modes: `one` (the current path: one difference per die, auto-fit and small
+explicit size), `seq` (sequential engraving: per face forwards and reversed,
+per glyph forwards and reversed, auto-fit size). Default: both.
+
+Blanks: d4, d6, d8, d10 (0-9), d12, d20, d100 (00-90), each regular and
+oblique (the vertices through one fixed shear + rotation, then hulled). For
+each run it prints: closed (watertight), manifold (2-manifold and consistently
+oriented: every edge used once each way), signed volume > 0, volume against
+blank - text area x depth, and the smallest triangle angle of the default and
+the Delaunay mesh. Every exception, panics included, is caught and printed.
+"""
+
+import math
+import sys
+import time
+import warnings
+
+import jefscad as js
+from jefscad import dice
+
+FONT = "tests/data/DejaVuSans.ttf"
+PHI = (1 + 5**0.5) / 2
+
+
+def trapezohedron(n=5, h=0.1):
+    """Pentagonal trapezohedron with exactly planar kites (apex height solved)."""
+    up = [(math.cos(2 * math.pi * k / n), math.sin(2 * math.pi * k / n), h) for k in range(n)]
+    lo = [(math.cos(2 * math.pi * (k + 0.5) / n), math.sin(2 * math.pi * (k + 0.5) / n), -h) for k in range(n)]
+
+    def off_plane(H):
+        a, u0, u1, l0 = (0.0, 0.0, H), up[0], up[1], lo[0]
+        e1 = [u0[i] - a[i] for i in range(3)]
+        e2 = [u1[i] - a[i] for i in range(3)]
+        nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        return sum(nrm[i] * (l0[i] - a[i]) for i in range(3))
+
+    lo_h, hi_h = h + 1e-6, 50.0
+    f_lo = off_plane(lo_h)
+    for _ in range(200):
+        mid = 0.5 * (lo_h + hi_h)
+        if (off_plane(mid) > 0) == (f_lo > 0):
+            lo_h, f_lo = mid, off_plane(mid)
+        else:
+            hi_h = mid
+    H = 0.5 * (lo_h + hi_h)
+    return up + lo + [(0.0, 0.0, H), (0.0, 0.0, -H)]
+
+
+def signs(*axes):
+    out = [()]
+    for vals in axes:
+        out = [p + (v,) for p in out for v in vals]
+    return out
+
+
+VERTS = {
+    "d4": [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)],
+    "d6": signs((-1, 1), (-1, 1), (-1, 1)),
+    "d8": [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)],
+    "d10": trapezohedron(),
+    "d12": signs((-1, 1), (-1, 1), (-1, 1))
+    + [(0, y / PHI, z * PHI) for y, z in signs((-1, 1), (-1, 1))]
+    + [(x / PHI, y * PHI, 0) for x, y in signs((-1, 1), (-1, 1))]
+    + [(x * PHI, 0, z / PHI) for x, z in signs((-1, 1), (-1, 1))],
+    "d20": [(0, y, z * PHI) for y, z in signs((-1, 1), (-1, 1))]
+    + [(x, y * PHI, 0) for x, y in signs((-1, 1), (-1, 1))]
+    + [(x * PHI, 0, z) for x, z in signs((-1, 1), (-1, 1))],
+}
+VERTS["d100"] = VERTS["d10"]
+
+
+def label(n):
+    s = str(n)
+    return s + "." if s in ("6", "9") else s
+
+
+LABELS = {
+    "d4": [label(i) for i in range(1, 5)],
+    "d6": [label(i) for i in range(1, 7)],
+    "d8": [label(i) for i in range(1, 9)],
+    "d10": [label(i) for i in range(0, 10)],
+    "d12": [label(i) for i in range(1, 13)],
+    "d20": [label(i) for i in range(1, 21)],
+    "d100": [f"{10 * i:02d}" for i in range(10)],
+}
+
+
+def oblique_map(p):
+    """A fixed shear, then a rotation about (1, 2, 3) by 0.6 rad."""
+    x, y, z = p
+    x, y = x + 0.35 * y + 0.2 * z, y + 0.25 * z
+    ax = (1 / 14**0.5, 2 / 14**0.5, 3 / 14**0.5)
+    c, s = math.cos(0.6), math.sin(0.6)
+    dot = ax[0] * x + ax[1] * y + ax[2] * z
+    cr = (ax[1] * z - ax[2] * y, ax[2] * x - ax[0] * z, ax[0] * y - ax[1] * x)
+    return tuple((x, y, z)[i] * c + cr[i] * s + ax[i] * dot * (1 - c) for i in range(3))
+
+
+def blank(die, oblique):
+    pts = [tuple(float(v) for v in p) for p in VERTS[die]]
+    if oblique:
+        pts = [oblique_map(p) for p in pts]
+    return js.convex_hull(pts), pts
+
+
+def inradius(node, pts):
+    c = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+    return min(
+        sum(f["normal"][i] * (f["center"][i] - c[i]) for i in range(3)) for f in node.faces()
+    )
+
+
+def fitted(face, text, size):
+    """(frame, path) exactly as engrave_labels builds them."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return dice._fitted_face_text(face, FONT, text, size, 0.15, 0.0, (0.0, 0.0, 1.0))
+
+
+def auto_size(face, text):
+    frame = dice.face_frame(face)
+    (lo, hi) = dice.face_outline(face, frame).bounds()
+    target = min(hi[0] - lo[0], hi[1] - lo[1])
+    fit = dice._text_fit(frame, FONT, text)
+    return min(target, fit) if fit is not None else target
+
+
+def measure(result, expected):
+    out = {}
+    m = result.mesh()
+    out["closed"] = m.is_watertight()
+    out["manifold"] = m.is_manifold()
+    out["solids"] = result.num_solids()
+    out["svol>0"] = m.signed_volume() > 0
+    out["vol_err%"] = round(100 * (m.volume() - expected) / expected, 3)
+    out["min_angle"] = round(m.quality()["min_angle_deg"], 3)
+    md = result.mesh(delaunay=True)
+    out["min_angle_dl"] = round(md.quality()["min_angle_deg"], 3)
+    out["dl_closed+manifold"] = md.is_watertight() and md.is_manifold()
+    return out
+
+
+def run(name, build, expected):
+    t0 = time.time()
+    try:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            result = build()
+            res = measure(result, expected)
+        res["warnings"] = len(w)
+        status = "OK" if res["closed"] and res["manifold"] and res["solids"] == 1 and res["svol>0"] and abs(res["vol_err%"]) < 1 else "BAD"
+        print(f"{status:4} {name:42} {time.time() - t0:6.1f}s {res}", flush=True)
+    except BaseException as e:  # PanicException derives from BaseException
+        msg = str(e).split("[while computing")[0].strip()[:180]
+        print(f"FAIL {name:42} {time.time() - t0:6.1f}s {type(e).__name__}: {msg}", flush=True)
+
+
+def case(die, oblique):
+    node, pts = blank(die, oblique)
+    faces = node.faces()
+    labels = LABELS[die]
+    assert len(faces) == len(labels), (die, len(faces), len(labels))
+    depth = 0.04 * inradius(node, pts)
+    vol0 = node.mesh().volume()
+    return node, faces, labels, depth, vol0
+
+
+def mode_one(die, oblique):
+    node, faces, labels, depth, vol0 = case(die, oblique)
+    tag = f"{die} {'oblique' if oblique else 'regular'}"
+    for size_name in ("auto", "small"):
+        sizes = {}
+        removed = 0.0
+        for i, text in enumerate(labels):
+            size = None if size_name == "auto" else 0.4 * auto_size(faces[i], text)
+            sizes[i] = size
+            removed += fitted(faces[i], text, size)[1].area()
+        expected = vol0 - removed * depth
+        size_arg = None if size_name == "auto" else sizes
+        run(
+            f"{tag} one-diff {size_name}",
+            lambda: dice.engrave_labels(node, dict(enumerate(labels)), FONT, depth=depth, size=size_arg),
+            expected,
+        )
+
+
+def mode_seq(die, oblique):
+    node, faces, labels, depth, vol0 = case(die, oblique)
+    tag = f"{die} {'oblique' if oblique else 'regular'}"
+    overcut = 0.001 * depth
+    tools = []  # (face index, [component tools])
+    removed = 0.0
+    for i, text in enumerate(labels):
+        frame, path = fitted(faces[i], text, None)
+        removed += path.area()
+        tools.append((i, dice._extrude_parts_on_face(path, frame, depth, overcut)))
+    expected = vol0 - removed * depth
+
+    def per_face(order):
+        def build():
+            n = node
+            for i in order:
+                n = js.difference(n, dice._combine_tools(tools[i][1]))
+            return n
+        return build
+
+    def per_glyph(order):
+        def build():
+            n = node
+            for i in order:
+                for t in tools[i][1]:
+                    n = js.difference(n, t)
+            return n
+        return build
+
+    fwd = list(range(len(labels)))
+    rev = fwd[::-1]
+    run(f"{tag} seq per-face fwd", per_face(fwd), expected)
+    run(f"{tag} seq per-face rev", per_face(rev), expected)
+    run(f"{tag} seq per-glyph fwd", per_glyph(fwd), expected)
+    run(f"{tag} seq per-glyph rev", per_glyph(rev), expected)
+
+
+ISOLATE = [("d12", True), ("d20", False), ("d20", True), ("d100", False), ("d100", True)]
+
+
+def mode_isolate(die, oblique):
+    """Engrave one face at a time; report the face, label and step that fails."""
+    node, faces, labels, depth, _ = case(die, oblique)
+    tag = f"{die} {'oblique' if oblique else 'regular'}"
+    for size_name in ("auto", "small"):
+        ok = 0
+        for i, text in enumerate(labels):
+            step = "text"
+            try:
+                size = None if size_name == "auto" else 0.4 * auto_size(faces[i], text)
+                frame, path = fitted(faces[i], text, size)
+                step = "tools"
+                tools = dice._extrude_parts_on_face(path, frame, depth, 0.001 * depth)
+                step = "boolean"
+                result = js.difference(node, dice._combine_tools(tools))
+                step = "mesh"
+                m = result.mesh()
+                if not (m.is_watertight() and m.is_manifold()):
+                    raise RuntimeError("mesh not closed/manifold")
+                ok += 1
+            except BaseException as e:
+                msg = str(e).split("[while computing")[0].strip()[:150]
+                print(f"FAIL {tag} {size_name} face {i} {text!r} at {step}: {type(e).__name__}: {msg}", flush=True)
+        print(f"     {tag} {size_name}: {ok}/{len(labels)} faces engrave alone", flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["isolate"]:
+        for die, oblique in ISOLATE:
+            mode_isolate(die, oblique)
+        sys.exit(0)
+    modes = sys.argv[1:] or ["one", "seq"]
+    for mode in modes:
+        for die in LABELS:
+            for oblique in (False, True):
+                try:
+                    (mode_one if mode == "one" else mode_seq)(die, oblique)
+                except BaseException as e:
+                    print(f"FAIL {die} {'oblique' if oblique else 'regular'} setup ({mode}): {type(e).__name__}: {e}", flush=True)
