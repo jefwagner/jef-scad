@@ -243,6 +243,24 @@ def mode_one(die, oblique):
         )
 
 
+def mode_one_vertex(oblique):
+    """The real d4 (goal 2026-12-14, decision 6): a number per vertex, three
+    glyphs per face, each top towards its vertex (`engrave_vertex_labels`).
+    Small = 0.4 x the smallest auto size of the die's slots."""
+    node, _, _, depth, vol0 = case("d4", oblique)
+    tag = f"d4v {'oblique' if oblique else 'regular'}"
+    labels = {i: str(i + 1) for i in range(len(dice.polytope_vertices(node)))}
+    auto = min(sl.size for sl in dice.vertex_label_layout(node, labels, FONT))
+    for size_name, size in (("auto", None), ("small", 0.4 * auto)):
+        slots = dice.vertex_label_layout(node, labels, FONT, size=size)
+        expected = vol0 - sum(sl.path.area() for sl in slots) * depth
+        run(
+            f"{tag} one-diff {size_name}",
+            lambda: dice.engrave_vertex_labels(node, labels, FONT, depth=depth, size=size),
+            expected,
+        )
+
+
 def mode_seq(die, oblique):
     node, faces, labels, depth, vol0 = case(die, oblique)
     tag = f"{die} {'oblique' if oblique else 'regular'}"
@@ -337,3 +355,9 @@ if __name__ == "__main__":
                     (mode_one if mode == "one" else mode_seq)(die, oblique)
                 except BaseException as e:
                     print(f"FAIL {die} {'oblique' if oblique else 'regular'} setup ({mode}): {type(e).__name__}: {e}", flush=True)
+        if mode == "one" and (not only or "d4v" in only):
+            for oblique in (False, True):
+                try:
+                    mode_one_vertex(oblique)
+                except BaseException as e:
+                    print(f"FAIL d4v {'oblique' if oblique else 'regular'} setup: {type(e).__name__}: {e}", flush=True)

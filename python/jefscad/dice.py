@@ -600,6 +600,171 @@ def engrave_labels(
     return difference(node, _combine_tools(tools))
 
 
+def polytope_vertices(node: Node, *, tol: float = 1e-9) -> list[Vec3]:
+    """The distinct corners of ``node``'s faces, in first-seen order.
+
+    Corners are read from the outer loops of ``node.faces()`` in face order;
+    two corners closer than ``tol`` times the bounding-box diagonal are one.
+    The index into this list is the key of :func:`engrave_vertex_labels`.
+    """
+    points = [tuple(float(c) for c in p) for f in node.faces() for p in f["loops"][0]]
+    if not points:
+        return []
+    lo = [min(p[i] for p in points) for i in range(3)]
+    hi = [max(p[i] for p in points) for i in range(3)]
+    eps = tol * max(math.dist(lo, hi), 1e-300)
+    out: list[Vec3] = []
+    for p in points:
+        if all(math.dist(p, q) > eps for q in out):
+            out.append(p)
+    return out
+
+
+def _vertex_index(point: Vec3, vertices: Sequence[Vec3], eps: float) -> int | None:
+    for i, q in enumerate(vertices):
+        if math.dist(point, q) <= eps:
+            return i
+    return None
+
+
+@dataclass(frozen=True)
+class VertexLabelSlot:
+    """One vertex label on one face: where it goes and what it says.
+
+    ``frame.origin`` is the text's center, ``frame.v`` (text up) points at the
+    vertex, ``size`` is the ``font_text`` target size used, and ``path`` is
+    the fitted text in that frame.
+    """
+
+    face: int
+    vertex: int
+    text: str
+    frame: FaceFrame
+    size: float
+    path: Path2D = field(repr=False)
+
+
+def _slot_fit(poly: Sequence[Vec2], hw: float, hh: float) -> float | None:
+    """Largest ``k`` with the box of half extents ``k * (hw, hh)`` (centered on
+    the origin) inside the convex polygon ``poly``."""
+    fit: float | None = None
+    n = 8
+    for i in range(n + 1):
+        f = -1.0 + 2.0 * i / n
+        for sx, sy in ((f * hw, -hh), (f * hw, hh), (-hw, f * hh), (hw, f * hh)):
+            if sx == 0.0 and sy == 0.0:
+                continue
+            t = _ray_boundary_distance(poly, (sx, sy))
+            if t is None:
+                return None
+            fit = t if fit is None else min(fit, t)
+    return fit
+
+
+def vertex_label_layout(
+    node: Node,
+    labels: Mapping[int, Any],
+    font: str,
+    *,
+    size: float | None = None,
+    margin: float = 0.15,
+) -> list[VertexLabelSlot]:
+    """Lay out per-vertex labels: a real d4's numbering, for any polytope.
+
+    ``labels`` maps an index into :func:`polytope_vertices` to its text. On
+    every face that has a labelled vertex, that vertex's text is placed in
+    the face's corner region at the vertex (the quadrilateral spanned by the
+    vertex, the midpoints of its two face edges and the face center), with its
+    top pointing at the vertex. So every face around a vertex shows the
+    vertex's text, upright when that vertex is up: on a d4 the number at the
+    top is the roll.
+
+    With ``size=None`` each text is as large as fits its corner region (less
+    ``margin``, as in :func:`engrave_labels`); an explicit ``size`` is the
+    ``font_text`` target size. Angles are not inputs here: orientation comes
+    from the geometry.
+    """
+    vertices = polytope_vertices(node)
+    lo = [min(p[i] for p in vertices) for i in range(3)]
+    hi = [max(p[i] for p in vertices) for i in range(3)]
+    eps = 1e-9 * max(math.dist(lo, hi), 1e-300)
+    for key in labels:
+        if not isinstance(key, int) or not 0 <= key < len(vertices):
+            raise ValueError(f"vertex index {key!r} is out of range for {len(vertices)} vertices")
+    slots: list[VertexLabelSlot] = []
+    for face in node.faces():
+        loop = [tuple(float(c) for c in p) for p in face["loops"][0]]
+        normal = _unit(tuple(face["normal"]))
+        center = tuple(face.get("center") or _polygon_centroid(loop, normal))
+        n = len(loop)
+        for k, corner in enumerate(loop):
+            index = _vertex_index(corner, vertices, eps)
+            if index is None or index not in labels:
+                continue
+            text = _label_text(labels[index])
+            up = _project_on_plane(_sub(corner, center), normal)
+            if _length(up) <= 0.0:
+                raise ValueError(f"face {face.get('index')} has its center on a corner")
+            v = _unit(up)
+            u = _unit(_cross(v, normal))
+            prev_mid = _mul(_add(loop[k - 1], corner), 0.5)
+            next_mid = _mul(_add(loop[(k + 1) % n], corner), 0.5)
+            kite = [corner, next_mid, center, prev_mid]
+            origin = _mul(_add(_add(kite[0], kite[1]), _add(kite[2], kite[3])), 0.25)
+            frame = FaceFrame(
+                origin=origin,
+                u=u,
+                v=v,
+                n=normal,
+                index=int(face.get("index", -1)),
+                loops=(tuple(loop),),
+            )
+            target = size
+            if target is None:
+                poly = [frame.to_local(p) for p in kite]
+                lo2, hi2 = font_text(font, text, target_size=1.0, margin=0.0).bounds()
+                fit = _slot_fit(poly, 0.5 * (hi2[0] - lo2[0]), 0.5 * (hi2[1] - lo2[1]))
+                if fit is None or not fit > 0.0:
+                    raise ValueError(f"no room for vertex {index}'s label on face {frame.index}")
+                target = fit
+            path = font_text(font, text, target_size=target, margin=margin)
+            slots.append(VertexLabelSlot(frame.index, index, text, frame, target, path))
+    return slots
+
+
+def engrave_vertex_labels(
+    node: Node,
+    labels: Mapping[int, Any],
+    font: str,
+    *,
+    size: float | None = None,
+    depth: float = 1.0,
+    overcut: float = 0.0,
+    margin: float = 0.15,
+) -> Node:
+    """Engrave per-vertex labels (:func:`vertex_label_layout`): a real d4.
+
+    One difference for all glyphs, as :func:`engrave_labels` does; each face
+    around a labelled vertex carries that vertex's text, top towards it.
+    """
+    slots = vertex_label_layout(node, labels, font, size=size, margin=margin)
+    tools: list[Node] = []
+    faces = node.faces()
+    for slot in slots:
+        _warn_if_too_deep(faces, slot.frame, depth)
+        tools.extend(
+            _extrude_parts_on_face(
+                slot.path,
+                slot.frame,
+                depth,
+                max(overcut, _MIN_TOOL_OVERCUT_FRACTION * abs(depth)),
+            )
+        )
+    if not tools:
+        return node
+    return difference(node, _combine_tools(tools))
+
+
 #: Default quality bound for :func:`print_mesh`: π/9 rad (20 degrees), the
 #: quality target of goal 2026-12-14. Every die of the standard set reaches it
 #: except the small-text d100s, which stay above the π/180 floor.
@@ -662,6 +827,7 @@ __all__ = [
     "EngravingWarning",
     "FaceFrame",
     "engrave_labels",
+    "engrave_vertex_labels",
     "engrave_on_face",
     "extrude_on_face",
     "face_frame",
@@ -670,4 +836,7 @@ __all__ = [
     "faces",
     "print_mesh",
     "PRINT_MIN_ANGLE",
+    "polytope_vertices",
+    "vertex_label_layout",
+    "VertexLabelSlot",
 ]
