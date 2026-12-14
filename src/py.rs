@@ -1543,6 +1543,7 @@ fn refine_stats_dict(py: Python<'_>, stats: &RefineStats) -> PyResult<Py<PyAny>>
     out.set_item("rejected", stats.rejected)?;
     out.set_item("remaining_bad", stats.remaining_bad)?;
     out.set_item("skipped_patches", stats.skipped_patches)?;
+    out.set_item("exempt", stats.exempt)?;
     Ok(out.into())
 }
 
@@ -1637,8 +1638,10 @@ impl PyMesh {
 
     /// Refine the mesh in place. The mesh must have come from a `Node` when
     /// surface-aware (non-planar) refinement is requested. `min_angle` is in
-    /// radians (default 5π/36, i.e. 25 degrees).
-    #[pyo3(signature = (target_size=None, min_angle=5.0 * std::f64::consts::PI / 36.0, max_radius_edge=2.0, max_insertions=100_000, allow_boundary_split=false, legalize_first=true, planar_only=true, legalize_curved=false))]
+    /// radians (default 5π/36, i.e. 25 degrees). `split_brep_edges=True`
+    /// refines the whole mesh with Ruppert's algorithm, splitting b-rep edges
+    /// on both of their faces where needed; it needs a mesh from a `Node`.
+    #[pyo3(signature = (target_size=None, min_angle=5.0 * std::f64::consts::PI / 36.0, max_radius_edge=2.0, max_insertions=100_000, allow_boundary_split=false, legalize_first=true, planar_only=true, legalize_curved=false, split_brep_edges=false))]
     fn refine(
         &mut self,
         py: Python<'_>,
@@ -1650,6 +1653,7 @@ impl PyMesh {
         legalize_first: bool,
         planar_only: bool,
         legalize_curved: bool,
+        split_brep_edges: bool,
     ) -> PyResult<Py<PyAny>> {
         if let Some(target) = target_size
             && !(target > 0.0)
@@ -1666,11 +1670,12 @@ impl PyMesh {
             legalize_first,
             planar_only,
             legalize_curved,
+            split_brep_edges,
         };
         let stats = if let Some(ctx) = &self.context {
             refine_mesh_with_context(&ctx.model, &mut self.mesh, &opts).map_err(to_pyerr)?
         } else {
-            if !planar_only || legalize_curved {
+            if !planar_only || legalize_curved || split_brep_edges {
                 return Err(PyValueError::new_err(
                     "surface-aware refinement requires a mesh created from a Node",
                 ));

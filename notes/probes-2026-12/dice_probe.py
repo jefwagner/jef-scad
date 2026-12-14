@@ -17,7 +17,8 @@ after, closed / manifold / volume after refinement, the refine stats and the
 wall times of the boolean, the mesh and the refinement.
 
 Options: `--refine=<radians>` (default pi/9; `pi` may appear in the
-expression), `--no-refine`, `--dice=d4,d20`. Every exception, panics
+expression), `--no-refine`, `--locked-edges` (the per-patch refiner that
+never splits a b-rep edge, as before `split_brep_edges`), `--dice=d4,d20`. Every exception, panics
 included, is caught and printed.
 """
 
@@ -34,6 +35,9 @@ FONT = "tests/data/DejaVuSans.ttf"
 # `--refine=<min angle, radians>` sets the bound; `--no-refine` skips it.
 REFINE = math.pi / 9
 REFINE_MAX_INSERTIONS = 200_000
+# Ruppert refinement that may split b-rep edges (`--locked-edges` turns it off
+# and uses the per-patch refiner of R2-R4, which keeps them locked).
+SPLIT_BREP_EDGES = True
 PHI = (1 + 5**0.5) / 2
 
 
@@ -151,6 +155,7 @@ def refine_opts(min_angle):
         max_radius_edge=1 / (2 * math.sin(min_angle)),
         max_insertions=REFINE_MAX_INSERTIONS,
         planar_only=False,
+        split_brep_edges=SPLIT_BREP_EDGES,
     )
 
 
@@ -184,7 +189,7 @@ def measure(result, expected):
         out["ref_closed"] = m.is_watertight()
         out["ref_manifold"] = m.is_manifold()
         out["ref_vol_err%"] = round(100 * (m.volume() - expected) / expected, 3)
-        out["ref_stats"] = {k: stats[k] for k in ("inserted", "boundary_splits", "rejected", "remaining_bad")}
+        out["ref_stats"] = {k: stats.get(k) for k in ("inserted", "boundary_splits", "rejected", "remaining_bad", "exempt")}
     return out
 
 
@@ -309,6 +314,8 @@ if __name__ == "__main__":
             REFINE = float(eval(a.split("=", 1)[1], {"pi": math.pi}))
         elif a == "--no-refine":
             REFINE = None
+        elif a == "--locked-edges":
+            SPLIT_BREP_EDGES = False
         elif a.startswith("--dice="):
             only = a.split("=", 1)[1].split(",")
         else:

@@ -5,12 +5,12 @@
 //! here; size-field grading and circumcenter insertion belong to the later
 //! refinement stage.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::brep::Context;
+use crate::brep::{Context, EdgeId as BrepEdgeId, FaceId as BrepFaceId, VertexId as BrepVertexId};
 use crate::error::Result;
 use crate::linalg::{Point2, Point3};
-use crate::mesh::{Mesh, MeshEdgeId, MeshFaceId};
+use crate::mesh::{HalfEdgeId, Mesh, MeshEdgeId, MeshFaceId, MeshVertexId};
 use crate::predicates::{Sign, incircle2d};
 use crate::quality::{TriangleQuality, triangle_quality};
 
@@ -95,6 +95,11 @@ pub struct RefineOptions {
     /// Whether to run the full flips-only legalization on non-planar patches.
     /// Curved legalization is still approximate and can be expensive.
     pub legalize_curved: bool,
+    /// Refine the whole mesh with Ruppert's algorithm, splitting b-rep edges
+    /// (both incident faces at once, the new vertex on the edge's curve)
+    /// where a circumcenter encroaches them. Needs a context. Off by default:
+    /// the per-patch refiner keeps every b-rep edge locked.
+    pub split_brep_edges: bool,
 }
 
 impl Default for RefineOptions {
@@ -110,6 +115,7 @@ impl Default for RefineOptions {
             legalize_first: true,
             planar_only: true,
             legalize_curved: false,
+            split_brep_edges: false,
         }
     }
 }
@@ -125,6 +131,9 @@ pub struct RefineStats {
     pub rejected: usize,
     pub remaining_bad: usize,
     pub skipped_patches: usize,
+    /// Bad triangles left alone because they sit in a sharp input corner
+    /// (`split_brep_edges` only; not counted in `remaining_bad`).
+    pub exempt: usize,
 }
 
 impl RefineStats {
@@ -135,6 +144,7 @@ impl RefineStats {
         self.rejected += other.rejected;
         self.remaining_bad += other.remaining_bad;
         self.skipped_patches += other.skipped_patches;
+        self.exempt += other.exempt;
         match (self.legalize.as_mut(), other.legalize) {
             (Some(a), Some(b)) => a.add(b),
             (None, Some(b)) => self.legalize = Some(b),
@@ -555,6 +565,12 @@ fn refine_mesh_inner(
     mesh: &mut Mesh,
     opts: &RefineOptions,
 ) -> Result<RefineStats> {
+    if opts.split_brep_edges {
+        let Some(ctx) = ctx else {
+            return crate::error::invalid("split_brep_edges needs a mesh with its b-rep context");
+        };
+        return refine_mesh_splitting_brep_edges(ctx, mesh, opts);
+    }
     let mut visited = HashSet::new();
     let mut totals = RefineStats::default();
     let seeds: Vec<MeshFaceId> = mesh.faces().map(|(id, _)| id).collect();
@@ -918,6 +934,754 @@ fn refine_patch(
 
     let final_patch = collect_patch(mesh, seed);
     stats.remaining_bad = count_bad(mesh, &final_patch, opts);
+    Ok(stats)
+}
+
+// ---------------------------------------------------------------------------
+// Delaunay refinement that may split b-rep edges (goal 2026-12-14)
+// ---------------------------------------------------------------------------
+//
+// The R2-R4 refiner above works patch by patch and never splits a b-rep
+// boundary edge, so on a die almost every bad triangle is rejected: its
+// circumcenter encroaches a locked glyph or face edge. This refiner is
+// Ruppert's algorithm on the whole mesh (Shewchuk's formulation, as in
+// Triangle):
+//
+// - Every b-rep edge is a chain of *segments* (constrained mesh edges). A
+//   segment is *encroached* when the apex of an adjacent triangle sees it at
+//   an angle above π/2 (lies inside its diametral ball). Encroached segments
+//   are split first.
+// - A bad triangle's circumcenter (in its plane, then projected onto the
+//   source surface) is located by walking from the triangle. If the walk is
+//   blocked by a segment, or the circumcenter encroaches a segment of its
+//   cavity, that segment is split instead; otherwise the circumcenter is
+//   inserted and the triangles around it are re-legalized by flips.
+// - A segment split puts the new vertex on the b-rep edge's own curve, and
+//   `Mesh::split_edge` splits the triangles on *both* sides at once (the two
+//   b-rep faces that share the edge), so the mesh stays watertight and both
+//   faces keep the same vertex (spec/meshing-export.md §3 and §4.4).
+// - Next to an input vertex where segments meet at an acute angle, segments
+//   are split on concentric shells (power-of-two distances from the vertex),
+//   and a triangle whose shortest edge spans two segments of an input angle
+//   below π/3 is not refined: no refinement can beat a sharp input corner,
+//   and trying makes Ruppert's algorithm cascade forever.
+
+/// Input angles (radians) at or above this are treated as smooth when
+/// deciding where to apply concentric-shell splitting.
+const SHELL_ANGLE: f64 = std::f64::consts::FRAC_PI_2;
+/// Wedges narrower than this are exempt from refinement (Shewchuk's rule).
+const SKIP_WEDGE_ANGLE: f64 = std::f64::consts::FRAC_PI_3;
+/// Upper bound on triangles visited when collecting a circumcenter's cavity.
+const MAX_CAVITY: usize = 256;
+
+fn is_constrained(mesh: &Mesh, edge: MeshEdgeId) -> bool {
+    if !is_flippable_edge(mesh, edge) {
+        return true;
+    }
+    match edge_incident_faces(mesh, edge) {
+        Some((f0, f1)) => mesh.face(f0).source != mesh.face(f1).source,
+        None => true,
+    }
+}
+
+/// Outgoing half-edges of `v`, walking its (closed) fan.
+fn outgoing_half_edges(mesh: &Mesh, v: MeshVertexId) -> Vec<HalfEdgeId> {
+    let mut out = Vec::new();
+    let Some(start) = mesh.vertex(v).outgoing else {
+        return out;
+    };
+    let mut h = start;
+    loop {
+        out.push(h);
+        let prev = mesh.half_edge(h).prev;
+        let Some(twin) = mesh.half_edge(prev).twin else {
+            break;
+        };
+        h = twin;
+        if h == start || out.len() > 4096 {
+            break;
+        }
+    }
+    out
+}
+
+/// Angle of the triangle of `h` at `h`'s origin.
+fn corner_angle(mesh: &Mesh, h: HalfEdgeId) -> f64 {
+    let he = mesh.half_edge(h);
+    let o = mesh.vertex(he.origin).position;
+    let a = mesh.vertex(mesh.half_edge(he.next).origin).position;
+    let b = mesh.vertex(mesh.half_edge(he.prev).origin).position;
+    let (u, v) = (a - o, b - o);
+    let (lu, lv) = (u.length(), v.length());
+    if !(lu > 0.0 && lv > 0.0) {
+        return 0.0;
+    }
+    (u.dot(v) / (lu * lv)).clamp(-1.0, 1.0).acos()
+}
+
+/// The angle of each b-rep vertex inside each b-rep face that contains it:
+/// the sum of that face's triangle corners at the vertex. This is the input
+/// angle of the face's boundary at that corner.
+pub(crate) fn input_angles(mesh: &Mesh) -> HashMap<(MeshVertexId, BrepFaceId), f64> {
+    let mut out: HashMap<(MeshVertexId, BrepFaceId), f64> = HashMap::new();
+    for (v, vertex) in mesh.vertices() {
+        if vertex.source.is_none() {
+            continue;
+        }
+        for h in outgoing_half_edges(mesh, v) {
+            let Some(face) = mesh.half_edge(h).face else {
+                continue;
+            };
+            let Some(source) = mesh.face(face).source else {
+                continue;
+            };
+            *out.entry((v, source)).or_insert(0.0) += corner_angle(mesh, h);
+        }
+    }
+    out
+}
+
+enum Located {
+    Inside(MeshFaceId),
+    OnEdge(MeshEdgeId),
+    Blocked(MeshEdgeId),
+}
+
+struct QualityRefiner<'a> {
+    ctx: &'a Context,
+    opts: &'a RefineOptions,
+    input_angle: HashMap<(MeshVertexId, BrepFaceId), f64>,
+    brep_vertex: HashMap<BrepVertexId, MeshVertexId>,
+    min_segment: f64,
+    tri_queue: VecDeque<MeshFaceId>,
+    seg_queue: VecDeque<MeshEdgeId>,
+    rejected: HashSet<[MeshVertexId; 3]>,
+    stats: RefineStats,
+}
+
+fn triangle_key(mesh: &Mesh, face: MeshFaceId) -> [MeshVertexId; 3] {
+    let h0 = mesh.face(face).half_edge;
+    let h1 = mesh.half_edge(h0).next;
+    let h2 = mesh.half_edge(h1).next;
+    let mut key = [
+        mesh.half_edge(h0).origin,
+        mesh.half_edge(h1).origin,
+        mesh.half_edge(h2).origin,
+    ];
+    key.sort();
+    key
+}
+
+fn face_half_edge_ids(mesh: &Mesh, face: MeshFaceId) -> [HalfEdgeId; 3] {
+    let h0 = mesh.face(face).half_edge;
+    let h1 = mesh.half_edge(h0).next;
+    let h2 = mesh.half_edge(h1).next;
+    [h0, h1, h2]
+}
+
+fn u_period(surface: &crate::geom::Surface) -> Option<f64> {
+    use crate::geom::Surface;
+    match surface {
+        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
+            Some(std::f64::consts::TAU)
+        }
+        _ => None,
+    }
+}
+
+/// Shift a projected `uv` by whole periods so it lands next to `near`.
+fn unwrap_uv(uv: Point2, near: Point2, period: Option<f64>) -> Point2 {
+    let Some(p) = period else {
+        return uv;
+    };
+    let k = ((near.u - uv.u) / p).round();
+    Point2::new(uv.u + k * p, uv.v)
+}
+
+impl<'a> QualityRefiner<'a> {
+    fn new(ctx: &'a Context, mesh: &Mesh, opts: &'a RefineOptions) -> Self {
+        let mut brep_vertex = HashMap::new();
+        for (v, vertex) in mesh.vertices() {
+            if let Some(source) = vertex.source {
+                brep_vertex.insert(source, v);
+            }
+        }
+        let diag = mesh.bbox().diagonal();
+        Self {
+            ctx,
+            opts,
+            input_angle: input_angles(mesh),
+            brep_vertex,
+            min_segment: 1e-7 * diag.max(crate::tolerance::MIN_SCALE),
+            tri_queue: VecDeque::new(),
+            seg_queue: VecDeque::new(),
+            rejected: HashSet::new(),
+            stats: RefineStats::default(),
+        }
+    }
+
+    fn surface_of(&self, mesh: &Mesh, face: MeshFaceId) -> Option<&'a crate::geom::Surface> {
+        let source = mesh.face(face).source?;
+        Some(self.ctx.surface(self.ctx.face(source).surface))
+    }
+
+    /// Triangles are refined on planes and extrusions (developable, so the
+    /// triangle-plane charts are exact up to the profile's curvature). On a
+    /// quadric or torus the far circumcenters of slivers cannot be located
+    /// reliably through tangent charts, and the walk cascades into ever
+    /// smaller triangles; those faces are left as meshed (their b-rep edges
+    /// may still be split for a neighbour) and count in `remaining_bad`.
+    fn refinable(&self, mesh: &Mesh, face: MeshFaceId) -> bool {
+        matches!(
+            self.surface_of(mesh, face),
+            Some(crate::geom::Surface::Plane(_) | crate::geom::Surface::Extrusion(_))
+        )
+    }
+
+    fn is_bad(&self, mesh: &Mesh, face: MeshFaceId) -> bool {
+        let [a, b, c] = mesh.triangle_positions(face);
+        let q = triangle_quality(a, b, c);
+        is_bad(&q, (a + b + c) * (1.0 / 3.0), self.opts)
+    }
+
+    /// The b-rep edges a mesh vertex lies on (sources of its constrained
+    /// edges), and the b-rep vertex it is, if any.
+    fn chains(&self, mesh: &Mesh, v: MeshVertexId) -> Vec<BrepEdgeId> {
+        let mut out = Vec::new();
+        for h in outgoing_half_edges(mesh, v) {
+            if let Some(src) = mesh.edge(mesh.half_edge(h).edge).source
+                && !out.contains(&src)
+            {
+                out.push(src);
+            }
+        }
+        out
+    }
+
+    fn brep_edge_ends(&self, e: BrepEdgeId) -> [BrepVertexId; 2] {
+        let edge = self.ctx.edge(e);
+        [edge.v0, edge.v1]
+    }
+
+    /// Shewchuk's rule: a bad triangle whose shortest edge joins two
+    /// segments that meet at an input vertex with a narrow wedge (in this
+    /// face) is left alone. So is a triangle whose smallest angle is a whole
+    /// input corner (both of its edges there are segments).
+    fn exempt(&self, mesh: &Mesh, face: MeshFaceId) -> bool {
+        let Some(source) = mesh.face(face).source else {
+            return false;
+        };
+        let hs = face_half_edge_ids(mesh, face);
+        // Corner rule.
+        let mut min_corner = (f64::INFINITY, hs[0]);
+        for &h in &hs {
+            let angle = corner_angle(mesh, h);
+            if angle < min_corner.0 {
+                min_corner = (angle, h);
+            }
+        }
+        let h = min_corner.1;
+        let he = mesh.half_edge(h);
+        if mesh.vertex(he.origin).source.is_some()
+            && is_constrained(mesh, he.edge)
+            && is_constrained(mesh, mesh.half_edge(he.prev).edge)
+        {
+            return true;
+        }
+        // Shortest-edge rule.
+        let mut shortest = (f64::INFINITY, hs[0]);
+        for &h in &hs {
+            let he = mesh.half_edge(h);
+            let a = mesh.vertex(he.origin).position;
+            let b = mesh.vertex(mesh.half_edge(he.next).origin).position;
+            let len = a.distance(b);
+            if len < shortest.0 {
+                shortest = (len, h);
+            }
+        }
+        let p = mesh.half_edge(shortest.1).origin;
+        let q = mesh.half_edge(mesh.half_edge(shortest.1).next).origin;
+        let ends = |v: MeshVertexId| -> Vec<(Option<BrepEdgeId>, BrepVertexId)> {
+            let mut out = Vec::new();
+            if let Some(bv) = mesh.vertex(v).source {
+                out.push((None, bv));
+            }
+            for e in self.chains(mesh, v) {
+                for bv in self.brep_edge_ends(e) {
+                    out.push((Some(e), bv));
+                }
+            }
+            out
+        };
+        let ep = ends(p);
+        let eq = ends(q);
+        for &(edge_p, vp) in &ep {
+            for &(edge_q, vq) in &eq {
+                if vp != vq {
+                    continue;
+                }
+                // Both on the same single segment chain is not a wedge.
+                if edge_p.is_some() && edge_p == edge_q {
+                    continue;
+                }
+                let Some(&apex) = self.brep_vertex.get(&vp) else {
+                    continue;
+                };
+                if !self
+                    .input_angle
+                    .get(&(apex, source))
+                    .is_some_and(|&angle| angle < SKIP_WEDGE_ANGLE)
+                {
+                    continue;
+                }
+                // Only inside the shell through p and q: a triangle that
+                // reaches further out than its shortest edge can be refined
+                // without cascading towards the apex.
+                let o = mesh.vertex(apex).position;
+                let shell = o
+                    .distance(mesh.vertex(p).position)
+                    .max(o.distance(mesh.vertex(q).position));
+                let third = hs
+                    .iter()
+                    .map(|&h| mesh.half_edge(h).origin)
+                    .find(|&v| v != p && v != q)
+                    .expect("triangle has a third vertex");
+                if o.distance(mesh.vertex(third).position) <= 1.01 * shell {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn segment_length(&self, mesh: &Mesh, edge: MeshEdgeId) -> f64 {
+        let (a, b) = mesh.edge_endpoints(edge).expect("edge endpoints");
+        mesh.vertex(a).position.distance(mesh.vertex(b).position)
+    }
+
+    fn splittable(&self, mesh: &Mesh, edge: MeshEdgeId) -> bool {
+        self.segment_length(mesh, edge) > 2.0 * self.min_segment
+    }
+
+    /// True when the apex of a triangle next to `edge` lies inside its
+    /// diametral ball (sees it at more than a right angle).
+    fn encroached(&self, mesh: &Mesh, edge: MeshEdgeId) -> bool {
+        let h0 = mesh.edge(edge).half_edge;
+        let mut sides = vec![h0];
+        if let Some(t) = mesh.half_edge(h0).twin {
+            sides.push(t);
+        }
+        for h in sides {
+            let he = mesh.half_edge(h);
+            if he.face.is_none() {
+                continue;
+            }
+            let a = mesh.vertex(he.origin).position;
+            let b = mesh.vertex(mesh.half_edge(he.next).origin).position;
+            let apex = mesh.vertex(mesh.half_edge(he.prev).origin).position;
+            let (u, v) = (a - apex, b - apex);
+            if u.dot(v) < -1e-12 * u.length() * v.length() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Where to split segment `edge`: the chord fraction measured from its
+    /// first endpoint. Concentric shells next to an acute input vertex.
+    fn split_fraction(&self, mesh: &Mesh, edge: MeshEdgeId) -> f64 {
+        let (a, b) = mesh.edge_endpoints(edge).expect("edge endpoints");
+        let acute = |v: MeshVertexId| -> bool {
+            mesh.vertex(v).source.is_some()
+                && self
+                    .input_angle
+                    .iter()
+                    .any(|(&(w, _), &angle)| w == v && angle < SHELL_ANGLE)
+        };
+        let (from_a, apex_is_a) = match (acute(a), acute(b)) {
+            (true, false) => (true, true),
+            (false, true) => (true, false),
+            _ => (false, false),
+        };
+        if !from_a {
+            return 0.5;
+        }
+        let len = self.segment_length(mesh, edge);
+        let d = 2f64.powf((2.0 * len / 3.0).log2().floor());
+        let f = (d / len).clamp(1.0 / 3.0, 2.0 / 3.0);
+        if apex_is_a { f } else { 1.0 - f }
+    }
+
+    /// The uv of a new point `p` on the side of half-edge `h` (from `a` to
+    /// `b`, fraction `f`): the surface projection, unwrapped next to the
+    /// linear interpolation and checked against it.
+    fn side_uv(&self, mesh: &Mesh, h: HalfEdgeId, f: f64, p: Point3) -> Option<Point2> {
+        let he = mesh.half_edge(h);
+        let face = he.face?;
+        let ua = he.uv?;
+        let ub = mesh.half_edge(he.next).uv?;
+        let lin = ua + (ub - ua) * f;
+        let Some(surface) = self.surface_of(mesh, face) else {
+            return Some(lin);
+        };
+        let Some(proj) = surface.project_uv(p) else {
+            return Some(lin);
+        };
+        let proj = unwrap_uv(proj, lin, u_period(surface));
+        let span = (ub - ua).length().max(1e-300);
+        if (proj - lin).length() <= span {
+            Some(proj)
+        } else {
+            Some(lin)
+        }
+    }
+
+    fn split_segment(&mut self, mesh: &mut Mesh, edge: MeshEdgeId) -> Result<()> {
+        let f = self.split_fraction(mesh, edge);
+        let h0 = mesh.edge(edge).half_edge;
+        let a = mesh.vertex(mesh.half_edge(h0).origin).position;
+        let b = mesh
+            .vertex(mesh.half_edge(mesh.half_edge(h0).next).origin)
+            .position;
+        let chord = a + (b - a) * f;
+        let len = a.distance(b);
+        let mut p = chord;
+        if let Some(src) = mesh.edge(edge).source {
+            let curve = self.ctx.curve3(self.ctx.edge(src).curve);
+            let (t, _) = curve.closest_point(chord);
+            let on = curve.eval(t);
+            if on.distance(chord) <= 0.25 * len
+                && on.distance(a) > 0.1 * len
+                && on.distance(b) > 0.1 * len
+            {
+                p = on;
+            }
+        }
+        let uv0 = self.side_uv(mesh, h0, f, p);
+        let uv1 = match mesh.half_edge(h0).twin {
+            // The twin runs from b to a.
+            Some(t) => self.side_uv(mesh, t, 1.0 - f, p),
+            None => None,
+        };
+        let m = mesh.split_edge(edge, p, [uv0, uv1])?;
+        self.stats.boundary_splits += 1;
+        self.after_insert(mesh, m)
+    }
+
+    fn legalize_around(&mut self, mesh: &mut Mesh, m: MeshVertexId) -> Result<()> {
+        let mut stack: Vec<MeshEdgeId> = outgoing_half_edges(mesh, m)
+            .into_iter()
+            .map(|h| mesh.half_edge(mesh.half_edge(h).next).edge)
+            .collect();
+        let mut budget = 64 * stack.len() + 1024;
+        while let Some(edge) = stack.pop() {
+            if budget == 0 {
+                break;
+            }
+            budget -= 1;
+            if is_constrained(mesh, edge) || !should_flip_surface(mesh, edge)? {
+                continue;
+            }
+            if mesh.flip_edge(edge).is_ok() {
+                self.stats.flipped += 1;
+                if let Some((f0, f1)) = edge_incident_faces(mesh, edge) {
+                    for face in [f0, f1] {
+                        for h in face_half_edge_ids(mesh, face) {
+                            let he = mesh.half_edge(h);
+                            let e = he.edge;
+                            let touches_m = he.origin == m || mesh.half_edge(he.next).origin == m;
+                            if e != edge && !touches_m {
+                                stack.push(e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn after_insert(&mut self, mesh: &mut Mesh, m: MeshVertexId) -> Result<()> {
+        self.legalize_around(mesh, m)?;
+        for h in outgoing_half_edges(mesh, m) {
+            let he = mesh.half_edge(h);
+            if let Some(face) = he.face {
+                self.tri_queue.push_back(face);
+                for h2 in face_half_edge_ids(mesh, face) {
+                    let e = mesh.half_edge(h2).edge;
+                    if is_constrained(mesh, e) {
+                        self.seg_queue.push_back(e);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Walk from `start` towards `p` across unconstrained edges.
+    fn locate(&self, mesh: &Mesh, start: MeshFaceId, p: Point3) -> Option<Located> {
+        let mut face = start;
+        let mut previous: Option<MeshFaceId> = None;
+        for _ in 0..(4 * mesh.face_count()).clamp(64, 4096) {
+            let hs = face_half_edge_ids(mesh, face);
+            let [a, b, c] = mesh.triangle_positions(face);
+            let chart = LocalChart::from_triangle(a, b, c)?;
+            let w = barycentric(
+                chart.project(a),
+                chart.project(b),
+                chart.project(c),
+                chart.project(p),
+            )?;
+            // The edge opposite vertex i is the half-edge starting at i+1.
+            let opposite = |i: usize| hs[(i + 1) % 3];
+            let min_i = (0..3)
+                .min_by(|&i, &j| w[i].partial_cmp(&w[j]).unwrap_or(std::cmp::Ordering::Equal))
+                .unwrap();
+            const ON_EDGE: f64 = 1e-9;
+            if w[min_i] >= -ON_EDGE {
+                let tiny: Vec<usize> = (0..3).filter(|&i| w[i].abs() <= ON_EDGE).collect();
+                return match tiny.len() {
+                    0 => Some(Located::Inside(face)),
+                    1 => Some(Located::OnEdge(mesh.half_edge(opposite(tiny[0])).edge)),
+                    // On (or next to) an existing vertex: nothing to insert.
+                    _ => None,
+                };
+            }
+            // Cross the edge with the most negative weight, but never straight
+            // back to where we came from.
+            let mut order = [0usize, 1, 2];
+            order.sort_by(|&i, &j| w[i].partial_cmp(&w[j]).unwrap_or(std::cmp::Ordering::Equal));
+            let mut moved = false;
+            let mut back_edge = None;
+            for i in order {
+                if w[i] >= -ON_EDGE {
+                    break;
+                }
+                let h = opposite(i);
+                let edge = mesh.half_edge(h).edge;
+                if is_constrained(mesh, edge) {
+                    return Some(Located::Blocked(edge));
+                }
+                let next = mesh.half_edge(mesh.half_edge(h).twin?).face?;
+                if Some(next) == previous {
+                    // Only a point within a sliver of the edge (in this
+                    // triangle's chart) counts as on it.
+                    if w[i] > -1e-3 {
+                        back_edge = Some(edge);
+                    }
+                    continue;
+                }
+                previous = Some(face);
+                face = next;
+                moved = true;
+                break;
+            }
+            if !moved {
+                // On a curved patch the two triangles' tangent charts can each
+                // put a point just across their shared edge: it is on that
+                // edge, up to the surface's curvature.
+                return back_edge.map(Located::OnEdge);
+            }
+        }
+        None
+    }
+
+    /// A segment of `p`'s cavity (the triangles whose circumcircles contain
+    /// `p`, reached across unconstrained edges) that `p` encroaches.
+    fn cavity_encroached(&self, mesh: &Mesh, start: MeshFaceId, p: Point3) -> Option<MeshEdgeId> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![start];
+        while let Some(face) = stack.pop() {
+            if !seen.insert(face) || seen.len() > MAX_CAVITY {
+                continue;
+            }
+            for h in face_half_edge_ids(mesh, face) {
+                let edge = mesh.half_edge(h).edge;
+                if is_constrained(mesh, edge) {
+                    let (a, b) = mesh.edge_endpoints(edge)?;
+                    let (a, b) = (mesh.vertex(a).position, mesh.vertex(b).position);
+                    if p.distance((a + b) * 0.5) < 0.5 * a.distance(b) {
+                        return Some(edge);
+                    }
+                    continue;
+                }
+                let Some(twin) = mesh.half_edge(h).twin else {
+                    continue;
+                };
+                let Some(next) = mesh.half_edge(twin).face else {
+                    continue;
+                };
+                if seen.contains(&next) {
+                    continue;
+                }
+                let [a, b, c] = mesh.triangle_positions(next);
+                if let Some(cc) = circumcenter(a, b, c)
+                    && p.distance(cc) < cc.distance(a)
+                {
+                    stack.push(next);
+                }
+            }
+        }
+        None
+    }
+
+    fn reject(&mut self, mesh: &Mesh, face: MeshFaceId) {
+        self.rejected.insert(triangle_key(mesh, face));
+        self.stats.rejected += 1;
+    }
+
+    fn refine_triangle(&mut self, mesh: &mut Mesh, face: MeshFaceId) -> Result<()> {
+        let [a, b, c] = mesh.triangle_positions(face);
+        let Some(center) = circumcenter(a, b, c) else {
+            self.reject(mesh, face);
+            return Ok(());
+        };
+        let Some(surface) = self.surface_of(mesh, face) else {
+            self.reject(mesh, face);
+            return Ok(());
+        };
+        let Some(uv) = surface.project_uv(center) else {
+            self.reject(mesh, face);
+            return Ok(());
+        };
+        let point = surface.eval(uv.u, uv.v);
+        match self.locate(mesh, face, point) {
+            None => self.reject(mesh, face),
+            Some(Located::Blocked(edge)) => {
+                if self.splittable(mesh, edge) {
+                    self.split_segment(mesh, edge)?;
+                    self.tri_queue.push_back(face);
+                } else {
+                    self.reject(mesh, face);
+                }
+            }
+            Some(Located::OnEdge(edge)) if is_constrained(mesh, edge) => {
+                if self.splittable(mesh, edge) {
+                    self.split_segment(mesh, edge)?;
+                    self.tri_queue.push_back(face);
+                } else {
+                    self.reject(mesh, face);
+                }
+            }
+            Some(Located::OnEdge(edge)) => {
+                if let Some(seg) = self.cavity_encroached(
+                    mesh,
+                    mesh.half_edge(mesh.edge(edge).half_edge)
+                        .face
+                        .unwrap_or(face),
+                    point,
+                ) {
+                    if self.splittable(mesh, seg) {
+                        self.split_segment(mesh, seg)?;
+                        self.tri_queue.push_back(face);
+                    } else {
+                        self.reject(mesh, face);
+                    }
+                    return Ok(());
+                }
+                let h0 = mesh.edge(edge).half_edge;
+                let near = mesh.half_edge(h0).uv.unwrap_or(uv);
+                let uv = unwrap_uv(uv, near, u_period(surface));
+                let twin_uv = mesh.half_edge(h0).twin.map(|_| uv);
+                let m = mesh.split_edge(edge, point, [Some(uv), twin_uv])?;
+                self.stats.inserted += 1;
+                self.after_insert(mesh, m)?;
+            }
+            Some(Located::Inside(container)) => {
+                if let Some(seg) = self.cavity_encroached(mesh, container, point) {
+                    if self.splittable(mesh, seg) {
+                        self.split_segment(mesh, seg)?;
+                        self.tri_queue.push_back(face);
+                    } else {
+                        self.reject(mesh, face);
+                    }
+                    return Ok(());
+                }
+                let [ua, ub, uc] = mesh.face_uvs(container)?;
+                let near = match (ua, ub, uc) {
+                    (Some(ua), Some(ub), Some(uc)) => (ua + ub + uc) * (1.0 / 3.0),
+                    _ => uv,
+                };
+                let uv = unwrap_uv(uv, near, u_period(surface));
+                let split = mesh.split_face(container, point, Some(uv))?;
+                self.stats.inserted += 1;
+                self.after_insert(mesh, split.vertex)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, mesh: &mut Mesh) -> Result<()> {
+        for (edge, _) in mesh.edges() {
+            if is_constrained(mesh, edge) {
+                self.seg_queue.push_back(edge);
+            }
+        }
+        for (face, _) in mesh.faces() {
+            self.tri_queue.push_back(face);
+        }
+        loop {
+            if self.stats.inserted + self.stats.boundary_splits >= self.opts.max_insertions {
+                break;
+            }
+            if let Some(edge) = self.seg_queue.pop_front() {
+                if is_constrained(mesh, edge)
+                    && self.encroached(mesh, edge)
+                    && self.splittable(mesh, edge)
+                {
+                    self.split_segment(mesh, edge)?;
+                }
+                continue;
+            }
+            let Some(face) = self.tri_queue.pop_front() else {
+                break;
+            };
+            if !self.is_bad(mesh, face)
+                || !self.refinable(mesh, face)
+                || self.rejected.contains(&triangle_key(mesh, face))
+                || self.exempt(mesh, face)
+            {
+                continue;
+            }
+            self.refine_triangle(mesh, face)?;
+        }
+        let mut remaining = 0;
+        let mut exempt = 0;
+        for (face, _) in mesh.faces() {
+            if self.is_bad(mesh, face) {
+                if self.exempt(mesh, face) {
+                    exempt += 1;
+                } else {
+                    remaining += 1;
+                }
+            }
+        }
+        self.stats.remaining_bad = remaining;
+        self.stats.exempt = exempt;
+        Ok(())
+    }
+}
+
+/// Refine the whole mesh to the quality bound, splitting b-rep edges where
+/// Ruppert's algorithm needs to (`RefineOptions::split_brep_edges`).
+fn refine_mesh_splitting_brep_edges(
+    ctx: &Context,
+    mesh: &mut Mesh,
+    opts: &RefineOptions,
+) -> Result<RefineStats> {
+    let mut legalize = None;
+    if opts.legalize_first {
+        let lopts = LegalizeOptions {
+            planar_only: false,
+            ..LegalizeOptions::default()
+        };
+        legalize = Some(delaunayize_mesh(mesh, &lopts)?);
+    }
+    let mut refiner = QualityRefiner::new(ctx, mesh, opts);
+    refiner.run(mesh)?;
+    refresh_all_corner_normals(ctx, mesh)?;
+    let mut stats = refiner.stats;
+    stats.legalize = legalize;
     Ok(stats)
 }
 
@@ -1322,6 +2086,185 @@ mod tests {
             (mesh.volume() - volume).abs() / volume < 1e-3,
             "volume changed by more than 0.1%"
         );
+    }
+
+    // ---- Delaunay refinement that splits b-rep edges ----------------------
+
+    fn engraved_q_die() -> (Context, Mesh) {
+        use crate::compiler::{build_cuboid, build_extrusion};
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let font =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/DejaVuSans.ttf");
+        let path = crate::font::glyph_path(&font, 'Q')
+            .unwrap()
+            .prepare_glyph(20.0, 0.15)
+            .unwrap();
+        let engraving =
+            build_extrusion(&mut ctx, &path, 1.0, Mat4::translation(10.0, 10.0, 19.0)).unwrap();
+        let block = build_cuboid(&mut ctx, 20.0, 20.0, 20.0, Mat4::identity()).unwrap();
+        let (mut ctx, set) =
+            crate::boolean::boolean(ctx, block, engraving, crate::boolean::BoolOp::Difference)
+                .unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        (ctx, mesh)
+    }
+
+    fn quality_opts(min_angle: f64) -> RefineOptions {
+        RefineOptions {
+            min_angle,
+            max_radius_edge: 1.0 / (2.0 * min_angle.sin()),
+            max_insertions: 200_000,
+            planar_only: false,
+            split_brep_edges: true,
+            ..RefineOptions::default()
+        }
+    }
+
+    /// Every vertex of a mesh edge that lies on a b-rep edge is on that edge's
+    /// curve: the splits put new vertices on the curve, not on the chord.
+    fn assert_split_vertices_on_curves(ctx: &Context, mesh: &Mesh) {
+        let scale = mesh.bbox().diagonal();
+        for (edge, data) in mesh.edges() {
+            let Some(src) = data.source else { continue };
+            let curve = ctx.curve3(ctx.edge(src).curve);
+            let (a, b) = mesh.edge_endpoints(edge).unwrap();
+            for v in [a, b] {
+                let p = mesh.vertex(v).position;
+                let (_, dist) = curve.closest_point(p);
+                assert!(
+                    dist <= 1e-9 * scale,
+                    "vertex {v:?} is {dist:e} off its b-rep curve"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn splitting_brep_edges_refines_an_engraved_die_to_pi_over_9() {
+        let (ctx, mut mesh) = engraved_q_die();
+        let volume = mesh.volume();
+        let before = mesh.quality().min_angle_rad;
+        let theta = std::f64::consts::PI / 9.0;
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &quality_opts(theta)).unwrap();
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        assert!(stats.boundary_splits > 0, "{stats:?}");
+        assert_eq!(stats.remaining_bad, 0, "{stats:?}");
+        let after = mesh.quality().min_angle_rad;
+        // The Q has no input corner sharper than π/3, so nothing is exempt.
+        assert_eq!(stats.exempt, 0, "{stats:?}");
+        assert!(after >= theta, "min angle {before} -> {after}");
+        assert!((mesh.volume() - volume).abs() / volume < 1e-4);
+        assert_split_vertices_on_curves(&ctx, &mesh);
+        assert!(mesh.corner_normals().iter().all(|n| n.is_some()));
+    }
+
+    #[test]
+    fn splitting_brep_edges_is_deterministic_and_idempotent() {
+        let theta = std::f64::consts::PI / 9.0;
+        let (ctx, mut a) = engraved_q_die();
+        let (_, mut b) = engraved_q_die();
+        refine_mesh_with_context(&ctx, &mut a, &quality_opts(theta)).unwrap();
+        refine_mesh_with_context(&ctx, &mut b, &quality_opts(theta)).unwrap();
+        assert_eq!(a.to_indexed().triangles, b.to_indexed().triangles);
+        let faces = a.face_count();
+        let again = refine_mesh_with_context(&ctx, &mut a, &quality_opts(theta)).unwrap();
+        assert_eq!(again.inserted + again.boundary_splits, 0, "{again:?}");
+        assert_eq!(a.face_count(), faces);
+    }
+
+    #[test]
+    fn splitting_brep_edges_needs_a_context() {
+        let (_, mut mesh) = engraved_q_die();
+        let err = refine_mesh(&mut mesh, &quality_opts(0.1)).unwrap_err();
+        assert!(err.to_string().contains("context"), "{err}");
+    }
+
+    #[test]
+    fn splitting_brep_edges_refines_cylinder_caps_and_keeps_the_side_watertight() {
+        let (ctx, mut mesh) = refined_cylinder();
+        let volume = mesh.volume();
+        let theta = std::f64::consts::PI / 9.0;
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &quality_opts(theta)).unwrap();
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_manifold());
+        assert!((mesh.volume() - volume).abs() / volume < 1e-3);
+        // Only the planar caps are refined (the lateral face is a quadric);
+        // every cap triangle meets the bound.
+        assert!(stats.inserted > 0, "{stats:?}");
+        for (face, data) in mesh.faces() {
+            let surface = ctx.surface(ctx.face(data.source.unwrap()).surface);
+            if matches!(surface, crate::geom::Surface::Plane(_)) {
+                let [a, b, c] = mesh.triangle_positions(face);
+                assert!(triangle_quality(a, b, c).min_angle_rad >= theta);
+            }
+        }
+        assert_split_vertices_on_curves(&ctx, &mesh);
+        // Lateral vertices stay on the cylinder.
+        for (_, v) in mesh.vertices() {
+            let p = v.position;
+            let r = (p.x * p.x + p.y * p.y).sqrt();
+            if p.z > 1e-9 && p.z < 10.0 - 1e-9 {
+                assert!((r - 3.0).abs() < 1e-9, "off the cylinder: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sharp_input_corner_is_exempt_and_refinement_terminates() {
+        use crate::compiler::build_extrusion;
+        use crate::linalg::Mat4;
+        use crate::mesher::{MeshParams, mesh_solid_set};
+        use crate::path::PathData;
+
+        // A prism over a triangle with a 10-degree tip.
+        let tip = 10f64.to_radians();
+        let path = PathData::new()
+            .start_contour(0.0, 0.0)
+            .unwrap()
+            .line_to(10.0, 0.0)
+            .unwrap()
+            .line_to(10.0 * tip.cos(), 10.0 * tip.sin())
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let set = build_extrusion(&mut ctx, &path, 2.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let mut mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+        let volume = mesh.volume();
+        let theta = std::f64::consts::PI / 9.0;
+        let stats = refine_mesh_with_context(&ctx, &mut mesh, &quality_opts(theta)).unwrap();
+        mesh.validate_closed().unwrap();
+        assert!(mesh.is_manifold());
+        assert!(stats.inserted + stats.boundary_splits < 20_000, "{stats:?}");
+        assert_eq!(stats.remaining_bad, 0, "{stats:?}");
+        assert!(stats.exempt > 0, "{stats:?}");
+        assert!((mesh.volume() - volume).abs() / volume < 1e-9);
+        // Away from the two 10-degree corners, every triangle meets the bound.
+        let angles = input_angles(&mesh);
+        let indexed = mesh.to_indexed();
+        for (face, tri) in mesh.faces().zip(indexed.triangles.iter()) {
+            let p = tri.map(|i| indexed.vertices[i as usize]);
+            let q = triangle_quality(p[0], p[1], p[2]);
+            if q.min_angle_rad >= theta {
+                continue;
+            }
+            let source = face.1.source.unwrap();
+            let sharp = face_half_edge_ids(&mesh, face.0).iter().any(|&h| {
+                let v = mesh.half_edge(h).origin;
+                angles.get(&(v, source)).is_some_and(|&a| a < theta)
+            });
+            assert!(sharp, "bad triangle away from a sharp corner: {p:?}");
+        }
     }
 
     fn refined_cylinder() -> (Context, Mesh) {

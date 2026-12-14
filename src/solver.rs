@@ -178,6 +178,7 @@ pub fn refine_from_errors(
         max_insertions: opts.max_insertions,
         allow_boundary_split: opts.allow_boundary_split,
         legalize_first: opts.legalize_first,
+        split_brep_edges: opts.split_brep_edges,
         planar_only: opts.planar_only,
         legalize_curved: opts.legalize_curved,
     };
@@ -288,6 +289,7 @@ mod tests {
             legalize_first: false,
             planar_only: true,
             legalize_curved: false,
+            split_brep_edges: false,
         };
         let (stats, field) = refine_from_errors(None, &mut mesh, &errors, &adapter, &opts).unwrap();
         assert!(stats.inserted > 0);
