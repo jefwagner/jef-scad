@@ -37,30 +37,20 @@ def check(node, volume, faces, solids=1):
 
 # ----------------------------------------------------------------- a rotated frame
 
-_ROTATED = pytest.mark.xfail(
-    strict=True, reason="a corner at the plane chart's origin comes back as 1e-17: the loop keeps it twice"
-)
 
-
-@_ROTATED
 def test_a_rotated_box_unioned_with_itself():
     check(js.union(oblique(js.cuboid(2, 1, 1)), oblique(js.cuboid(2, 1, 1))), 2.0, 6)
 
 
-@_ROTATED
 def test_rotated_boxes_side_by_side():
     check(js.union(box(oblique, 0, 1, 0, 1, 0, 1), box(oblique, 1, 2, 0, 1, 0, 1)), 2.0, 6)
 
 
-@_ROTATED
 def test_a_rotated_lshape():
     """`lshape` under `rotate-oblique`: "face loop 0 has a zero-length edge"."""
     check(js.union(box(oblique, 0, 2, 0, 1, 0, 1), box(oblique, 0, 1, 0, 2, 0, 1)), 3.0, 8)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="the merged wall snaps to a vertex the first union welded away (an orphan)"
-)
 @pytest.mark.parametrize("nest", ["(ab)c", "a(bc)"])
 def test_a_rotated_stack_of_three_boxes(nest):
     """`three-boxes` under `rotate-translate`: "open result". The three share the x = 0

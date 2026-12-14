@@ -4741,17 +4741,7 @@ fn add_cut_segment_uv(
 }
 
 fn snap_vertex(ctx: &mut Context, p: Point3, snap: f64) -> VertexId {
-    let mut best: Option<(VertexId, f64)> = None;
-    for (id, v) in ctx.vertices() {
-        let d = v.point.distance(p);
-        if d <= snap && best.map(|(_, bd)| d < bd).unwrap_or(true) {
-            best = Some((id, d));
-        }
-    }
-    if let Some((id, _)) = best {
-        return id;
-    }
-    ctx.add_vertex(p)
+    crate::patch::snap_vertex(ctx, p, snap)
 }
 
 fn face_has_edge(ctx: &Context, f: FaceId, e: EdgeId) -> bool {
@@ -8407,5 +8397,62 @@ mod tests {
             }
             assert!(inside > 0 && outside > 0, "{label} should have both sides");
         }
+    }
+
+    // ── coincident unions built in a rotated frame ─────────────────────────────
+
+    fn placed_box(r: Mat4, lo: [f64; 3], hi: [f64; 3]) -> (Context, SolidSetId) {
+        let mut c = Context::new(Tolerance::default());
+        let xform = r * Mat4::translation(lo[0], lo[1], lo[2]);
+        let s = build_cuboid(&mut c, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], xform).unwrap();
+        (c, s)
+    }
+
+    /// Each operand compiled in its own context and imported, as the Python API does.
+    fn union_of(a: &(Context, SolidSetId), b: &(Context, SolidSetId)) -> (Context, SolidSetId) {
+        let mut ctx = Context::new(Tolerance::default());
+        let ma = ctx.import_context(&a.0);
+        let mb = ctx.import_context(&b.0);
+        let (mut ctx, set) =
+            boolean(ctx, ma.solid_set(a.1), mb.solid_set(b.1), BoolOp::Union).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        (ctx, set)
+    }
+
+    fn assert_closed_volume(ctx: &Context, set: SolidSetId, volume: f64) {
+        let mesh = mesh_solid_set(ctx, set, &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        assert!(
+            (mesh.volume() - volume).abs() < 1e-9 * volume,
+            "volume {}",
+            mesh.volume()
+        );
+    }
+
+    #[test]
+    fn an_obliquely_rotated_box_unioned_with_itself_meshes() {
+        // A corner at the cap plane's chart origin came back as (-1.9e-17, -2.0e-17): the
+        // mesher kept it twice and reported "loop 0 has a zero-length edge".
+        let r = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.9).unwrap();
+        let a = placed_box(r, [0.0; 3], [2.0, 1.0, 1.0]);
+        let (ctx, set) = union_of(&a, &a);
+        assert_eq!(ctx.faces_of_set(set).len(), 6);
+        assert_closed_volume(&ctx, set, 2.0);
+    }
+
+    #[test]
+    fn a_rotated_stack_unioned_onto_a_merged_wall_reuses_its_vertices() {
+        // B ∪ C merges their x = 0 walls and leaves C's welded-away corner in the arena,
+        // 4e-16 from the live one. A ∪ (B ∪ C) merged the walls again and snapped to that
+        // orphan: "open result".
+        let r = Mat4::rotation_x(0.4);
+        let a = placed_box(r, [0.0, 0.0, 0.0], [3.0, 1.0, 1.0]);
+        let b = placed_box(r, [0.0, 0.0, 1.0], [2.0, 1.0, 2.0]);
+        let c = placed_box(r, [0.0, 0.0, 2.0], [1.0, 1.0, 3.0]);
+        let bc = union_of(&b, &c);
+        let (ctx, set) = union_of(&a, &bc);
+        assert_eq!(ctx.faces_of_set(set).len(), 10);
+        assert_closed_volume(&ctx, set, 6.0);
     }
 }

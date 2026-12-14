@@ -1128,11 +1128,15 @@ fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps_u: f64, eps_v: f64) {
     });
     // The closing duplicate of the start vertex goes, unless it is the *other*
     // uv image of a pole / apex (same vertex, different uv): then it is a corner.
-    if points.len() > 1
-        && points.first().map(|p| p.1) == points.last().map(|p| p.1)
-        && same_uv(points[0].0, points[points.len() - 1].0)
-    {
-        points.pop();
+    // "Same uv" is judged with the loop's own per-axis tolerances, as above, not
+    // relative to the two points' coordinates: a corner at the chart's origin,
+    // reached through a rotated frame, comes back as (1e-17, -2e-17), which is
+    // not "the same" as (0, 0) relative to its own size.
+    if points.len() > 1 && points.first().map(|p| p.1) == points.last().map(|p| p.1) {
+        let (a, b) = (points[0].0, points[points.len() - 1].0);
+        if (a.u - b.u).abs() <= eps_u && (a.v - b.v).abs() <= eps_v {
+            points.pop();
+        }
     }
 }
 
@@ -2498,6 +2502,32 @@ mod tests {
         for (point, u) in points.iter().zip(original) {
             assert!(wrap_periodic(point.0.u - u, std::f64::consts::TAU).abs() <= 1e-12);
         }
+    }
+
+    #[test]
+    fn dedupe_closes_a_loop_whose_start_carries_rounding_noise() {
+        // A cap face of an obliquely rotated box: the last pcurve ends at the chart's
+        // origin as (-1.9e-17, -2.0e-17). Tolerances follow the loop's size, not the two
+        // points' own coordinates, which are 0 at the origin.
+        let mut points = vec![
+            (Point2::new(0.0, 0.0), 1u32),
+            (Point2::new(2.0, -1.7e-16), 3),
+            (Point2::new(2.0, 1.0), 5),
+            (Point2::new(-5.6e-17, 1.0), 7),
+            (Point2::new(-1.9e-17, -2.0e-17), 1),
+        ];
+        dedupe_loop(&mut points, 2e-11, 1e-11);
+        assert_eq!(points.len(), 4);
+        validate_domain_loops(&[points], FaceId(0), true).unwrap();
+        // The other uv image of a pole (same vertex, far away in u) stays a corner.
+        let mut pole = vec![
+            (Point2::new(0.0, 1.0), 9u32),
+            (Point2::new(0.0, 0.0), 2),
+            (Point2::new(3.0, 0.0), 4),
+            (Point2::new(3.0, 1.0), 9),
+        ];
+        dedupe_loop(&mut pole, 3e-11, 1e-11);
+        assert_eq!(pole.len(), 4);
     }
 
     #[test]

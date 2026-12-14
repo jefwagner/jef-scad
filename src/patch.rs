@@ -315,16 +315,35 @@ fn existing_edge(ctx: &Context, a: VertexId, b: VertexId) -> Option<EdgeId> {
     })
 }
 
+/// The vertex within `snap` of `p`, or a new one. Among several candidates a vertex
+/// that an edge still uses wins over an orphan (a vertex an earlier boolean welded
+/// away, which stays in the arena), then the nearest wins. Orphans sit within
+/// rounding of the vertex they were welded to; in a rotated frame either can be the
+/// nearer one, and an edge built on the orphan cannot meet its neighbours' edges.
 pub(crate) fn snap_vertex(ctx: &mut Context, p: Point3, snap: f64) -> VertexId {
-    let mut best: Option<(VertexId, f64)> = None;
-    for (id, v) in ctx.vertices() {
-        let d = v.point.distance(p);
-        if d <= snap && best.map(|(_, bd)| d < bd).unwrap_or(true) {
-            best = Some((id, d));
-        }
-    }
+    let near: Vec<(VertexId, f64)> = ctx
+        .vertices()
+        .filter_map(|(id, v)| {
+            let d = v.point.distance(p);
+            (d <= snap).then_some((id, d))
+        })
+        .collect();
+    let in_use = |id: VertexId| ctx.edges().any(|(_, e)| e.v0 == id || e.v1 == id);
+    let best = match near.len() {
+        0 => None,
+        1 => Some(near[0].0),
+        _ => near
+            .iter()
+            .map(|&(id, d)| (id, d, in_use(id)))
+            .min_by(|a, b| {
+                b.2.cmp(&a.2)
+                    .then(a.1.total_cmp(&b.1))
+                    .then(a.0.0.cmp(&b.0.0))
+            })
+            .map(|(id, _, _)| id),
+    };
     match best {
-        Some((id, _)) => id,
+        Some(id) => id,
         None => ctx.add_vertex(p),
     }
 }
@@ -429,6 +448,22 @@ mod tests {
         let face = ctx.faces_of_set(set)[0];
         let surface = ctx.face(face).surface;
         (ctx, surface)
+    }
+
+    #[test]
+    fn snapping_prefers_a_vertex_in_use_over_a_nearer_orphan() {
+        let (mut ctx, _) = setup();
+        let used = ctx.edge(EdgeId(0)).v0;
+        let p = ctx.vertex(used).point;
+        // An orphan (no edge uses it) within rounding of the live vertex, and exactly at p.
+        let orphan = ctx.add_vertex(p + Point3::new(0.0, 0.0, 0.0));
+        ctx.vertex_mut(used).point = p + Point3::new(4e-16, 0.0, 0.0);
+        assert_eq!(snap_vertex(&mut ctx, p, 1e-6), used);
+        // Alone, an orphan is still a vertex to snap to.
+        let far = Point3::new(100.0, 0.0, 0.0);
+        let lone = ctx.add_vertex(far);
+        assert_eq!(snap_vertex(&mut ctx, far, 1e-6), lone);
+        let _ = orphan;
     }
 
     #[test]
