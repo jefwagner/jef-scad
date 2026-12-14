@@ -183,8 +183,11 @@ def measure(result, expected):
         t = time.perf_counter()
         stats = m.refine(**refine_opts(REFINE))
         out["t_refine"] = round(time.perf_counter() - t, 2)
-        qr = m.quality()
+        qr = m.quality(sharp_corner=REFINE)
         out["min_angle_ref"] = round(qr["min_angle"], 6)
+        # Decision 2's measure: away from input corners sharper than the bound.
+        out["min_angle_ref_away"] = round(qr["min_angle_away_from_sharp_corners"], 6)
+        out["sharp_corners"] = qr["sharp_corners"]
         out["tris_ref"] = qr["triangle_count"]
         out["ref_closed"] = m.is_watertight()
         out["ref_manifold"] = m.is_manifold()

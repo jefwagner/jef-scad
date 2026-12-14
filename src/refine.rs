@@ -1041,6 +1041,36 @@ pub(crate) fn input_angles(mesh: &Mesh) -> HashMap<(MeshVertexId, BrepFaceId), f
     out
 }
 
+/// The quality target's measure (goal 2026-12-14, decision 2): the smallest
+/// triangle angle over the mesh, leaving out every triangle incident to an
+/// input vertex (a b-rep vertex: a glyph-outline or face corner) whose own
+/// angle in that triangle's b-rep face is below `sharp` radians. Returns the
+/// minimum (`f64::INFINITY` if every triangle is left out), the number of
+/// triangles left out, and the number of (vertex, face) corners below `sharp`.
+pub fn min_angle_away_from_sharp_corners(mesh: &Mesh, sharp: f64) -> (f64, usize, usize) {
+    let angles = input_angles(mesh);
+    let corners = angles.values().filter(|&&a| a < sharp).count();
+    let mut min = f64::INFINITY;
+    let mut left_out = 0;
+    for (face, data) in mesh.faces() {
+        let hs = face_half_edge_ids(mesh, face);
+        let near_sharp = data.source.is_some_and(|source| {
+            hs.iter().any(|&h| {
+                angles
+                    .get(&(mesh.half_edge(h).origin, source))
+                    .is_some_and(|&a| a < sharp)
+            })
+        });
+        if near_sharp {
+            left_out += 1;
+            continue;
+        }
+        let [a, b, c] = mesh.triangle_positions(face);
+        min = min.min(triangle_quality(a, b, c).min_angle_rad);
+    }
+    (min, left_out, corners)
+}
+
 enum Located {
     Inside(MeshFaceId),
     OnEdge(MeshEdgeId),
@@ -1464,9 +1494,15 @@ impl<'a> QualityRefiner<'a> {
                 }
                 let next = mesh.half_edge(mesh.half_edge(h).twin?).face?;
                 if Some(next) == previous {
-                    // Only a point within a sliver of the edge (in this
-                    // triangle's chart) counts as on it.
-                    if w[i] > -1e-3 {
+                    // Only a point within a sliver of the edge counts as on
+                    // it: 2% of the edge's length from it, in 3D (a
+                    // barycentric margin is too tight in an obtuse triangle,
+                    // whose heights are short).
+                    let (e0, e1) = mesh.edge_endpoints(edge)?;
+                    let (e0, e1) = (mesh.vertex(e0).position, mesh.vertex(e1).position);
+                    let d = e1 - e0;
+                    let t = ((p - e0).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+                    if p.distance(e0 + d * t) <= 0.02 * d.length() {
                         back_edge = Some(edge);
                     }
                     continue;

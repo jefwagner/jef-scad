@@ -1599,9 +1599,23 @@ impl PyMesh {
     }
 
     /// Aggregate triangle quality metrics for this mesh. Angles are in radians.
-    fn quality(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    ///
+    /// With `sharp_corner=θ` (radians) the dict also has
+    /// `min_angle_away_from_sharp_corners`: the smallest angle over the
+    /// triangles not incident to an input vertex (a b-rep vertex) whose angle
+    /// in that triangle's face is below θ, with `sharp_corner_triangles` (the
+    /// triangles left out) and `sharp_corners` (the corners below θ).
+    #[pyo3(signature = (sharp_corner=None))]
+    fn quality(&self, py: Python<'_>, sharp_corner: Option<f64>) -> PyResult<Py<PyAny>> {
         let q = self.mesh.quality();
         let out = PyDict::new(py);
+        if let Some(sharp) = sharp_corner {
+            let (min, left_out, corners) =
+                crate::refine::min_angle_away_from_sharp_corners(&self.mesh, sharp);
+            out.set_item("min_angle_away_from_sharp_corners", min)?;
+            out.set_item("sharp_corner_triangles", left_out)?;
+            out.set_item("sharp_corners", corners)?;
+        }
         out.set_item("triangle_count", q.triangle_count)?;
         out.set_item("degenerate_triangles", q.degenerate_triangles)?;
         out.set_item("min_angle", q.min_angle_rad)?;
