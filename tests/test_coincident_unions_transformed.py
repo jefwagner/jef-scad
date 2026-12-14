@@ -66,10 +66,37 @@ def test_a_rotated_stack_of_three_boxes(nest):
 
 # ----------------------------------------------------------------- mirrored primitives
 
-_MIRRORED = pytest.mark.xfail(strict=True, reason="open result: edge 2 has 1 coedges")
-
-
-@_MIRRORED
 def test_a_union_of_mirrored_boxes():
     """The minimal case: mirroring the union afterwards works, and so does one mirrored box."""
     check(js.union(js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(1, 2, 1).scale(-1, 1, 1)), 3.0, 8)
+
+
+def test_mirrored_boxes_sharing_a_face_anti_aligned():
+    """Side by side: the shared face x = -1 is one box's +x face and the other's -x face."""
+    left = js.cuboid(1, 1, 1).scale(-1, 1, 1)
+    right = js.cuboid(1, 1, 1).translate(1, 0, 0).scale(-1, 1, 1)
+    check(js.union(left, right), 2.0, 6)
+
+
+def test_a_mirrored_box_unioned_with_its_unmirrored_twin():
+    """The same box, once mirrored and once built in place: one face of each pair is
+    anti-aligned with its surface, the other aligned."""
+    check(js.union(js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(2, 1, 1).translate(-2, 0, 0)), 2.0, 6)
+
+
+@pytest.mark.parametrize(
+    "name,t",
+    [
+        ("mirror-then-oblique", lambda n: oblique(mirror_x(n))),
+        ("oblique-then-mirror", lambda n: mirror_x(oblique(n))),
+        ("mirror-z-then-oblique", lambda n: oblique(n.scale(1.0, 1.0, -1.0))),
+    ],
+)
+def test_a_mirrored_and_obliquely_rotated_lshape(name, t):
+    check(js.union(box(t, 0, 2, 0, 1, 0, 1), box(t, 0, 1, 0, 2, 0, 1)), 3.0, 8)
+
+
+def test_a_difference_and_an_intersection_of_mirrored_boxes():
+    a, b = js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(1, 2, 1).scale(-1, 1, 1)
+    check(js.difference(a, b), 1.0, 6)
+    check(js.intersection(a, b), 1.0, 6)

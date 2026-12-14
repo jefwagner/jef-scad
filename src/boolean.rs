@@ -6154,10 +6154,11 @@ fn merge_coplanar_group(
             return Ok(MergeOutcome::Ignore);
         }
     }
-    // The result as `(region, source face, reversed)` pieces. A union of faces
+    // The result as `(region, source face, wound)` pieces. A union of faces
     // with opposite normals is *two* pieces — what is left of each face outside
-    // the contact patch — because one face cannot carry both normals; a
-    // reversed piece is traversed the other way round in the shared frame.
+    // the contact patch — because one face cannot carry both normals. `wound`
+    // means the loops are the source face's own, already running the way the
+    // face does; the others come from `combine` and are oriented below.
     let mut pieces: Vec<(crate::coplanar::Region, FaceId, bool)> = Vec::new();
     if matches!((op, aligned), (BoolOp::Difference, false)) {
         // A's footprint is untouched by an anti-aligned neighbour (§7.1).
@@ -6167,7 +6168,7 @@ fn merge_coplanar_group(
                 crossings: Vec::new(),
             },
             fa,
-            false,
+            true,
         ));
     } else if matches!((op, aligned), (BoolOp::Union, false)) {
         let only_a = crate::coplanar::combine(
@@ -6176,18 +6177,14 @@ fn merge_coplanar_group(
             crate::coplanar::RegionOp::Difference,
             tol,
         )?;
-        let mut only_b = crate::coplanar::combine(
+        let only_b = crate::coplanar::combine(
             &loops_b,
             &loops_a,
             crate::coplanar::RegionOp::Difference,
             tol,
         )?;
-        // `fb`'s outer loops run the other way round in `fa`'s frame.
-        for l in &mut only_b.loops {
-            l.reverse();
-        }
         pieces.push((only_a, fa, false));
-        pieces.push((only_b, fb, true));
+        pieces.push((only_b, fb, false));
     } else {
         let region_op = match (op, aligned) {
             (BoolOp::Difference, true) => crate::coplanar::RegionOp::Difference,
@@ -6205,6 +6202,22 @@ fn merge_coplanar_group(
     pieces.retain(|(r, _, _)| !r.loops.is_empty());
     if pieces.is_empty() {
         return Ok(MergeOutcome::Done(Vec::new()));
+    }
+    // `combine` returns outer loops counter-clockwise in `plane`'s frame. A piece whose
+    // face points against the plane's normal runs the other way round (§7.1, a loop is
+    // counter-clockwise seen from outside): `fb`'s piece of an anti-aligned union, and
+    // either face when the plane's chart is the mirror image of the face's, as after a
+    // reflection (the face's sense is then anti-aligned with its own surface).
+    for (region, source, wound) in &mut pieces {
+        if *wound {
+            continue;
+        }
+        let outward = outward_normal(ctx, *source);
+        if outward.dot(plane.normal()) < 0.0 {
+            for l in &mut region.loops {
+                l.reverse();
+            }
+        }
     }
 
     // ── build the identity table ──────────────────────────────────────────
@@ -6265,7 +6278,7 @@ fn merge_coplanar_group(
     // ── commit, then emit ─────────────────────────────────────────────────
     let ids = table.commit(ctx)?;
     let mut faces = Vec::new();
-    for ((region, source, _reversed), (loop_verts, loop_edges)) in pieces.iter().zip(&resolved) {
+    for ((region, source, _wound), (loop_verts, loop_edges)) in pieces.iter().zip(&resolved) {
         let face = ctx.face(*source).clone();
         faces.extend(emit_patch_face(
             ctx,
@@ -8454,5 +8467,26 @@ mod tests {
         let (ctx, set) = union_of(&a, &bc);
         assert_eq!(ctx.faces_of_set(set).len(), 10);
         assert_closed_volume(&ctx, set, 6.0);
+    }
+
+    // ── coincident unions of mirrored primitives ───────────────────────────────
+
+    /// A box built in place, then mapped by the mirror x -> -x as a b-rep transform (how
+    /// the Python API builds a reflected primitive): every face's sense is anti-aligned.
+    fn mirrored_box(dx: f64, dy: f64, dz: f64) -> (Context, SolidSetId) {
+        let mut c = Context::new(Tolerance::default());
+        let s = build_cuboid(&mut c, dx, dy, dz, Mat4::identity()).unwrap();
+        c.rebuild_indices();
+        c.transform_set(s, &Mat4::scaling(-1.0, 1.0, 1.0)).unwrap();
+        (c, s)
+    }
+
+    #[test]
+    fn a_union_of_mirrored_boxes_keeps_its_merged_faces() {
+        // The merged coplanar faces were emitted with every loop as a hole (their outward
+        // normal is against the plane's), so the result had none of them: "open result".
+        let (ctx, set) = union_of(&mirrored_box(2.0, 1.0, 1.0), &mirrored_box(1.0, 2.0, 1.0));
+        assert_eq!(ctx.faces_of_set(set).len(), 8);
+        assert_closed_volume(&ctx, set, 3.0);
     }
 }
