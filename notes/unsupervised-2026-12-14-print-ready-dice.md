@@ -5,7 +5,7 @@ Goal: `notes/goal-2026-12-14-print-ready-dice.md` (control
 2026-12-14). Branch `agent/2026-12-14-print-ready-dice` from `dev` at
 `7ea2ed7`. Agent: Claude Code on jef's plan (no spend tracking; limits are
 commits and wall clock). First commit 01:00 UTC, last work about 02:40 UTC:
-well inside the 10 h; 9 commits of 30. **Status: done** — the floor on every
+well inside the 10 h; 8 commits of 30 (this note's count fix included). **Status: done** — the floor on every
 die, the target on 30 of 32 (the two misses recorded, as decision 2 allows).
 
 ## What was done
