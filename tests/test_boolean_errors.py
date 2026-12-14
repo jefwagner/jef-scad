@@ -20,6 +20,11 @@ def failure(build):
     pytest.skip("input no longer fails; pick a new failing example")
 
 
+@pytest.mark.skip(
+    reason="no input fails with 'open result' by design: those that do are non-manifold "
+    "results, which the planned non-manifold-edge policy may resolve; the message format is "
+    "tested in Rust (boolean::tests::an_open_result_names_the_edge_its_location_and_its_faces)"
+)
 def test_open_result_names_edge_location_and_faces():
     # A cylinder whose rim is tangent to the sphere's equator: the section touches a face
     # boundary at one point (a known unsupported configuration).

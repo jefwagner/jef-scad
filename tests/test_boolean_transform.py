@@ -262,16 +262,26 @@ def test_transform_of_a_boolean_result(part, mp):
     assert len(placed.faces()) == len(base.faces())
 
 
+# The named errors a primitive raises for a map it cannot take, by design: a non-uniform
+# scale of a sphere or a revolved solid, and a rotation followed by a non-uniform scale
+# (a shear) of a cuboid. Any other error building the oracle is a bug and fails the test.
+_BY_DESIGN = (
+    "non-uniform scale of a sphere makes an ellipsoid, which is not supported",
+    "non-uniform scale of a revolved solid makes an ellipsoid or an elliptic torus",
+    "sheared cuboid transform",
+)
+
+
 def _oracle(part, ops):
     """The part built at its place directly, or None when the primitives cannot take the map."""
     try:
         node = PARTS[part](lambda n: _apply(n, ops))
         node.mesh()
         return node
-    except (ValueError, RuntimeError):
-        return None
-    except BaseException:  # a mesher panic on the oracle build (not under test here)
-        return None
+    except ValueError as err:
+        if any(msg in str(err) for msg in _BY_DESIGN):
+            return None
+        raise
 
 
 @pytest.mark.parametrize("part,mp", _params())

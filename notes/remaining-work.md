@@ -1,14 +1,16 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-14, after the run `agent/2026-12-14-print-ready-dice`
-(mesh quality for printing and a real d4 landed:
+Last updated: 2026-12-14, after the run `agent/2026-12-14-coincident-unions`
+(coincident unions in a rotated or mirrored frame landed:
+`notes/unsupervised-2026-12-14-coincident-unions.md`); before that the same day,
+after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real d4 landed:
 `notes/unsupervised-2026-12-14-print-ready-dice.md`,
 `notes/dice-2026-12-print-ready.md`); before that, 2026-12-13, after
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 236 passed / 2 ignored; `pytest` 2536 passed, 38 skipped,
+Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2554 passed, 32 skipped,
 22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
@@ -35,23 +37,23 @@ Definitions:
 Agreed with jef, 2026-12-13. The first two items of that order (the three small
 exact bugs; multi-digit dice labels) landed the same day, and mesh quality for
 printing with a real d4 on 2026-12-14 (Completed, below): the dice MVP is
-print-ready. The order continues:
+print-ready. Coincident unions in a rotated or mirrored frame landed later on
+2026-12-14 (Completed). The order continues:
 
-1. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
-   `backlog.md`), next to the dice path; with jef's approval, make the transform
-   test's oracle stop swallowing panics and give `test_boolean_errors` a new
-   failing input.
-2. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
-   xfails (state 1c).
-3. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
+1. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
+   xfails (state 1c). Deciding it also decides whether any input can fail with
+   "open result" by design: today the only ones found are non-manifold results,
+   so `test_boolean_errors`' "open result" case is skipped and its message is
+   tested in Rust.
+2. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
    xfails, and the two extreme-scale xfails (state 1c).
-4. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
+3. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
    (state 3).
-5. **Surface breadth:** the general `Revolution` surface, then the constrained
+4. **Surface breadth:** the general `Revolution` surface, then the constrained
    NURBS fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
-6. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
+5. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
    any time), then the Tier 3 surfaces and `Mesh` export (state 4).
-7. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
+6. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
    `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
 
 
@@ -81,11 +83,10 @@ print-ready. The order continues:
 
 ### Kernel bugs found by the evaluation
 
-Open, in `backlog.md` with a minimal case: unions of mirrored primitives and
-coincident unions in a rotated frame (state 1d); the transform test's oracle
-swallowing panics and `test_boolean_errors` without a failing input (state 1d).
-Fixed 2026-12-13 (Completed): cubic Bézier signed area, "11" nesting, the
-mesher panic.
+None open. Fixed 2026-12-14 (Completed): unions of mirrored primitives and
+coincident unions in a rotated frame; the transform test's oracle no longer
+swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
+2026-12-13: cubic Bézier signed area, "11" nesting, the mesher panic.
 
 ### Booleans: surface–surface intersections (track 4)
 
@@ -136,6 +137,38 @@ mesher panic.
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-14-coincident-unions` (2026-12-14), with
+evidence:
+
+- **Coincident unions in a rotated frame** — two causes, both rounding: the
+  mesher kept a loop's closing vertex twice when a corner at a plane chart's
+  origin came back as 1e-17 (`dedupe_loop` now uses the loop's own tolerances);
+  a second union snapped a merged wall to a vertex an earlier union had welded
+  away (`patch::snap_vertex` prefers a vertex in use). `lshape` under
+  `rotate-oblique` and `three-boxes` under `rotate-translate` pass against their
+  in-place oracle; `tests/test_coincident_unions_transformed.py`, Rust
+  `an_obliquely_rotated_box_unioned_with_itself_meshes`,
+  `a_rotated_stack_unioned_onto_a_merged_wall_reuses_its_vertices`,
+  `dedupe_closes_a_loop_whose_start_carries_rounding_noise`,
+  `snapping_prefers_a_vertex_in_use_over_a_nearer_orphan`.
+- **Coincident unions of mirrored primitives** — merged coplanar faces were
+  emitted with every loop as a hole when the face is anti-aligned with its
+  surface (every face after a reflection); each piece from the outline algebra
+  is now oriented by its own face. `lshape` and `three-boxes` under `mirror-x`
+  and `mirror-rotate` pass; `tests/test_coincident_unions_transformed.py`
+  (anti-aligned shared face, mirrored with unmirrored twin, mirror + oblique
+  rotation, difference and intersection), Rust
+  `a_union_of_mirrored_boxes_keeps_its_merged_faces`.
+- **The transform test's oracle** skips only the 12 by-design cases, by message;
+  any other error fails (`tests/test_boolean_transform.py::_oracle`).
+- **The "open result" message** — tested in Rust
+  (`an_open_result_names_the_edge_its_location_and_its_faces`); the Python case
+  stays skipped with a narrowed reason (no input fails that way by design).
+- Dice probe, 32 refined runs: unchanged (closed, manifold, one solid, same
+  volume error, refined angle and target).
+- `spec/python-api.md` §6 matches `Mesh.refine` / `Mesh.quality` (radians,
+  `split_brep_edges`, `sharp_corner`).
 
 Landed in the run `agent/2026-12-14-print-ready-dice` (2026-12-14), with
 evidence:
