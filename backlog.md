@@ -48,6 +48,28 @@ Each has a minimal case. No kernel change was made in the evaluation
       zero-length edge"; `three-boxes` under `rotate-translate`: "open result".
       Next to the dice path (labels on oblique faces). `oracle_probe.py`.
 
+## From the print-ready run (2026-12-14)
+
+- [ ] **Quality refinement: the small-text d100s stop below π/9.** Regular and
+      oblique d100 at 0.4 × the auto size end at 0.198 and 0.034 rad (floor
+      met): 1 and 8 circumcenters on curved glyph walls cannot be located, the
+      walk through tangent charts cycles. Minimal case: the probe,
+      `dice_probe.py one --dice=d100`. Likely fix: walk in a developed
+      (arc-length × height) chart of the extrusion. Pinned at the floor in
+      `tests/test_dice_refined.py` (`BELOW_TARGET`).
+- [ ] **Quality refinement skips quadrics and tori.** `split_brep_edges`
+      refines only planes and extrusions; on a cylinder the walk to far
+      circumcenters cascaded into 1e-6 triangles. Needed if a curved part is
+      ever printed (spec `meshing-export.md` §4.4 item 4).
+- [ ] **The per-patch refiner (R3/R4) can make a degenerate triangle**: at
+      π/9 on d20 oblique auto and d100 regular auto the refined minimum was 0.0
+      (`notes/dice-2026-12-print-ready.md`, first table). Not used by the dice.
+- [ ] **`spec/python-api.md` still shows `min_angle_deg=25.0`** (line 313) for
+      `Mesh.refine`; the API is `min_angle` in radians since 2026-12-14 (the
+      spec's own line 7 says no degree conversion at any boundary). The run's
+      goal allowed spec edits only with a step-1.3 fix, so it was left for jef.
+      Same section lacks `split_brep_edges` and `quality(sharp_corner=)`.
+
 ## Test gaps
 
 - [ ] **The transform test's oracle swallows panics** (state 1d).

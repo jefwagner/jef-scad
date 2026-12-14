@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-14 — print-ready dice: sliver-free meshes and a real d4
+
+Goal: control `dispatch/jefscad/goal-2026-12-14-print-ready-dice.md`
+(copied to `notes/goal-2026-12-14-print-ready-dice.md`), run on
+`agent/2026-12-14-print-ready-dice`; summary in
+`notes/unsupervised-2026-12-14-print-ready-dice.md`. Roadmap order item 1
+(mesh quality for printing) plus a real d4.
+
+- **Radians everywhere:** `Mesh.quality()` and `Mesh.refine` took and reported
+  degrees; now `min_angle` / `max_angle` in radians (the metric itself was
+  checked on a 3-4-5 triangle).
+- **Quality refinement that splits b-rep edges:** `Mesh.refine(split_brep_edges=
+  True)` is Ruppert refinement over the whole mesh; a segment split splits both
+  faces sharing a b-rep edge in one DCEL operation, the vertex on the curve, so
+  the mesh stays watertight (spec `meshing-export.md` §4.4). The older
+  refiner kept those edges locked and could insert nothing on a die.
+- **Dice:** `dice.print_mesh` (opt-in) refines every die above π/180 rad and
+  30 of 32 probe runs to π/9; the two small-text d100s stop at the floor
+  (`notes/dice-2026-12-print-ready.md`). A real d4, a number per vertex,
+  three per face (`dice.engrave_vertex_labels`). Next: coincident unions in a
+  rotated or mirrored frame.
+
 ## 2026-12-13 — multi-digit dice labels engrave; three exact bugs fixed
 
 Goal: control `dispatch/jefscad/goal-2026-12-13-multi-digit-labels.md`
