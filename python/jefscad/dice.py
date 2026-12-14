@@ -600,6 +600,44 @@ def engrave_labels(
     return difference(node, _combine_tools(tools))
 
 
+#: Default quality bound for :func:`print_mesh`: π/9 rad (20 degrees), the
+#: quality target of goal 2026-12-14. Every die of the standard set reaches it
+#: except the small-text d100s, which stay above the π/180 floor.
+PRINT_MIN_ANGLE = math.pi / 9
+
+
+def print_mesh(
+    node: Node,
+    *,
+    min_angle: float = PRINT_MIN_ANGLE,
+    linear_deflection: float | None = None,
+    angular_deflection: float | None = None,
+    max_insertions: int = 200_000,
+):
+    """Mesh ``node`` for printing: ``node.mesh()``, then quality refinement.
+
+    ``Node.mesh()`` leaves slivers on engraved faces (minimum angles near 0),
+    and a slicer follows every short edge of a sliver. This refines the mesh
+    in place with ``Mesh.refine(split_brep_edges=True)``: Delaunay refinement
+    that may split b-rep edges (on both of their faces at once, so the mesh
+    stays watertight) until no triangle has an angle below ``min_angle``
+    (radians), apart from triangles in an input corner sharper than that.
+    Returns the refined ``Mesh`` (call ``Mesh.refine`` yourself for the
+    refinement's stats).
+    """
+    if not 0.0 < min_angle < math.pi / 3:
+        raise ValueError("min_angle must be in (0, π/3) radians")
+    mesh = node.mesh(linear_deflection=linear_deflection, angular_deflection=angular_deflection)
+    mesh.refine(
+        min_angle=min_angle,
+        max_radius_edge=1.0 / (2.0 * math.sin(min_angle)),
+        max_insertions=max_insertions,
+        planar_only=False,
+        split_brep_edges=True,
+    )
+    return mesh
+
+
 def face_preview(
     node: Node,
     face_index: int,
@@ -630,4 +668,6 @@ __all__ = [
     "face_outline",
     "face_preview",
     "faces",
+    "print_mesh",
+    "PRINT_MIN_ANGLE",
 ]
