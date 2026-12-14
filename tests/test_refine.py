@@ -1,5 +1,7 @@
 """R5 acceptance: Python refinement API, quality metrics, and viewer payload."""
 
+import math
+
 import msgpack
 import pytest
 
@@ -15,8 +17,8 @@ def test_quality_metrics_are_exposed():
     q = m.quality()
     assert q["triangle_count"] == len(m.triangles)
     assert q["degenerate_triangles"] == 0
-    assert q["min_angle_deg"] == pytest.approx(45.0)
-    assert q["max_angle_deg"] == pytest.approx(90.0)
+    assert q["min_angle"] == pytest.approx(math.pi / 4)
+    assert q["max_angle"] == pytest.approx(math.pi / 2)
     assert q["total_area"] == pytest.approx(24.0, rel=1e-9)
     assert q["max_aspect_ratio"] > 1.0
     assert q["max_edge_length"] == pytest.approx(2.0 * 2.0**0.5)
@@ -38,7 +40,7 @@ def test_surface_aware_refine_and_payload():
     q0 = m.quality()
     stats = m.refine(
         target_size=q0["max_edge_length"] * 0.8,
-        min_angle_deg=0.0,
+        min_angle=0.0,
         max_radius_edge=1000.0,
         max_insertions=20,
         planar_only=False,

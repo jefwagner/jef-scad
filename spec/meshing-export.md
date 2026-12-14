@@ -173,6 +173,39 @@ Per-face refinement currently locks every b-rep boundary edge, including smooth
 seams. A future global remeshing mode may explicitly allow smooth-seam flips;
 it must not do so accidentally in the face-local split/flip path.
 
+### 4.4 Quality refinement (opt-in, after meshing)
+
+`mesh()` never does this; a caller asks for it on the finished mesh
+(`Mesh.refine(..., split_brep_edges=True)`, `RefineOptions::split_brep_edges`).
+It is Delaunay refinement (Ruppert's algorithm, Shewchuk's formulation) on the
+whole DCEL mesh, with every mesh edge on a b-rep edge as a constrained segment:
+
+1. A segment seen from an adjacent triangle's apex at more than a right angle
+   is encroached and is split. So is a segment that blocks the walk from a bad
+   triangle to its circumcenter, or that the circumcenter encroaches.
+2. A segment split is one `Mesh::split_edge`: it splits the triangles on
+   **both** sides, which belong to the two b-rep faces sharing the edge, so
+   the new vertex is shared and the mesh stays watertight (§3's guarantee is
+   kept by construction, not by re-sampling). The vertex lies on the b-rep
+   edge's own curve; its uv on each side is that face's surface projection.
+   Next to an input vertex with an acute angle the split point is on a
+   concentric shell (a power-of-two distance from the vertex).
+3. Otherwise the circumcenter (in the triangle's plane, projected onto the
+   source surface) is inserted and the triangles around it are legalized by
+   flips (§4.3 legalization, the 3D-chart incircle test).
+4. Triangles are refined on planes and extrusions only. Triangles on a quadric
+   or torus are left as meshed; their b-rep edges may still be split for a
+   neighbour.
+5. A bad triangle whose shortest edge joins two segments of an input corner
+   narrower than π/3, and which lies inside the shell through that edge, is
+   not refined; neither is a triangle whose smallest angle is a whole input
+   corner. They are reported as `exempt`. No refinement beats a sharp input
+   corner, and refining there does not terminate.
+
+This is the one place a shared b-rep edge is split after §3's sampling; §4.3's
+rule (never split a boundary edge during face refinement) still holds for the
+mesher's own per-face refinement.
+
 ## 5. Normals and orientation
 
 - STL uses **facet normals** computed from the triangle winding:

@@ -68,3 +68,22 @@ Keep this file current if the spec changes before the run.
   walls) are a named error, not attempted: no case needs it yet. Spec:
   `boolean-ops.md` §3.2, "Parallel ruled walls". Run
   `agent/2026-12-13-multi-digit-labels`.
+- **Quality refinement splits shared b-rep edges, on both faces at once
+  (2026-12-14).** Goal 2026-12-14 needs every triangle of a refined die above
+  π/180 rad, and aims at π/9. The R2–R4 refiner (`notes/mesh-refinement-plan.md`)
+  kept every b-rep edge locked and rejected any circumcenter that encroached
+  one; on the dice that is almost every bad triangle (the first refined table in
+  `notes/dice-2026-12-print-ready.md`: nothing inserted at π/180 on any die).
+  The spec forbade splitting a shared boundary edge during face refinement
+  (`meshing-export.md` §4.3) because a face-local split would crack the mesh.
+  Chosen: an opt-in, whole-mesh Ruppert refinement (`split_brep_edges`) that
+  splits a segment with the DCEL's `split_edge`, which splits the triangles of
+  both incident b-rep faces and shares the new vertex, placed on the b-rep
+  curve. Watertightness is kept by construction. Rejected: unlocking edges in
+  the per-patch refiner (it splits one side only), and re-sampling the b-rep
+  edges and re-meshing until no segment is encroached (needs every face
+  re-triangulated per round, and the mesher has no quality triangulator).
+  Triangles on quadrics and tori are not refined: walking to a far
+  circumcenter through tangent charts was unreliable there (a cylinder test
+  cascaded into 1e-6 triangles); the dice need planes and extrusions only.
+  Spec: `meshing-export.md` §4.4. Run `agent/2026-12-14-print-ready-dice`.

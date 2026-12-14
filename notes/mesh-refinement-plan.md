@@ -1,6 +1,7 @@
 # Mesh refinement: size field + surface Delaunay quality
 
-Status: draft — R0–R6 complete
+Status: R0–R6 complete; R7 (dice quality: Ruppert refinement that splits b-rep
+edges, 2026-12-14) complete
 Related: `spec/meshing-export.md` §4, `notes/mesh-dcel-plan.md`,
 `notes/mesh-triangulation-slivers.md`, `notes/viewer-plan.md`
 
@@ -189,7 +190,7 @@ edges. Non-planar patches are skipped while `planar_only` is true.
 pub struct RefineOptions {
     pub target_edge_length: Option<f64>,
     pub size_field: Option<Box<dyn SizeField>>,
-    pub min_angle_deg: f64,      // e.g. 25
+    pub min_angle: f64,          // radians, e.g. 5π/36 (25°)
     pub max_radius_edge: f64,    // e.g. 2.0
     pub max_insertions: usize,
     pub allow_boundary_split: bool,
@@ -239,12 +240,12 @@ require a context for surface projection.
 Python surface (implemented R5):
 
 ```python
-mesh.quality() -> dict                 # triangle_count, angles, aspect, edges, area
+mesh.quality(sharp_corner=None) -> dict  # triangle_count, angles (radians), aspect, edges, area
 mesh.legalize(max_passes=64, max_flips=1_000_000, planar_only=True) -> dict
-mesh.refine(target_size=None, min_angle_deg=25.0, max_radius_edge=2.0,
+mesh.refine(target_size=None, min_angle=5*pi/36, max_radius_edge=2.0,
             max_insertions=100_000, allow_boundary_split=False,
             legalize_first=True, planar_only=True,
-            legalize_curved=False) -> dict
+            legalize_curved=False, split_brep_edges=False) -> dict
 ```
 
 Refinement mutates the `Mesh` in place. Meshes produced from a `Node` retain the
@@ -310,7 +311,8 @@ Notes:
 The planar insertion path is implemented in `src/refine.rs`:
 
 - `SizeField` + `ConstantSizeField`, `RefineOptions`, `RefineStats`.
-- Bad-triangle marking by `min_angle_deg`, `max_radius_edge`, and target edge
+- Bad-triangle marking by `min_angle` (radians; `min_angle_deg` until
+  2026-12-14), `max_radius_edge`, and target edge
   length.
 - Projected circumcenter insertion by splitting the containing triangle, then
   re-legalizing the patch. This uses a one-triangle cavity split rather than
@@ -424,6 +426,52 @@ Follow-on integration:
   surface-Delaunay legalization for the generated mesh. It uses
   `planar_only = false`, keeps b-rep boundary/feature edges locked, changes only
   edge connectivity, and refreshes corner normals through the source context.
+## R7 — dice quality (2026-12-14, run `agent/2026-12-14-print-ready-dice`)
+
+**What the dice showed.** R2–R4 had never been tried on a die. On the 28 dice of
+the probe (`notes/dice-2026-12-print-ready.md`, first table) it inserted nothing
+at a bound of π/180 rad and left 184–2882 bad triangles at π/9: every bad
+triangle's circumcenter encroaches a b-rep edge (glyph outline, wall rim, face
+edge), and those are locked. At π/9 two dice ended with a degenerate triangle.
+The per-patch design (§4.2 step 5, "reject the insertion") cannot reach any
+quality bound on engraved faces.
+
+**What changed.**
+
+- Units (decision 3): `min_angle_deg` → `min_angle` (radians), and
+  `Mesh.quality()` reports `min_angle` / `max_angle` in radians. The metric was
+  always radians in Rust; only the Python surface converted.
+- `RefineOptions::split_brep_edges` (`Mesh.refine(split_brep_edges=True)`):
+  whole-mesh Ruppert refinement (`QualityRefiner` in `src/refine.rs`, spec
+  `meshing-export.md` §4.4). Segments are mesh edges on b-rep edges. Encroached
+  segments, and segments that block the walk to a circumcenter or that it
+  encroaches, are split with `Mesh::split_edge`, which splits both incident
+  faces' triangles and shares the vertex, placed on the b-rep curve. This
+  answers the first open question below for this mode: a shared b-rep edge may
+  be split when both faces are split together. Concentric-shell splits at acute
+  input corners; triangles inside the shell of a corner narrower than π/3, or
+  whose smallest angle is a whole input corner, are exempt (stat `exempt`).
+- Refinement is on planes and extrusions only. On a cylinder, walking to a
+  sliver's far circumcenter through tangent charts cascaded into 1e-6
+  triangles; quadrics and tori are left as meshed.
+- Point location is a walk across unconstrained edges in each triangle's
+  tangent chart. On a curved wall two neighbours' charts can disagree about the
+  side of their shared edge; a point within 2% of the edge's length is taken
+  as on it. A walk in the face's uv chart was tried and dropped: it made the
+  refinement cascade (the Q die, the small d100s).
+- `Mesh.quality(sharp_corner=θ)` gives the target's measure: the smallest
+  angle away from input corners sharper than θ.
+- `jefscad.dice.print_mesh` is the dice workflow's opt-in; `mesh()` is unchanged.
+
+**Result.** All 28 dice and the 4 real d4s reach the floor π/180; all but the
+two small-text d100s reach π/9 (they stop at 0.034 and 0.198 rad: a few
+circumcenters on curved glyph walls cannot be located). Refinement takes
+0.01–0.1 s per die and roughly doubles the triangle count.
+
+**Open.** Point location on curved walls (the two d100s); refinement on
+quadrics and tori; the per-patch refiner's degenerate triangles at π/9 (R3/R4,
+not used by the dice).
+
 ## Implementation phases
 
 Checkbox the tasks; tick a phase when all its sub-items are done.

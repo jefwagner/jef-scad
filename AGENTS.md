@@ -28,22 +28,22 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-13, after the multi-digit run):** the code is the
+**Status (2026-12-14, after the print-ready run):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 33k lines of Rust; `cargo test` 231 passed / 2 ignored,
-`pytest` 2491 passed, 38 skipped, 22 xfailed, 1 xpassed. The evaluation
-(`notes/state-2026-12.md`) found planar, curved and coincident booleans,
-revolve and torus, non-uniform scale of cylinders and extrusions, and STEP
-export working. The run `agent/2026-12-13-multi-digit-labels` then fixed the
-three small exact bugs (cubic signed area, "11" nesting, a mesher panic) and
-added booleans between parallel ruled walls (any profile, cylinders, planes
-containing the direction): every die of the standard set, d4–d20 and d100
-(00–90), regular and oblique, engraves its labels, multi-digit ones included,
-into a correct solid (`notes/dice-2026-12-multi-digit.md`: 28 of 28 probe runs;
-no xfails left in `tests/test_dice_standard_set.py`). Every die's caps still
-mesh with slivers. Next (`notes/remaining-work.md`): mesh quality for printing,
-which needs a threshold agreed with jef, and with it print-ready dice.
+`archive/v1`. About 34k lines of Rust; `cargo test` 236 passed / 2 ignored,
+`pytest` 2536 passed, 38 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
+non-uniform scale, STEP export, and booleans between parallel ruled walls work
+(`notes/state-2026-12.md`, `notes/dice-2026-12-multi-digit.md`). **The dice MVP
+is print-ready:** every die of the standard set, d4–d20 and d100, regular and
+oblique, engraves single- and multi-digit labels into a correct solid, and a
+real d4 carries a number per vertex (`dice.engrave_vertex_labels`).
+`dice.print_mesh` refines the mesh (`Mesh.refine(split_brep_edges=True)`:
+Ruppert refinement that splits shared b-rep edges on both faces at once) to a
+minimum angle above π/180 rad on all 32 probe runs and π/9 on 30
+(`notes/dice-2026-12-print-ready.md`); `mesh()` itself is unchanged. Angles are
+radians at every public boundary. Next (`notes/remaining-work.md`): coincident
+unions in a rotated or mirrored frame.
 
 ## System layout
 

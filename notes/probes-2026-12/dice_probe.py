@@ -11,7 +11,15 @@ oblique (the vertices through one fixed shear + rotation, then hulled). For
 each run it prints: closed (watertight), manifold (2-manifold and consistently
 oriented: every edge used once each way), signed volume > 0, volume against
 blank - text area x depth, and the smallest triangle angle of the default and
-the Delaunay mesh. Every exception, panics included, is caught and printed.
+the Delaunay mesh, in radians. With refinement (the default; goal
+2026-12-14), also the refined mesh's smallest angle, triangle counts before and
+after, closed / manifold / volume after refinement, the refine stats and the
+wall times of the boolean, the mesh and the refinement.
+
+Options: `--refine=<radians>` (default pi/9; `pi` may appear in the
+expression), `--no-refine`, `--locked-edges` (the per-patch refiner that
+never splits a b-rep edge, as before `split_brep_edges`), `--dice=d4,d20`. Every exception, panics
+included, is caught and printed.
 """
 
 import math
@@ -23,6 +31,13 @@ import jefscad as js
 from jefscad import dice
 
 FONT = "tests/data/DejaVuSans.ttf"
+# Refinement of each `one` result (decision 4 of goal 2026-12-14: opt-in).
+# `--refine=<min angle, radians>` sets the bound; `--no-refine` skips it.
+REFINE = math.pi / 9
+REFINE_MAX_INSERTIONS = 200_000
+# Ruppert refinement that may split b-rep edges (`--locked-edges` turns it off
+# and uses the per-patch refiner of R2-R4, which keeps them locked).
+SPLIT_BREP_EDGES = True
 PHI = (1 + 5**0.5) / 2
 
 
@@ -129,18 +144,55 @@ def auto_size(face, text):
     return min(target, fit) if fit is not None else target
 
 
+def refine_opts(min_angle):
+    """Refinement options for a quality bound of `min_angle` radians.
+
+    The radius-edge bound is the one that bound implies, R/e = 1/(2 sin θ), so
+    the two criteria agree.
+    """
+    return dict(
+        min_angle=min_angle,
+        max_radius_edge=1 / (2 * math.sin(min_angle)),
+        max_insertions=REFINE_MAX_INSERTIONS,
+        planar_only=False,
+        split_brep_edges=SPLIT_BREP_EDGES,
+    )
+
+
 def measure(result, expected):
+    """Angles in radians. Times in seconds: the boolean (compile), the default
+    mesh, the Delaunay mesh, and the refinement of the default mesh."""
     out = {}
+    t = time.perf_counter()
+    out["solids"] = result.num_solids()
+    out["t_bool"] = round(time.perf_counter() - t, 2)
+    t = time.perf_counter()
     m = result.mesh()
+    out["t_mesh"] = round(time.perf_counter() - t, 2)
     out["closed"] = m.is_watertight()
     out["manifold"] = m.is_manifold()
-    out["solids"] = result.num_solids()
     out["svol>0"] = m.signed_volume() > 0
     out["vol_err%"] = round(100 * (m.volume() - expected) / expected, 3)
-    out["min_angle"] = round(m.quality()["min_angle_deg"], 3)
+    q = m.quality()
+    out["min_angle"] = round(q["min_angle"], 6)
+    out["tris"] = q["triangle_count"]
     md = result.mesh(delaunay=True)
-    out["min_angle_dl"] = round(md.quality()["min_angle_deg"], 3)
+    out["min_angle_dl"] = round(md.quality()["min_angle"], 6)
     out["dl_closed+manifold"] = md.is_watertight() and md.is_manifold()
+    if REFINE is not None:
+        t = time.perf_counter()
+        stats = m.refine(**refine_opts(REFINE))
+        out["t_refine"] = round(time.perf_counter() - t, 2)
+        qr = m.quality(sharp_corner=REFINE)
+        out["min_angle_ref"] = round(qr["min_angle"], 6)
+        # Decision 2's measure: away from input corners sharper than the bound.
+        out["min_angle_ref_away"] = round(qr["min_angle_away_from_sharp_corners"], 6)
+        out["sharp_corners"] = qr["sharp_corners"]
+        out["tris_ref"] = qr["triangle_count"]
+        out["ref_closed"] = m.is_watertight()
+        out["ref_manifold"] = m.is_manifold()
+        out["ref_vol_err%"] = round(100 * (m.volume() - expected) / expected, 3)
+        out["ref_stats"] = {k: stats.get(k) for k in ("inserted", "boundary_splits", "rejected", "remaining_bad", "exempt")}
     return out
 
 
@@ -152,7 +204,10 @@ def run(name, build, expected):
             result = build()
             res = measure(result, expected)
         res["warnings"] = len(w)
-        status = "OK" if res["closed"] and res["manifold"] and res["solids"] == 1 and res["svol>0"] and abs(res["vol_err%"]) < 1 else "BAD"
+        ok = res["closed"] and res["manifold"] and res["solids"] == 1 and res["svol>0"] and abs(res["vol_err%"]) < 1
+        if REFINE is not None:
+            ok = ok and res["ref_closed"] and res["ref_manifold"] and abs(res["ref_vol_err%"]) < 1
+        status = "OK" if ok else "BAD"
         print(f"{status:4} {name:42} {time.time() - t0:6.1f}s {res}", flush=True)
     except BaseException as e:  # PanicException derives from BaseException
         msg = str(e).split("[while computing")[0].strip()[:180]
@@ -184,6 +239,24 @@ def mode_one(die, oblique):
         run(
             f"{tag} one-diff {size_name}",
             lambda: dice.engrave_labels(node, dict(enumerate(labels)), FONT, depth=depth, size=size_arg),
+            expected,
+        )
+
+
+def mode_one_vertex(oblique):
+    """The real d4 (goal 2026-12-14, decision 6): a number per vertex, three
+    glyphs per face, each top towards its vertex (`engrave_vertex_labels`).
+    Small = 0.4 x the smallest auto size of the die's slots."""
+    node, _, _, depth, vol0 = case("d4", oblique)
+    tag = f"d4v {'oblique' if oblique else 'regular'}"
+    labels = {i: str(i + 1) for i in range(len(dice.polytope_vertices(node)))}
+    auto = min(sl.size for sl in dice.vertex_label_layout(node, labels, FONT))
+    for size_name, size in (("auto", None), ("small", 0.4 * auto)):
+        slots = dice.vertex_label_layout(node, labels, FONT, size=size)
+        expected = vol0 - sum(sl.path.area() for sl in slots) * depth
+        run(
+            f"{tag} one-diff {size_name}",
+            lambda: dice.engrave_vertex_labels(node, labels, FONT, depth=depth, size=size),
             expected,
         )
 
@@ -255,15 +328,36 @@ def mode_isolate(die, oblique):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["isolate"]:
+    args = []
+    only = None
+    for a in sys.argv[1:]:
+        if a.startswith("--refine="):
+            REFINE = float(eval(a.split("=", 1)[1], {"pi": math.pi}))
+        elif a == "--no-refine":
+            REFINE = None
+        elif a == "--locked-edges":
+            SPLIT_BREP_EDGES = False
+        elif a.startswith("--dice="):
+            only = a.split("=", 1)[1].split(",")
+        else:
+            args.append(a)
+    if args == ["isolate"]:
         for die, oblique in ISOLATE:
             mode_isolate(die, oblique)
         sys.exit(0)
-    modes = sys.argv[1:] or ["one", "seq"]
+    modes = args or ["one", "seq"]
     for mode in modes:
         for die in LABELS:
+            if only and die not in only:
+                continue
             for oblique in (False, True):
                 try:
                     (mode_one if mode == "one" else mode_seq)(die, oblique)
                 except BaseException as e:
                     print(f"FAIL {die} {'oblique' if oblique else 'regular'} setup ({mode}): {type(e).__name__}: {e}", flush=True)
+        if mode == "one" and (not only or "d4v" in only):
+            for oblique in (False, True):
+                try:
+                    mode_one_vertex(oblique)
+                except BaseException as e:
+                    print(f"FAIL d4v {'oblique' if oblique else 'regular'} setup: {type(e).__name__}: {e}", flush=True)

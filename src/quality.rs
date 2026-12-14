@@ -175,6 +175,10 @@ mod tests {
         assert!(close(q.area, 6.0));
         assert!(close(q.min_edge_length, 3.0));
         assert!(close(q.max_edge_length, 5.0));
+        // A 3-4-5 triangle: its angles are atan(3/4), atan(4/3) and π/2, in
+        // radians (the metric's unit; the Python `quality()` dict reported
+        // degrees until 2026-12-14).
+        assert!(close(q.min_angle_rad, 0.75_f64.atan()));
         assert!(close(q.max_angle_rad, std::f64::consts::FRAC_PI_2));
         assert!(close(q.circumradius_to_shortest_edge, 2.5 / 3.0));
         assert!(close(q.aspect_ratio, 2.5));
@@ -320,10 +324,10 @@ mod tests {
         ] {
             let q = mesh.quality();
             eprintln!(
-                "{name}: tris={} deg={} min_angle_deg={:.3} max_radius_edge={:.4} max_aspect={:.3} min_edge={:.6} max_edge={:.6} area={:.6}",
+                "{name}: tris={} degenerate={} min_angle={:.6} max_radius_edge={:.4} max_aspect={:.3} min_edge={:.6} max_edge={:.6} area={:.6}",
                 q.triangle_count,
                 q.degenerate_triangles,
-                q.min_angle_rad.to_degrees(),
+                q.min_angle_rad,
                 q.max_circumradius_to_shortest_edge,
                 q.max_aspect_ratio,
                 q.min_edge_length,

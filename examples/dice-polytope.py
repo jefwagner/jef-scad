@@ -61,13 +61,34 @@ def _(dice, my_font, my_labels, octohedron):
     # percent of the 1.155 face-to-face thickness (an EngravingWarning is issued
     # if it would cut through).
     d8 = dice.engrave_labels(octohedron, my_labels, my_font, depth=0.05)
-    d8_mesh = d8.mesh(delaunay=True)
+    # For printing, refine away the slivers: print_mesh refines to a smallest
+    # triangle angle of pi/9 rad (mesh() alone leaves angles near 0, and a
+    # slicer follows every short edge of a sliver).
+    d8_mesh = dice.print_mesh(d8)
     return (d8_mesh,)
 
 
 @app.cell
 def _(MeshViewer, d8_mesh, mo):
     mo.ui.anywidget(MeshViewer(d8_mesh))
+    return
+
+
+@app.cell
+def _(dice, js, my_font):
+    # A real d4: each vertex carries a number, and every face shows the
+    # numbers of its three vertices, each with its top towards its vertex.
+    # The number at the top is the roll.
+    tetrahedron = js.convex_hull([(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)])
+    d4_labels = {i: str(i + 1) for i in range(len(dice.polytope_vertices(tetrahedron)))}
+    d4 = dice.engrave_vertex_labels(tetrahedron, d4_labels, my_font, depth=0.025)
+    d4_mesh = dice.print_mesh(d4)
+    return (d4_mesh,)
+
+
+@app.cell
+def _(MeshViewer, d4_mesh, mo):
+    mo.ui.anywidget(MeshViewer(d4_mesh))
     return
 
 

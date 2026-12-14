@@ -1,13 +1,15 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-13, after the run `agent/2026-12-13-multi-digit-labels`
-(order items 1–2 landed: `notes/unsupervised-2026-12-13-multi-digit-labels.md`,
-`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
+Last updated: 2026-12-14, after the run `agent/2026-12-14-print-ready-dice`
+(mesh quality for printing and a real d4 landed:
+`notes/unsupervised-2026-12-14-print-ready-dice.md`,
+`notes/dice-2026-12-print-ready.md`); before that, 2026-12-13, after
+`agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 231 passed / 2 ignored; `pytest` 2491 passed, 38 skipped,
-22 xfailed, 1 xpassed (~5 min).
+Baseline: `cargo test` 236 passed / 2 ignored; `pytest` 2536 passed, 38 skipped,
+22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -31,28 +33,25 @@ Definitions:
 ## Suggested order
 
 Agreed with jef, 2026-12-13. The first two items of that order (the three small
-exact bugs; multi-digit dice labels) landed the same day (Completed, below);
-mesh quality is what remains of "print-ready dice".
+exact bugs; multi-digit dice labels) landed the same day, and mesh quality for
+printing with a real d4 on 2026-12-14 (Completed, below): the dice MVP is
+print-ready. The order continues:
 
-1. **Mesh quality for printing:** caps mesh with minimum angles near 0°
-   (state 2; unchanged by the multi-digit run, `notes/dice-2026-12-multi-digit.md`).
-   Try `Mesh.refine`; agree a threshold and pin it in a test; decide whether a
-   real d4 (three numbers per face) is in scope.
-2. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
+1. **Coincident unions in a rotated or mirrored frame** (state 1d, bugs 2–3;
    `backlog.md`), next to the dice path; with jef's approval, make the transform
    test's oracle stop swallowing panics and give `test_boolean_errors` a new
    failing input.
-3. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
+2. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
    xfails (state 1c).
-4. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
+3. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
    xfails, and the two extreme-scale xfails (state 1c).
-5. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
+4. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
    (state 3).
-6. **Surface breadth:** the general `Revolution` surface, then the constrained
+5. **Surface breadth:** the general `Revolution` surface, then the constrained
    NURBS fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
-7. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
+6. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
    any time), then the Tier 3 surfaces and `Mesh` export (state 4).
-8. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
+7. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
    `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
 
 
@@ -66,13 +65,16 @@ mesh quality is what remains of "print-ready dice".
   (`notes/dice-2026-12-multi-digit.md`, 28 of 28 `one` runs OK, against 20 in
   the evaluation;
   `tests/test_dice_standard_set.py`, no xfails left).
-- **Open — mesh quality** (state 2). Every die's caps mesh closed and manifold,
-  but the smallest triangle angle is 0.000–0.016° with the default mesh and
-  0.104–1.6° with `mesh(delaunay=True)` over the 28 probe runs
-  (`notes/dice-2026-12-multi-digit.md`). `Mesh.refine` not yet tried;
-  no threshold agreed. Order item 1.
-- **Open decision — a real d4** carries three numbers per face; the probe used
-  one (state 2).
+- **Done — mesh quality for printing** (Completed, below). `dice.print_mesh`
+  refines every die of the probe, and the 4 real d4s, above the floor π/180 rad;
+  all but two reach the target π/9 rad (`notes/dice-2026-12-print-ready.md`;
+  `tests/test_dice_refined.py`).
+- **Partial — the target on the small-text d100s:** regular and oblique d100 at
+  0.4 × the auto size stop at 0.198 and 0.034 rad (above the floor, below π/9
+  and π/10): 1 and 8 circumcenters on curved glyph walls cannot be located by
+  the walk through tangent charts (`notes/dice-2026-12-print-ready.md`, "Where
+  the target stops"). Not scheduled.
+- **Done — a real d4** (Completed, below): `dice.engrave_vertex_labels`.
 - The earlier claim that multi-island engraving is sensitive to the order of
   the cuts is not reproduced: success depends on the glyph pairs in a label,
   not the order (state 2).
@@ -134,6 +136,27 @@ mesher panic.
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-14-print-ready-dice` (2026-12-14), with
+evidence:
+
+- **Angles in radians at every public boundary** — `Mesh.refine(min_angle=...)`
+  and `Mesh.quality()`'s `min_angle` / `max_angle` (were degrees);
+  `tests/test_angle_units.py` (3-4-5 prism), `tests/test_refine.py` (renamed
+  keys); every other public angle input was already radians (the audit is in
+  `notes/unsupervised-2026-12-14-print-ready-dice.md`).
+- **Mesh quality for printing** — `Mesh.refine(split_brep_edges=True)`: Ruppert
+  refinement that splits b-rep edges on both faces at once (spec
+  `meshing-export.md` §4.4, `notes/spec-decisions.md`); `dice.print_mesh`
+  (opt-in; `mesh()` unchanged). All 32 probe runs above π/180 rad, closed,
+  manifold, one solid, volume error no worse than before; 30 reach π/9
+  (`notes/dice-2026-12-print-ready.md`). `tests/test_dice_refined.py` (the
+  floor on all 28 standard runs, π/9 pinned on 26), Rust
+  `splitting_brep_edges_*`, `a_sharp_input_corner_is_exempt_and_refinement_terminates`.
+- **A real d4** — `dice.polytope_vertices`, `vertex_label_layout`,
+  `engrave_vertex_labels`: a number per vertex, three glyphs per face, each top
+  towards its vertex. `tests/test_dice_d4.py` (regular and oblique, auto and
+  small: engraves, layout, orientation, refined to π/9); probe rows `d4v`.
 
 Landed in the run `agent/2026-12-13-multi-digit-labels` (2026-12-13), with
 evidence:
