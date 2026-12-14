@@ -39,12 +39,15 @@ Each has a minimal case. No kernel change was made in the evaluation
       `src/mesher.rs:765` (`MeshBuilder::mesh_face`, "index out of bounds: the
       len is 2 but the index is 16"); rotating only one operand works.
       `notes/probes-2026-12/oracle_probe.py`.
-- [ ] **Unions of mirrored primitives sharing faces fail** (state 1d).
-      `js.union(js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(1, 2, 1).scale(-1,
+- [x] **Unions of mirrored primitives sharing faces fail** (state 1d).
+      Fixed 2026-12-14 (`f951e25`): merged coplanar faces of a face
+      anti-aligned with its surface came out with every loop a hole; each piece
+      is now oriented by its own face. Was: `js.union(js.cuboid(2, 1, 1).scale(-1, 1, 1), js.cuboid(1, 2, 1).scale(-1,
       1, 1)).mesh()`: "open result: edge 2 has 1 coedges". Mirroring the union
       afterwards works. `oracle_probe.py`.
-- [ ] **Coincident unions built in a rotated frame fail** (state 1d). The
-      transform test's `lshape` under `rotate-oblique`: "face loop 0 has a
+- [x] **Coincident unions built in a rotated frame fail** (state 1d).
+      Fixed 2026-12-14 (`812ab72`): the mesher's loop-closing check and the
+      snap to a welded-away vertex. Was: the transform test's `lshape` under `rotate-oblique`: "face loop 0 has a
       zero-length edge"; `three-boxes` under `rotate-translate`: "open result".
       Next to the dice path (labels on oblique faces). `oracle_probe.py`.
 
@@ -64,7 +67,8 @@ Each has a minimal case. No kernel change was made in the evaluation
 - [ ] **The per-patch refiner (R3/R4) can make a degenerate triangle**: at
       π/9 on d20 oblique auto and d100 regular auto the refined minimum was 0.0
       (`notes/dice-2026-12-print-ready.md`, first table). Not used by the dice.
-- [ ] **`spec/python-api.md` still shows `min_angle_deg=25.0`** (line 313) for
+- [x] **`spec/python-api.md` still shows `min_angle_deg=25.0`** Fixed
+      2026-12-14 (`ecfea55`). Was: (line 313) for
       `Mesh.refine`; the API is `min_angle` in radians since 2026-12-14 (the
       spec's own line 7 says no degree conversion at any boundary). The run's
       goal allowed spec edits only with a step-1.3 fix, so it was left for jef.
@@ -72,11 +76,16 @@ Each has a minimal case. No kernel change was made in the evaluation
 
 ## Test gaps
 
-- [ ] **The transform test's oracle swallows panics** (state 1d).
+- [x] **The transform test's oracle swallows panics** (state 1d). Fixed
+      2026-12-14 (`9cc79ca`, jef's decision): it skips only the 12 by-design
+      errors, by message. Was:
       `_oracle` in `tests/test_boolean_transform.py` catches `BaseException`,
       so the panic above showed up as a skip. Changing it changes an
       acceptance test: jef's call.
-- [ ] **`test_boolean_errors` has no failing input** (state 1d). Its example
+- [x] **`test_boolean_errors` has no failing input** (state 1d). Closed
+      2026-12-14 (`8b90518`): no input fails with "open result" by design (the
+      ones found are non-manifold results), so the message is tested in Rust
+      and the Python case stays skipped with that reason. Was: Its example
       (a sphere minus a cylinder tangent to the equator) now succeeds, so the
       "open result" message format is untested. Pick an input that is
       unsupported by design rather than by bug, or it will go stale again.
