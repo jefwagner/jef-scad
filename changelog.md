@@ -3,6 +3,20 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-14 — beta milestone on the roadmap
+
+Brief: control `dispatch/jefscad/brief-2026-12-14-beta-milestone.md`, done in
+`pair` on `agent/beta-milestone`. Docs only.
+
+- **The roadmap has a release goal:** publish a beta to PyPI.
+  `notes/remaining-work.md` has a "Beta release" milestone: control's
+  decisions 1–8 and requirements R1–R8, each mapped to an order item or marked
+  new. R1 (coincident unions in a rotated or mirrored frame) is done; R6, the
+  supported matrix, is jef's open decision. "Suggested order" marks the items
+  the beta needs.
+- The Project summary's "Next" and the `backlog.md` LICENSE/README entry point
+  to the milestone.
+
 ## 2026-12-14 — coincident unions in a rotated or mirrored frame
 
 Goal: control `dispatch/jefscad/goal-2026-12-14-coincident-unions.md`

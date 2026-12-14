@@ -95,7 +95,9 @@ Each has a minimal case. No kernel change was made in the evaluation
 - [ ] **LICENSE, README.md, DEVELOPMENT.md.** v1 had all three; the merged
       tree has none (they are at `archive/v1`). Decide what the merged
       project carries. The README overlaps the roadmap's documentation
-      quickstart (state 5).
+      quickstart (state 5). LICENSE and the README quickstart are beta
+      requirement R7 (`notes/remaining-work.md`, "Beta release");
+      DEVELOPMENT.md is not.
 - [ ] **Text shaping** (kerning, ligatures) for multi-glyph dice labels,
       e.g. `rustybuzz`. Layout uses horizontal advances only
       (`src/font.rs:27, 62`). Low priority: dice labels are one or two glyphs

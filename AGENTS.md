@@ -45,7 +45,9 @@ minimum angle above π/180 rad on all 32 probe runs and π/9 on 30
 radians at every public boundary. Coincident unions of boxes built in a rotated
 or mirrored frame work, and the transform test's oracle no longer hides kernel
 errors (`notes/unsupervised-2026-12-14-coincident-unions.md`). Next
-(`notes/remaining-work.md`): a non-manifold-edge policy.
+(`notes/remaining-work.md`, "Beta release"): publish a beta to PyPI, gated on
+requirements R1–R8 (R1 done); first a non-manifold-edge policy (R2), and jef's
+decision on the supported matrix (R6).
 
 ## System layout
 

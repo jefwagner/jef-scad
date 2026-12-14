@@ -1,7 +1,9 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-14, after the run `agent/2026-12-14-coincident-unions`
+Last updated: 2026-12-14, the Beta release milestone added (brief
+`brief-2026-12-14-beta-milestone`); before that, after the run
+`agent/2026-12-14-coincident-unions`
 (coincident unions in a rotated or mirrored frame landed:
 `notes/unsupervised-2026-12-14-coincident-unions.md`); before that the same day,
 after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real d4 landed:
@@ -32,29 +34,99 @@ Definitions:
 - **Open decision** — needs a product/design choice before implementation.
 
 
+## Beta release
+
+Goal (jef, 2026-12-14): publish a beta of `jefscad` to PyPI. The release gates
+on R1–R8 below: deferring one moves the release. Plan in control's roadmap,
+"jefscad beta: publish to PyPI"; brought here by
+`brief-2026-12-14-beta-milestone`.
+
+Decided in control (recorded, not reopened):
+
+1. **PyPI only;** crates.io later, if a Rust user asks. A plain 0.x version
+   with `Development Status :: 4 - Beta`, no `b1` suffix.
+2. **Wheels:** maturin-action, abi3: Linux x86_64 and aarch64, macOS Intel and
+   ARM, Windows; plus an sdist. Trusted publishing from a tag on `main`. A CI
+   smoke test on each wheel's own runner: clean env, install, export one STEP.
+3. **A supported matrix, not "everything works":** clear overlaps inside it
+   pass 100%; pairs outside it give a named error and are listed in the docs.
+4. **Other placements:** a pinned `xfail(strict=True)` list; ≥95% is reported
+   from it, not a percentage alone.
+5. **STEP check in CI with OCP** (`cadquery-ocp`): read back, volume within
+   tolerance. FreeCAD stays jef's manual check on the host.
+6. **Volume oracle:** inclusion–exclusion (vol A∪B + vol A∩B = vol A + vol B;
+   A−B = A − A∩B).
+7. **The coincident-face rules stand:** a kissing union joins the solids and
+   removes the shared face; A−B with kissing faces keeps A's face whole and
+   discards B's; a kissing intersection is a clean empty result; a flush cut
+   leaves no zero-thickness skin; no bare faces or zero-thickness solids in
+   the CSG AST.
+8. **R6 is jef's open decision:** whether extrusion × quadric (order item 3)
+   and the general `Revolution` surface for quadratic and cubic revolves
+   (order item 4) are inside the supported matrix or named errors.
+
+Requirements:
+
+- **R1. Done** — coincident unions in a rotated or mirrored frame (Completed,
+  run `agent/2026-12-14-coincident-unions`).
+- **R2.** A non-manifold-edge policy (order item 1), decided before the grid
+  grades tangent placements.
+- **R3.** Tangency and degeneracy (order item 2), to the ≥95% bar.
+- **R4. New** — required coincident cases, union and A−B, 100%, each also
+  under an oblique rotation and a mirror: planar (same size, contained,
+  offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
+  overlap). A pinned test.
+- **R5. New** — the geometry grid: one generated, parametrized test.
+  - Solids: box, sphere, cylinder, cone, torus.
+  - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
+    cubic).
+  - Revolve: lines parallel, perpendicular and angled to the axis; an arc on
+    the axis and off it; quad; cubic.
+  - Ops: union, difference and intersection on every pair, including self.
+  - Placements, per shape class (not a full cross product): overlap, touching
+    or tangent, coincident faces, equal radii, contained.
+  - Transforms: an off-axis rotation, a non-uniform scale.
+  - Pass: compiles; a valid closed solid or a clean empty result; STEP read
+    back through OCP with the volume within tolerance.
+  - Bar: 100% of clear overlaps inside the supported matrix; decision 4 for
+    other placements; every failure a readable error, never a crash or a
+    broken STEP.
+- **R6. New, open decision** (decision 8) — the supported matrix written down.
+- **R7.** Docs (part of order item 6): LICENSE, README quickstart, `.pyi`
+  stubs. Sphinx and rustdoc are not required for the beta.
+- **R8. New** — the release pipeline: wheels, sdist, smoke test, trusted
+  publishing (decision 2); check that the name `jefscad` is free on PyPI.
+
+R4, R5, R7 and R8 each get their own goal or brief from control, ordered once
+R6 is decided.
+
+
 ## Suggested order
 
 Agreed with jef, 2026-12-13. The first two items of that order (the three small
 exact bugs; multi-digit dice labels) landed the same day, and mesh quality for
 printing with a real d4 on 2026-12-14 (Completed, below): the dice MVP is
 print-ready. Coincident unions in a rotated or mirrored frame landed later on
-2026-12-14 (Completed). The order continues:
+2026-12-14 (Completed). The beta gates on R1–R8 (Beta release, above); items
+marked **[beta]** are needed for it. The order continues:
 
-1. **A non-manifold-edge policy:** the 8 pinched-cylinder and touching-wedge
-   xfails (state 1c). Deciding it also decides whether any input can fail with
-   "open result" by design: today the only ones found are non-manifold results,
-   so `test_boolean_errors`' "open result" case is skipped and its message is
-   tested in Rust.
-2. **Tangency and degeneracy:** tangent-to-seam, cone apex and tangent-ellipse
-   xfails, and the two extreme-scale xfails (state 1c).
-3. **Extrusion × quadric** (sphere, cone, cylinder): a named error today
-   (state 3).
-4. **Surface breadth:** the general `Revolution` surface, then the constrained
-   NURBS fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
+1. **[beta: R2]** **A non-manifold-edge policy:** the 8 pinched-cylinder and
+   touching-wedge xfails (state 1c). Deciding it also decides whether any input
+   can fail with "open result" by design: today the only ones found are
+   non-manifold results, so `test_boolean_errors`' "open result" case is
+   skipped and its message is tested in Rust.
+2. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
+   tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
+3. **[beta if R6 includes it]** **Extrusion × quadric** (sphere, cone,
+   cylinder): a named error today (state 3).
+4. **[beta if R6 includes it: the `Revolution` surface only]** **Surface
+   breadth:** the general `Revolution` surface, then the constrained NURBS
+   fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
 5. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
    any time), then the Tier 3 surfaces and `Mesh` export (state 4).
-6. **Documentation:** README quickstart (with LICENSE and DEVELOPMENT,
-   `backlog.md`), `.pyi` stubs, rustdoc, Sphinx / ReadTheDocs (state 4).
+6. **[beta: R7 — README, LICENSE, `.pyi` only]** **Documentation:** README
+   quickstart (with LICENSE and DEVELOPMENT, `backlog.md`), `.pyi` stubs,
+   rustdoc, Sphinx / ReadTheDocs (state 4).
 
 
 ## Open work
