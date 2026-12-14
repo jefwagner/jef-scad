@@ -8489,4 +8489,38 @@ mod tests {
         assert_eq!(ctx.faces_of_set(set).len(), 8);
         assert_closed_volume(&ctx, set, 3.0);
     }
+
+    // ── the "open result" message ──────────────────────────────────────────────
+
+    #[test]
+    fn an_open_result_names_the_edge_its_location_and_its_faces() {
+        // No input fails this way by design (the cases that do are non-manifold results,
+        // which a later policy may resolve), so the message is checked on a shell with a
+        // face left out: the box's four top edges each have one coedge.
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 2.0, 1.0, 1.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let top = Point3::new(0.0, 0.0, 1.0);
+        let faces: Vec<FaceId> = ctx
+            .faces_of_set(set)
+            .into_iter()
+            .filter(|&f| outward_normal(&ctx, f).dot(top) < 0.5)
+            .collect();
+        assert_eq!(faces.len(), 5);
+        let tol = ctx.tolerance;
+        let err = reassemble(ctx, faces, &tol).unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("open result: edge "), "{message}");
+        assert!(
+            message.contains(" has 1 coedges; the edge runs from ("),
+            "{message}"
+        );
+        assert!(message.contains("e0) to ("), "{message}");
+        assert!(message.contains("used by FaceId("), "{message}");
+        assert!(
+            message.contains("4 edges are unmatched in total"),
+            "{message}"
+        );
+        assert!(message.contains("Common causes"), "{message}");
+    }
 }
