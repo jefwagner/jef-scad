@@ -3,6 +3,26 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-14 — coincident unions in a rotated or mirrored frame
+
+Goal: control `dispatch/jefscad/goal-2026-12-14-coincident-unions.md`
+(copied to `notes/goal-2026-12-14-coincident-unions.md`), run on
+`agent/2026-12-14-coincident-unions`; summary in
+`notes/unsupervised-2026-12-14-coincident-unions.md`. Roadmap order item 1.
+
+- **Unions of boxes that share faces now work when the boxes are rotated or
+  mirrored before the union.** Three kernel causes, none a tolerance change: the
+  mesher kept a loop's closing vertex twice when rotation rounding left it at
+  1e-17 instead of 0; a second union snapped to a vertex an earlier union had
+  welded away; merged coplanar faces of a mirrored solid came out with every
+  loop a hole. Dice are unchanged (32 refined probe runs identical).
+- **The transform test no longer hides kernel errors:** its in-place oracle
+  skips only the 12 by-design named errors; anything else fails.
+- **"open result" message:** no input fails that way by design (only
+  non-manifold results do), so it is tested in Rust; the Python case is skipped
+  with that reason. `spec/python-api.md` §6 matches `Mesh.refine` /
+  `Mesh.quality`. Next: a non-manifold-edge policy.
+
 ## 2026-12-14 — print-ready dice: sliver-free meshes and a real d4
 
 Goal: control `dispatch/jefscad/goal-2026-12-14-print-ready-dice.md`
