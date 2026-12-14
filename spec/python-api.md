@@ -308,12 +308,12 @@ mesh.triangles -> list[tuple[int, int, int]]     # 0-based, CCW from outside
 mesh.normals   -> list[tuple[float, float, float]] | None
 mesh.corner_normals -> list[tuple[float, float, float]] | None
 mesh.face_colors -> list[Color | None]   # one per triangle
-mesh.quality() -> dict
+mesh.quality(sharp_corner=None) -> dict
 mesh.legalize(max_passes=64, max_flips=1_000_000, planar_only=True) -> dict
-mesh.refine(target_size=None, min_angle_deg=25.0, max_radius_edge=2.0,
+mesh.refine(target_size=None, min_angle=5π/36, max_radius_edge=2.0,
             max_insertions=100_000, allow_boundary_split=False,
             legalize_first=True, planar_only=True,
-            legalize_curved=False) -> dict
+            legalize_curved=False, split_brep_edges=False) -> dict
 mesh.volume() -> float
 mesh.is_watertight() -> bool
 mesh.is_manifold() -> bool
@@ -327,10 +327,17 @@ mesh.export_obj(path) -> None
 - `corner_normals` are per-face-vertex normals, three per triangle in triangle
   order; `None` if a mesh has no populated corner normals.
 - `face_colors` is one `Color` or `None` per triangle, in triangle order.
-- `quality()` reports triangle and mesh-wide quality metrics. `legalize()` and
-  `refine()` mutate the mesh in place and return stats dictionaries. Refinement
-  requires the b-rep context retained by meshes created from a `Node` when it is
-  surface-aware (non-planar); imported meshes reject that mode.
+- `quality()` reports triangle and mesh-wide quality metrics; angles are in
+  radians. With `sharp_corner=θ` (radians) it also reports
+  `min_angle_away_from_sharp_corners` (the smallest angle over the triangles not
+  incident to an input b-rep vertex whose angle in that triangle's face is below
+  θ), `sharp_corner_triangles` (the triangles left out) and `sharp_corners` (the
+  corners below θ). `legalize()` and `refine()` mutate the mesh in place and
+  return stats dictionaries. `refine()`'s `min_angle` is in radians (the default
+  5π/36 is 25°). Refinement requires the b-rep context retained by meshes
+  created from a `Node` when it is surface-aware (non-planar) or when
+  `split_brep_edges=True` (Ruppert refinement of the whole mesh that splits a
+  b-rep edge on both of its faces at once); imported meshes reject those modes.
 - `volume()` uses the divergence theorem on the triangle mesh.
 - `is_watertight()` rebuilds edge incidence from `triangles` (not from the
   mesher’s DCEL) so it can catch mesher bugs.
