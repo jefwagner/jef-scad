@@ -173,7 +173,7 @@ pub fn refine_from_errors(
     let refine_opts = RefineOptions {
         target_edge_length: opts.target_edge_length,
         size_field: Some(Box::new(field.clone())),
-        min_angle_deg: opts.min_angle_deg,
+        min_angle: opts.min_angle,
         max_radius_edge: opts.max_radius_edge,
         max_insertions: opts.max_insertions,
         allow_boundary_split: opts.allow_boundary_split,
@@ -281,7 +281,7 @@ mod tests {
         let opts = RefineOptions {
             target_edge_length: None,
             size_field: None,
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 20,
             allow_boundary_split: false,

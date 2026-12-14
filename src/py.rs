@@ -1597,14 +1597,14 @@ impl PyMesh {
             .map(|ns| ns.iter().map(|n| (n.x, n.y, n.z)).collect())
     }
 
-    /// Aggregate triangle quality metrics for this mesh.
+    /// Aggregate triangle quality metrics for this mesh. Angles are in radians.
     fn quality(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let q = self.mesh.quality();
         let out = PyDict::new(py);
         out.set_item("triangle_count", q.triangle_count)?;
         out.set_item("degenerate_triangles", q.degenerate_triangles)?;
-        out.set_item("min_angle_deg", q.min_angle_rad.to_degrees())?;
-        out.set_item("max_angle_deg", q.max_angle_rad.to_degrees())?;
+        out.set_item("min_angle", q.min_angle_rad)?;
+        out.set_item("max_angle", q.max_angle_rad)?;
         out.set_item(
             "max_circumradius_to_shortest_edge",
             q.max_circumradius_to_shortest_edge,
@@ -1636,13 +1636,14 @@ impl PyMesh {
     }
 
     /// Refine the mesh in place. The mesh must have come from a `Node` when
-    /// surface-aware (non-planar) refinement is requested.
-    #[pyo3(signature = (target_size=None, min_angle_deg=25.0, max_radius_edge=2.0, max_insertions=100_000, allow_boundary_split=false, legalize_first=true, planar_only=true, legalize_curved=false))]
+    /// surface-aware (non-planar) refinement is requested. `min_angle` is in
+    /// radians (default 5π/36, i.e. 25 degrees).
+    #[pyo3(signature = (target_size=None, min_angle=5.0 * std::f64::consts::PI / 36.0, max_radius_edge=2.0, max_insertions=100_000, allow_boundary_split=false, legalize_first=true, planar_only=true, legalize_curved=false))]
     fn refine(
         &mut self,
         py: Python<'_>,
         target_size: Option<f64>,
-        min_angle_deg: f64,
+        min_angle: f64,
         max_radius_edge: f64,
         max_insertions: usize,
         allow_boundary_split: bool,
@@ -1658,7 +1659,7 @@ impl PyMesh {
         let opts = RefineOptions {
             target_edge_length: target_size,
             size_field: None,
-            min_angle_deg,
+            min_angle,
             max_radius_edge,
             max_insertions,
             allow_boundary_split,

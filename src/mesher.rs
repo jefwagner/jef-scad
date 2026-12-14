@@ -194,7 +194,7 @@ struct FaceMeshDiagnostics {
     coarse_triangles: usize,
     coarse_uv_area: f64,
     coarse_3d_area: f64,
-    coarse_min_angle_deg: f64,
+    coarse_min_angle: f64,
     coarse_max_aspect: f64,
     coarse_min_edge: f64,
     coarse_max_edge: f64,
@@ -1418,7 +1418,7 @@ fn face_mesh_diagnostics(
         coarse_triangles: tris.len(),
         coarse_uv_area,
         coarse_3d_area,
-        coarse_min_angle_deg: coarse_min_angle.to_degrees(),
+        coarse_min_angle,
         coarse_max_aspect,
         coarse_min_edge,
         coarse_max_edge,
@@ -2443,12 +2443,12 @@ mod tests {
                 assert!(mesh.is_manifold());
                 let quality = mesh.quality();
                 eprintln!(
-                    "[{case_name} {label}] linear={:.6} angular={:.6} final_tris={} final_area={:.6} min_angle_deg={:.4} max_aspect={:.3}",
+                    "[{case_name} {label}] linear={:.6} angular={:.6} final_tris={} final_area={:.6} min_angle={:.6} max_aspect={:.3}",
                     params.linear_deflection,
                     params.angular_deflection,
                     quality.triangle_count,
                     quality.total_area,
-                    quality.min_angle_rad.to_degrees(),
+                    quality.min_angle_rad,
                     quality.max_aspect_ratio,
                 );
                 for diagnostic in &diagnostics {
@@ -2460,7 +2460,7 @@ mod tests {
                         None
                     };
                     eprintln!(
-                        "  face={:?} surface={} coedges={} samples={} outer_uv={:.6} coarse_tris={} coarse_uv={:.6} coarse_3d={:.6} min_angle_deg={:.4} max_aspect={:.3} edges=[{:.6},{:.6}] final_tris={} final_3d={:.6} expected={:?} pcurve_uv_err={:.3e}",
+                        "  face={:?} surface={} coedges={} samples={} outer_uv={:.6} coarse_tris={} coarse_uv={:.6} coarse_3d={:.6} min_angle={:.6} max_aspect={:.3} edges=[{:.6},{:.6}] final_tris={} final_3d={:.6} expected={:?} pcurve_uv_err={:.3e}",
                         diagnostic.source,
                         diagnostic.surface,
                         diagnostic.loop_coedges,
@@ -2469,7 +2469,7 @@ mod tests {
                         diagnostic.coarse_triangles,
                         diagnostic.coarse_uv_area,
                         diagnostic.coarse_3d_area,
-                        diagnostic.coarse_min_angle_deg,
+                        diagnostic.coarse_min_angle,
                         diagnostic.coarse_max_aspect,
                         diagnostic.coarse_min_edge,
                         diagnostic.coarse_max_edge,

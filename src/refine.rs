@@ -85,7 +85,8 @@ impl SizeField for ConstantSizeField {
 pub struct RefineOptions {
     pub target_edge_length: Option<f64>,
     pub size_field: Option<Box<dyn SizeField>>,
-    pub min_angle_deg: f64,
+    /// Smallest acceptable triangle angle, in radians.
+    pub min_angle: f64,
     pub max_radius_edge: f64,
     pub max_insertions: usize,
     pub allow_boundary_split: bool,
@@ -101,7 +102,8 @@ impl Default for RefineOptions {
         Self {
             target_edge_length: None,
             size_field: None,
-            min_angle_deg: 25.0,
+            // 25 degrees.
+            min_angle: 5.0 * std::f64::consts::PI / 36.0,
             max_radius_edge: 2.0,
             max_insertions: 100_000,
             allow_boundary_split: false,
@@ -586,8 +588,8 @@ fn target_size(opts: &RefineOptions, p: Point3) -> Option<f64> {
 }
 
 fn is_bad(q: &TriangleQuality, center: Point3, opts: &RefineOptions) -> bool {
-    let skinny = q.min_angle_rad < opts.min_angle_deg.to_radians()
-        || q.circumradius_to_shortest_edge > opts.max_radius_edge;
+    let skinny =
+        q.min_angle_rad < opts.min_angle || q.circumradius_to_shortest_edge > opts.max_radius_edge;
     let too_large = target_size(opts, center)
         .map(|h| q.max_edge_length > h)
         .unwrap_or(false);
@@ -1122,7 +1124,7 @@ mod tests {
         let mut mesh = square_quad();
         let opts = RefineOptions {
             target_edge_length: Some(100.0),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 100.0,
             ..RefineOptions::default()
         };
@@ -1136,7 +1138,7 @@ mod tests {
         let mut mesh = equilateral_mesh();
         let opts = RefineOptions {
             size_field: Some(Box::new(ConstantSizeField::new(0.8))),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 100.0,
             max_insertions: 10,
             ..RefineOptions::default()
@@ -1153,7 +1155,7 @@ mod tests {
         let mut mesh = equilateral_mesh();
         let opts = RefineOptions {
             size_field: Some(Box::new(ConstantSizeField::new(0.35))),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 100.0,
             max_insertions: 500,
             allow_boundary_split: true,
@@ -1187,7 +1189,7 @@ mod tests {
         }
         let opts = RefineOptions {
             size_field: Some(Box::new(ConstantSizeField::new(0.35))),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 100.0,
             max_insertions: 50,
             allow_boundary_split: true,
@@ -1233,7 +1235,7 @@ mod tests {
 
         let opts = RefineOptions {
             target_edge_length: Some(1.0),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 2000,
             planar_only: false,
@@ -1303,7 +1305,7 @@ mod tests {
 
         let opts = RefineOptions {
             target_edge_length: Some(1.0),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 300,
             planar_only: false,
@@ -1341,7 +1343,7 @@ mod tests {
         let volume = mesh.volume();
         let opts = RefineOptions {
             target_edge_length: Some(1.0),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 20,
             planar_only: false,
@@ -1398,7 +1400,7 @@ mod tests {
 
         let opts = RefineOptions {
             target_edge_length: Some(target),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 20,
             planar_only: false,
@@ -1445,7 +1447,7 @@ mod tests {
         let target = mesh.quality().max_edge_length * 0.8;
         let opts = RefineOptions {
             target_edge_length: Some(target),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 20,
             planar_only: false,
@@ -1535,7 +1537,7 @@ mod tests {
 
         let opts = RefineOptions {
             target_edge_length: Some(0.05),
-            min_angle_deg: 0.0,
+            min_angle: 0.0,
             max_radius_edge: 1000.0,
             max_insertions: 2,
             planar_only: false,

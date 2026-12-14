@@ -61,7 +61,7 @@ def _(js):
     before = refined_mesh.quality()
     refine_stats = refined_mesh.refine(
         target_size=before["max_edge_length"] * 0.8,
-        min_angle_deg=0.0,
+        min_angle=0.0,
         max_radius_edge=1000.0,
         max_insertions=20,
         planar_only=False,
