@@ -1189,13 +1189,20 @@ fn edge_face_intersections(
                 continue;
             };
             let n = plane.normal();
-            let f = |t: f64| n.dot(curve.eval(t) - plane.p0);
+            // A distance within rounding of the plane is zero: an edge lying in the
+            // plane (a cap's rim on the coplanar face of the other operand, in a rotated
+            // frame) would otherwise cross it at every sign flip of the noise.
+            let band = 1e-10 * curve.bbox().diagonal().max(crate::tolerance::MIN_SCALE);
+            let f = |t: f64| {
+                let d = n.dot(curve.eval(t) - plane.p0);
+                if d.abs() <= band { 0.0 } else { d }
+            };
             let mut ts = Vec::new();
             match curve {
                 Curve3::Line(_) => {
                     let f0 = f(e.t0);
                     let f1 = f(e.t1);
-                    if (f0 > 0.0) != (f1 > 0.0) {
+                    if f0 != 0.0 && f1 != 0.0 && (f0 > 0.0) != (f1 > 0.0) {
                         let t = e.t0 + (e.t1 - e.t0) * (f0 / (f0 - f1));
                         ts.push(t);
                     }
