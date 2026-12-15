@@ -733,11 +733,24 @@ fn boolean_core(
         } else if matches!((op, aligned), (BoolOp::Difference, true)) {
             coincident_b.push(fb);
             coincident_a.push((fb, fa, aligned));
+        } else if op == BoolOp::Union
+            && aligned
+            && footprint_relation(&ctx, fa, fb) == Footprints::Touch
+            && (rim_lies_on(&ctx, fb, fa, snap) || rim_lies_on(&ctx, fa, fb, snap))
+        {
+            // Same-side coplanar faces that only touch, one filling a hole of the other
+            // (a peg's cap flush in the mouth of its hole): both stay, and their
+            // coincident rims become one edge between them.
+            if rim_lies_on(&ctx, fb, fa, snap) {
+                weld_equal_rims(&mut ctx, fa, fb, snap, true)?;
+            } else {
+                weld_equal_rims(&mut ctx, fb, fa, snap, true)?;
+            }
         } else if let Some((rule, skip, weld)) =
             curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
         {
             if weld {
-                weld_equal_rims(&mut ctx, fa, fb, snap)?;
+                weld_equal_rims(&mut ctx, fa, fb, snap, false)?;
             }
             overlap_rules.push(rule);
             skipped.extend(skip);
@@ -2376,7 +2389,13 @@ fn plane_cylinder_cuts(
                     }),
                     _ => None,
                 };
-                attach_ssi_pcurve(ctx, fp, eid, own.unwrap_or(curve), cuts)?;
+                // A plane face with a rim of its own along this curve (a peg's cap
+                // flush in the mouth of its hole) keeps it: the two coincident rims
+                // are welded when the faces are resolved, not joined by a second
+                // trace on one face.
+                if !face_has_edge_like(ctx, fp, eid, snap) {
+                    attach_ssi_pcurve(ctx, fp, eid, own.unwrap_or(curve), cuts)?;
+                }
                 return Ok(true);
             }
         }
@@ -5747,9 +5766,23 @@ fn footprint_relation(ctx: &Context, fa: FaceId, fb: FaceId) -> Footprints {
     let (b_none_out, b_any_in) = points_vs_face(ctx, &pb, fa);
     let (a_none_out, a_any_in) = points_vs_face(ctx, &pa, fb);
     // fb inside fa: every fb boundary point is in fa and fa's boundary does not
-    // run through fb's interior (it could, around a hole of fa inside fb).
-    let b_in_a = b_none_out && !a_any_in;
-    let a_in_b = a_none_out && !b_any_in;
+    // run through fb's interior (it could, around a hole of fa inside fb). When all of
+    // fb's boundary lies *on* fa's boundary, that says nothing: fb may fill a hole of fa
+    // (a peg's cap flush in the mouth of its hole) as well as cover fa. Then a point
+    // inside fb decides.
+    let interior_inside = |f: FaceId, other: FaceId| -> bool {
+        let contours = face_uv_contours(ctx, f);
+        let Some((outer, holes)) = contours.split_first() else {
+            return true;
+        };
+        let Some(sample) = sample_region(outer, holes) else {
+            return true;
+        };
+        let p = surface_point(ctx, f, sample);
+        points_vs_face(ctx, &[p], other).1
+    };
+    let b_in_a = b_none_out && !a_any_in && (b_any_in || interior_inside(fb, fa));
+    let a_in_b = a_none_out && !b_any_in && (a_any_in || interior_inside(fa, fb));
     match (b_in_a, a_in_b) {
         (true, true) => Footprints::Equal,
         (true, false) => Footprints::BInA,
@@ -5953,7 +5986,29 @@ fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Optio
 /// (its wall) now uses the matching edge of `fa`, with a trace recomputed in
 /// the edge's own parameter. Both caps are about to be dropped, so the walls of
 /// the two solids must share these edges.
-fn weld_equal_rims(ctx: &mut Context, fa: FaceId, fb: FaceId, snap: f64) -> Result<()> {
+/// Whether every edge of `f`'s loops has a coincident twin (same ends, same middle)
+/// among the edges of `other`'s loops.
+fn rim_lies_on(ctx: &Context, f: FaceId, other: FaceId, snap: f64) -> bool {
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .all(|&c| {
+            let e = ctx.coedge(c).edge;
+            face_has_edge(ctx, other, e) || face_has_edge_like(ctx, other, e, snap)
+        })
+}
+
+/// Weld `fb`'s rim edges onto their coincident twins in `fa`'s loops: the other faces
+/// using them (the walls) are re-pointed to `fa`'s edges, and so is `fb` itself when
+/// `keep_b` (it stays in the result beside `fa`; otherwise it is dropped whole).
+fn weld_equal_rims(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    snap: f64,
+    keep_b: bool,
+) -> Result<()> {
     let rim = |ctx: &Context, f: FaceId| -> Vec<EdgeId> {
         let face = ctx.face(f);
         let mut out = Vec::new();
@@ -6016,7 +6071,7 @@ fn weld_equal_rims(ctx: &mut Context, fa: FaceId, fb: FaceId, snap: f64) -> Resu
             let Some(face) = ctx.face_of_loop(lid) else {
                 continue;
             };
-            if face == fb || face == fa {
+            if (face == fb && !keep_b) || face == fa {
                 continue;
             }
             for &cid in &l.coedges {
