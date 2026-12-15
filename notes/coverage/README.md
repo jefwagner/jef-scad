@@ -62,3 +62,8 @@ In the roadmap's Suggested order (`notes/remaining-work.md`):
    (state 4).
 8. Non-uniform scale of a sphere or cone (02): named errors, no ellipsoid or
    elliptic cone (state 4).
+
+The beta's supported matrix (R6, decided 2026-12-15) says which of these are
+in: items 6 and 8 are in (gaps 1 and 4), and of item 7 the `Revolution`
+surface is out (gap 3) while the NURBS fallback is in only for non-uniform
+scale (gap 4). See `notes/remaining-work.md`, "Supported matrix (R6)".
