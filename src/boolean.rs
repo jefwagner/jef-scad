@@ -326,7 +326,8 @@ fn boolean_core(
         .union(&ctx.solid_set_bbox(b))
         .diagonal()
         .max(crate::tolerance::MIN_SCALE);
-    let snap = 1e-6 * scene_scale;
+    let snap = crate::tolerance::VERTEX_SNAP_REL * scene_scale;
+    ctx.reference_length = ctx.reference_length.max(scene_scale);
 
     // 1. Edge-face crossings become vertices and split points.
     let a_edges = ctx.edges_of_set(a);
@@ -6952,6 +6953,29 @@ mod tests {
         let ma = ctx.import_context(&a.0);
         let mb = ctx.import_context(&b.0);
         (ctx, ma.solid_set(a.1), mb.solid_set(b.1))
+    }
+
+    #[test]
+    fn the_reference_length_follows_the_booleans_imports_and_transforms() {
+        // a 20-cube minus a box reaching z = 20 + 10: the scene is [0, 20]^2 x [0, 30]
+        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 20.0), Mat4::translation(0.0, 0.0, 10.0));
+        assert_eq!(ctx.reference_length, 0.0);
+        let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let scene = (20.0f64 * 20.0 + 20.0 * 20.0 + 30.0 * 30.0).sqrt();
+        assert!((ctx.reference_length - scene).abs() <= 1e-12 * scene);
+        // the result's own box is smaller; the snap length keeps the scene's
+        assert!(ctx.solid_set_bbox(set).diagonal() < scene);
+        assert!((ctx.vertex_snap_length(set) - 1e-6 * scene).abs() <= 1e-18 * scene);
+        // an import keeps the larger reference
+        let mut outer = Context::new(Tolerance::default());
+        let map = outer.import_context(&ctx);
+        assert_eq!(outer.reference_length, ctx.reference_length);
+        // a uniform scale scales it; a rotation keeps it
+        let set = map.solid_set(set);
+        outer.transform_set(set, &Mat4::scaling(2.0, 2.0, 2.0)).unwrap();
+        assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
+        outer.transform_set(set, &Mat4::rotation_z(0.4)).unwrap();
+        assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
     }
 
     #[test]

@@ -230,9 +230,10 @@ pub fn interpolate(pts: &[Point3]) -> (BSpline, Vec<f64>) {
 ///
 /// `start` and `end` are the edge's vertices. The fit begins and ends at their
 /// projections onto the exact curve, and each vertex must be within `vertex_tolerance`
-/// of its projection. A vertex is the kernel's, placed to the kernel's snap tolerance
-/// (a vertex where a cut meets a seam can be 1e-9 of the part's size off one surface):
-/// pinning the curve to it would carry that error into the fit.
+/// of its projection (the export passes the declared uncertainty, the kernel's vertex
+/// snap). A vertex is the kernel's, placed to the kernel's snap tolerance (a vertex where
+/// a cut meets a seam can be 1e-9 of the part's size off one surface, more than
+/// `target`): pinning the curve to it would carry that error into the fit.
 pub fn fit_numeric(
     curve: &NumericCurve,
     t0: f64,

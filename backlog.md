@@ -79,25 +79,28 @@ Each has a minimal case. No kernel change was made in the evaluation
 OCP found nothing in jefscad's STEP files to fix (all 32 corpus parts at three scales
 are valid with exact volumes). What's here are the run's other findings.
 
-- [ ] **Kernel vertices are less accurate than the declared STEP uncertainty.**
-      Every file declares `1e-9` of the diagonal as its uncertainty. The kernel
-      snaps vertices at `1e-6` of the scene. Measured: in
+- [ ] **Place a vertex where three surfaces meet at their exact three-way
+      intersection.** A vertex where a cut meets a seam (or any edge where two
+      cuts meet a third surface) is snapped at the kernel's `1e-6` of the scene,
+      not solved on all three surfaces. Measured: in
       `js.difference(js.sphere(1.0), <cylinder r 0.4 along x through y=0.3>)`
-      (`test_step_intersection_curves.py`, sphere-minus-crossing-cylinder) the
-      vertex where the cut meets the sphere's seam, (−0.96437, 0, 0.26458), is
-      exactly on the sphere and the seam plane but 3.2e-9 off the cylinder. The
-      declared uncertainty there is 2.9e-9. It affects every edge kind at such a
-      vertex. The numeric fit works around it: its B-spline ends at the vertex's
-      projection on the curve, with the vertex allowed up to `1e-6` of the
-      diagonal away. OCP doesn't notice (its tolerance floor is 1e-7). Choose:
-      declare a looser uncertainty, or place seam vertices as exact three-way
-      intersections. jef's decision: the goal forbade changing the declared
-      value.
-- [ ] **The fit's vertex bound uses the result's diagonal; the kernel snaps
-      at the scene's.** A small result cut by a much larger tool could fail
-      the export with "vertex … off the curve" although the kernel is
-      consistent. Not observed: the probe (sphere minus a long thin crossing
-      cylinder) failed in the kernel first (next item).
+      (`test_step_intersection_curves.py`, sphere-minus-crossing-cylinder;
+      `test_step_uncertainty.py`) the vertex where the cut meets the sphere's
+      seam, (−0.96437, 0, 0.26458), is exactly on the sphere and the seam plane
+      but 3.2e-9 off the cylinder, against a fit tolerance of 1.5e-9 there. So
+      every STEP file declares the snap as its uncertainty (`U = 1e-6` of the
+      model's reference length, run `agent/2026-12-15-geometry-grid`, spec
+      `meshing-export.md` §6.4), three orders looser than its curves (`1e-9` of
+      the diagonal). The task: solve such a vertex as the intersection of its
+      three surfaces (Newton on the three implicit equations from the snapped
+      point), so it lies on all three within the fit tolerance; then the
+      declared uncertainty can be tightened back towards the curves'. OCP
+      doesn't notice today (its tolerance floor is 1e-7).
+- [x] **The fit's vertex bound uses the result's diagonal; the kernel snaps
+      at the scene's.** Closed 2026-12-15 (run `agent/2026-12-15-geometry-grid`):
+      the bound is now the declared uncertainty, the snap of the model's
+      reference length, which is the scene's. Was: a small result cut by a much
+      larger tool could fail the export with "vertex … off the curve".
 - [ ] **Sphere minus a long crossing cylinder fails in the kernel.**
       `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
       .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gives "boolean: cut pcurve

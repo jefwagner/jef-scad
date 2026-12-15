@@ -199,6 +199,12 @@ impl Context {
         // lengths: the absolute floor follows the map's overall scale
         let scale = info.similarity.unwrap_or_else(|| info.det.abs().cbrt());
         self.tolerance.abs_floor *= scale;
+        // the vertex snap: a vertex's error grows by at most the map's largest stretch,
+        // bounded by the Frobenius norm when the map isn't a similarity
+        let stretch = info
+            .similarity
+            .unwrap_or_else(|| info.cols.iter().map(|c| c.dot(*c)).sum::<f64>().sqrt());
+        self.reference_length *= stretch;
         self.rebuild_indices();
         Ok(())
     }

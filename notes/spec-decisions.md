@@ -107,3 +107,25 @@ Keep this file current if the spec changes before the run.
   curve is a named error. No pcurves: OCP rebuilds them by projection and reads every
   test part as one valid solid. Spec: `meshing-export.md` §6.4, "Numeric intersection
   edges". Run `agent/2026-12-15-intersection-curve-export`.
+- **The declared STEP uncertainty is the kernel's vertex snap (2026-12-15).** Decided in
+  control (goal 2026-12-15 geometry grid, decisions 2–4): every file declares
+  `U = 1e-6 x L`, the distance the kernel snaps vertices at, where `L` is the reference length
+  the kernel used for that model, not the result's diagonal. Chosen here: `L` is a field of
+  the `Context` (`reference_length`), the largest `scene_scale` of the booleans that built the
+  model (each boolean's operand vertex box), kept as the max through `import_context` and
+  multiplied by the map's stretch in `transform_set` (the similarity scale, else the Frobenius
+  norm, an upper bound on the operator norm); the export takes the max of `L` and the
+  exported set's own diagonal, so a model built by no boolean declares `1e-6` of its
+  diagonal (`Context::vertex_snap_length`). The constant is `tolerance::VERTEX_SNAP_REL`,
+  now also what the boolean snaps at. Rejected: the result's diagonal (a small result of a
+  large scene is snapped at the scene's length, and the fit's vertex bound used the
+  diagonal, which closes the backlog item on it). The fit keeps its tolerance, half of
+  `1e-9` of the diagonal (`F <= U / 2` because `L >= diag`), and `step_reader.py` keeps
+  checking `INTERSECTION_CURVE` B-splines at `1e-9` of the diagonal (from the file's sampled
+  edges) while its vertex-on-curve and vertex-on-surface checks use `U`. **The B-spline still
+  ends at the vertex's projection, not at the vertex** (the run's choice under decision 3):
+  ending at the vertex would put the curve up to `U`, not `F`, off a surface near its ends,
+  making the fitted curves less accurate, which decision 3 forbids; the projection costs
+  nothing, since a reader checks the vertex against `U` either way. The proper fix, placing a
+  three-surface vertex at its exact three-way intersection so `U` can be tightened again, is
+  in `backlog.md`. Spec: `meshing-export.md` §6.4. Run `agent/2026-12-15-geometry-grid`.

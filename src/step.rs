@@ -4,8 +4,10 @@
 //! entity has an exact STEP counterpart (`spec/meshing-export.md` §6.4), except the
 //! numeric curved-curved intersection curve. That one is written as an
 //! `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted at export time
-//! within half the file's declared uncertainty (`curvefit.rs`); a curve that can't be
-//! fitted is a named `Unsupported` error. Units are labelled, never converted.
+//! within the fit tolerance, half of 1e-9 of the diagonal (`curvefit.rs`); a curve that
+//! can't be fitted is a named `Unsupported` error. The declared uncertainty is the
+//! kernel's vertex snap (`Context::vertex_snap_length`), at least twice the fit
+//! tolerance. Units are labelled, never converted.
 
 use std::collections::HashMap;
 
@@ -156,7 +158,8 @@ struct Writer {
     edge_surfaces: HashMap<usize, Vec<SurfaceId>>,
     /// The largest distance a fitted curve may have from its exact curve and surfaces.
     fit_target: f64,
-    /// The largest distance an edge's vertex may have from its exact numeric curve.
+    /// The declared uncertainty: the largest distance an edge's vertex may have from its
+    /// exact numeric curve.
     vertex_snap: f64,
 }
 
@@ -656,11 +659,15 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
     if !diag.is_finite() {
         return invalid("STEP export of an empty or non-finite solid");
     }
-    // the declared uncertainty; a fitted curve keeps within half of it at its check
-    // samples. Its ends are the projections of the edge's vertices, which may be as far
-    // from the exact curve as the kernel's vertex snap (1e-6 of the scene's size).
-    let uncertainty_value = (1e-9 * diag).max(1e-12);
-    let mut w = Writer::new(0.5 * uncertainty_value, 1e-6 * diag);
+    // The fit tolerance: a fitted curve keeps within it of its exact curve and both
+    // surfaces at its check samples (half of 1e-9 of the diagonal).
+    let fit_tolerance = (0.5e-9 * diag).max(0.5e-12);
+    // The declared uncertainty is what the kernel's vertices deliver: its vertex snap
+    // (relative tolerance times the model's reference length), never less than twice the
+    // fit tolerance. A vertex may be that far off its curve and surfaces; the fitted
+    // curve ends at the vertex's projection onto the exact curve.
+    let uncertainty_value = ctx.vertex_snap_length(set).max(2.0 * fit_tolerance);
+    let mut w = Writer::new(fit_tolerance, uncertainty_value);
     for &sid in &ctx.solid_set(set).solids {
         let solid = ctx.solid(sid);
         for shell in std::iter::once(solid.outer).chain(solid.inners.iter().copied()) {
