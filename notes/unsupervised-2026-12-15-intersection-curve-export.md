@@ -129,6 +129,9 @@ curve) are tested in Rust instead.
 **For jef:** either accept the 33rd skip, delete the now-empty test, or add a named-error
 case if one turns up.
 
+**Resolved after the run:** jef chose to delete the empty test (55a48e4); the suite is
+back to 32 skipped.
+
 ## Test results (final tree)
 
 - `cargo test`: 247 passed / 2 ignored (242 + 5 new in `curvefit::tests`).

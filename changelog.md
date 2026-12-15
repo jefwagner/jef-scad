@@ -24,8 +24,9 @@ item 2, gap 5 of the beta matrix.
   within 4e-6 of the OCP-built CSG, and within 6e-11 of closed forms where
   they exist. STEP export no longer refuses any edge the kernel makes.
 - Checks: `cargo test` 247 passed / 2 ignored; clippy and fmt clean; `pytest`
-  2677 passed, 33 skipped, 22 xfailed, 1 xpassed. The extra skip is the now
-  empty named-error test (jef to decide; summary).
+  2677 passed, 32 skipped, 22 xfailed, 1 xpassed. The run ended with 33
+  skipped; the extra skip was the now-empty named-error test, which jef
+  chose to delete (55a48e4).
 
 ## 2026-12-15 — OCP in the container; R6 decided
 

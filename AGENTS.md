@@ -32,7 +32,7 @@ the normative design; start at `spec/index.md`.
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
 `archive/v1`. About 34k lines of Rust; `cargo test` 247 passed / 2 ignored,
-`pytest` 2677 passed, 33 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
+`pytest` 2677 passed, 32 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale, STEP export, and booleans between parallel ruled walls work
 (`notes/state-2026-12.md`, `notes/dice-2026-12-multi-digit.md`). **The dice MVP
 is print-ready:** every die of the standard set, d4–d20 and d100, regular and
