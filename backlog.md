@@ -74,6 +74,53 @@ Each has a minimal case. No kernel change was made in the evaluation
       goal allowed spec edits only with a step-1.3 fix, so it was left for jef.
       Same section lacks `split_brep_edges` and `quality(sharp_corner=)`.
 
+## From the intersection-curve export run (2026-12-15)
+
+OCP found nothing in jefscad's STEP files to fix (all 32 corpus parts at three scales
+are valid with exact volumes). What's here are the run's other findings.
+
+- [ ] **Kernel vertices are less accurate than the declared STEP uncertainty.**
+      Every file declares `1e-9` of the diagonal as its uncertainty. The kernel
+      snaps vertices at `1e-6` of the scene. Measured: in
+      `js.difference(js.sphere(1.0), <cylinder r 0.4 along x through y=0.3>)`
+      (`test_step_intersection_curves.py`, sphere-minus-crossing-cylinder) the
+      vertex where the cut meets the sphere's seam, (−0.96437, 0, 0.26458), is
+      exactly on the sphere and the seam plane but 3.2e-9 off the cylinder. The
+      declared uncertainty there is 2.9e-9. It affects every edge kind at such a
+      vertex. The numeric fit works around it: its B-spline ends at the vertex's
+      projection on the curve, with the vertex allowed up to `1e-6` of the
+      diagonal away. OCP doesn't notice (its tolerance floor is 1e-7). Choose:
+      declare a looser uncertainty, or place seam vertices as exact three-way
+      intersections. jef's decision: the goal forbade changing the declared
+      value.
+- [ ] **The fit's vertex bound uses the result's diagonal; the kernel snaps
+      at the scene's.** A small result cut by a much larger tool could fail
+      the export with "vertex … off the curve" although the kernel is
+      consistent. Not observed: the probe (sphere minus a long thin crossing
+      cylinder) failed in the kernel first (next item).
+- [ ] **Sphere minus a long crossing cylinder fails in the kernel.**
+      `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
+      .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gives "boolean: cut pcurve
+      leaves its face uv domain" for `h` = 100 and 1e4; `h` = 4 and 1e6 work.
+- [ ] **Meshing crossing cylinders of different radii fails.**
+      `js.difference(cyl_z(1.0), cyl_x(0.6))` (radius 1 along z and 0.6 along
+      x, both length 4 centred on the origin) compiles and exports to STEP, but
+      `.mesh()` raises "mesh edge (145, 144) has more than two incident faces
+      (from (−1, 0, −0.6) to (1, 0, −0.6))". That is the bore's seam line.
+      `test_step_intersection_curves.py` passes no mesh bounds to the reader
+      for this reason.
+- [ ] **OCP moves sphere-face volumes by up to 6e-7** when a face's boundary
+      isn't an iso-line of the sphere, even with exact geometry: the
+      sphere–sphere lens reads 5.7e-7 under its closed form 5π/12, with
+      adaptive integration. The likely cause is OCP's pcurves, rebuilt by
+      projection. Writing pcurves would probably remove it. Not needed:
+      every bar is met.
+- [ ] **This OCP build can't turn shape healing off on read**
+      (`STEPControl_Reader.GetShapeProcessFlags` returns an unbound
+      `std::bitset`). So "OCP accepts the file" is checked as no load or
+      transfer messages, face counts equal the kernel's, and tolerances at
+      OCP's floor, not as a read without healing.
+
 ## Test gaps
 
 - [x] **The transform test's oracle swallows panics** (state 1d). Fixed

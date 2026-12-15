@@ -15,6 +15,21 @@ that face's uv domain (`Curve2`). Both must agree (checked by
 | Degenerate (point) | full-uv segment | sphere poles, cone apex |
 | Elliptical arc as a profile segment | not audited | ✅ built: `Path2D.ellipse_arc_to`, elliptical extrusions (state 6) |
 
+## STEP form per edge curve (`src/step.rs`, `spec/meshing-export.md` §6.4)
+
+| Edge (Curve3) | STEP entity | Read back by | Status |
+|---|---|---|---|
+| Line, `SsiKind::Line` | `LINE` | `step_reader.py`; OCP (`test_step_ocp_corpus.py`, 32 parts × 3 scales) | ✅ |
+| Arc, circular `SsiKind::Ellipse` | `CIRCLE` | both | ✅ |
+| `SsiKind::Ellipse` | `ELLIPSE` | both | ✅ |
+| Quad / Cubic Bézier | `B_SPLINE_CURVE_WITH_KNOTS` (one span) | both | ✅ |
+| Numeric (`NumericCurve`) | `INTERSECTION_CURVE(.CURVE_3D.)`: a cubic B-spline fitted within half the declared uncertainty, and the two faces' surfaces (since 2026-12-15) | both (`test_step_intersection_curves.py`: crossing cylinders union and difference, sphere and cone minus a crossing cylinder, Steinmetz, truncated Steinmetz; × 3 scales) | ✅; an edge the fit can't follow is a named error (none found that the kernel can build) |
+| Degenerate (point) | not written; a loop of only that is a `VERTEX_LOOP` | both (cone, sphere, revolve parts) | ✅ |
+
+OCP reads every corpus part valid with the exact volume (worst 3.4e-15 relative); the
+predicted rejections (radius-0 cone apex, `VERTEX_LOOP` pole caps, void shells) don't occur
+(run `agent/2026-12-15-intersection-curve-export`).
+
 ## Pcurve projection per face surface
 
 | Edge curve ↓ / face surface → | Plane | LineWall | Cylinder | Cone | Sphere | Curved Extrusion |
