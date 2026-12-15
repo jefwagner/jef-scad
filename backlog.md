@@ -95,9 +95,21 @@ Each has a minimal case. No kernel change was made in the evaluation
 - [ ] **LICENSE, README.md, DEVELOPMENT.md.** v1 had all three; the merged
       tree has none (they are at `archive/v1`). Decide what the merged
       project carries. The README overlaps the roadmap's documentation
-      quickstart (state 5). LICENSE and the README quickstart are beta
-      requirement R7 (`notes/remaining-work.md`, "Beta release");
+      quickstart (state 5). LICENSE is beta requirement R8a and the README
+      quickstart R7 (`notes/remaining-work.md`, "Beta release");
       DEVELOPMENT.md is not.
+- [ ] **Runtime dependencies the package doesn't use.** `pyproject.toml`'s
+      `[project] dependencies` has 12 packages; `python/jefscad/` imports
+      none of them at load time (`__init__.py` loads only `_jefscad`). Only
+      `viewers.py`, imported explicitly, uses `anywidget` (with `traitlets`)
+      and `msgpack`; `numpy`, `scipy` and `click` are imported nowhere in the
+      package. So `pip install jefscad` would pull in `jupyter`, `marimo`,
+      `pytest`, `maturin` and the rest for nothing. Before the release (R8b,
+      `notes/remaining-work.md`): no required dependencies, a `viewer` extra
+      (`anywidget`, `msgpack`), and the rest in the `dev` group (as
+      `cadquery-ocp-novtk` is, 2026-12-15). Check `examples/` and `tests/`
+      for what the dev group must keep. Found closing
+      `brief-2026-12-15-ocp-and-matrix`.
 - [ ] **Text shaping** (kerning, ligatures) for multi-glyph dice labels,
       e.g. `rustybuzz`. Layout uses horizontal advances only
       (`src/font.rs:27, 62`). Low priority: dice labels are one or two glyphs
