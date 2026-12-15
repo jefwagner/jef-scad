@@ -45,6 +45,10 @@ Interior pockets (a closed section entirely inside one curved face):
 
 ## Curved with curved (all numeric today)
 
+Numeric sections export to STEP as `INTERSECTION_CURVE`s since 2026-12-15
+(`04-edges-pcurves.md`, "STEP form per edge curve"; `test_step_intersection_curves.py`
+covers S-CY-CY-X, S-SP-CY-X, S-CO-CY-X, S-CY-CY-S).
+
 | ID | Pair | Evidence | Status |
 |---|---|---|---|
 | S-SP-SP-L | sphere–sphere (analytic circle clipped to both faces) | `test_tier2::test_sphere_sphere_numeric_ssi_lens`, `test_scale_curved::sphere-lens`, `test_curved_curved::spheres-*` ✅scale 1e-6..1e6 | ✅ |

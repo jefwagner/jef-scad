@@ -113,9 +113,11 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   half faces and two planes, an extruded glyph planes and B-spline-swept walls. `units`
   (`"mm"` by default, `"cm"`, `"m"`, `"in"`) only labels the numbers, it never scales them;
   anything else raises `ValueError`. `name` is the product name (printable ASCII, default
-  `"jefscad"`). Face colors are written as styled items. A feature that has no exact STEP
-  form raises `ValueError` naming it; today that is only the numeric curved-curved
-  intersection curve (for example the edges of two crossing cylinders).
+  `"jefscad"`). Face colors are written as styled items. A numeric curved-curved
+  intersection curve (for example an edge of two crossing cylinders) has no closed form; it
+  is written as an `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted
+  within half the file's declared uncertainty. An edge the fit can't follow within that
+  tolerance raises `ValueError` naming it and why.
 - `mesh` compiles the CSG DAG and meshes the result. It raises `RuntimeError` if
   a boolean cannot be completed. With `delaunay=True`, the returned mesh is
   legalized into a constrained surface-Delaunay triangulation (flips only,

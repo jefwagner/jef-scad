@@ -1,9 +1,11 @@
 //! STEP (ISO 10303-21, AP242) export of a compiled solid set.
 //!
 //! The b-rep is written as it is: analytic surfaces and curves, never a mesh. Each kernel
-//! entity has an exact STEP counterpart (`spec/geometry.md`, table in `goal.md`); the one
-//! thing that has none is the numeric curved-curved intersection curve, which gives a named
-//! `Unsupported` error. Units are labelled, never converted.
+//! entity has an exact STEP counterpart (`spec/meshing-export.md` §6.4), except the
+//! numeric curved-curved intersection curve. That one is written as an
+//! `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted at export time
+//! within half the file's declared uncertainty (`curvefit.rs`); a curve that can't be
+//! fitted is a named `Unsupported` error. Units are labelled, never converted.
 
 use std::collections::HashMap;
 
@@ -11,6 +13,7 @@ use crate::brep::{
     Context, Curve3Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, SolidSetId, SurfaceId,
     VertexId,
 };
+use crate::curvefit::{BSpline, fit_numeric};
 use crate::error::{JefscadError, Result, invalid, unsupported};
 use crate::geom::{Curve3, Profile2, SsiKind, Surface};
 use crate::linalg::{Point2, Point3};
@@ -149,11 +152,20 @@ struct Writer {
     curves: HashMap<usize, usize>,
     edges: HashMap<usize, usize>,
     surfaces: HashMap<usize, (usize, StepNormal)>,
+    /// The surfaces of the faces on each side of every edge.
+    edge_surfaces: HashMap<usize, Vec<SurfaceId>>,
+    /// The largest distance a fitted curve may have from its exact curve and surfaces.
+    fit_target: f64,
+    /// The largest distance an edge's vertex may have from its exact numeric curve.
+    vertex_snap: f64,
 }
 
 impl Writer {
-    fn new() -> Self {
+    fn new(fit_target: f64, vertex_snap: f64) -> Self {
         Self {
+            edge_surfaces: HashMap::new(),
+            fit_target,
+            vertex_snap,
             lines: Vec::new(),
             points: HashMap::new(),
             directions: HashMap::new(),
@@ -266,13 +278,7 @@ impl Writer {
                 SsiKind::Line(l) => self.line(l.p0, l.p1)?,
                 SsiKind::Ellipse(e) => self.conic(e.center, e.normal, e.ref_dir, e.a, e.b)?,
             },
-            Curve3::Numeric(n) => {
-                return unsupported(format!(
-                    "STEP export of a numeric intersection curve ({} x {}): only exact curves can be written",
-                    n.surface_a.type_name(),
-                    n.surface_b.type_name()
-                ));
-            }
+            Curve3::Numeric(_) => unreachable!("numeric edges are written by `intersection_edge`"),
         };
         self.curves.insert(id.0, ent);
         Ok(ent)
@@ -288,11 +294,87 @@ impl Writer {
         Ok(e)
     }
 
+    fn spline(&mut self, s: &BSpline) -> Result<usize> {
+        let ids: Vec<String> = s
+            .points
+            .iter()
+            .map(|&p| self.point(p).map(|i| format!("#{i}")))
+            .collect::<Result<_>>()?;
+        let (knots, mults) = s.knots_with_multiplicities();
+        let knots: Vec<String> = knots.iter().map(|&k| step_real(k)).collect::<Result<_>>()?;
+        let mults: Vec<String> = mults.iter().map(|m| m.to_string()).collect();
+        Ok(self.add(format!(
+            "B_SPLINE_CURVE_WITH_KNOTS('',{},({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
+            s.degree,
+            ids.join(","),
+            mults.join(","),
+            knots.join(",")
+        )))
+    }
+
+    /// An edge whose curve is numeric: an `INTERSECTION_CURVE` of the two faces' surfaces,
+    /// its 3D curve a B-spline fitted from the edge's start vertex to its end vertex.
+    fn intersection_edge(&mut self, ctx: &Context, id: EdgeId) -> Result<usize> {
+        let edge = *ctx.edge(id);
+        let Curve3::Numeric(n) = ctx.curve3(edge.curve) else {
+            unreachable!("called for numeric edges")
+        };
+        let p0 = ctx.vertex(edge.v0).point;
+        let p1 = ctx.vertex(edge.v1).point;
+        let describe = || {
+            format!(
+                "STEP export of a numeric intersection curve ({} x {}) from ({:.6}, {:.6}, {:.6}) to ({:.6}, {:.6}, {:.6})",
+                n.surface_a.type_name(),
+                n.surface_b.type_name(),
+                p0.x,
+                p0.y,
+                p0.z,
+                p1.x,
+                p1.y,
+                p1.z
+            )
+        };
+        let mut sides: Vec<SurfaceId> = self.edge_surfaces.get(&id.0).cloned().unwrap_or_default();
+        sides.dedup();
+        if sides.len() != 2 || sides[0] == sides[1] {
+            return unsupported(format!(
+                "{}: it doesn't lie between faces on two distinct surfaces",
+                describe()
+            ));
+        }
+        let fit = match fit_numeric(
+            n,
+            edge.t0,
+            edge.t1,
+            p0,
+            p1,
+            self.fit_target,
+            self.vertex_snap,
+        ) {
+            Ok(fit) => fit,
+            Err(why) => return unsupported(format!("{}: {why}", describe())),
+        };
+        let spline = self.spline(&fit.spline)?;
+        let (sa, _) = self.surface(ctx, sides[0])?;
+        let (sb, _) = self.surface(ctx, sides[1])?;
+        let curve = self.add(format!(
+            "INTERSECTION_CURVE('',#{spline},(#{sa},#{sb}),.CURVE_3D.)"
+        ));
+        let v0 = self.vertex(ctx, edge.v0)?;
+        let v1 = self.vertex(ctx, edge.v1)?;
+        Ok(self.add(format!("EDGE_CURVE('',#{v0},#{v1},#{curve},.T.)")))
+    }
+
     fn edge(&mut self, ctx: &Context, id: EdgeId) -> Result<usize> {
         if let Some(&e) = self.edges.get(&id.0) {
             return Ok(e);
         }
         let edge = *ctx.edge(id);
+        if matches!(ctx.curve3(edge.curve), Curve3::Numeric(_)) {
+            let ent = self.intersection_edge(ctx, id)?;
+            self.edges.insert(id.0, ent);
+            return Ok(ent);
+        }
         let curve = self.curve(ctx, edge.curve)?;
         let v0 = self.vertex(ctx, edge.v0)?;
         let v1 = self.vertex(ctx, edge.v1)?;
@@ -574,7 +656,25 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
     if !diag.is_finite() {
         return invalid("STEP export of an empty or non-finite solid");
     }
-    let mut w = Writer::new();
+    // the declared uncertainty; a fitted curve keeps within half of it at its check
+    // samples. Its ends are the projections of the edge's vertices, which may be as far
+    // from the exact curve as the kernel's vertex snap (1e-6 of the scene's size).
+    let uncertainty_value = (1e-9 * diag).max(1e-12);
+    let mut w = Writer::new(0.5 * uncertainty_value, 1e-6 * diag);
+    for &sid in &ctx.solid_set(set).solids {
+        let solid = ctx.solid(sid);
+        for shell in std::iter::once(solid.outer).chain(solid.inners.iter().copied()) {
+            for &fid in &ctx.shell(shell).faces {
+                let f = ctx.face(fid);
+                for lid in std::iter::once(f.outer).chain(f.inners.iter().copied()) {
+                    for &cid in &ctx.loop_(lid).coedges {
+                        let e = ctx.coedge(cid).edge;
+                        w.edge_surfaces.entry(e.0).or_default().push(f.surface);
+                    }
+                }
+            }
+        }
+    }
 
     // units and the geometric context
     let length = units_entities(&mut w, opts.units)?;
@@ -583,7 +683,7 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
         w.add("( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() )".to_string());
     let uncertainty = w.add(format!(
         "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{length},'distance_accuracy_value','confusion accuracy')",
-        step_real((1e-9 * diag).max(1e-12))?
+        step_real(uncertainty_value)?
     ));
     let context = w.add(format!(
         "( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{length},#{angle},#{solid_angle})) REPRESENTATION_CONTEXT('Context3D','3D') )"

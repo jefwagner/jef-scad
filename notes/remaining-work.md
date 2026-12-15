@@ -1,7 +1,10 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-15, R6 decided, the beta order set and OCP brought into
+Last updated: 2026-12-15, after the run `agent/2026-12-15-intersection-curve-export`
+(gap 5, order item 2: numeric edges export as `INTERSECTION_CURVE`s and OCP reads the
+whole STEP corpus: `notes/unsupervised-2026-12-15-intersection-curve-export.md`); before
+that the same day, R6 decided, the beta order set and OCP brought into
 the container (brief `brief-2026-12-15-ocp-and-matrix`); before that, 2026-12-14, the Beta release
 milestone added (brief
 `brief-2026-12-14-beta-milestone`); before that, after the run
@@ -14,7 +17,7 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2556 passed, 32 skipped,
+Baseline: `cargo test` 247 passed / 2 ignored; `pytest` 2677 passed, 32 skipped,
 22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
@@ -133,11 +136,11 @@ each names the order item that does it.
   isn't in the beta. Deferred only on a real blocker: per-pair special cases
   that keep multiplying, no exact STEP form, or run 1 stalling before the
   ellipsoid works end to end.
-- **Gap 5, in** (order item 2): intersection edges with no closed form are
-  exported as `INTERSECTION_CURVE` (`.CURVE_3D.`), naming their two surfaces,
-  with a B-spline fitted within a stated tolerance. The fit exists only in the
-  file; the kernel never stores an approximate curve. Control checked that OCP
-  reads this form into a valid solid (two crossing cylinders).
+- **Gap 5, done** (order item 2, Completed below): intersection edges with no
+  closed form are exported as `INTERSECTION_CURVE` (`.CURVE_3D.`), naming their
+  two surfaces, with a cubic B-spline fitted within half the declared
+  uncertainty. The fit exists only in the file; the kernel never stores an
+  approximate curve.
 
 
 ## Suggested order
@@ -150,9 +153,10 @@ landed by 2026-12-14 (Completed, below). The beta gates on R1–R8b (Beta
 release, above); items marked **[beta]** are needed for it.
 
 1. **Done** — OCP in the container, R6 decided (2026-12-15, Completed).
-2. **[beta: gap 5]** **STEP `INTERSECTION_CURVE` export,** and an OCP
-   read-back of the STEP corpus.
+2. **Done** — **STEP `INTERSECTION_CURVE` export,** and an OCP read-back of
+   the STEP corpus (2026-12-15, Completed).
 3. **[beta: R5, R4]** **The geometry grid,** and the pinned coincident cases.
+   **Next.**
 4. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
    test, no publishing; LICENSE.
 5. **[beta: R2]** **A non-manifold-edge policy:** jef chooses it in a pair
@@ -278,6 +282,27 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-15-intersection-curve-export` (2026-12-15),
+with evidence (`notes/unsupervised-2026-12-15-intersection-curve-export.md`):
+
+- **OCP reads the whole STEP corpus** (order item 2, first half): all 32 parts
+  of `tests/test_step_export.py` at scales 1, 1e-3, 1e3 are valid in OCP with
+  the expected solid count and the volume within 1e-6 of a closed form (worst
+  3.4e-15); `tests/test_step_ocp_corpus.py`. OCP found nothing to fix: the
+  predicted rejections (radius-0 cone apex, `VERTEX_LOOP` pole caps, void
+  shells) don't occur, OCP's load and transfer checks are empty and its face
+  counts equal the kernel's.
+- **Numeric intersection edges export** (gap 5, order item 2): an
+  `INTERSECTION_CURVE(.CURVE_3D.)` of the two faces' surfaces with a cubic
+  B-spline fitted within half the declared uncertainty, checked at export time
+  (`src/curvefit.rs`; spec `meshing-export.md` §6.4). Crossing cylinders
+  (union, difference), sphere and cone minus a crossing cylinder, Steinmetz and
+  truncated Steinmetz, at three scales: valid in `step_reader.py` (which checks
+  the B-spline against both surfaces within the uncertainty) and in OCP, volume
+  within 1e-5 of the OCP-built oracle (worst 4.0e-6) and within 1e-8 of the
+  closed form where there is one; `tests/test_step_intersection_curves.py`,
+  Rust `curvefit::tests`.
 
 Landed with `brief-2026-12-15-ocp-and-matrix` (2026-12-15, `pair`), with
 evidence:

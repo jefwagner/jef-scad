@@ -87,3 +87,23 @@ Keep this file current if the spec changes before the run.
   circumcenter through tangent charts was unreliable there (a cylinder test
   cascaded into 1e-6 triangles); the dice need planes and extrusions only.
   Spec: `meshing-export.md` §4.4. Run `agent/2026-12-14-print-ready-dice`.
+- **Numeric intersection edges export as `INTERSECTION_CURVE` with a fitted B-spline
+  (2026-12-15).** Decided in control (goal 2026-12-15, decisions 2–5): the kernel never
+  stores an approximate curve; the B-spline exists only in the file, under
+  `INTERSECTION_CURVE(.CURVE_3D.)` naming the two surfaces, so a reader knows the exact
+  definition. Chosen here: a cubic B-spline *interpolating* points of the exact curve
+  (chord-length parameters, knots by averaging), refined span by span. Rejected:
+  Hermite cubics with the curve's tangent `n_a x n_b`, because the tangent vanishes at
+  the Steinmetz solid's singular points, where its edges end. Rejected: a least-squares fit,
+  because it needs a parameterization to minimize against and an iteration, and gives
+  nothing that interpolation plus refinement doesn't. Tolerance rule: within half the
+  declared uncertainty (`1e-9` of the diagonal) of both surfaces and of the exact curve, at
+  15 samples inside every span, checked at export time; more than 1000 control points
+  is a named error, never a looser fit. On the step-3 parts the fit needs 36 to 153
+  control points per edge. The B-spline ends at the vertices' projections onto the curve, not
+  at the vertices. A kernel vertex where a cut meets the sphere seam was measured 3.2e-9
+  off the cylinder (half-uncertainty 1.5e-9), and pinning the curve there would carry that
+  into the fit. A vertex more than the kernel's snap (`1e-6` of the diagonal) from its
+  curve is a named error. No pcurves: OCP rebuilds them by projection and reads every
+  test part as one valid solid. Spec: `meshing-export.md` §6.4, "Numeric intersection
+  edges". Run `agent/2026-12-15-intersection-curve-export`.

@@ -3,6 +3,31 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-15 — STEP `INTERSECTION_CURVE` export; OCP reads the whole corpus
+
+Goal: `goal-2026-12-15-intersection-curve-export.md` (control
+`dispatch/jefscad/goal-2026-12-15-intersection-curve-export.md`), an unsupervised
+run on `agent/2026-12-15-intersection-curve-export`
+(`notes/unsupervised-2026-12-15-intersection-curve-export.md`). Roadmap order
+item 2, gap 5 of the beta matrix.
+
+- **OCP reads every STEP corpus part:** 32 parts at three scales, valid, with
+  the expected solid count, and volumes within 3.4e-15 of closed forms
+  (`tests/test_step_ocp_corpus.py`). OCP found nothing to fix; the predicted
+  apex, pole-cap and void-shell rejections don't happen.
+- **Curved × curved edges export.** A numeric intersection edge is written as an
+  `INTERSECTION_CURVE` naming its two surfaces, with a cubic B-spline fitted at
+  export time within half the declared uncertainty and checked densely
+  (`src/curvefit.rs`, spec `meshing-export.md` §6.4). Crossing cylinders, a
+  sphere and a cone minus a crossing cylinder, and both Steinmetz solids read
+  back valid in OCP and in `step_reader.py` at three scales. Their volumes are
+  within 4e-6 of the OCP-built CSG, and within 6e-11 of closed forms where
+  they exist. STEP export no longer refuses any edge the kernel makes.
+- Checks: `cargo test` 247 passed / 2 ignored; clippy and fmt clean; `pytest`
+  2677 passed, 32 skipped, 22 xfailed, 1 xpassed. The run ended with 33
+  skipped; the extra skip was the now-empty named-error test, which jef
+  chose to delete (55a48e4).
+
 ## 2026-12-15 — OCP in the container; R6 decided
 
 Brief: `brief-2026-12-15-ocp-and-matrix.md` (control
