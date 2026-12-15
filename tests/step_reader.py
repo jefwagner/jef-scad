@@ -308,6 +308,9 @@ class Geometry:
             res = ("conic", (loc, rd, y, float(a), float(b), axis))
         elif "B_SPLINE_CURVE_WITH_KNOTS" in e.types():
             res = ("bspline", self._bspline(e))
+        elif t == "INTERSECTION_CURVE":
+            # evaluated as its 3D curve; `check` holds it to its two surfaces
+            res = self.curve(e.args[1])
         else:
             raise ValueError(f"unsupported curve #{ref.n}: {t}")
         self._cache[ref.n] = res
@@ -536,6 +539,17 @@ class Geometry:
         raise ValueError(kind)
 
 
+def _knot_problem(deg, pts, knots):
+    """Why a B-spline's full knot vector is malformed, or None."""
+    if len(knots) != len(pts) + deg + 1:
+        return f"{len(knots)} knots for {len(pts)} control points of degree {deg}"
+    if any(b < a for a, b in zip(knots, knots[1:])):
+        return "the knots decrease"
+    if knots[deg] >= knots[len(pts)]:
+        return "the knot vector has no span"
+    return None
+
+
 def _de_boor(deg, pts, knots, t):
     n = len(pts) - 1
     t = min(max(t, knots[deg]), knots[n + 1])
@@ -613,6 +627,7 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
         return problems
 
     step_faces = []
+    edge_surfaces = {}  # EDGE_CURVE id -> the surface ids of the faces using it
     has_void = any("BREP_WITH_VOIDS" in e.types() for e in solids)
     total_volume = 0.0
     all_points = []
@@ -670,6 +685,7 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                             add_problem(f"#{edge.n}: {edge.type} in a loop")
                             continue
                         forward = oe.args[4] == "T"
+                        edge_surfaces.setdefault(edge.n, []).append(face.args[2].n)
                         v0, v1 = edge.args[1], edge.args[2]
                         start, end = (v0, v1) if forward else (v1, v0)
                         seq.append((start, end, oe.args[3], forward))
@@ -766,6 +782,50 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
             for en, uses in use.items():
                 if len(uses) != 2 or uses[0] == uses[1]:
                     add_problem(f"shell #{shell.n}: edge #{en} used {uses}")
+
+    # intersection curves: `.CURVE_3D.`, the two surfaces of the faces the edge joins, and
+    # the B-spline within the file's declared uncertainty of both at dense samples
+    unc = step.of_type("UNCERTAINTY_MEASURE_WITH_UNIT")
+    uncertainty = float(unc[0].args[0].args[0]) if unc else None
+    for edge in step.of_type("EDGE_CURVE"):
+        ic = step.get(edge.args[3])
+        if ic.type != "INTERSECTION_CURVE":
+            continue
+        where = f"edge #{edge.n}: INTERSECTION_CURVE #{ic.n}"
+        if ic.args[3] != "CURVE_3D":
+            add_problem(f"{where}: master representation {ic.args[3]}, not CURVE_3D")
+        assoc = ic.args[2]
+        if len(assoc) != 2 or assoc[0].n == assoc[1].n:
+            add_problem(f"{where}: needs two distinct associated surfaces, has {assoc}")
+            continue
+        try:
+            surfs = [geo.surface(r) for r in assoc]
+        except ValueError as err:
+            add_problem(f"{where}: associated geometry is not a surface: {err}")
+            continue
+        sides = sorted(edge_surfaces.get(edge.n, []))
+        if sorted(r.n for r in assoc) != sides:
+            add_problem(f"{where}: surfaces {[r.n for r in assoc]} are not its faces' {sides}")
+        c3 = step.get(ic.args[1])
+        if "B_SPLINE_CURVE_WITH_KNOTS" not in c3.types():
+            add_problem(f"{where}: curve_3d #{c3.n} is {c3.type}, not a B-spline")
+            continue
+        deg, pts, knots = geo._bspline(c3)
+        why = _knot_problem(deg, pts, knots)
+        if why:
+            add_problem(f"{where}: {why}")
+            continue
+        if uncertainty is None:
+            add_problem("no UNCERTAINTY_MEASURE_WITH_UNIT for the intersection curves")
+            continue
+        spans = sorted(set(knots[deg : len(pts) + 1]))
+        worst = 0.0
+        for a, b in zip(spans, spans[1:]):
+            for k in range(17):
+                p = _de_boor(deg, pts, knots, a + (b - a) * k / 16)
+                worst = max(worst, max(geo.surface_distance(sf, p) for sf in surfs))
+        if worst > uncertainty:
+            add_problem(f"{where}: the B-spline is {worst:.3g} off a surface, beyond {uncertainty:.3g}")
 
     if kernel_faces is not None:
         if len(step_faces) != len(kernel_faces):

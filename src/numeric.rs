@@ -210,6 +210,21 @@ pub fn correct_point(
     Ok(q)
 }
 
+/// Project `p` onto the intersection of two surfaces with the marcher's own
+/// Newton correction (each step moves orthogonally to the curve's tangent),
+/// converged to `eps`. `None` where the correction is degenerate: the normals
+/// are parallel there, or it does not converge.
+pub fn project_onto_intersection(
+    surface_a: &Surface,
+    surface_b: &Surface,
+    p: Point3,
+    eps: f64,
+) -> Option<Point3> {
+    let mut q = p;
+    correct(surface_a, surface_b, &mut q, eps, &Tolerance::default()).ok()?;
+    Some(q)
+}
+
 /// Trace a branch until the surface normals become aligned (the SSI tangent
 /// vanishes), returning the partial curve and the last well-defined branch
 /// tangent. Used for degree-4 crossings (e.g. the Steinmetz vertices).

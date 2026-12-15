@@ -314,16 +314,10 @@ CORPUS = {
     "rotated-boolean": lambda: js.union(js.cuboid(2, 1, 1), js.cuboid(1, 2, 1)).rotate_z(0.4),
 }
 
-# expected named errors: name -> fragment of the message
-ERRORS = {
-    "steinmetz": (
-        lambda: js.intersection(
-            js.cylinder(radius=1.0, height=4.0).translate(0, 0, -2),
-            js.cylinder(radius=1.0, height=4.0).rotate_y(PI / 2).translate(-2, 0, 0),
-        ),
-        "numeric",
-    ),
-}
+# expected named errors: name -> fragment of the message. The Steinmetz solid (numeric
+# edges) was here until numeric edges exported as INTERSECTION_CURVEs; it and the
+# truncated Steinmetz are now exported and read back in test_step_intersection_curves.py.
+ERRORS = {}
 
 _NOTIMPL = "export_step is not implemented (Step 3)"
 

@@ -253,7 +253,7 @@ solid with inner shells), the length unit as `SI_UNIT(.MILLI.,.METRE.)` by defau
 | `Curve3::Arc`, a circular `SsiKind::Ellipse` | `CIRCLE` (the kernel's `axis`, `ref_dir`, same parameter) |
 | `SsiKind::Ellipse` | `ELLIPSE` (`a` along `ref_dir`, `b` along `normal x ref_dir`, same parameter) |
 | `Curve3::Quad` / `Cubic` | `B_SPLINE_CURVE_WITH_KNOTS`, degree 2 / 3, knots `(0, 1)` with full multiplicity |
-| `Curve3::Numeric` | **named error** (`Unsupported`): no exact STEP form |
+| `Curve3::Numeric` | `INTERSECTION_CURVE('', curve_3d, (surface_1, surface_2), .CURVE_3D.)`: `curve_3d` a cubic `B_SPLINE_CURVE_WITH_KNOTS` fitted at export time (below), the two surfaces those of the faces the edge joins; `EDGE_CURVE` with `same_sense` `.T.` |
 | `Plane` | `PLANE` (axis = `u_dir x v_dir`, reference = `u_dir`) |
 | `Extrusion`: line / arc profile | `PLANE` / `CYLINDRICAL_SURFACE` (a wall is that plane or cylinder) |
 | `Extrusion`: ellipse / Bezier profile | `SURFACE_OF_LINEAR_EXTRUSION` with the profile as `ELLIPSE` / B-spline and the wall's `dir` |
@@ -272,6 +272,39 @@ Conventions that matter and were checked by an independent reader (`tests/step_r
   shared vertex. A loop with nothing else is a `VERTEX_LOOP`. A seam is one edge used twice in one loop.
 - Reals always contain a `.`; the context's uncertainty is `1e-9` of the bounding-box diagonal; the
   numbers are never scaled by `units`.
+
+#### Numeric intersection edges
+
+A `NumericCurve` has no closed form: it is the intersection of two exact surfaces, and the
+kernel MUST keep it so (no approximate curve is ever stored). STEP's `INTERSECTION_CURVE`
+names the two surfaces but still needs a 3D curve, so the exporter fits one for the file
+only (`src/curvefit.rs`):
+
+- **Form.** Every edge on a `NumericCurve` is an `INTERSECTION_CURVE` with master
+  representation `.CURVE_3D.`. Its `associated_geometry` is the two surfaces of the faces
+  on either side of the edge, as surfaces (no pcurves). Its `curve_3d` is a clamped,
+  non-rational cubic `B_SPLINE_CURVE_WITH_KNOTS` running from the edge's start vertex to its
+  end vertex, with knots on `[0, 1]`. An edge whose two faces aren't on two distinct
+  surfaces is a named error.
+- **Fit.** The B-spline interpolates points of the exact curve (`NumericCurve::eval`, which
+  is Newton-corrected onto both surfaces), with chord-length parameters and knots by
+  averaging (Piegl & Tiller, *The NURBS Book*, §9.2.1). Its ends are the projections of the
+  edge's vertices onto the exact curve. The fit starts from 9 points, equally spaced in the
+  curve's parameter. It is then refined: every span that misses the tolerance gets the exact
+  point at its middle parameter, and the interpolation is solved again.
+- **Tolerance rule.** Let `U` be the declared uncertainty (`UNCERTAINTY_MEASURE_WITH_UNIT`,
+  `1e-9` of the bounding-box diagonal). At 15 samples inside every span (16 sub-intervals),
+  checked at export time, the B-spline MUST be within `U / 2` of both surfaces and of the
+  exact curve. The distance to the curve is how far the marcher's Newton correction moves
+  the sample. The other half of `U` is left for the stretch between samples. A fit that
+  would need more than 1000 control points, or a sample that can't be projected onto the
+  curve (the surfaces are tangent there), is a named `Unsupported` error naming the edge's
+  surfaces and end points. The tolerance is never loosened to make a fit pass.
+- **Vertices.** The kernel places vertices to its snap tolerance, not to `U`. A vertex
+  where a cut meets a seam can be about `1e-9` of the part's size off one surface. So the
+  B-spline ends at the vertex's projection onto the exact curve, not at the vertex. The
+  vertex MUST be within `1e-6` of the bounding-box diagonal (the kernel's snap, relative)
+  of that projection, or the export is a named error.
 
 ### 6.3 Readers (for tests)
 

@@ -18,6 +18,7 @@ pub mod brep;
 pub mod color;
 pub mod compiler;
 pub mod coplanar;
+pub mod curvefit;
 pub mod dcel;
 pub mod error;
 pub mod export;
