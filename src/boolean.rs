@@ -6972,7 +6972,9 @@ mod tests {
         assert_eq!(outer.reference_length, ctx.reference_length);
         // a uniform scale scales it; a rotation keeps it
         let set = map.solid_set(set);
-        outer.transform_set(set, &Mat4::scaling(2.0, 2.0, 2.0)).unwrap();
+        outer
+            .transform_set(set, &Mat4::scaling(2.0, 2.0, 2.0))
+            .unwrap();
         assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
         outer.transform_set(set, &Mat4::rotation_z(0.4)).unwrap();
         assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
