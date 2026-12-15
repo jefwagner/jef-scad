@@ -1,8 +1,8 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-15, R6 decided and the beta order set (brief
-`brief-2026-12-15-ocp-and-matrix`); before that, 2026-12-14, the Beta release
+Last updated: 2026-12-15, R6 decided, the beta order set and OCP brought into
+the container (brief `brief-2026-12-15-ocp-and-matrix`); before that, 2026-12-14, the Beta release
 milestone added (brief
 `brief-2026-12-14-beta-milestone`); before that, after the run
 `agent/2026-12-14-coincident-unions`
@@ -14,7 +14,7 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2554 passed, 32 skipped,
+Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2556 passed, 32 skipped,
 22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
@@ -149,9 +149,7 @@ quality with a real d4, coincident unions in a rotated or mirrored frame)
 landed by 2026-12-14 (Completed, below). The beta gates on R1–R8b (Beta
 release, above); items marked **[beta]** are needed for it.
 
-1. **[beta]** **OCP in the container, R6 decided:** this brief. OCP's system
-   libraries in `.devcontainer/Dockerfile.local`, `cadquery-ocp-novtk` in the
-   `dev` group, one OCP smoke test (`tests/test_step_ocp.py`).
+1. **Done** — OCP in the container, R6 decided (2026-12-15, Completed).
 2. **[beta: gap 5]** **STEP `INTERSECTION_CURVE` export,** and an OCP
    read-back of the STEP corpus.
 3. **[beta: R5, R4]** **The geometry grid,** and the pinned coincident cases.
@@ -264,9 +262,9 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 - **Open — `INTERSECTION_CURVE` export** for intersection edges with no
   closed form, and an OCP read-back of the STEP corpus (gap 5, order item 2).
-- **Open — a CAD-kernel read.** OCP comes into the container with
-  `brief-2026-12-15-ocp-and-matrix` (decision 9); FreeCAD stays jef's manual
-  check on the host (decision 5) (state 4).
+- **Done — OCP reads jefscad STEP** (`tests/test_step_ocp.py`, cuboid and
+  cylinder; Completed); the corpus read-back is gap 5. FreeCAD stays jef's
+  manual check on the host (decision 5).
 - **Open — Tier 3 surfaces, `Mesh` export.** **Deferred — STEP import**, behind
   the NURBS fallback (`backlog.md`) (state 4).
 
@@ -280,6 +278,16 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed with `brief-2026-12-15-ocp-and-matrix` (2026-12-15, `pair`), with
+evidence:
+
+- **OCP in the container, R6 decided** (order item 1) — `libgl1` and
+  `libx11-6` from `.devcontainer/Dockerfile.local`; `cadquery-ocp-novtk`
+  8.0.1.1.0 in the `dev` dependency group (decision 9). A cuboid and a cylinder
+  exported by jefscad are read back by OCP as valid shapes with the exact
+  volume (`tests/test_step_ocp.py`). The supported matrix and the beta order
+  are above (decision 8, Supported matrix, Suggested order).
 
 Landed in the run `agent/2026-12-14-coincident-unions` (2026-12-14), with
 evidence:

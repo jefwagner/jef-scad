@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-14, after the coincident-unions run):** the code is the
+**Status (2026-12-15, after OCP and the beta matrix):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
 `archive/v1`. About 34k lines of Rust; `cargo test` 242 passed / 2 ignored,
-`pytest` 2554 passed, 32 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
+`pytest` 2556 passed, 32 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale, STEP export, and booleans between parallel ruled walls work
 (`notes/state-2026-12.md`, `notes/dice-2026-12-multi-digit.md`). **The dice MVP
 is print-ready:** every die of the standard set, d4–d20 and d100, regular and
@@ -44,10 +44,13 @@ minimum angle above π/180 rad on all 32 probe runs and π/9 on 30
 (`notes/dice-2026-12-print-ready.md`); `mesh()` itself is unchanged. Angles are
 radians at every public boundary. Coincident unions of boxes built in a rotated
 or mirrored frame work, and the transform test's oracle no longer hides kernel
-errors (`notes/unsupervised-2026-12-14-coincident-unions.md`). Next
-(`notes/remaining-work.md`, "Beta release"): publish a beta to PyPI, gated on
-requirements R1–R8 (R1 done); first a non-manifold-edge policy (R2), and jef's
-decision on the supported matrix (R6).
+errors (`notes/unsupervised-2026-12-14-coincident-unions.md`). OCP, the
+OpenCascade kernel, reads jefscad's STEP files back as valid solids of exact
+volume (`tests/test_step_ocp.py`; `cadquery-ocp-novtk` in the `dev` group).
+Next (`notes/remaining-work.md`, "Beta release"): publish a beta to PyPI, gated
+on R1–R8b and the supported matrix decided 2026-12-15 (R1 and R6 done). First
+comes gap 5, `INTERSECTION_CURVE` STEP export with an OCP read-back of the STEP
+corpus, then the geometry grid (R5, R4) and CI wheels (R8a).
 
 ## System layout
 
