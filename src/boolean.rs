@@ -2338,7 +2338,7 @@ fn plane_cylinder_cuts(
         t0,
         t1,
     };
-    if !section_inside_plane_face(ctx, fp, &curve) {
+    if !section_inside_plane_face(ctx, fp, &curve, snap) {
         return Ok(false);
     }
     // A section exactly on the top/bottom rim is not a transversal cut: the
@@ -2416,21 +2416,44 @@ fn plane_cylinder_cuts(
 /// whole arcs; they are only valid when the plane face contains them. Otherwise
 /// the section has to be clipped to the face (a tool wall smaller than the
 /// section), which the numeric marcher does.
-fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3) -> bool {
+fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3, snap: f64) -> bool {
     let surface = ctx.surface(ctx.face(fp).surface);
     for k in 0..=32 {
         let t = curve.t0 + (curve.t1 - curve.t0) * k as f64 / 32.0;
-        let Some(uv) = surface.project_uv(curve.eval(t)) else {
+        let p = curve.eval(t);
+        let Some(uv) = surface.project_uv(p) else {
             return false;
         };
+        // A section along the face's own rim (a cap of the same radius as the
+        // cylinder) lies on the boundary only up to rounding: in a rotated frame its
+        // samples fall either side of it. Within the snap of the boundary is on it.
         if !matches!(
             crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance),
             Containment::Inside | Containment::OnBoundary
-        ) {
+        ) && !near_face_boundary(ctx, fp, p, snap)
+        {
             return false;
         }
     }
     true
+}
+
+/// Whether `p` lies within `snap` of an edge of the face `f`.
+fn near_face_boundary(ctx: &Context, f: FaceId, p: Point3, snap: f64) -> bool {
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = *ctx.edge(ctx.coedge(c).edge);
+            if e.v0 == e.v1 {
+                return false;
+            }
+            let curve = ctx.curve3(e.curve);
+            let (t, _) = curve.closest_point(p);
+            let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+            curve.eval(t).distance(p) <= snap
+        })
 }
 
 /// Plane parallel to the cylinder's axis. A true plane face goes through the
