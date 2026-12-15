@@ -4,7 +4,8 @@ The reader is the independent check: it parses the file and verifies references,
 closed loops, closed shells (each edge used twice, once per direction), that every edge
 lies on its curve and both faces' surfaces, and that each face's outward normal agrees
 with its boundary loop. The probe corpus covers every surface and curve kind the
-exporter writes plus the named errors.
+exporter writes. Numeric intersection edges are in
+``test_step_intersection_curves.py``.
 """
 
 import math
@@ -314,11 +315,6 @@ CORPUS = {
     "rotated-boolean": lambda: js.union(js.cuboid(2, 1, 1), js.cuboid(1, 2, 1)).rotate_z(0.4),
 }
 
-# expected named errors: name -> fragment of the message. The Steinmetz solid (numeric
-# edges) was here until numeric edges exported as INTERSECTION_CURVEs; it and the
-# truncated Steinmetz are now exported and read back in test_step_intersection_curves.py.
-ERRORS = {}
-
 _NOTIMPL = "export_step is not implemented (Step 3)"
 
 
@@ -346,13 +342,6 @@ def test_the_corpus_exports_valid_step(name, tmp_path):
     node = CORPUS[name]()
     text = export(node, tmp_path)
     assert _check(node, text) == []
-
-
-@pytest.mark.parametrize("name", sorted(ERRORS))
-def test_unrepresentable_entities_give_named_errors(name, tmp_path):
-    build, fragment = ERRORS[name]
-    with pytest.raises(ValueError, match=fragment):
-        export(build(), tmp_path)
 
 
 def test_the_header_names_ap242_and_the_product(tmp_path):

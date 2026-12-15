@@ -17,9 +17,8 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 247 passed / 2 ignored; `pytest` 2677 passed, 33 skipped,
-22 xfailed, 1 xpassed (~6 min). The 33rd skip is the now-empty parameter set of
-`test_unrepresentable_entities_give_named_errors` (its only case, Steinmetz, exports).
+Baseline: `cargo test` 247 passed / 2 ignored; `pytest` 2677 passed, 32 skipped,
+22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
