@@ -3,6 +3,31 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-15 — OCP in the container; R6 decided
+
+Brief: `brief-2026-12-15-ocp-and-matrix.md` (control
+`dispatch/jefscad/brief-2026-12-15-ocp-and-matrix.md`), done in `pair` on
+`agent/ocp-and-matrix` around a container rebuild. Roadmap order item 1.
+
+- **A CAD kernel reads jefscad's STEP files.** OCP (the OpenCascade kernel
+  behind FreeCAD) is in the container: `libgl1` and `libx11-6` from
+  `.devcontainer/Dockerfile.local`, and `cadquery-ocp-novtk` 8.0.1.1.0 in a new
+  `dev` dependency group (`uv.lock` also pins its own small dependency,
+  `cadquery-ocp-proxy`). The user-facing package doesn't depend on it.
+- **`tests/test_step_ocp.py`:** a cuboid and a cylinder exported by jefscad are
+  read back by OCP's `STEPControl_Reader` as valid shapes (`BRepCheck_Analyzer`)
+  with the exact volume (relative error 0 at 12 digits). The reference is the
+  closed form, because jefscad's `volume()` measures a mesh. The test skips
+  without OCP. No OCP findings for `backlog.md`.
+- **R6 is decided** (control, 2026-12-15): `notes/remaining-work.md` has the
+  supported matrix, gaps 1–5 (in: curved extrusion × quadric and crossing
+  extrusions, torus × tilted plane, non-uniform scale via a limited rational
+  NURBS surface, `INTERSECTION_CURVE` export; out: the general `Revolution`
+  surface). R8 is split into R8a (CI wheels) and R8b (the release), and
+  "Suggested order" is control's handoff order. Next: gap 5.
+- Checks: `cargo test` 242 passed / 2 ignored, clippy and fmt clean; `pytest`
+  2556 passed, 32 skipped, 22 xfailed, 1 xpassed (the xfail list is unchanged).
+
 ## 2026-12-14 — beta milestone on the roadmap
 
 Brief: control `dispatch/jefscad/brief-2026-12-14-beta-milestone.md`, done in

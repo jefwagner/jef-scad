@@ -1,7 +1,9 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-14, the Beta release milestone added (brief
+Last updated: 2026-12-15, R6 decided, the beta order set and OCP brought into
+the container (brief `brief-2026-12-15-ocp-and-matrix`); before that, 2026-12-14, the Beta release
+milestone added (brief
 `brief-2026-12-14-beta-milestone`); before that, after the run
 `agent/2026-12-14-coincident-unions`
 (coincident unions in a rotated or mirrored frame landed:
@@ -12,7 +14,7 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2554 passed, 32 skipped,
+Baseline: `cargo test` 242 passed / 2 ignored; `pytest` 2556 passed, 32 skipped,
 22 xfailed, 1 xpassed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
@@ -52,8 +54,8 @@ Decided in control (recorded, not reopened):
    pass 100%; pairs outside it give a named error and are listed in the docs.
 4. **Other placements:** a pinned `xfail(strict=True)` list; ≥95% is reported
    from it, not a percentage alone.
-5. **STEP check in CI with OCP** (`cadquery-ocp`): read back, volume within
-   tolerance. FreeCAD stays jef's manual check on the host.
+5. **STEP check in CI with OCP** (`cadquery-ocp-novtk`, decision 9): read
+   back, volume within tolerance. FreeCAD stays jef's manual check on the host.
 6. **Volume oracle:** inclusion–exclusion (vol A∪B + vol A∩B = vol A + vol B;
    A−B = A − A∩B).
 7. **The coincident-face rules stand:** a kissing union joins the solids and
@@ -61,17 +63,23 @@ Decided in control (recorded, not reopened):
    discards B's; a kissing intersection is a clean empty result; a flush cut
    leaves no zero-thickness skin; no bare faces or zero-thickness solids in
    the CSG AST.
-8. **R6 is jef's open decision:** whether extrusion × quadric (order item 3)
-   and the general `Revolution` surface for quadratic and cubic revolves
-   (order item 4) are inside the supported matrix or named errors.
+8. **R6 is decided** (control, 2026-12-15, `brief-2026-12-15-ocp-and-matrix`):
+   the supported matrix below. Extrusion × quadric is in (gap 1); the general
+   `Revolution` surface is out (gap 3).
+9. **OCP in tests:** `cadquery-ocp-novtk`, the same OCP (8.0.1.1.0) without
+   VTK (382 MB against 1.3 GB), in the `dev` dependency group, pinned by
+   `uv.lock`; the user-facing package doesn't depend on it. It needs the system
+   packages `libgl1` and `libx11-6` (`.devcontainer/Dockerfile.local`; CI
+   installs the same, R8a). Tests that use OCP begin with
+   `pytest.importorskip("OCP")`, so a checkout without it still passes.
 
 Requirements:
 
 - **R1. Done** — coincident unions in a rotated or mirrored frame (Completed,
   run `agent/2026-12-14-coincident-unions`).
-- **R2.** A non-manifold-edge policy (order item 1), decided before the grid
+- **R2.** A non-manifold-edge policy (order item 5), decided before the grid
   grades tangent placements.
-- **R3.** Tangency and degeneracy (order item 2), to the ≥95% bar.
+- **R3.** Tangency and degeneracy (order item 6), to the ≥95% bar.
 - **R4. New** — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
   offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
@@ -91,42 +99,95 @@ Requirements:
   - Bar: 100% of clear overlaps inside the supported matrix; decision 4 for
     other placements; every failure a readable error, never a crash or a
     broken STEP.
-- **R6. New, open decision** (decision 8) — the supported matrix written down.
-- **R7.** Docs (part of order item 6): LICENSE, README quickstart, `.pyi`
-  stubs. Sphinx and rustdoc are not required for the beta.
-- **R8. New** — the release pipeline: wheels, sdist, smoke test, trusted
-  publishing (decision 2); check that the name `jefscad` is free on PyPI.
+- **R6. Done** — the supported matrix, decided 2026-12-15 (decision 8;
+  Supported matrix, below).
+- **R7.** Docs (order item 11): README quickstart, `.pyi` stubs. Sphinx and
+  rustdoc are not required for the beta. LICENSE moved to R8a.
+- **R8a. New** — CI wheel builds on all five platforms and the smoke test, no
+  publishing (decision 2); LICENSE (order item 4).
+- **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
+  (decision 2); check that the name `jefscad` is free on PyPI (order item 12).
 
-R4, R5, R7 and R8 each get their own goal or brief from control, ordered once
-R6 is decided.
+R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
+control, in the Suggested order below.
+
+### Supported matrix (R6)
+
+Decided in control, 2026-12-15 (decision 8). The gaps are control's numbering;
+each names the order item that does it.
+
+- **Gap 1, in** (order item 7): curved extrusion walls (arc, elliptical,
+  quadratic, cubic) against cylinders, cones and spheres, and extrusions whose
+  directions cross. Extrusion × torus stays a named error.
+- **Gap 2, in** (order item 8): a torus against a tilted plane. A torus against
+  a non-coaxial cylinder, cone, sphere or torus stays a named error.
+- **Gap 3, out** (after the beta): quadratic and cubic revolves (the general
+  `Revolution` surface) stay a documented named error.
+- **Gap 4, in, by a limited NURBS goal over two runs** (order items 9, 10):
+  non-uniform scale of a sphere, cone, torus or line/arc revolve. A rational
+  NURBS surface kind, exact for these: evaluation, derivatives, point
+  inversion, control-point bounds, meshing, STEP export as a rational B-spline
+  surface; no knot manipulation (faces split in uv). It keeps the source
+  surface's implicit equation. Run 1: the surface kind and the ellipsoid.
+  Run 2: the elliptic cone, curved × curved pairs, then the torus. STEP import
+  isn't in the beta. Deferred only on a real blocker: per-pair special cases
+  that keep multiplying, no exact STEP form, or run 1 stalling before the
+  ellipsoid works end to end.
+- **Gap 5, in** (order item 2): intersection edges with no closed form are
+  exported as `INTERSECTION_CURVE` (`.CURVE_3D.`), naming their two surfaces,
+  with a B-spline fitted within a stated tolerance. The fit exists only in the
+  file; the kernel never stores an approximate curve. Control checked that OCP
+  reads this form into a valid solid (two crossing cylinders).
 
 
 ## Suggested order
 
-Agreed with jef, 2026-12-13. The first two items of that order (the three small
-exact bugs; multi-digit dice labels) landed the same day, and mesh quality for
-printing with a real d4 on 2026-12-14 (Completed, below): the dice MVP is
-print-ready. Coincident unions in a rotated or mirrored frame landed later on
-2026-12-14 (Completed). The beta gates on R1–R8 (Beta release, above); items
-marked **[beta]** are needed for it. The order continues:
+Set in control, 2026-12-15 (`brief-2026-12-15-ocp-and-matrix`, control's
+roadmap "jefscad beta"), replacing the order agreed with jef on 2026-12-13,
+whose first items (the three small exact bugs, multi-digit dice labels, mesh
+quality with a real d4, coincident unions in a rotated or mirrored frame)
+landed by 2026-12-14 (Completed, below). The beta gates on R1–R8b (Beta
+release, above); items marked **[beta]** are needed for it.
 
-1. **[beta: R2]** **A non-manifold-edge policy:** the 8 pinched-cylinder and
-   touching-wedge xfails (state 1c). Deciding it also decides whether any input
-   can fail with "open result" by design: today the only ones found are
-   non-manifold results, so `test_boolean_errors`' "open result" case is
-   skipped and its message is tested in Rust.
-2. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
+1. **Done** — OCP in the container, R6 decided (2026-12-15, Completed).
+2. **[beta: gap 5]** **STEP `INTERSECTION_CURVE` export,** and an OCP
+   read-back of the STEP corpus.
+3. **[beta: R5, R4]** **The geometry grid,** and the pinned coincident cases.
+4. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
+   test, no publishing; LICENSE.
+5. **[beta: R2]** **A non-manifold-edge policy:** jef chooses it in a pair
+   session, then a goal. The 8 pinched-cylinder and touching-wedge xfails
+   (state 1c). Deciding it also decides whether any input can fail with "open
+   result" by design: today the only ones found are non-manifold results, so
+   `test_boolean_errors`' "open result" case is skipped and its message is
+   tested in Rust.
+6. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
    tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
-3. **[beta if R6 includes it]** **Extrusion × quadric** (sphere, cone,
-   cylinder): a named error today (state 3).
-4. **[beta if R6 includes it: the `Revolution` surface only]** **Surface
-   breadth:** the general `Revolution` surface, then the constrained NURBS
-   fallback (also ellipsoid, elliptic cone, STEP import) (state 4).
-5. **STEP beyond the first slice:** a manual CAD-kernel read (jef, on the host;
-   any time), then the Tier 3 surfaces and `Mesh` export (state 4).
-6. **[beta: R7 — README, LICENSE, `.pyi` only]** **Documentation:** README
-   quickstart (with LICENSE and DEVELOPMENT, `backlog.md`), `.pyi` stubs,
-   rustdoc, Sphinx / ReadTheDocs (state 4).
+7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
+   (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
+   named errors today (state 3).
+8. **[beta: gap 2]** **A torus against a tilted plane** (may become the last
+   step of 7).
+9. **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
+   ellipsoid.**
+10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
+    the torus.**
+11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
+12. **[beta: R8b]** **The release.**
+
+Items 2–4 may swap; 6–10 may be reordered once the grid shows where the
+failures are.
+
+After the beta, not ordered:
+
+- **The general `Revolution` surface** (gap 3: quadratic and cubic revolves
+  stay a named error in the beta) (state 4).
+- **The rest of the NURBS fallback:** horn and spindle tori, knot
+  manipulation, STEP import (state 4).
+- **STEP beyond the beta:** the Tier 3 surfaces and `Mesh` export (state 4).
+  jef's manual FreeCAD read on the host stays possible any time (decision 5).
+- **Documentation beyond R7:** rustdoc, Sphinx / ReadTheDocs (state 4).
+- **The small-text d100 target** (Dice MVP, below).
 
 
 ## Open work
@@ -165,10 +226,11 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 - **Open — extrusion × cylinder / cone / sphere:** "boolean: unsupported surface
   pair" for curved glyph walls and elliptical walls alike (state 3;
   `notes/probes-2026-12/ssi_probe.py`,
-  `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`).
+  `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`). In the beta:
+  gap 1, order item 7.
 - **Partial — extrusion × extrusion (non-planar):** parallel walls of any profile
   work (Completed); walls whose directions cross are still an "unsupported
-  surface pair" (no case needs them yet).
+  surface pair". In the beta: gap 1, order item 7.
 - **Partial — curved × curved (numeric):** everyday positions pass at three
   scales; open are a section tangent to a sphere's seam and a tool through or
   near a cone apex (state 1c, 3).
@@ -180,22 +242,29 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 - **Partial — torus / revolution pairs:** coaxial revolved pairs and planes ⟂ or ∋
   the axis work; a tilted plane against a torus is a named error; a cone
   meridian through a torus profile vertex is an xfail; non-coaxial pairs not
-  established (state 3, 4).
+  established (state 3, 4). In the beta: the tilted plane (gap 2, order item
+  8); non-coaxial pairs stay named errors.
 
 ### Surfaces (track 5)
 
 - **Open — general `Revolution` surface** for Bézier / elliptical profiles
-  (named errors today) (state 4).
+  (named errors today) (state 4). Out of the beta (gap 3).
 - **Open, not started — constrained rational NURBS fallback** (the only mention
   in `src/` is a comment); it would also give ellipsoids, elliptic cones and
-  horn/spindle tori (named errors today) (state 4).
-- **Open decision** (kept from before): priority between the NURBS fallback and
-  narrower analytic surfaces (state 4).
+  horn/spindle tori (named errors today) (state 4). In the beta, limited:
+  the surface kind for non-uniform scale of a sphere, cone, torus or line/arc
+  revolve (gap 4, order items 9, 10); the rest after it.
+- **Decided** (R6, 2026-12-15): the NURBS fallback, limited to gap 4, comes
+  before narrower analytic surfaces; the general `Revolution` surface is out of
+  the beta (gap 3).
 
 ### STEP (track 6)
 
-- **Open — a documented manual CAD-kernel read.** No CAD kernel is in the
-  container; needs jef on the host (state 4).
+- **Open — `INTERSECTION_CURVE` export** for intersection edges with no
+  closed form, and an OCP read-back of the STEP corpus (gap 5, order item 2).
+- **Done — OCP reads jefscad STEP** (`tests/test_step_ocp.py`, cuboid and
+  cylinder; Completed); the corpus read-back is gap 5. FreeCAD stays jef's
+  manual check on the host (decision 5).
 - **Open — Tier 3 surfaces, `Mesh` export.** **Deferred — STEP import**, behind
   the NURBS fallback (`backlog.md`) (state 4).
 
@@ -209,6 +278,16 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed with `brief-2026-12-15-ocp-and-matrix` (2026-12-15, `pair`), with
+evidence:
+
+- **OCP in the container, R6 decided** (order item 1) — `libgl1` and
+  `libx11-6` from `.devcontainer/Dockerfile.local`; `cadquery-ocp-novtk`
+  8.0.1.1.0 in the `dev` dependency group (decision 9). A cuboid and a cylinder
+  exported by jefscad are read back by OCP as valid shapes with the exact
+  volume (`tests/test_step_ocp.py`). The supported matrix and the beta order
+  are above (decision 8, Supported matrix, Suggested order).
 
 Landed in the run `agent/2026-12-14-coincident-unions` (2026-12-14), with
 evidence:

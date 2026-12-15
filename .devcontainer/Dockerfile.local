@@ -1,0 +1,7 @@
+# OCP (cadquery-ocp-novtk) links libGL and libX11, for STEP read-back
+# tests. Control's check, 2026-12-15: these two are enough.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libx11-6 \
+    && rm -rf /var/lib/apt/lists/*
+USER vscode
