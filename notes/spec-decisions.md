@@ -177,3 +177,11 @@ Keep this file current if the spec changes before the run.
   whose two visits to the corner get distinct vertices. Splitting that loop
   per hole was tried and is wrong (it joins edges across sectors). Spec:
   `boolean-ops.md` §7.5, "The pairing rule".
+- **R2's tie-break is second order, by a step into each face (2026-12-16,
+  same run).** Faces tangent along the contact (a half torus on a plane, a
+  sphere in a tube of its radius) tie at first order. A point `δ` = 1e-3 of
+  the edge's reach into each face separates them by about `κδ/2` (1.5e-3 rad
+  for the grid's torus), far above roundoff; a tie that survives that means
+  coincident surfaces, which is the fallback. No input in the grid or the
+  tests reaches the fallback, so its message is tested in Rust on a box's
+  faces given twice. Spec: §7.5, "The pairing rule".

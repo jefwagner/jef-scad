@@ -6852,6 +6852,10 @@ fn describe_bad_edge(ctx: &Context, edge: usize, users: &[FaceId], bad_count: us
 /// Angle below which two faces leave an edge in the same direction (radians).
 const RADIAL_TIE: f64 = 1e-6;
 
+/// Angle below which two tangent faces still tie a small step into each
+/// (radians): the second-order tie-break of §7.5.
+const RADIAL_TIE_SECOND: f64 = 1e-7;
+
 /// The direction from an edge into a face at `p`, square to the edge's forward
 /// tangent `t`: `n × t_c`, with `n` the face's outward normal and `t_c` the
 /// coedge's direction of travel (spec `boolean-ops.md` §7.5).
@@ -6915,10 +6919,10 @@ fn split_non_manifold_edges(ctx: &mut Context, faces: &[FaceId]) -> Result<()> {
         let h = 1e-4 * (edge.t1 - edge.t0);
         let p = curve.eval(tm);
         let t = (curve.eval(tm + h) - curve.eval(tm - h)).normalize();
-        let mut entries: Vec<(f64, CoEdgeId, FaceId, Orientation)> = Vec::new();
+        let mut entries: Vec<(f64, CoEdgeId, FaceId, Orientation, Point3)> = Vec::new();
+        let mut frame: Option<(Point3, Point3)> = None;
         let mut ok = t.is_some();
         if let Some(t) = t {
-            let mut frame: Option<(Point3, Point3)> = None;
             for &(cid, f) in list {
                 let o = ctx.coedge(cid).orientation;
                 let Some(d) = into_face_direction(ctx, f, o, p, t) else {
@@ -6926,30 +6930,68 @@ fn split_non_manifold_edges(ctx: &mut Context, faces: &[FaceId]) -> Result<()> {
                     break;
                 };
                 let (e1, e2) = *frame.get_or_insert((d, t.cross(d)));
-                entries.push((d.dot(e2).atan2(d.dot(e1)), cid, f, o));
+                entries.push((d.dot(e2).atan2(d.dot(e1)), cid, f, o, d));
             }
         }
         if !ok {
             return non_manifold_error(ctx, eid, list, "no direction into a face");
         }
+        let (t, (e1, e2)) = (t.expect("checked"), frame.expect("n >= 4"));
         entries.sort_by(|a, b| a.0.total_cmp(&b.0));
         let n = entries.len();
-        for i in 0..n {
+        // Start after the largest gap, so that ties are runs of the list.
+        let tau = std::f64::consts::TAU;
+        let gap = |i: usize| {
             let a = entries[i].0;
-            let b = entries[(i + 1) % n].0
-                + if i + 1 == n {
-                    std::f64::consts::TAU
-                } else {
-                    0.0
-                };
-            if (b - a).abs() < RADIAL_TIE {
-                return non_manifold_error(
-                    ctx,
-                    eid,
-                    list,
-                    "two faces leave it tangent to each other",
-                );
+            let b = entries[(i + 1) % n].0 + if i + 1 == n { tau } else { 0.0 };
+            b - a
+        };
+        let widest = (0..n)
+            .max_by(|&i, &j| gap(i).total_cmp(&gap(j)))
+            .expect("n >= 4");
+        entries.rotate_left((widest + 1) % n);
+        // Second order: faces that leave the edge in one direction are ordered by
+        // a point a small step into each (§7.5, "The pairing rule").
+        let reach = p
+            .distance(curve.eval(edge.t0))
+            .max(p.distance(curve.eval(edge.t1)));
+        let step = 1e-3 * reach;
+        let mut i = 0;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && (entries[j].0 - entries[j - 1].0).rem_euclid(tau) < RADIAL_TIE {
+                j += 1;
             }
+            if j - i > 1 {
+                let base = entries[i].0;
+                let mut keyed: Vec<(f64, usize)> = Vec::new();
+                for k in i..j {
+                    let (_, _, f, _, d) = entries[k];
+                    let surface = ctx.surface(ctx.face(f).surface);
+                    let Some(uv) = project_to_surface(surface, p + d * step) else {
+                        return non_manifold_error(ctx, eid, list, "no point into a face");
+                    };
+                    let w = surface.eval(uv.u, uv.v) - p;
+                    let w = w - t * w.dot(t);
+                    let a = w.dot(e2).atan2(w.dot(e1)) - base;
+                    keyed.push((a - tau * (a / tau).round(), k));
+                }
+                keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if keyed
+                    .windows(2)
+                    .any(|w| (w[1].0 - w[0].0).abs() < RADIAL_TIE_SECOND)
+                {
+                    return non_manifold_error(
+                        ctx,
+                        eid,
+                        list,
+                        "two faces leave it tangent to each other and stay tangent",
+                    );
+                }
+                let run: Vec<_> = keyed.iter().map(|&(_, k)| entries[k]).collect();
+                entries[i..j].copy_from_slice(&run);
+            }
+            i = j;
         }
         // Start at a Reverse coedge; the orientations must alternate.
         let Some(start) = entries.iter().position(|x| x.3 == Orientation::Reverse) else {
@@ -9223,5 +9265,32 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("Common causes"), "{message}");
+    }
+
+    #[test]
+    fn an_unpairable_edge_is_a_named_non_manifold_result() {
+        // §7.5's fallback. No input found reaches it (the second-order tie-break
+        // pairs every tangent contact in the grid and the tests), so it is checked
+        // on a box's faces given twice: each edge has four coedges from faces that
+        // coincide, which tie at every order.
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_cuboid(&mut ctx, 2.0, 1.0, 1.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        let mut faces: Vec<FaceId> = ctx.faces_of_set(set);
+        faces.extend(ctx.faces_of_set(set));
+        let tol = ctx.tolerance;
+        let err = reassemble(ctx, faces, &tol).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("non-manifold result: 4 faces meet along the edge from ("),
+            "{message}"
+        );
+        assert!(message.contains("e0) to ("), "{message}");
+        assert!(
+            message.contains("can't be paired into manifold solids (two faces leave it tangent"),
+            "{message}"
+        );
+        assert!(message.contains("used by FaceId("), "{message}");
+        assert!(!message.contains("open result"), "{message}");
     }
 }

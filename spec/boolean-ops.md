@@ -704,9 +704,13 @@ bounding one wedge of material. The first pair keeps the edge and each other
 pair gets a copy of it (same curve and parameters). Then, at each end vertex of
 a split edge, the edges there are grouped into fans (two edges meeting at a
 corner of one face are in one fan), and every fan after the first gets its own
-vertex at the same point. The fallback applies when a face has no direction
-there (no normal), when the orientations don't alternate, or when two faces
-leave the edge within 1e-6 rad of each other.
+vertex at the same point. Faces that leave the edge within 1e-6 rad of each
+other (tangent along the contact, as a torus standing on a plane) are ordered
+at second order: by the angle about `t` of the point a step `δ` into each face
+(`p + δ·d` projected onto the face's surface), `δ` being 1e-3 of the edge's
+reach from `p`. The fallback applies when a face has no direction or no such
+point there, when the orientations don't alternate, or when two faces still
+tie within 1e-7 rad at second order.
 
 ## 8. Phase 5 — classification
 

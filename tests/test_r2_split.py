@@ -56,3 +56,26 @@ def test_kind1_slab_and_ring_left_touching_along_a_circle(tmp_path):
     """
     cone = js.cone(radius=1.0, height=2.0).translate(0.0, 0.0, 1.0)
     check(js.difference(cyl(1.0, 0.0, 2.0), cone), 2, PI + PI - 7 * PI / 12, tmp_path)
+
+
+# ---- kind 3: a tangent contact cuts the other operand's face
+
+
+def half_torus_on_a_tube():
+    """A half disc right of r = 0.3 (radius 0.2), revolved: a half torus on a tube.
+
+    Its top and bottom circles (r 0.3, z = +-0.2) are edges where the torus is
+    tangent to the horizontal planes.
+    """
+    d = js.Path2D().start_contour(0.3, -0.2).arc_to(0.3, 0.0, 0.2, -PI / 2, PI / 2).close().finish()
+    return js.revolve(d)
+
+
+def test_kind3_half_torus_standing_on_a_box_touches_it_along_a_tangent_circle(tmp_path):
+    """The grid's box:rv-arc-off:union:touch: the torus is tangent to the box's top
+    along its bottom circle, which the section cuts into the top face. The faces
+    there tie at first order; the second-order tie-break pairs them (§7.5)."""
+    area, centroid_r = PI * 0.2**2 / 2, 0.3 + 4 * 0.2 / (3 * PI)
+    torus = 2 * PI * centroid_r * area
+    cube = js.cuboid(1.0, 1.0, 1.0).translate(-0.5, -0.5, -0.5)
+    check(js.union(cube, half_torus_on_a_tube().translate(0.0, 0.0, 0.7)), 2, 1.0 + torus, tmp_path)
