@@ -378,7 +378,9 @@ Rules:
   `eps_rel · ref_scale`. That bound is what lets two incident faces evaluate the
   shared edge identically; it is the watertightness argument, not a nicety.
 - **Seeds** come from the existing machinery: edge–face intersection points,
-  face-boundary sampling, and silhouette points. A numeric SSI without a seed is
+  face-boundary sampling, silhouette points, and the points where a boundary
+  edge of either face crosses the other surface (stepped off the boundary into
+  both faces). A numeric SSI without a seed is
   undefined; the caller supplies the first one it finds.
 - **Degeneracy.** If `|n_a × n_b| < angular_tolerance` the tangent is undefined
   (tangency, a cone apex, a sphere pole). Report a degeneracy; never guess.

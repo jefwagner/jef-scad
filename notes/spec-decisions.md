@@ -129,3 +129,21 @@ Keep this file current if the spec changes before the run.
   nothing, since a reader checks the vertex against `U` either way. The proper fix, placing a
   three-surface vertex at its exact three-way intersection so `U` can be tightened again, is
   in `backlog.md`. Spec: `meshing-export.md` §6.4. Run `agent/2026-12-15-geometry-grid`.
+- **Section pieces end at boundary crossings (2026-12-16, run
+  `agent/2026-12-16-grid-kernel-bugs`).** Clipping a section to two faces by
+  sampling alone misses a piece shorter than a step (0.003 of a cap's circle
+  between a cone's seam and a tube's bore; 1e-4 of a section past a
+  pentagon's corner). The points where a boundary edge of one face crosses
+  the other surface bound every piece, so they seed the march, add samples
+  to the clips, and are where a numeric branch's boundary ends go
+  (`spec/boolean-ops.md` §4 steps 2 and 5, `spec/geometry.md` Seeds). The
+  face polygon for `pip2d` keeps a pcurve's end where consecutive pcurves
+  don't meet in uv (a cone's apex). The edge–plane crossing is the root of
+  the raw distance, the band only deciding whether (§3.3). A section's scale
+  is the box its two faces share (§11.1). No tolerance was loosened.
+- **A section square to an oblique axis; a flat face among ruled walls
+  (2026-12-16, same run).** A plane's circle on a sphere, or ellipse on a
+  cone, takes its in-plane direction from `n × axis` only when that is at
+  least 1e-3 long, else from `n × ref_dir` (§3.1 plane–sphere). A flat face
+  containing a wall's direction meets it in rulings along that wall's
+  direction, the face taken as its plane (§3.2 parallel ruled walls).

@@ -101,10 +101,14 @@ are valid with exact volumes). What's here are the run's other findings.
       the bound is now the declared uncertainty, the snap of the model's
       reference length, which is the scene's. Was: a small result cut by a much
       larger tool could fail the export with "vertex … off the curve".
-- [ ] **Sphere minus a long crossing cylinder fails in the kernel.**
-      `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
-      .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gives "boolean: cut pcurve
-      leaves its face uv domain" for `h` = 100 and 1e4; `h` = 4 and 1e6 work.
+- [x] **Sphere minus a long crossing cylinder fails in the kernel.**
+      Fixed 2026-12-16 (run `agent/2026-12-16-grid-kernel-bugs`, `7c144c3`):
+      a numeric section is scaled by the box its two faces share, not the
+      box around both; the long cylinder's scale had every seed "covered" by
+      the first loop. Test: `test_sphere_and_a_long_crossing_cylinder`.
+      Was: `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
+      .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gave "boolean: cut pcurve
+      leaves its face uv domain" for `h` = 100 and 1e4; `h` = 4 and 1e6 worked.
 - [ ] **Meshing crossing cylinders of different radii fails.**
       `js.difference(cyl_z(1.0), cyl_x(0.6))` (radius 1 along z and 0.6 along
       x, both length 4 centred on the origin) compiles and exports to STEP, but
@@ -142,9 +146,13 @@ cites its cells by the reason's tag (`backlog G-n`); counts are of cells in
 the full grid. Reproduce one group with
 `python tests/grid_runner.py run --groups <A:B:placement:transform> --out /tmp/g.json`
 from `tests/`. Fixing these is not in the grid run's scope (decision 1 of
-its goal). G-5 is above, with the OCP entries it extends.
+its goal). G-5 is above, with the OCP entries it extends. G-1 to G-4 were
+fixed on 2026-12-16 (run `agent/2026-12-16-grid-kernel-bugs`,
+`notes/unsupervised-2026-12-16-grid-kernel-bugs.md`): eight commits, each with
+a regression test in `tests/test_grid_kernel_causes.py`.
 
-- [ ] **G-1. "open result" on a clear overlap** (265 cells, every one a
+- [x] **G-1. "open result" on a clear overlap** — fixed 2026-12-16, all
+      265 cells pass. Was (265 cells, every one a
       named `RuntimeError`, mostly "edge has 1 coedges"). Most only under
       the oblique rotation, in pairs that pass without it: box × sphere,
       box × cone, sphere × cylinder, cone × cone, cylinder × cone
@@ -155,21 +163,23 @@ its goal). G-5 is above, with the OCP entries it extends.
       (`cone:rv-par:*:overlap:none`), puck × puck crossing
       (`rv-perp:rv-perp:*:cross:none`). Three cells whose only successful op
       can't be cross-checked are pinned here too ("unverified").
-- [ ] **G-2. "edge endpoints do not match its vertices"** on a clear
-      overlap (99 cells): numeric curved × curved sections (sphere ×
+- [x] **G-2. "edge endpoints do not match its vertices"** on a clear
+      overlap — fixed 2026-12-16, all 99 cells pass. Was (99 cells): numeric curved × curved sections (sphere ×
       cylinder, sphere × cone, cylinder × cone, frustum × frustum,
       `sphere:cylinder:intersection:overlap:none`) and a plane across a cone
       or a puck's rim (`box:cone:*:cross:none`, `ex-line:rv-par:*:cross:none`).
-- [ ] **G-3. "cut pcurve leaves its face uv domain"** on a clear overlap
-      (136 cells): a cylinder or tube crossing a tube or frustum
+- [x] **G-3. "cut pcurve leaves its face uv domain"** on a clear overlap
+      — fixed 2026-12-16, all 136 cells pass. Was (136 cells): a cylinder or tube crossing a tube or frustum
       (`cylinder:rv-par:a-b:cross:none`), quadratic or cubic extrusions
       against each other or a tube (`ex-cubic:ex-cubic:*:overlap:none`). The
       same message as "Sphere minus a long crossing cylinder" above.
-- [ ] **G-4. A cone × cone numeric curve fails STEP export**
+- [x] **G-4. A cone × cone numeric curve fails STEP export** — fixed
+      2026-12-16 by the boundary crossings and the apex gap (`b1fab76`). Was
       (`cone:rv-angled:intersection:cross:none|rotate`, 2 cells): "it
       doesn't lie between faces on two distinct surfaces". The boolean
       compiles; the export can't name the curve's two surfaces.
-- [ ] **G-6. Flush or stacked faces with curved outlines** (458 cells, in
+- [ ] **G-6. Flush or stacked faces with curved outlines** (454 cells
+      since 2026-12-16; 458 when found. The counts by message are of the 458), in
       the coincident and touch placements): "cut pcurve leaves its face uv
       domain" (356), "open result: edge has 1 coedges" (90), and a few
       "classification sample lies on the other solid's boundary",

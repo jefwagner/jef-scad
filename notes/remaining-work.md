@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-15, after the run `agent/2026-12-15-geometry-grid`
+Last updated: 2026-12-16, after the run `agent/2026-12-16-grid-kernel-bugs`
+(order item 4: the grid's kernel bugs G-1 to G-4 fixed in eight commits, 576 more
+cells pass; the order renumbered:
+`notes/unsupervised-2026-12-16-grid-kernel-bugs.md`); before that, 2026-12-15, after
+the run `agent/2026-12-15-geometry-grid`
 (R4, R5, order item 3: the geometry grid measured, R4's coincident cases pinned, and
 the declared STEP uncertainty set to the kernel's vertex snap: `notes/grid-2026-12.md`,
 `notes/unsupervised-2026-12-15-geometry-grid.md`); before that the same day, after the
@@ -93,8 +97,9 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today: clear overlaps in the matrix 526 of 1956 pass, other placements 50.3%;
-  every failure is pinned with what it waits on. The bars below are the beta's,
+  Today (2026-12-16): clear overlaps in the matrix 1028 of 1956 pass (1028 of
+  1052 without the gap cells), other placements 52.4%; every failure is
+  pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -165,18 +170,21 @@ release, above); items marked **[beta]** are needed for it.
    the STEP corpus (2026-12-15, Completed).
 3. **Done** — **the geometry grid,** and the pinned coincident cases
    (2026-12-15, Completed).
-4. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
-   test, no publishing; LICENSE. **Next.**
+4. **Done** — **the grid's kernel bugs G-1 to G-3, on the clear
+   overlaps** (run `agent/2026-12-16-grid-kernel-bugs`,
+   2026-12-16; Completed). G-1, G-2, G-3 and G-4 reach 0 cells; G-5 (OCP's
+   sphere volumes, 24 cells) is placed later, with the gap goals or the
+   STEP pcurve work.
 5. **[beta: R2]** **A non-manifold-edge policy:** jef chooses it in a pair
    session, then a goal. The 8 pinched-cylinder and touching-wedge xfails
    (state 1c). Deciding it also decides whether any input can fail with "open
    result" by design: today the only ones found are non-manifold results, so
    `test_boolean_errors`' "open result" case is skipped and its message is
    tested in Rust.
-   Grid: 35 cells pinned on R2 (`tests/grid_xfail.toml`).
+   Grid: 30 cells pinned on R2 (`tests/grid_xfail.toml`).
 6. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
    tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
-   Grid: 73 cells pinned on R3 (equal radii, point or circle contact).
+   Grid: 8 cells pinned on R3 (equal radii, point or circle contact).
 7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
    named errors today (state 3).
@@ -191,15 +199,17 @@ release, above); items marked **[beta]** are needed for it.
     Grid (items 9 and 10): 1384 cells pinned on gap 4, 492 of them clear
     overlaps.
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
-12. **[beta: R8b]** **The release.**
+12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
+    test, no publishing; LICENSE.
+13. **[beta: R8b]** **The release.**
 
-Items 2–4 may swap; 6–10 may be reordered once the grid shows where the
-failures are. The grid (2026-12-15) shows 526 clear overlaps in the matrix
-failing on kernel bugs no item above covers: backlog G-1 to G-5 ("open
-result", edge endpoints, cut pcurves off their domain, a cone × cone export,
-OCP's sphere volumes), plus 458 other-placement cells on G-6 and 42 on G-7.
-The beta's 100% bar for clear overlaps needs them: placing that work in the
-order is control's call (`notes/grid-2026-12.md`).
+Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
+grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
+release. G-6 (454 other-placement cells) and G-7 (42) are placed once the
+gap goals land. The grid (`notes/grid-2026-12.md`, regenerated 2026-12-16):
+clear overlaps in the matrix pass 1028 of 1956, and 1028 of 1052 without the
+gap cells; the other 24 are G-5. The beta's 100% bar for clear overlaps
+needs G-5 and gaps 1, 2 and 4.
 
 After the beta, not ordered:
 
@@ -303,6 +313,22 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-16-grid-kernel-bugs` (2026-12-16), with
+evidence (`notes/unsupervised-2026-12-16-grid-kernel-bugs.md`,
+`notes/grid-2026-12.md`, `tests/test_grid_kernel_causes.py`):
+
+- **The grid's kernel bugs G-1 to G-4 (order item 4):** 265, 99, 136 and 2
+  cells, all passing now, fixed in eight commits, each with its own
+  regression test: a plane's section square to an oblique axis; a
+  ruled wall's rulings against a flat face; a flat face's cut across an
+  extrusion refined onto the exact boundary; a flat wall's pcurve in its own
+  uv; section pieces from boundary crossings with the cone-apex gap closed;
+  an edge's plane crossing bisected on the raw distance; a flat face's short
+  pieces against a curved wall; a numeric section scaled by the faces' shared
+  box. 576 more grid cells pass (5218 → 5794), none regress; R3 73 → 8,
+  R2 35 → 30 and G-6 458 → 454 on the way. The backlog's "Sphere minus a
+  long crossing cylinder" is fixed too.
 
 Landed in the run `agent/2026-12-15-geometry-grid` (2026-12-15), with evidence
 (`notes/unsupervised-2026-12-15-geometry-grid.md`, `notes/grid-2026-12.md`):
