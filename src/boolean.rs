@@ -1533,10 +1533,13 @@ fn plane_extrusion_cuts(
     let c = n.dot(ext.dir);
     if c.abs() <= 1e-12 {
         // The plane contains the extrusion direction: it meets the wall in
-        // rulings through the crossings of its trace with the profile.
-        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        // rulings through the crossings of its trace with the profile. The plane
+        // goes in as a plane, not as its face's surface: a flat face may itself be
+        // a wall swept along another direction (a box's side, extruded along its
+        // height), and that direction is not the rulings' (`parallel_ruled_cuts`
+        // takes the first wall's).
         let surf_e = *ctx.surface(ctx.face(fe).surface);
-        return parallel_ruled_cuts(ctx, fp, fe, &surf_p, &surf_e, snap, cuts);
+        return parallel_ruled_cuts(ctx, fp, fe, &Surface::Plane(*plane), &surf_e, snap, cuts);
     }
     let d = n.dot(plane.p0);
     let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;

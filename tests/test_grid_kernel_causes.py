@@ -18,6 +18,7 @@ OCP = pytest.importorskip("OCP")
 
 import jefscad as js  # noqa: E402
 from ocp_support import is_valid, read_step  # noqa: E402
+from oracles import outline_area  # noqa: E402
 
 PI = math.pi
 OBLIQUE = ((1.0, 2.0, 3.0), 0.7)  # the grid's "rotate" transform
@@ -78,5 +79,39 @@ def test_box_and_sphere_under_an_oblique_rotation(tmp_path):
         lambda: oblique(js.sphere(0.5).translate(0.31, 0.23, 0.17)),
         1.0,
         4.0 / 3.0 * PI * 0.125,
+        tmp_path=tmp_path,
+    )
+
+
+# ---------------------------------------------------------------- G-1, cause 2
+#
+# A flat face that contains an extrusion's direction meets its wall in rulings along
+# that direction. The flat face went into the ruled-wall section as its own surface,
+# and a box's side is itself a wall, swept along the box's height: its direction was
+# taken for the rulings', so the section across it was empty and the cut missing
+# (``box:ex-quad:*:cross:none``: a pillow lying across the box, its corner poking
+# 0.01 past one side).
+
+
+def pillow():
+    """A square whose sides bulge out as quadratic Beziers (the grid's ``ex-quad``)."""
+    return (
+        js.Path2D()
+        .start_contour(-0.4, -0.4)
+        .quad_to(0.0, -0.55, 0.4, -0.4)
+        .quad_to(0.55, 0.0, 0.4, 0.4)
+        .quad_to(0.0, 0.55, -0.4, 0.4)
+        .quad_to(-0.55, 0.0, -0.4, -0.4)
+        .close()
+        .finish()
+    )
+
+
+def test_box_and_a_quadratic_extrusion_lying_across_it(tmp_path):
+    check_ops(
+        unit_box,
+        lambda: js.extrude(pillow(), 1.0).translate(0.0, 0.0, -0.5).rotate_x(PI / 2).translate(0.11, 0.07, 0.13),
+        1.0,
+        outline_area(pillow()),
         tmp_path=tmp_path,
     )
