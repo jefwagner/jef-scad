@@ -53,13 +53,17 @@ Each has a minimal case. No kernel change was made in the evaluation
 
 ## From the print-ready run (2026-12-14)
 
-- [ ] **Quality refinement: the small-text d100s stop below π/9.** Regular and
+- [ ] **Quality refinement: a developed-chart walk for curved glyph walls.**
+      The small-text d100s stop below π/9: regular and
       oblique d100 at 0.4 × the auto size end at 0.198 and 0.034 rad (floor
       met): 1 and 8 circumcenters on curved glyph walls cannot be located, the
       walk through tangent charts cycles. Minimal case: the probe,
       `dice_probe.py one --dice=d100`. Likely fix: walk in a developed
       (arc-length × height) chart of the extrusion. Pinned at the floor in
-      `tests/test_dice_refined.py` (`BELOW_TARGET`).
+      `tests/test_dice_refined.py` (`BELOW_TARGET`). Since 2026-12-16 the
+      small oblique d12 stops there too (0.138 rad, three bad triangles on
+      one glyph wall near (0.03, 0.066, -1.279)). It is the walk's test
+      case, also in `BELOW_TARGET`.
 - [ ] **Quality refinement skips quadrics and tori.** `split_brep_edges`
       refines only planes and extrusions; on a cylinder the walk to far
       circumcenters cascaded into 1e-6 triangles. Needed if a curved part is
@@ -140,10 +144,10 @@ are valid with exact volumes). What's here are the run's other findings.
 
 ## From the grid-kernel-bugs run (2026-12-16)
 
-Both make `pytest` fail on the branch `agent/2026-12-16-grid-kernel-bugs`;
-both need jef's decision, since the goal forbade changing these tests.
+Both made `pytest` fail on the run's branch; jef decided both on 2026-12-16
+(brief `brief-2026-12-16-r2-policy.md`).
 
-- [ ] **`test_curved_curved[cone-apex-clip]` expects 1 solid; the right
+- [x] **`test_curved_curved[cone-apex-clip]` expects 1 solid; the right
       answer is 2.** `difference(cone(radius=1, height=2), cylinder(radius=0.15)
       along x at z = 1.8)` cuts the tip off: for z between about 1.73 and 1.95
       the cone's radius is less than the bore's half-width, so the tip above
@@ -152,8 +156,9 @@ both need jef's decision, since the goal forbade changing these tests.
       a tip from z = 1.948 to 2 (volume 3.38e-5; the analytic cone above z =
       1.95 is 3.27e-5). Before, the tip was lost, which the test's 1% volume
       check can't see. Fails at all three scales. Fix: `solids=2` for this
-      case, which changes `tests/` (a contract change).
-- [ ] **`test_refined_die_is_above_the_floor[d12-oblique-small]` falls
+      case, which changes `tests/` (a contract change). Fixed 2026-12-16
+      (r2-policy brief, decision 1): the case expects `solids=2`.
+- [x] **`test_refined_die_is_above_the_floor[d12-oblique-small]` falls
       below the target π/9** (0.138 rad, the floor π/180 holds) since
       `e6cf67e`. The b-rep is the same to 5e-16 (vertices identical, curves
       within 5e-16), yet `print_mesh` leaves a fan of three bad triangles on a
@@ -162,7 +167,9 @@ both need jef's decision, since the goal forbade changing these tests.
       (`notes/dice-2026-12-print-ready.md`, "Where the target stops": the walk
       to a circumcenter on a curved glyph wall cycles), now on a d12. Fix:
       the developed-chart walk that note proposes, or add the case to
-      `BELOW_TARGET` (a test change).
+      `BELOW_TARGET` (a test change). Closed 2026-12-16 (r2-policy brief,
+      decision 2): in `BELOW_TARGET`. The fix is the developed-chart walk
+      under "From the print-ready run".
 
 ## From the geometry-grid run (2026-12-15)
 

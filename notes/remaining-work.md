@@ -25,8 +25,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 247 passed / 2 ignored; `pytest` 2677 passed, 32 skipped,
-22 xfailed, 1 xpassed (~6 min).
+Baseline (2026-12-16, r2-policy brief Part 1): `cargo test` 249 passed / 2
+ignored; `pytest` 2873 passed, 32 skipped, 75 xfailed, 1 xpassed (the
+roundoff-lucky `ell-tangent-top-0.001`, state 1a), 0 failed (~6.5 min);
+`pytest -m grid` 5794 passed, 2594 xfailed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -88,8 +90,11 @@ Requirements:
 
 - **R1. Done** — coincident unions in a rotated or mirrored frame (Completed,
   run `agent/2026-12-14-coincident-unions`).
-- **R2.** A non-manifold-edge policy (order item 5), decided before the grid
-  grades tangent placements.
+- **R2. Policy decided 2026-12-16** (`spec/boolean-ops.md` §7.5, "Contact
+  made by the operation"; `notes/r2-non-manifold-options.md`): split into
+  manifold solids that share geometry, not topology, with a named
+  "non-manifold result" error where the faces can't be paired. Implementing
+  it is order item 5.
 - **R3.** Tangency and degeneracy (order item 6), to the ≥95% bar.
 - **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
@@ -175,15 +180,30 @@ release, above); items marked **[beta]** are needed for it.
    2026-12-16; Completed). G-1, G-2, G-3 and G-4 reach 0 cells; G-5 (OCP's
    sphere volumes, 24 cells) is placed later, with the gap goals or the
    STEP pcurve work.
-5. **[beta: R2]** **A non-manifold-edge policy:** jef chooses it in a pair
-   session, then a goal. The 8 pinched-cylinder and touching-wedge xfails
-   (state 1c). Deciding it also decides whether any input can fail with "open
-   result" by design: today the only ones found are non-manifold results, so
-   `test_boolean_errors`' "open result" case is skipped and its message is
-   tested in Rust.
-   Grid: 30 cells pinned on R2 (`tests/grid_xfail.toml`).
-6. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
-   tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
+5. **[beta: R2]** **Split non-manifold results (policy decided 2026-12-16;
+   the goal is next).**
+
+   The policy is §7.5, "Contact made by the operation": an edge used by 2k
+   faces becomes k edges, paired by radial order, and loops touching at a
+   point get coincident but distinct vertices. Where the pairing is
+   ambiguous, the named error "non-manifold result".
+
+   The goal must flip:
+   - the 16 X-COCY and 7 X-KISS grid cells pinned on R2;
+   - the 8 xfails: `cylinder-in-cylinder-{difference,union}` × 3 and the
+     `{cone,sphere}-x<0-1.83` sweep wedges.
+
+   It should also:
+   - replace `test_boolean_errors`' skipped "open result" case with a test of
+     the named error;
+   - add regression tests for kinds 1–4 of the options note.
+
+   The 7 X-COPL-C cells (curved coplanar patch, dimension 2) are not R2; the
+   goal re-tags them.
+6. **[beta: R3]** **Tangency and degeneracy:** the tool through a cone's apex
+   (3 scales), the tangent-ellipse and torus-equator xfails, and the two
+   extreme-scale xfails (state 1c). Tangent-to-seam and beside-apex pass
+   since 2026-12-16 (their marks removed in the r2-policy brief).
    Grid: 8 cells pinned on R3 (equal radii, point or circle contact).
 7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
@@ -267,9 +287,9 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   work (Completed); walls whose directions cross are still an "unsupported
   surface pair". In the beta: gap 1, order item 7.
 - **Partial — curved × curved (numeric):** everyday positions pass at three
-  scales; open are a section tangent to a sphere's seam and a tool through or
-  near a cone apex (state 1c, 3).
-- **Open — non-manifold-edge policy:** internally tangent cylinders (pinched
+  scales; open is a tool through a cone's apex (state 1c, 3). A section
+  tangent to a sphere's seam and a tool beside the apex pass since 2026-12-16.
+- **Decided, not implemented — non-manifold results: split (§7.5; order item 5):** internally tangent cylinders (pinched
   cap) and sweep wedges touching along the axis (state 1c).
 - **Partial — degeneracy coverage:** many tangent / pole / seam cases pass; 20
   of the 22 original xfails are this family, plus truncated Steinmetz at 1e-6

@@ -676,6 +676,23 @@ carrying two coedges, so the data structure remains valid even though the point
 set is non-manifold there. Splitting such a solid into separate shells is not
 attempted; which side of the touch would form a component is an arbitrary choice.
 
+**Contact made by the operation (R2, decided 2026-12-16).** The operation's own
+cuts can create a contact of dimension ≤ 1. A difference can leave two pieces,
+or one piece and itself, touching along a curve, and a tangent section can cut
+the other operand's face along a curve that is also an edge. The result is
+still manifold solids that share geometry but not topology. An edge used by 2k
+kept faces is split into k edges. The faces are sorted by angle about the edge,
+and each neighbouring pair that bounds the same material keeps one edge with
+its own vertices. Loops of one face that touch at a point each get a vertex
+there: distinct objects at the same position. Pieces that end up connected only
+through such a contact are separate solids; otherwise the solid touches itself,
+as above. Where the faces around an edge can't be paired unambiguously, for
+example two faces tangent along the contact, the operation fails with the named
+error "non-manifold result", giving the contact's location and faces. A
+non-manifold contact never surfaces as "open result". Edges with more than two
+coedges are not representable and never appear in a result
+(`notes/r2-non-manifold-options.md`).
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.

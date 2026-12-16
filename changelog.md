@@ -3,6 +3,33 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-16 — `dev` green; R2's non-manifold policy decided
+
+Brief: `brief-2026-12-16-r2-policy.md` (a pair session on `agent/r2-policy`).
+Roadmap order item 5, its policy half.
+
+- **`dev` is green again.** jef's decisions on the kernel-bugs run's
+  failures:
+  - `cone-apex-clip` expects the 2 solids the kernel now correctly returns;
+  - `d12-oblique-small` joins `BELOW_TARGET`, its fix being the backlog's
+    developed-chart walk;
+  - the six now-passing xfail marks are removed.
+
+  `pytest` 0 failed. The 1 xpass left is the roundoff-lucky
+  `ell-tangent-top-0.001`, kept on purpose. The grid is still at 5794 passed.
+- **R2's policy: split, with a named fallback**
+  (`notes/r2-non-manifold-options.md`, `spec/boolean-ops.md` §7.5). The
+  probes showed that contact between operands already works as §7.5 says.
+  What fails is contact the operation's own cuts create.
+
+  jef chose to return manifold solids that share geometry, not topology:
+  edges are paired by radial order, and pinched loops get distinct vertices.
+  Where pairing is ambiguous, there's a named "non-manifold result" error.
+  Spec text only; the implementing goal (23 grid cells, 8 xfails) comes next
+  from control.
+
+The brief is done: `notes/from-control/` is deleted with this entry.
+
 ## 2026-12-16 — The grid's kernel bugs G-1 to G-4 fixed
 
 Goal: `goal-2026-12-16-grid-kernel-bugs.md` ("jefscad's grid kernel bugs G-1
