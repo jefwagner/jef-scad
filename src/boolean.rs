@@ -1231,12 +1231,19 @@ fn edge_face_intersections(
                                 }
                             }
                         } else if prev != 0.0 && prev * val < 0.0 {
+                            // The band decides whether the edge crosses; the crossing
+                            // itself is the root of the raw distance. Bisecting the
+                            // banded one stops at the band's edge, which a shallow
+                            // crossing moves along the edge by the band over the
+                            // crossing angle's sine (~1e-9: off the vertex snap of
+                            // the other cuts through the same point).
+                            let raw = |t: f64| n.dot(curve.eval(t) - plane.p0);
                             let mut lo = prev_t;
                             let mut hi = t;
                             let flo = prev;
                             for _ in 0..70 {
                                 let mid = 0.5 * (lo + hi);
-                                let fm = f(mid);
+                                let fm = raw(mid);
                                 if flo * fm <= 0.0 {
                                     hi = mid;
                                 } else {

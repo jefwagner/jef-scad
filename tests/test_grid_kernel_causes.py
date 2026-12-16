@@ -233,3 +233,38 @@ def test_cone_and_a_crossing_puck(tmp_path):
         revolve_volume(PUCK),
         tmp_path=tmp_path,
     )
+
+
+def prism(profile):
+    return js.extrude(profile, 1.0).translate(0.0, 0.0, -0.5)
+
+
+# ---------------------------------------------------------------- G-2: a shallow crossing
+#
+# An edge crossing a plane was found by bisecting its distance widened by a tolerance
+# band: the bisection stopped at the band's edge, which a shallow crossing moves along
+# the edge by the band over the sine of the crossing angle. A pentagon's side meeting the
+# end cap of a crossing stadium got a vertex 7e-10 off the exact line where the two
+# planes meet, outside the validator's end tolerance for that line
+# (``ex-line:ex-arc:*:cross:*``, "endpoints do not match its vertices").
+
+STADIUM = (
+    js.Path2D()
+    .start_contour(-0.25, -0.3)
+    .line_to(0.25, -0.3)
+    .arc_to(0.25, 0.0, 0.3, -PI / 2, PI / 2)
+    .line_to(-0.25, 0.3)
+    .arc_to(-0.25, 0.0, 0.3, PI / 2, 3 * PI / 2)
+    .close()
+    .finish()
+)
+
+
+def test_pentagon_prism_and_a_crossing_stadium(tmp_path):
+    check_ops(
+        lambda: prism(PENTAGON),
+        lambda: crossing(prism(STADIUM)),
+        outline_area(PENTAGON),
+        outline_area(STADIUM),
+        tmp_path=tmp_path,
+    )

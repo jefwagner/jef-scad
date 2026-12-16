@@ -2093,7 +2093,7 @@
 "rv-arc-off:rv-arc-off:union:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-arc-off:rv-arc-off:union:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 
-# ---- backlog G-1 (open result on a clear overlap): 16 cells
+# ---- backlog G-1 (open result on a clear overlap): 8 cells
 "ex-line:ex-cubic:a-b:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
 "ex-line:ex-cubic:a-b:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
 "ex-line:ex-cubic:b-a:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
@@ -2102,32 +2102,8 @@
 "ex-line:ex-cubic:intersection:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
 "ex-line:ex-cubic:union:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
 "ex-line:ex-cubic:union:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:a-b:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:a-b:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:b-a:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:b-a:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:intersection:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:intersection:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:union:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-quad:union:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
 
-# ---- backlog G-2 (edge endpoints off its vertices): 16 cells
-"ex-line:ex-arc:a-b:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:a-b:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:b-a:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:b-a:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:intersection:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:intersection:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:union:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:ex-arc:union:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-EX: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:a-b:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:a-b:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:b-a:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:b-a:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:intersection:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:intersection:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:union:cross:none" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
-"ex-line:rv-par:union:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-PL-CY: RuntimeError: edge endpoints do not match its vertices"
+# ---- backlog G-2 (edge endpoints off its vertices): 0 cells
 
 # ---- backlog G-3 (cut pcurve leaves its face's uv domain): 4 cells
 "ex-line:ex-cubic:a-b:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
