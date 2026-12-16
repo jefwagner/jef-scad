@@ -712,6 +712,18 @@ reach from `p`. The fallback applies when a face has no direction or no such
 point there, when the orientations don't alternate, or when two faces still
 tie within 1e-7 rad at second order.
 
+*Loops that touch.* Before the pairing, every face with two or more loops is
+searched for a point where an edge of one loop comes within 1e-9 of the face's
+size of an edge of another, inside both edges (away from their ends). Both
+edges are split there, each with a new vertex on its own curve, in every kept
+face that uses them. The mesher accepts boundary segments, of one loop or two,
+that meet only at coincident but distinct vertices (`meshing-export.md`
+§4); nothing else in its loop checks changes. A face whose two loops meet that
+way is valid b-rep and exports, but meshing it needs a zero-area triangle
+across the touch (the region passes the point twice, through two vertices),
+which the mesher doesn't make: such a face doesn't mesh yet. A figure-eight
+loop whose two visits are in different fans (kind 2) meshes.
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.

@@ -79,3 +79,43 @@ def test_kind3_half_torus_standing_on_a_box_touches_it_along_a_tangent_circle(tm
     torus = 2 * PI * centroid_r * area
     cube = js.cuboid(1.0, 1.0, 1.0).translate(-0.5, -0.5, -0.5)
     check(js.union(cube, half_torus_on_a_tube().translate(0.0, 0.0, 0.7)), 2, 1.0 + torus, tmp_path)
+
+
+# ---- kind 2: a difference leaves one solid touching itself along a curve
+
+
+def test_kind2_plate_whose_two_square_holes_meet_at_a_corner_line(tmp_path):
+    """A 3x3x1 plate minus two unit square holes meeting along x = y = 1.5: one solid
+    touching itself there; its hole loop is a figure eight with distinct vertices at
+    the touch."""
+    plate = box(0, 3, 0, 3, 0, 1)
+    tool = js.union(box(0.5, 1.5, 0.5, 1.5, -1, 2), box(1.5, 2.5, 1.5, 2.5, -1, 2))
+    check(js.difference(plate, tool), 1, 7.0, tmp_path)
+
+
+def test_kind2_plate_whose_two_round_holes_are_tangent(tmp_path):
+    """A 4x2x1 plate minus two holes of radius 1/2 tangent along x = 1, y = 0."""
+    plate = box(-1, 3, -1, 1, 0, 1)
+    holes = js.union(cyl(0.5, -1, 2, 0.5, 0), cyl(0.5, -1, 2, 1.5, 0))
+    check(js.difference(plate, holes), 1, 8.0 - PI / 2, tmp_path)
+
+
+# ---- kind 4: a face whose loops touch at a point
+
+
+@pytest.mark.parametrize("op,volume", [("difference", 6 * PI), ("union", 9 * PI)])
+def test_kind4_cylinder_inside_a_cylinder_gives_a_valid_solid(op, volume, tmp_path):
+    """A cylinder internally tangent to a larger one pinches each cap: the hole's
+    circle touches the outer circle at one point, where each loop gets its own vertex
+    (§7.5). The b-rep is checked through OCP; meshing it is not: the cap's crescent
+    passes that point twice through two distinct vertices, which the mesher can't
+    triangulate without a zero-area triangle (test_coincident's cylinder-in-cylinder
+    cases stay xfail; notes/unsupervised-2026-12-16-r2-split.md)."""
+    node = getattr(js, op)(cyl(2.0, 0.0, 2.0), cyl(1.0, -0.5, 2.5, 0.0, 1.0))
+    assert node.num_solids() == 1
+    path = tmp_path / "r.step"
+    node.export_step(str(path))
+    shape, ocp_solids, ocp_volume = read_step(path)
+    assert is_valid(shape)
+    assert ocp_solids == 1
+    assert ocp_volume == pytest.approx(volume, rel=1e-6)

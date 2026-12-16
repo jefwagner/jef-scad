@@ -185,3 +185,16 @@ Keep this file current if the spec changes before the run.
   coincident surfaces, which is the fallback. No input in the grid or the
   tests reaches the fallback, so its message is tested in Rust on a box's
   faces given twice. Spec: §7.5, "The pairing rule".
+- **Touching loops get distinct vertices, and such a face doesn't mesh yet
+  (2026-12-16, same run).** Where two loops of one face touch at a point
+  inside an edge of each (an internally tangent cylinder's hole in a cap),
+  both edges are split there with a vertex each, as §7.5 decides; OCP reads
+  the result back as a valid solid of exact volume. Meshing it needs a
+  zero-area triangle: the crescent passes the touch point twice, through two
+  vertices, so its boundary walk has a zero-length edge. The mesher drops
+  zero-area triangles, and decision 7 of the run's goal allows only the loop
+  check to change, so `test_coincident[cylinder-in-cylinder-*]` stay xfail.
+  The ways forward, each outside that run: weld coincident vertices in the
+  mesh; or split the two walls along their line of tangency (tangent
+  surface intersection, R3), which makes it kind 2, whose figure-eight loop
+  meshes. Spec: §7.5, "Loops that touch"; `meshing-export.md` §4.1.

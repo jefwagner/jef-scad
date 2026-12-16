@@ -110,6 +110,12 @@ A planar face is triangulated from its boundary loops:
    `Degenerate("ear clipping failed")`.
 4. Lift all vertices to 3D. Planar faces need no interior refinement.
 
+Before triangulating, the loops are checked: no zero-length edge, no loop crossing
+itself or another, every hole inside the outer loop. Two boundary segments that meet
+only at coincident but distinct vertices (an endpoint of each at one position, not
+overlapping) do not count as crossing: that is how a result that touches itself
+along a curve or at a point is bounded (`boolean-ops.md` §7.5, R2).
+
 Planar faces with holes are required in Tier 1 (the cube top with a glyph inner
 loop). The ear-clipping implementation MUST be tested on a square with a square
 hole and on a glyph-shaped hole.

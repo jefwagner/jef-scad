@@ -7127,6 +7127,166 @@ fn non_manifold_error(
     ))
 }
 
+/// Relative distance below which two loops of one face touch (kind 4 of §7.5).
+const LOOP_TOUCH_REL: f64 = 1e-9;
+
+/// The closest approach of two edges' curves: (distance, t on a, t on b).
+fn closest_approach(ctx: &Context, a: EdgeId, b: EdgeId) -> (f64, f64, f64) {
+    let (ea, eb) = (*ctx.edge(a), *ctx.edge(b));
+    let (ca, cb) = (ctx.curve3(ea.curve), ctx.curve3(eb.curve));
+    let n = 48;
+    let mut best = (f64::INFINITY, ea.t0, eb.t0);
+    for i in 0..=n {
+        let ta = ea.t0 + (ea.t1 - ea.t0) * i as f64 / n as f64;
+        let pa = ca.eval(ta);
+        for j in 0..=n {
+            let tb = eb.t0 + (eb.t1 - eb.t0) * j as f64 / n as f64;
+            let d = pa.distance(cb.eval(tb));
+            if d < best.0 {
+                best = (d, ta, tb);
+            }
+        }
+    }
+    let (mut wa, mut wb) = ((ea.t1 - ea.t0) / n as f64, (eb.t1 - eb.t0) / n as f64);
+    let clamp = |t: f64, t0: f64, t1: f64| t.clamp(t0.min(t1), t0.max(t1));
+    for _ in 0..60 {
+        let (_, ta0, tb0) = best;
+        for i in -4..=4 {
+            let ta = clamp(ta0 + wa * i as f64 / 4.0, ea.t0, ea.t1);
+            let pa = ca.eval(ta);
+            for j in -4..=4 {
+                let tb = clamp(tb0 + wb * j as f64 / 4.0, eb.t0, eb.t1);
+                let d = pa.distance(cb.eval(tb));
+                if d < best.0 {
+                    best = (d, ta, tb);
+                }
+            }
+        }
+        wa *= 0.5;
+        wb *= 0.5;
+    }
+    best
+}
+
+/// Splits edge `e` at parameter `ts`, with a new vertex there, in every loop of
+/// `faces` that uses it.
+fn split_edge_at(ctx: &mut Context, faces: &[FaceId], e: EdgeId, ts: f64) {
+    let edge = *ctx.edge(e);
+    let point = ctx.curve3(edge.curve).eval(ts);
+    let v = ctx.add_vertex(point);
+    let e2 = ctx.add_edge(edge.curve, v, edge.v1, ts, edge.t1, edge.class);
+    {
+        let em = ctx.edge_mut(e);
+        em.t1 = ts;
+        em.v1 = v;
+    }
+    let mut loops: Vec<LoopId> = Vec::new();
+    for &f in faces {
+        let face = ctx.face(f);
+        for &lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            if !loops.contains(&lid) {
+                loops.push(lid);
+            }
+        }
+    }
+    for lid in loops {
+        let cs = ctx.loop_(lid).coedges.clone();
+        let mut out = Vec::with_capacity(cs.len() + 1);
+        let mut changed = false;
+        for cid in cs {
+            let c = *ctx.coedge(cid);
+            if c.edge != e {
+                out.push(cid);
+                continue;
+            }
+            changed = true;
+            let c2 = ctx.add_coedge(e2, c.orientation, c.pcurve);
+            if c.orientation == Orientation::Forward {
+                out.push(cid);
+                out.push(c2);
+            } else {
+                out.push(c2);
+                out.push(cid);
+            }
+        }
+        if changed {
+            ctx.loop_mut(lid).coedges = out;
+        }
+    }
+}
+
+/// Kind 4 of §7.5: where two loops of one face touch at a point inside an edge
+/// of each, both edges are split there, each with its own vertex (distinct
+/// objects at one position), so the loops meet at coincident vertices.
+fn insert_touch_vertices(ctx: &mut Context, faces: &[FaceId], tol: &Tolerance) {
+    for &f in faces {
+        let scale = ctx.face_bbox(f).diagonal();
+        let touch = LOOP_TOUCH_REL * scale.max(tol.abs_floor);
+        for _ in 0..8 {
+            let face = ctx.face(f);
+            let loops: Vec<LoopId> = std::iter::once(face.outer)
+                .chain(face.inners.iter().copied())
+                .collect();
+            if loops.len() < 2 {
+                break;
+            }
+            let edges_of = |ctx: &Context, lid: LoopId| -> Vec<EdgeId> {
+                ctx.loop_(lid)
+                    .coedges
+                    .iter()
+                    .map(|&c| ctx.coedge(c).edge)
+                    .collect()
+            };
+            let edge_box = |ctx: &Context, e: EdgeId| -> Aabb {
+                let ed = ctx.edge(e);
+                let c = ctx.curve3(ed.curve);
+                let pts: Vec<Point3> = (0..=16)
+                    .map(|i| c.eval(ed.t0 + (ed.t1 - ed.t0) * i as f64 / 16.0))
+                    .collect();
+                let b = Aabb::from_points(&pts);
+                b.expand(0.05 * b.diagonal() + touch)
+            };
+            let boxes: Vec<Vec<(EdgeId, Aabb)>> = loops
+                .iter()
+                .map(|&l| {
+                    edges_of(ctx, l)
+                        .into_iter()
+                        .map(|e| (e, edge_box(ctx, e)))
+                        .collect()
+                })
+                .collect();
+            let mut found = None;
+            'search: for i in 0..loops.len() {
+                for j in (i + 1)..loops.len() {
+                    for &(a, ba) in &boxes[i] {
+                        for &(b, bb) in &boxes[j] {
+                            if a == b || ba.intersection(&bb).is_empty() {
+                                continue;
+                            }
+                            let (d, ta, tb) = closest_approach(ctx, a, b);
+                            if d > touch {
+                                continue;
+                            }
+                            let (ea, eb) = (ctx.edge(a), ctx.edge(b));
+                            let inside = |t: f64, t0: f64, t1: f64| {
+                                let w = (t1 - t0).abs();
+                                (t - t0).abs() > 1e-6 * w && (t - t1).abs() > 1e-6 * w
+                            };
+                            if inside(ta, ea.t0, ea.t1) && inside(tb, eb.t0, eb.t1) {
+                                found = Some((a, ta, b, tb));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+            let Some((a, ta, b, tb)) = found else { break };
+            split_edge_at(ctx, faces, a, ta);
+            split_edge_at(ctx, faces, b, tb);
+        }
+    }
+}
+
 fn reassemble(
     mut ctx: Context,
     faces: Vec<FaceId>,
@@ -7136,6 +7296,7 @@ fn reassemble(
         let set = ctx.add_solid_set(Vec::new(), 0);
         return Ok((ctx, set));
     }
+    insert_touch_vertices(&mut ctx, &faces, tol);
     split_non_manifold_edges(&mut ctx, &faces)?;
 
     // Every edge referenced by the new faces must have exactly two coedges.
