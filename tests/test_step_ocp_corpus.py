@@ -28,63 +28,10 @@ from OCP.TopAbs import TopAbs_SOLID  # noqa: E402
 from OCP.TopExp import TopExp_Explorer  # noqa: E402
 
 import jefscad as js  # noqa: E402
+from oracles import outline_area  # noqa: E402
 from test_step_export import CORPUS, FONT, stadium  # noqa: E402
 
 PI = math.pi
-
-# ------------------------------------------------------------- exact outline areas
-
-# Gauss-Legendre, 5 points: exact for polynomials up to degree 9 (a cubic Bezier's
-# x y' - y x' has degree 5)
-_GL = [
-    (0.0, 128.0 / 225.0),
-    (-math.sqrt(5.0 - 2.0 * math.sqrt(10.0 / 7.0)) / 3.0, (322.0 + 13.0 * math.sqrt(70.0)) / 900.0),
-    (math.sqrt(5.0 - 2.0 * math.sqrt(10.0 / 7.0)) / 3.0, (322.0 + 13.0 * math.sqrt(70.0)) / 900.0),
-    (-math.sqrt(5.0 + 2.0 * math.sqrt(10.0 / 7.0)) / 3.0, (322.0 - 13.0 * math.sqrt(70.0)) / 900.0),
-    (math.sqrt(5.0 + 2.0 * math.sqrt(10.0 / 7.0)) / 3.0, (322.0 - 13.0 * math.sqrt(70.0)) / 900.0),
-]
-
-
-def _bezier_green(pts):
-    """The integral of (x dy - y dx) / 2 along a Bezier curve, exact by quadrature."""
-    n = len(pts) - 1
-
-    def at(t, ps):
-        ps = list(ps)
-        while len(ps) > 1:
-            ps = [((1 - t) * a[0] + t * b[0], (1 - t) * a[1] + t * b[1]) for a, b in zip(ps, ps[1:])]
-        return ps[0]
-
-    deriv = [(n * (b[0] - a[0]), n * (b[1] - a[1])) for a, b in zip(pts, pts[1:])]
-    total = 0.0
-    for x, w in _GL:
-        t = 0.5 * (x + 1.0)
-        p = at(t, pts)
-        d = at(t, deriv)
-        total += 0.5 * w * (p[0] * d[1] - p[1] * d[0])
-    return 0.5 * total
-
-
-def _segment_green(s):
-    if s["type"] == "line":
-        return _bezier_green([s["p0"], s["p1"]])
-    if s["type"] == "quad":
-        return _bezier_green([s["p0"], s["p1"], s["p2"]])
-    if s["type"] == "cubic":
-        return _bezier_green([s["p0"], s["p1"], s["p2"], s["p3"]])
-    if s["type"] == "arc":
-        (cx, cy), r, t0, t1 = s["center"], s["radius"], s["t0"], s["t1"]
-        return 0.5 * (
-            r * r * (t1 - t0) + cx * r * (math.sin(t1) - math.sin(t0)) - cy * r * (math.cos(t1) - math.cos(t0))
-        )
-    raise ValueError(f"no exact area for a {s['type']} segment")
-
-
-def outline_area(path):
-    """The area enclosed by a closed Path2D (holes subtracted), by Green's theorem."""
-    total = sum(_segment_green(s) for c in path.to_payload()["contours"] for s in c["segments"])
-    return abs(total)
-
 
 def _bezier_outline():
     return (

@@ -28,32 +28,34 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-15, after the `INTERSECTION_CURVE` export):** the code is the
+**Status (2026-12-15, after the geometry grid):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 34k lines of Rust; `cargo test` 247 passed / 2 ignored,
-`pytest` 2677 passed, 32 skipped, 22 xfailed, 1 xpassed. Planar, curved and coincident booleans, revolve and torus,
-non-uniform scale, STEP export, and booleans between parallel ruled walls work
-(`notes/state-2026-12.md`, `notes/dice-2026-12-multi-digit.md`). **The dice MVP
-is print-ready:** every die of the standard set, d4–d20 and d100, regular and
-oblique, engraves single- and multi-digit labels into a correct solid, and a
-real d4 carries a number per vertex (`dice.engrave_vertex_labels`).
-`dice.print_mesh` refines the mesh (`Mesh.refine(split_brep_edges=True)`:
-Ruppert refinement that splits shared b-rep edges on both faces at once) to a
-minimum angle above π/180 rad on all 32 probe runs and π/9 on 30
-(`notes/dice-2026-12-print-ready.md`); `mesh()` itself is unchanged. Angles are
-radians at every public boundary. Coincident unions of boxes built in a rotated
-or mirrored frame work, and the transform test's oracle no longer hides kernel
-errors (`notes/unsupervised-2026-12-14-coincident-unions.md`). OCP, the
-OpenCascade kernel, reads every part of the STEP corpus back as a valid solid of
-exact volume (`tests/test_step_ocp_corpus.py`; `cadquery-ocp-novtk` in the `dev`
-group). Curved × curved edges with no closed form now export too, as
-`INTERSECTION_CURVE`s with a B-spline fitted within half the file's uncertainty
-(`src/curvefit.rs`, `tests/test_step_intersection_curves.py`,
-`notes/unsupervised-2026-12-15-intersection-curve-export.md`). Next
-(`notes/remaining-work.md`, "Beta release"): publish a beta to PyPI, gated on
-R1–R8b and the supported matrix decided 2026-12-15 (R1, R6 and gap 5 done).
-Next comes the geometry grid (R5, R4), then CI wheels (R8a).
+`archive/v1`. About 34k lines of Rust; `cargo test` 248 passed / 2 ignored,
+`pytest` 2845 passed, 32 skipped, 93 xfailed (71 of them the grid's sample),
+1 xpassed. Planar, curved and coincident booleans, revolve and torus,
+non-uniform scale of boxes and cylinders, STEP export, and booleans between
+parallel ruled walls work (`notes/state-2026-12.md`). **The dice MVP is
+print-ready:** every die of the standard set, d4–d20 and d100, regular and
+oblique, engraves single- and multi-digit labels into a correct solid, a real
+d4 carries a number per vertex, and `dice.print_mesh` refines the mesh for
+printing (`notes/dice-2026-12-print-ready.md`). Angles are radians at every
+public boundary. OCP, the OpenCascade kernel, reads every part of the STEP
+corpus back as a valid solid of exact volume; curved × curved edges export as
+`INTERSECTION_CURVE`s; each file declares the kernel's real vertex snap as its
+uncertainty. **The geometry grid measures the kernel** (`tests/test_grid.py`,
+`notes/grid-2026-12.md`): 16 shapes × 4 ops × 7 placements × 3 transforms,
+8388 cells, each read back through OCP and checked by closed forms and
+inclusion–exclusion. No crash or broken file; out-of-matrix cells all give a
+named error. Clear overlaps inside the beta's supported matrix pass 526 of
+1956: 904 failures wait on gaps 1, 2 and 4, and 526 are kernel bugs (backlog
+G-1 to G-5; an oblique rotation alone breaks box × sphere and box × cone).
+Other placements pass 50.3%. Every failing cell is a strict xfail in
+`tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
+(`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
+release"): a beta on PyPI, gated on R1–R8b; R1, R4, R5, R6 and gap 5 are done.
+Next comes CI wheels (R8a); where the grid's G-1 to G-5 fit the order is
+control's call.
 
 ## System layout
 
@@ -85,9 +87,18 @@ cargo test                   # Rust unit + integration tests
 cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
-pytest -v                    # Python acceptance tests (~5 min)
+pytest -v                    # Python acceptance tests (~6 min), with the grid's sample
+pytest -m grid               # the full geometry grid, 8388 cells (~5 min)
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```
+
+The geometry grid (`tests/test_grid.py`, `notes/grid-2026-12.md`) runs each
+group of cells in worker subprocesses and reads every result back through OCP.
+Its failing cells are strict xfails in `tests/grid_xfail.toml`, one line each
+with what it waits on: when work makes a cell pass, delete its line. From
+`tests/`: `python grid_runner.py report` prints the counts from that file;
+`python grid_runner.py run --all --out /tmp/g.json` then `propose /tmp/g.json`
+lists cells that changed.
 
 `pyproject.toml` and `uv.lock` are tracked, so a fresh clone is reproducible.
 

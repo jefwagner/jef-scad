@@ -326,7 +326,8 @@ fn boolean_core(
         .union(&ctx.solid_set_bbox(b))
         .diagonal()
         .max(crate::tolerance::MIN_SCALE);
-    let snap = 1e-6 * scene_scale;
+    let snap = crate::tolerance::VERTEX_SNAP_REL * scene_scale;
+    ctx.reference_length = ctx.reference_length.max(scene_scale);
 
     // 1. Edge-face crossings become vertices and split points.
     let a_edges = ctx.edges_of_set(a);
@@ -732,11 +733,24 @@ fn boolean_core(
         } else if matches!((op, aligned), (BoolOp::Difference, true)) {
             coincident_b.push(fb);
             coincident_a.push((fb, fa, aligned));
+        } else if op == BoolOp::Union
+            && aligned
+            && footprint_relation(&ctx, fa, fb) == Footprints::Touch
+            && (rim_lies_on(&ctx, fb, fa, snap) || rim_lies_on(&ctx, fa, fb, snap))
+        {
+            // Same-side coplanar faces that only touch, one filling a hole of the other
+            // (a peg's cap flush in the mouth of its hole): both stay, and their
+            // coincident rims become one edge between them.
+            if rim_lies_on(&ctx, fb, fa, snap) {
+                weld_equal_rims(&mut ctx, fa, fb, snap, true)?;
+            } else {
+                weld_equal_rims(&mut ctx, fb, fa, snap, true)?;
+            }
         } else if let Some((rule, skip, weld)) =
             curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
         {
             if weld {
-                weld_equal_rims(&mut ctx, fa, fb, snap)?;
+                weld_equal_rims(&mut ctx, fa, fb, snap, false)?;
             }
             overlap_rules.push(rule);
             skipped.extend(skip);
@@ -1175,13 +1189,20 @@ fn edge_face_intersections(
                 continue;
             };
             let n = plane.normal();
-            let f = |t: f64| n.dot(curve.eval(t) - plane.p0);
+            // A distance within rounding of the plane is zero: an edge lying in the
+            // plane (a cap's rim on the coplanar face of the other operand, in a rotated
+            // frame) would otherwise cross it at every sign flip of the noise.
+            let band = 1e-10 * curve.bbox().diagonal().max(crate::tolerance::MIN_SCALE);
+            let f = |t: f64| {
+                let d = n.dot(curve.eval(t) - plane.p0);
+                if d.abs() <= band { 0.0 } else { d }
+            };
             let mut ts = Vec::new();
             match curve {
                 Curve3::Line(_) => {
                     let f0 = f(e.t0);
                     let f1 = f(e.t1);
-                    if (f0 > 0.0) != (f1 > 0.0) {
+                    if f0 != 0.0 && f1 != 0.0 && (f0 > 0.0) != (f1 > 0.0) {
                         let t = e.t0 + (e.t1 - e.t0) * (f0 / (f0 - f1));
                         ts.push(t);
                     }
@@ -2324,7 +2345,7 @@ fn plane_cylinder_cuts(
         t0,
         t1,
     };
-    if !section_inside_plane_face(ctx, fp, &curve) {
+    if !section_inside_plane_face(ctx, fp, &curve, snap) {
         return Ok(false);
     }
     // A section exactly on the top/bottom rim is not a transversal cut: the
@@ -2375,7 +2396,13 @@ fn plane_cylinder_cuts(
                     }),
                     _ => None,
                 };
-                attach_ssi_pcurve(ctx, fp, eid, own.unwrap_or(curve), cuts)?;
+                // A plane face with a rim of its own along this curve (a peg's cap
+                // flush in the mouth of its hole) keeps it: the two coincident rims
+                // are welded when the faces are resolved, not joined by a second
+                // trace on one face.
+                if !face_has_edge_like(ctx, fp, eid, snap) {
+                    attach_ssi_pcurve(ctx, fp, eid, own.unwrap_or(curve), cuts)?;
+                }
                 return Ok(true);
             }
         }
@@ -2396,21 +2423,44 @@ fn plane_cylinder_cuts(
 /// whole arcs; they are only valid when the plane face contains them. Otherwise
 /// the section has to be clipped to the face (a tool wall smaller than the
 /// section), which the numeric marcher does.
-fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3) -> bool {
+fn section_inside_plane_face(ctx: &Context, fp: FaceId, curve: &SsiCurve3, snap: f64) -> bool {
     let surface = ctx.surface(ctx.face(fp).surface);
     for k in 0..=32 {
         let t = curve.t0 + (curve.t1 - curve.t0) * k as f64 / 32.0;
-        let Some(uv) = surface.project_uv(curve.eval(t)) else {
+        let p = curve.eval(t);
+        let Some(uv) = surface.project_uv(p) else {
             return false;
         };
+        // A section along the face's own rim (a cap of the same radius as the
+        // cylinder) lies on the boundary only up to rounding: in a rotated frame its
+        // samples fall either side of it. Within the snap of the boundary is on it.
         if !matches!(
             crate::brep::point_in_face(ctx, fp, uv, &ctx.tolerance),
             Containment::Inside | Containment::OnBoundary
-        ) {
+        ) && !near_face_boundary(ctx, fp, p, snap)
+        {
             return false;
         }
     }
     true
+}
+
+/// Whether `p` lies within `snap` of an edge of the face `f`.
+fn near_face_boundary(ctx: &Context, f: FaceId, p: Point3, snap: f64) -> bool {
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            let e = *ctx.edge(ctx.coedge(c).edge);
+            if e.v0 == e.v1 {
+                return false;
+            }
+            let curve = ctx.curve3(e.curve);
+            let (t, _) = curve.closest_point(p);
+            let t = t.clamp(e.t0.min(e.t1), e.t0.max(e.t1));
+            curve.eval(t).distance(p) <= snap
+        })
 }
 
 /// Plane parallel to the cylinder's axis. A true plane face goes through the
@@ -5746,9 +5796,23 @@ fn footprint_relation(ctx: &Context, fa: FaceId, fb: FaceId) -> Footprints {
     let (b_none_out, b_any_in) = points_vs_face(ctx, &pb, fa);
     let (a_none_out, a_any_in) = points_vs_face(ctx, &pa, fb);
     // fb inside fa: every fb boundary point is in fa and fa's boundary does not
-    // run through fb's interior (it could, around a hole of fa inside fb).
-    let b_in_a = b_none_out && !a_any_in;
-    let a_in_b = a_none_out && !b_any_in;
+    // run through fb's interior (it could, around a hole of fa inside fb). When all of
+    // fb's boundary lies *on* fa's boundary, that says nothing: fb may fill a hole of fa
+    // (a peg's cap flush in the mouth of its hole) as well as cover fa. Then a point
+    // inside fb decides.
+    let interior_inside = |f: FaceId, other: FaceId| -> bool {
+        let contours = face_uv_contours(ctx, f);
+        let Some((outer, holes)) = contours.split_first() else {
+            return true;
+        };
+        let Some(sample) = sample_region(outer, holes) else {
+            return true;
+        };
+        let p = surface_point(ctx, f, sample);
+        points_vs_face(ctx, &[p], other).1
+    };
+    let b_in_a = b_none_out && !a_any_in && (b_any_in || interior_inside(fb, fa));
+    let a_in_b = a_none_out && !b_any_in && (a_any_in || interior_inside(fa, fb));
     match (b_in_a, a_in_b) {
         (true, true) => Footprints::Equal,
         (true, false) => Footprints::BInA,
@@ -5952,7 +6016,29 @@ fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Optio
 /// (its wall) now uses the matching edge of `fa`, with a trace recomputed in
 /// the edge's own parameter. Both caps are about to be dropped, so the walls of
 /// the two solids must share these edges.
-fn weld_equal_rims(ctx: &mut Context, fa: FaceId, fb: FaceId, snap: f64) -> Result<()> {
+/// Whether every edge of `f`'s loops has a coincident twin (same ends, same middle)
+/// among the edges of `other`'s loops.
+fn rim_lies_on(ctx: &Context, f: FaceId, other: FaceId, snap: f64) -> bool {
+    let face = ctx.face(f);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .all(|&c| {
+            let e = ctx.coedge(c).edge;
+            face_has_edge(ctx, other, e) || face_has_edge_like(ctx, other, e, snap)
+        })
+}
+
+/// Weld `fb`'s rim edges onto their coincident twins in `fa`'s loops: the other faces
+/// using them (the walls) are re-pointed to `fa`'s edges, and so is `fb` itself when
+/// `keep_b` (it stays in the result beside `fa`; otherwise it is dropped whole).
+fn weld_equal_rims(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    snap: f64,
+    keep_b: bool,
+) -> Result<()> {
     let rim = |ctx: &Context, f: FaceId| -> Vec<EdgeId> {
         let face = ctx.face(f);
         let mut out = Vec::new();
@@ -6015,7 +6101,7 @@ fn weld_equal_rims(ctx: &mut Context, fa: FaceId, fb: FaceId, snap: f64) -> Resu
             let Some(face) = ctx.face_of_loop(lid) else {
                 continue;
             };
-            if face == fb || face == fa {
+            if (face == fb && !keep_b) || face == fa {
                 continue;
             }
             for &cid in &l.coedges {
@@ -6952,6 +7038,31 @@ mod tests {
         let ma = ctx.import_context(&a.0);
         let mb = ctx.import_context(&b.0);
         (ctx, ma.solid_set(a.1), mb.solid_set(b.1))
+    }
+
+    #[test]
+    fn the_reference_length_follows_the_booleans_imports_and_transforms() {
+        // a 20-cube minus a box reaching z = 20 + 10: the scene is [0, 20]^2 x [0, 30]
+        let (ctx, a, b) = merged_cube_box((5.0, 5.0, 20.0), Mat4::translation(0.0, 0.0, 10.0));
+        assert_eq!(ctx.reference_length, 0.0);
+        let (ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+        let scene = (20.0f64 * 20.0 + 20.0 * 20.0 + 30.0 * 30.0).sqrt();
+        assert!((ctx.reference_length - scene).abs() <= 1e-12 * scene);
+        // the result's own box is smaller; the snap length keeps the scene's
+        assert!(ctx.solid_set_bbox(set).diagonal() < scene);
+        assert!((ctx.vertex_snap_length(set) - 1e-6 * scene).abs() <= 1e-18 * scene);
+        // an import keeps the larger reference
+        let mut outer = Context::new(Tolerance::default());
+        let map = outer.import_context(&ctx);
+        assert_eq!(outer.reference_length, ctx.reference_length);
+        // a uniform scale scales it; a rotation keeps it
+        let set = map.solid_set(set);
+        outer
+            .transform_set(set, &Mat4::scaling(2.0, 2.0, 2.0))
+            .unwrap();
+        assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
+        outer.transform_set(set, &Mat4::rotation_z(0.4)).unwrap();
+        assert!((outer.reference_length - 2.0 * scene).abs() <= 1e-12 * scene);
     }
 
     #[test]

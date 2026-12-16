@@ -7,7 +7,7 @@ use crate::color::Color;
 use crate::error::{JefscadError, Result, topology};
 use crate::geom::{Curve2, Curve3, Surface};
 use crate::linalg::{Aabb, Point2, Point3};
-use crate::tolerance::{TANGENT_ANGLE_EPS, Tolerance};
+use crate::tolerance::{TANGENT_ANGLE_EPS, Tolerance, VERTEX_SNAP_REL};
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -217,6 +217,10 @@ impl IdMap {
 #[derive(Clone, Debug)]
 pub struct Context {
     pub tolerance: Tolerance,
+    /// The largest reference length a boolean that built this model snapped its vertices
+    /// against (the diagonal of its operands' bounding box), carried through imports and
+    /// scaled by transforms; 0 when no boolean has run. `vertex_snap_length` reads it.
+    pub reference_length: f64,
     vertices: Arena<Vertex>,
     edges: Arena<Edge>,
     coedges: Arena<CoEdge>,
@@ -245,6 +249,7 @@ impl Context {
     pub fn new(tolerance: Tolerance) -> Self {
         Self {
             tolerance,
+            reference_length: 0.0,
             vertices: Arena::default(),
             edges: Arena::default(),
             coedges: Arena::default(),
@@ -380,6 +385,7 @@ impl Context {
     /// Used to put boolean operands into one working context.
     pub fn import_context(&mut self, src: &Context) -> IdMap {
         let mut map = IdMap::default();
+        self.reference_length = self.reference_length.max(src.reference_length);
         for s in src.surfaces.iter() {
             map.surface.push(self.add_surface(*s));
         }
@@ -997,6 +1003,15 @@ impl Context {
     }
 
     /// Bounding box of a solid set, from its vertices.
+    /// How far a vertex of `set` may be from the exact point it stands for: the kernel's
+    /// vertex snap, `VERTEX_SNAP_REL` times its reference length. That is the largest
+    /// reference length of the booleans that built the model, and at least the set's own
+    /// diagonal (the reference a boolean on it would use; a primitive's vertices are exact).
+    pub fn vertex_snap_length(&self, set: SolidSetId) -> f64 {
+        let diag = self.solid_set_bbox(set).diagonal();
+        VERTEX_SNAP_REL * self.reference_length.max(diag)
+    }
+
     pub fn solid_set_bbox(&self, set: SolidSetId) -> Aabb {
         let mut b = Aabb::empty();
         for &sid in &self.solid_set(set).solids {

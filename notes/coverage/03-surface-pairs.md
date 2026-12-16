@@ -33,9 +33,9 @@ whose directions cross is still ❌. Cells with ❌ in the EX rows fall through 
 | S-PL-CY-O | plane–cylinder, oblique/perpendicular | ellipse / circle, clipped to both faces, seam-split | A `plane_cylinder_cuts` | ✅ ✅scale | `test_plane_curved` (cyl-* cases, ×1e-3/1e3) |
 | S-PL-CY-P | plane ∥ cylinder axis | 2 rulings | A `parallel_plane_cylinder_cuts` | ✅ (✅scale except tangent 1e-3) | `test_plane_curved` cyl-side-segment-*, cyl-through-slab |
 | S-PL-CY-T | plane tangent to cylinder | line contact | A (tangent test) | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cyl-tangent-box` |
-| S-PL-SP | plane–sphere | circle clipped to 4 faces | A `plane_sphere_ellipse` + `plane_ellipse_clipped_cuts` | ✅ ✅scale | `test_plane_curved` sph-* |
+| S-PL-SP | plane–sphere | circle clipped to 4 faces | A `plane_sphere_ellipse` + `plane_ellipse_clipped_cuts` | 🟡 ✅scale; fails in an oblique frame (grid 2026-12-15, `notes/grid-2026-12.md`) | `test_plane_curved` sph-*; ❌ `box:sphere:*:overlap:rotate`, `box:sphere:*:cross:rotate` (backlog G-1) |
 | S-PL-SP-T | plane tangent to sphere | point | — | ✅ difference above/below and point-contact union | `test_probes::plane-tangent-sphere-*` |
-| S-PL-CO-E | plane–cone, ellipse | ellipse | A `plane_cone_ellipse` | ✅ ✅scale | `test_plane_curved` cone-perpendicular, -oblique-ellipse, -near-apex-cap |
+| S-PL-CO-E | plane–cone, ellipse | ellipse | A `plane_cone_ellipse` | 🟡 ✅scale; fails in an oblique frame and with the box across the cone (grid 2026-12-15, `notes/grid-2026-12.md`) | `test_plane_curved` cone-perpendicular, -oblique-ellipse, -near-apex-cap; ❌ `box:cone:*:overlap:rotate` (backlog G-1), `box:cone:*:cross:none` (G-2) |
 | S-PL-CO-H | plane–cone, hyperbola/parabola | hyperbola, parabola | N (falls to `numeric_ssi_cuts`) | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cone-parallel-hyperbola` |
 | S-PL-CO-A | plane through apex | 2 generator lines (or 1 / point) | A `plane_cone_apex_lines` | ✅ ✅scale 1e-3, 1e3 (state 6) | `test_plane_curved::cone-through-axis` |
 | S-PL-CO-2N | plane meeting both nappes | — | — | ➖ solids are a single nappe | — |
@@ -54,16 +54,16 @@ covers S-CY-CY-X, S-SP-CY-X, S-CO-CY-X, S-CY-CY-S).
 | S-SP-SP-L | sphere–sphere (analytic circle clipped to both faces) | `test_tier2::test_sphere_sphere_numeric_ssi_lens`, `test_scale_curved::sphere-lens`, `test_curved_curved::spheres-*` ✅scale 1e-6..1e6 | ✅ |
 | S-SP-SP-D | sphere minus sphere (generic) | `test_curved_pairs::sphere-minus-sphere` | ✅ |
 | S-SP-SP-S | sphere(5)−sphere(3)@(4,0,0) and diagonal (circle through a pole and a seam): difference, union, intersection | `test_curved_curved::spheres-5-3-*`, `test_scale_curved::spheres-5-3-symmetric` ✅scale | ✅ |
-| S-SP-CY-I | sphere ∩ cylinder through | `test_curved_pairs::sphere-cap-cylinder` | ✅ |
+| S-SP-CY-I | sphere ∩ cylinder through | `test_curved_pairs::sphere-cap-cylinder`; ❌ grid `sphere:cylinder:*:overlap:none`, equal radii offset sideways (backlog G-2) | 🟡 (grid 2026-12-15, `notes/grid-2026-12.md`) |
 | S-SP-CY-D | sphere − offset cylinder hole | `test_curved_pairs::sphere-minus-offset-hole` | ✅ |
 | S-SP-CY-X | sphere − crossing/offset cylinder (x, y, z axes, oblique, blind, through the centre, side clip; union, intersection) | `test_curved_curved::ball-*`, `test_curved_pairs::sphere-minus-crossing-cylinder` ✅×3 scales; ❌ when the section loop is tangent to a seam meridian (`ball-hole-z-tangent-to-seam`); tangent to the equator ✅ ×3 scales (`ball-hole-x-tangent-to-equator`, state 6) | ✅/🟡 |
 | S-CY-CY-P | cylinder − parallel cylinder (inside, off-axis, breaking out, rotated, blind, cavity; union, intersection) | `test_curved_curved::bar-*`, `test_curved_pairs::cylinder-minus-parallel-cylinder` ✅×3 scales, `test_scale_curved::bar-off-axis-bore` 1e-6..1e6 | ✅ |
 | S-CY-CY-X | cylinder − crossing cylinder (different radii) | `test_curved_pairs::cylinder-minus-crossing-cylinder` — passes since the arc bbox fix (`angle_in_range` for backward sweeps) and finer cap polygons; the earlier xfail was a symptom | ✅ |
 | S-CY-CY-S | Steinmetz (equal radii, crossing) | `test_curved::test_steinmetz_bicylinder_intersection`, `test_scale_curved::steinmetz` | ✅ (1e-6 truncated variant ❌ xfail) |
 | S-CY-CY-ST | tangent cylinders | external union/intersection/difference ✅; internal intersection ✅, difference and union ❌ (pinched, non-manifold result) | ✅/🟡 |
-| S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone` | ✅ |
-| S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone` | ✅ |
-| S-CO-CY-Z | cone − parallel-axis cylinder | `test_curved_curved::cone-bore-*`, `test_probes::cone-minus-cylinder-z` ✅×3 scales; ❌ when the tool's surface passes through or within ~2% of the cone height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`) | ✅/🟡 |
+| S-CO-SP | cone − sphere, sphere − cone | `test_probes::cone-minus-sphere`, `sphere-minus-cone`; ❌ grid `sphere:cone:*:overlap:none` (backlog G-2) | 🟡 (grid 2026-12-15, `notes/grid-2026-12.md`) |
+| S-CO-CO | cone − cone, cone ∩ inverted cone | `test_probes::cone-minus-cone`, `cone-meets-inverted-cone`; ✅ grid `cone:cone:*:overlap:none`; ❌ `cone:cone:*:overlap:rotate` (backlog G-1), `cone:rv-angled:intersection:cross:*` export (G-4) | 🟡 (grid 2026-12-15, `notes/grid-2026-12.md`) |
+| S-CO-CY-Z | cone − parallel-axis cylinder | `test_curved_curved::cone-bore-*`, `test_probes::cone-minus-cylinder-z` ✅×3 scales; ❌ when the tool's surface passes through or within ~2% of the cone height of the apex (`cone-bore-through-apex`, `cone-bore-beside-apex`); ❌ grid `cylinder:cone:*:overlap:none`, apex outside the cylinder (backlog G-2) | 🟡 (grid 2026-12-15, `notes/grid-2026-12.md`) |
 | S-CO-CY-X | cone − crossing cylinder | `test_probes::cone-minus-cylinder-x` (passes after the same fixes) | ✅ |
 | S-SP-SP-T | tangent spheres (internal, external) | `test_probes::sphere-in-sphere-internal-tangent`, `spheres-external-tangent-union` | ✅ |
 | S-CY-SP-T | tangent sphere/cylinder | — | ❓ not probed |

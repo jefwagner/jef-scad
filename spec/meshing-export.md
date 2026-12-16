@@ -270,8 +270,16 @@ Conventions that matter and were checked by an independent reader (`tests/step_r
   `ORIENTED_CLOSED_SHELL(.F.)`, as `BREP_WITH_VOIDS` requires.
 - Degenerate (zero-length) edges, a sphere pole or a cone apex, are not written: the loop closes at the
   shared vertex. A loop with nothing else is a `VERTEX_LOOP`. A seam is one edge used twice in one loop.
-- Reals always contain a `.`; the context's uncertainty is `1e-9` of the bounding-box diagonal; the
-  numbers are never scaled by `units`.
+- Reals always contain a `.`; the numbers are never scaled by `units`.
+- **Declared uncertainty.** The context's `UNCERTAINTY_MEASURE_WITH_UNIT` is the length the kernel
+  snaps vertices at, `U = 1e-6 x L` (`tolerance::VERTEX_SNAP_REL`), so every vertex in the file lies
+  within `U` of the exact curves and surfaces it stands on. `L`, the model's reference length, is the
+  largest reference length of the booleans that built it: each boolean snaps against the diagonal of
+  its two operands' bounding box (the box of their vertices). `L` is carried through imports and
+  scaled by transforms (by the similarity's scale, or a bound on the map's stretch, the Frobenius
+  norm, otherwise), and is never less than the exported set's own diagonal: a model built by no
+  boolean declares `1e-6` of its diagonal. `U` is never less than twice the fit tolerance (below). It
+  is not the result's own diagonal: a small part cut by a large tool declares the tool's scene.
 
 #### Numeric intersection edges
 
@@ -292,19 +300,25 @@ only (`src/curvefit.rs`):
   edge's vertices onto the exact curve. The fit starts from 9 points, equally spaced in the
   curve's parameter. It is then refined: every span that misses the tolerance gets the exact
   point at its middle parameter, and the interpolation is solved again.
-- **Tolerance rule.** Let `U` be the declared uncertainty (`UNCERTAINTY_MEASURE_WITH_UNIT`,
-  `1e-9` of the bounding-box diagonal). At 15 samples inside every span (16 sub-intervals),
-  checked at export time, the B-spline MUST be within `U / 2` of both surfaces and of the
-  exact curve. The distance to the curve is how far the marcher's Newton correction moves
-  the sample. The other half of `U` is left for the stretch between samples. A fit that
-  would need more than 1000 control points, or a sample that can't be projected onto the
-  curve (the surfaces are tangent there), is a named `Unsupported` error naming the edge's
-  surfaces and end points. The tolerance is never loosened to make a fit pass.
-- **Vertices.** The kernel places vertices to its snap tolerance, not to `U`. A vertex
-  where a cut meets a seam can be about `1e-9` of the part's size off one surface. So the
-  B-spline ends at the vertex's projection onto the exact curve, not at the vertex. The
-  vertex MUST be within `1e-6` of the bounding-box diagonal (the kernel's snap, relative)
-  of that projection, or the export is a named error.
+- **Tolerance rule.** The fit tolerance `F` is half of `1e-9` of the bounding-box
+  diagonal of the exported set; it MUST be at most `U / 2` (`U`, the declared uncertainty,
+  above), which holds because `U` is at least `1e-6` of the diagonal. At 15 samples inside
+  every span (16 sub-intervals), checked at export time, the B-spline MUST be within `F` of
+  both surfaces and of the exact curve. The distance to the curve is how far the marcher's
+  Newton correction moves the sample. A reader checking the curve allows `2F` (`1e-9` of the
+  diagonal), the other half being left for the stretch between samples. A fit that would
+  need more than 1000 control points, or a sample that can't be projected onto the curve
+  (the surfaces are tangent there), is a named `Unsupported` error naming the edge's
+  surfaces and end points. The tolerance is never loosened to make a fit pass. The fitted
+  curve is held to `F`, not `U`: the file's curves are as accurate as before the
+  uncertainty followed the vertices.
+- **Vertices.** The kernel places vertices to its snap, `U`, not to `F`. A vertex where a
+  cut meets a seam can be a few times `F` off one surface (measured: 3.2e-9 off the
+  cylinder in a unit sphere minus a crossing cylinder, against `F` = 1.5e-9). So the
+  B-spline ends at the vertex's projection onto the exact curve, not at the vertex, and
+  stays within `F` of both surfaces to its ends. The vertex MUST be within `U` of that
+  projection, or the export is a named error. Every check of a *vertex* against a curve or
+  surface (here, and in `tests/step_reader.py`) uses `U`; checks of the curve use `F`.
 
 ### 6.3 Readers (for tests)
 

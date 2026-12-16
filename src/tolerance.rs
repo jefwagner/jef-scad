@@ -8,6 +8,12 @@ use crate::linalg::Point3;
 /// This is a continuity tolerance, not a display or mesh-quality threshold.
 pub const TANGENT_ANGLE_EPS: f64 = 1e-7;
 
+/// The distance a boolean snaps vertices together at, relative to its reference length
+/// (the diagonal of its two operands' bounding box). A vertex a boolean places can be this
+/// far from the exact point it stands for, so it is also what a STEP file declares as its
+/// uncertainty (`Context::vertex_snap_length`, `meshing-export.md` §6.4).
+pub const VERTEX_SNAP_REL: f64 = 1e-6;
+
 /// Floor for a *length scale* used to build a relative tolerance.
 ///
 /// It exists only to keep a degenerate (zero-extent) scale from collapsing a

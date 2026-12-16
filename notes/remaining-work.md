@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-15, after the run `agent/2026-12-15-intersection-curve-export`
+Last updated: 2026-12-15, after the run `agent/2026-12-15-geometry-grid`
+(R4, R5, order item 3: the geometry grid measured, R4's coincident cases pinned, and
+the declared STEP uncertainty set to the kernel's vertex snap: `notes/grid-2026-12.md`,
+`notes/unsupervised-2026-12-15-geometry-grid.md`); before that the same day, after the
+run `agent/2026-12-15-intersection-curve-export`
 (gap 5, order item 2: numeric edges export as `INTERSECTION_CURVE`s and OCP reads the
 whole STEP corpus: `notes/unsupervised-2026-12-15-intersection-curve-export.md`); before
 that the same day, R6 decided, the beta order set and OCP brought into
@@ -83,11 +87,15 @@ Requirements:
 - **R2.** A non-manifold-edge policy (order item 5), decided before the grid
   grades tangent placements.
 - **R3.** Tangency and degeneracy (order item 6), to the ≥95% bar.
-- **R4. New** — required coincident cases, union and A−B, 100%, each also
+- **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
   offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
   overlap). A pinned test.
-- **R5. New** — the geometry grid: one generated, parametrized test.
+- **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
+  `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
+  Today: clear overlaps in the matrix 526 of 1956 pass, other placements 50.3%;
+  every failure is pinned with what it waits on. The bars below are the beta's,
+  not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
     cubic).
@@ -155,32 +163,43 @@ release, above); items marked **[beta]** are needed for it.
 1. **Done** — OCP in the container, R6 decided (2026-12-15, Completed).
 2. **Done** — **STEP `INTERSECTION_CURVE` export,** and an OCP read-back of
    the STEP corpus (2026-12-15, Completed).
-3. **[beta: R5, R4]** **The geometry grid,** and the pinned coincident cases.
-   **Next.**
+3. **Done** — **the geometry grid,** and the pinned coincident cases
+   (2026-12-15, Completed).
 4. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
-   test, no publishing; LICENSE.
+   test, no publishing; LICENSE. **Next.**
 5. **[beta: R2]** **A non-manifold-edge policy:** jef chooses it in a pair
    session, then a goal. The 8 pinched-cylinder and touching-wedge xfails
    (state 1c). Deciding it also decides whether any input can fail with "open
    result" by design: today the only ones found are non-manifold results, so
    `test_boolean_errors`' "open result" case is skipped and its message is
    tested in Rust.
+   Grid: 35 cells pinned on R2 (`tests/grid_xfail.toml`).
 6. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
    tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
+   Grid: 73 cells pinned on R3 (equal radii, point or circle contact).
 7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
    named errors today (state 3).
+   Grid: 564 cells pinned on gap 1, 348 of them clear overlaps.
 8. **[beta: gap 2]** **A torus against a tilted plane** (may become the last
    step of 7).
+   Grid: 88 cells pinned on gap 2, 64 of them clear overlaps.
 9. **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
    ellipsoid.**
 10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
     the torus.**
+    Grid (items 9 and 10): 1384 cells pinned on gap 4, 492 of them clear
+    overlaps.
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8b]** **The release.**
 
 Items 2–4 may swap; 6–10 may be reordered once the grid shows where the
-failures are.
+failures are. The grid (2026-12-15) shows 526 clear overlaps in the matrix
+failing on kernel bugs no item above covers: backlog G-1 to G-5 ("open
+result", edge endpoints, cut pcurves off their domain, a cone × cone export,
+OCP's sphere volumes), plus 458 other-placement cells on G-6 and 42 on G-7.
+The beta's 100% bar for clear overlaps needs them: placing that work in the
+order is control's call (`notes/grid-2026-12.md`).
 
 After the beta, not ordered:
 
@@ -220,7 +239,9 @@ After the beta, not ordered:
 
 ### Kernel bugs found by the evaluation
 
-None open. Fixed 2026-12-14 (Completed): unions of mirrored primitives and
+Found by the geometry grid (2026-12-15): backlog G-1 to G-7, 1026 cells, with
+reproducers (`backlog.md`, "From the geometry-grid run";
+`notes/grid-2026-12.md`). Before that none were open. Fixed 2026-12-14 (Completed): unions of mirrored primitives and
 coincident unions in a rotated frame; the transform test's oracle no longer
 swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 2026-12-13: cubic Bézier signed area, "11" nesting, the mesher panic.
@@ -282,6 +303,31 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-15-geometry-grid` (2026-12-15), with evidence
+(`notes/unsupervised-2026-12-15-geometry-grid.md`, `notes/grid-2026-12.md`):
+
+- **The declared STEP uncertainty is the kernel's vertex snap:** 1e-6 of the
+  model's reference length (the boolean scene's diagonal, carried through
+  imports and transforms), never less than twice the fit tolerance; the
+  B-spline fit stays at half of 1e-9 of the diagonal. `spec/meshing-export.md`
+  §6.4, `notes/spec-decisions.md`; `tests/test_step_uncertainty.py`; the corpus
+  and intersection-curve files read back with unchanged volumes.
+- **R4, the pinned coincident cases:** `tests/test_coincident_r4.py`, 66 tests:
+  planar (same size, contained, offset, flush) and cylindrical (an equal-radius
+  peg in a hole, a partial coaxial overlap), union and A − B, in no frame, an
+  oblique rotation and a mirror, closed-form volumes from OCP's read-back and
+  the coincident-face rules probed by OCP's classifier. Three kernel fixes:
+  the peg's flush rim is welded; a section sample on a plane face's boundary
+  is accepted; a rim lying in a plane doesn't cross it.
+- **R5, the geometry grid** (order item 3): `tests/test_grid.py` with
+  `grid_cells.py`, `grid_runner.py` and the pinned failures in
+  `grid_xfail.toml`. 16 shapes, 4 ops, 7 placements, 3 transforms: 8388 cells,
+  each built in a worker subprocess, exported, read back by OCP and judged by
+  closed forms and inclusion–exclusion. `pytest` runs a 165-cell sample;
+  `pytest -m grid` runs all. No panic or crash; out-of-matrix cells all give
+  a named error or the right answer; 3170 failing cells pinned by what they
+  wait on (`notes/grid-2026-12.md`).
 
 Landed in the run `agent/2026-12-15-intersection-curve-export` (2026-12-15),
 with evidence (`notes/unsupervised-2026-12-15-intersection-curve-export.md`):

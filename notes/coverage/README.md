@@ -36,8 +36,19 @@ cell without a test reference; use ❓ instead. When a run's `goal.md` is
 drafted, list the cell IDs (e.g. `S-PL-CY`) it targets; the run report records
 which cells moved.
 
-Future automation (not done): tag tests with a cell ID (pytest marker) and
-generate the status column from a test run so it cannot go stale.
+**Measured source (2026-12-15): the geometry grid.** `tests/test_grid.py`
+enumerates shape × shape × op × placement × transform (8388 cells), reads every
+result back through OCP and pins each failing cell in `tests/grid_xfail.toml`
+with the order item or backlog entry it waits on and these tables' pair ids
+(`S-PL-SP`, `S-EX-CY`, …; placements as `X-KISS`, `X-COPL-C`, `X-COCY`,
+`X-IDEM`, `T-INNER`). Where a table's ✅ and the grid disagree, the grid wins:
+the rows it contradicted are marked 🟡 or ❌ with the failing cell
+(`notes/grid-2026-12.md`). To see a pair's state, grep the xfail file for its id;
+a cell not in it passes.
+
+Future automation (partly done by the grid): tag the hand-written tests with a
+cell ID (pytest marker) and generate the status column from a test run so it
+cannot go stale.
 
 ## Biggest gaps (2026-12-13, from `notes/state-2026-12.md`)
 

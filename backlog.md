@@ -79,25 +79,28 @@ Each has a minimal case. No kernel change was made in the evaluation
 OCP found nothing in jefscad's STEP files to fix (all 32 corpus parts at three scales
 are valid with exact volumes). What's here are the run's other findings.
 
-- [ ] **Kernel vertices are less accurate than the declared STEP uncertainty.**
-      Every file declares `1e-9` of the diagonal as its uncertainty. The kernel
-      snaps vertices at `1e-6` of the scene. Measured: in
+- [ ] **Place a vertex where three surfaces meet at their exact three-way
+      intersection.** A vertex where a cut meets a seam (or any edge where two
+      cuts meet a third surface) is snapped at the kernel's `1e-6` of the scene,
+      not solved on all three surfaces. Measured: in
       `js.difference(js.sphere(1.0), <cylinder r 0.4 along x through y=0.3>)`
-      (`test_step_intersection_curves.py`, sphere-minus-crossing-cylinder) the
-      vertex where the cut meets the sphere's seam, (−0.96437, 0, 0.26458), is
-      exactly on the sphere and the seam plane but 3.2e-9 off the cylinder. The
-      declared uncertainty there is 2.9e-9. It affects every edge kind at such a
-      vertex. The numeric fit works around it: its B-spline ends at the vertex's
-      projection on the curve, with the vertex allowed up to `1e-6` of the
-      diagonal away. OCP doesn't notice (its tolerance floor is 1e-7). Choose:
-      declare a looser uncertainty, or place seam vertices as exact three-way
-      intersections. jef's decision: the goal forbade changing the declared
-      value.
-- [ ] **The fit's vertex bound uses the result's diagonal; the kernel snaps
-      at the scene's.** A small result cut by a much larger tool could fail
-      the export with "vertex … off the curve" although the kernel is
-      consistent. Not observed: the probe (sphere minus a long thin crossing
-      cylinder) failed in the kernel first (next item).
+      (`test_step_intersection_curves.py`, sphere-minus-crossing-cylinder;
+      `test_step_uncertainty.py`) the vertex where the cut meets the sphere's
+      seam, (−0.96437, 0, 0.26458), is exactly on the sphere and the seam plane
+      but 3.2e-9 off the cylinder, against a fit tolerance of 1.5e-9 there. So
+      every STEP file declares the snap as its uncertainty (`U = 1e-6` of the
+      model's reference length, run `agent/2026-12-15-geometry-grid`, spec
+      `meshing-export.md` §6.4), three orders looser than its curves (`1e-9` of
+      the diagonal). The task: solve such a vertex as the intersection of its
+      three surfaces (Newton on the three implicit equations from the snapped
+      point), so it lies on all three within the fit tolerance; then the
+      declared uncertainty can be tightened back towards the curves'. OCP
+      doesn't notice today (its tolerance floor is 1e-7).
+- [x] **The fit's vertex bound uses the result's diagonal; the kernel snaps
+      at the scene's.** Closed 2026-12-15 (run `agent/2026-12-15-geometry-grid`):
+      the bound is now the declared uncertainty, the snap of the model's
+      reference length, which is the scene's. Was: a small result cut by a much
+      larger tool could fail the export with "vertex … off the curve".
 - [ ] **Sphere minus a long crossing cylinder fails in the kernel.**
       `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
       .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gives "boolean: cut pcurve
@@ -109,17 +112,78 @@ are valid with exact volumes). What's here are the run's other findings.
       (from (−1, 0, −0.6) to (1, 0, −0.6))". That is the bore's seam line.
       `test_step_intersection_curves.py` passes no mesh bounds to the reader
       for this reason.
-- [ ] **OCP moves sphere-face volumes by up to 6e-7** when a face's boundary
-      isn't an iso-line of the sphere, even with exact geometry: the
-      sphere–sphere lens reads 5.7e-7 under its closed form 5π/12, with
-      adaptive integration. The likely cause is OCP's pcurves, rebuilt by
-      projection. Writing pcurves would probably remove it. Not needed:
-      every bar is met.
+- [ ] **G-5. OCP moves sphere-face volumes** when a face's boundary isn't
+      an iso-line of the sphere, even with exact geometry. The
+      intersection-curve run measured 5.7e-7 (a lens under its closed form
+      5π/12). The geometry grid finds 2.8e-5 of the lens (1.1e-5 of the
+      operands, over the 1e-6 bar): `sphere:sphere:*:overlap:none|rotate`,
+      two radius-0.5 spheres 0.4218 apart, read 0.2119702 against the closed
+      form 0.2119761 (24 cells, also with `rv-arc-on`). Not the kernel: every
+      vertex lies on both spheres and the cut plane to 1e-16, OCP's own
+      `BRepAlgoAPI_Common` of the same spheres reads 1e-10 off, the declared
+      uncertainty makes no difference, and the same lens built along a
+      sphere's pole axis reads exactly. OCP rebuilds the pcurves by
+      projection; the cut circle passes 0.0128 from sphere A's pole, and the
+      projected B-spline pcurves stray up to 1.7e-3 from the circle
+      (`ShapeFix_Edge.FixAddPCurve` at 1e-12 gives the same). Writing pcurves
+      (`SURFACE_CURVE` / `PCURVE`) in the STEP file would probably remove it,
+      and help any reader. Pinned as wrong volumes in `tests/grid_xfail.toml`.
 - [ ] **This OCP build can't turn shape healing off on read**
       (`STEPControl_Reader.GetShapeProcessFlags` returns an unbound
       `std::bitset`). So "OCP accepts the file" is checked as no load or
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
+
+## From the geometry-grid run (2026-12-15)
+
+Found by the geometry grid (R5): `tests/test_grid.py`, the pinned cells in
+`tests/grid_xfail.toml`, the report in `notes/grid-2026-12.md`. Each entry
+cites its cells by the reason's tag (`backlog G-n`); counts are of cells in
+the full grid. Reproduce one group with
+`python tests/grid_runner.py run --groups <A:B:placement:transform> --out /tmp/g.json`
+from `tests/`. Fixing these is not in the grid run's scope (decision 1 of
+its goal). G-5 is above, with the OCP entries it extends.
+
+- [ ] **G-1. "open result" on a clear overlap** (265 cells, every one a
+      named `RuntimeError`, mostly "edge has 1 coedges"). Most only under
+      the oblique rotation, in pairs that pass without it: box × sphere,
+      box × cone, sphere × cylinder, cone × cone, cylinder × cone
+      (`box:sphere:intersection:overlap:rotate`). Without a transform:
+      quadratic or cubic extrusions against a plane or a cylinder across
+      their walls (`box:ex-quad:*:cross:none`, `cylinder:ex-quad:*:overlap:none`,
+      `ex-quad:ex-quad:*:overlap:none`), cone × tube or puck
+      (`cone:rv-par:*:overlap:none`), puck × puck crossing
+      (`rv-perp:rv-perp:*:cross:none`). Three cells whose only successful op
+      can't be cross-checked are pinned here too ("unverified").
+- [ ] **G-2. "edge endpoints do not match its vertices"** on a clear
+      overlap (99 cells): numeric curved × curved sections (sphere ×
+      cylinder, sphere × cone, cylinder × cone, frustum × frustum,
+      `sphere:cylinder:intersection:overlap:none`) and a plane across a cone
+      or a puck's rim (`box:cone:*:cross:none`, `ex-line:rv-par:*:cross:none`).
+- [ ] **G-3. "cut pcurve leaves its face uv domain"** on a clear overlap
+      (136 cells): a cylinder or tube crossing a tube or frustum
+      (`cylinder:rv-par:a-b:cross:none`), quadratic or cubic extrusions
+      against each other or a tube (`ex-cubic:ex-cubic:*:overlap:none`). The
+      same message as "Sphere minus a long crossing cylinder" above.
+- [ ] **G-4. A cone × cone numeric curve fails STEP export**
+      (`cone:rv-angled:intersection:cross:none|rotate`, 2 cells): "it
+      doesn't lie between faces on two distinct surfaces". The boolean
+      compiles; the export can't name the curve's two surfaces.
+- [ ] **G-6. Flush or stacked faces with curved outlines** (458 cells, in
+      the coincident and touch placements): "cut pcurve leaves its face uv
+      domain" (356), "open result: edge has 1 coedges" (90), and a few
+      "classification sample lies on the other solid's boundary",
+      "Difference had no effect", "coedge pcurve is inconsistent". Bottoms
+      flush (`box:ex-cubic:a-b:coincident:none`,
+      `cylinder:cylinder:*:coincident:none`) or one shape stacked on the other
+      (`cylinder:ex-arc:union:touch:none`, `ex-line:ex-quad:*:touch:none`).
+      R4's cases (boxes, the peg in a hole) pass; these are coplanar faces
+      whose outlines are curves, offset (X-COPL-C).
+- [ ] **G-7. Coincident quadratic or cubic walls** (42 cells): a quadratic
+      or cubic extrusion against itself (`ex-quad:ex-quad:union:same:none`)
+      or stacked on itself, whose walls lie on one surface, gives the named
+      error "coincident walls with curved profiles are not implemented". Arc
+      walls work.
 
 ## Test gaps
 

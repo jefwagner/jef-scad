@@ -632,6 +632,13 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
     total_volume = 0.0
     all_points = []
     planar_only = True
+    # the declared uncertainty: how far a vertex may be from its edge's curve and its
+    # faces' surfaces (the kernel's vertex snap, `meshing-export.md` §6.4)
+    unc = step.of_type("UNCERTAINTY_MEASURE_WITH_UNIT")
+    uncertainty = float(unc[0].args[0].args[0]) if unc else None
+
+    def vertex_tolerance(p):
+        return uncertainty if uncertainty is not None else max(1.0, norm(p)) * 1e-6
 
     def shells_of(e):
         if "BREP_WITH_VOIDS" in e.types():
@@ -719,12 +726,12 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                         for vr in (edge_ent.args[1], edge_ent.args[2]):
                             vp = geo.vertex(vr)
                             vd = geo.surface_distance(surf, vp)
-                            if vd > max(1.0, norm(vp)) * 1e-6 and surf[0] != "extrusion":
+                            if vd > vertex_tolerance(vp) and surf[0] != "extrusion":
                                 add_problem(
                                     f"face #{face.n}: vertex #{vr.n} is {vd:.3g} off its {surf[0]}"
                                 )
                             ends = (pp[0], pp[-1])
-                            if min(dist(vp, q) for q in ends) > max(1.0, norm(vp)) * 1e-6:
+                            if min(dist(vp, q) for q in ends) > vertex_tolerance(vp):
                                 add_problem(f"edge #{eref.n}: vertex #{vr.n} is off the edge curve")
                         for p in pp:
                             d = geo.surface_distance(surf, p)
@@ -784,9 +791,14 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                     add_problem(f"shell #{shell.n}: edge #{en} used {uses}")
 
     # intersection curves: `.CURVE_3D.`, the two surfaces of the faces the edge joins, and
-    # the B-spline within the file's declared uncertainty of both at dense samples
-    unc = step.of_type("UNCERTAINTY_MEASURE_WITH_UNIT")
-    uncertainty = float(unc[0].args[0].args[0]) if unc else None
+    # the B-spline within the fit tolerance of both at dense samples: 1e-9 of the part's
+    # diagonal (its edges' extent), twice what the exporter fits to
+    if all_points:
+        lo = tuple(min(p[i] for p in all_points) for i in range(3))
+        hi = tuple(max(p[i] for p in all_points) for i in range(3))
+        fit_tolerance = 1e-9 * dist(lo, hi)
+    else:
+        fit_tolerance = 0.0
     for edge in step.of_type("EDGE_CURVE"):
         ic = step.get(edge.args[3])
         if ic.type != "INTERSECTION_CURVE":
@@ -824,8 +836,8 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
             for k in range(17):
                 p = _de_boor(deg, pts, knots, a + (b - a) * k / 16)
                 worst = max(worst, max(geo.surface_distance(sf, p) for sf in surfs))
-        if worst > uncertainty:
-            add_problem(f"{where}: the B-spline is {worst:.3g} off a surface, beyond {uncertainty:.3g}")
+        if worst > fit_tolerance:
+            add_problem(f"{where}: the B-spline is {worst:.3g} off a surface, beyond {fit_tolerance:.3g}")
 
     if kernel_faces is not None:
         if len(step_faces) != len(kernel_faces):

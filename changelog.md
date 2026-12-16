@@ -3,6 +3,35 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-15 — The geometry grid (R5), R4's coincident cases, the STEP uncertainty
+
+Goal: `goal-2026-12-15-geometry-grid.md` (control
+`dispatch/jefscad/goal-2026-12-15-geometry-grid.md`), an unsupervised run on
+`agent/2026-12-15-geometry-grid`
+(`notes/unsupervised-2026-12-15-geometry-grid.md`). Roadmap order item 3,
+beta requirements R4 and R5.
+
+- **The kernel is measured, not sampled.** One generated test enumerates
+  shape × shape × op × placement × transform (8388 cells), builds each in a
+  worker subprocess, reads its STEP back through OCP and checks the volume by
+  closed forms and inclusion–exclusion (`tests/test_grid.py`,
+  `notes/grid-2026-12.md`). No crash, panic or broken file; every
+  out-of-matrix cell gives a named error or the right answer. Clear overlaps
+  in the supported matrix pass 526 of 1956; the rest wait on gaps 1, 2 and 4
+  (904) or are kernel bugs with backlog entries G-1 to G-5 (526), several of
+  them in pairs the coverage tables marked done. The 3170 failing cells are
+  strict xfails in `tests/grid_xfail.toml`, one line each; `pytest` runs a
+  165-cell sample, `pytest -m grid` everything.
+- **R4's coincident cases pass:** planar and cylindrical, union and A − B,
+  plain, rotated and mirrored (`tests/test_coincident_r4.py`), after three
+  kernel fixes for a peg flush in its hole.
+- **STEP files declare the uncertainty the kernel delivers:** its vertex
+  snap, 1e-6 of the model's reference length, instead of 1e-9 of the result's
+  diagonal; the B-spline fit keeps its tolerance.
+- Checks: `cargo test` 248 passed / 2 ignored; clippy and fmt clean; `pytest`
+  2845 passed, 32 skipped, 93 xfailed, 1 xpassed (5:46); `pytest -m grid`
+  5218 passed, 3170 xfailed (5:01).
+
 ## 2026-12-15 — STEP `INTERSECTION_CURVE` export; OCP reads the whole corpus
 
 Goal: `goal-2026-12-15-intersection-curve-export.md` (control
