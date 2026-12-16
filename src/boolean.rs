@@ -3718,10 +3718,7 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
         .max(0.0)
         .sqrt();
     let center = sphere.center + n * signed;
-    let ref_dir = n
-        .cross(sphere.axis)
-        .normalize()
-        .or_else(|| n.cross(sphere.ref_dir).normalize())?;
+    let ref_dir = section_dir(n, sphere.axis, sphere.ref_dir)?;
     Some(Ellipse3 {
         center,
         normal: n,
@@ -3731,14 +3728,31 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
     })
 }
 
+/// A unit direction in the plane of normal `n`, for the section of a surface of
+/// revolution with `axis` and `ref_dir` (perpendicular unit vectors): `n x axis`,
+/// or `n x ref_dir` when the plane is (nearly) perpendicular to the axis.
+///
+/// "Nearly" is a relative test on `|n x axis|` (the sine of the angle between the
+/// normal and the axis), not a test for an exact zero: a plane perpendicular to an
+/// axis gives an exact zero only in a frame aligned with both. In any other frame
+/// (a rotated model) the cross product is rounding noise, and normalized it points
+/// anywhere, out of the plane too, so the section drifts off the plane by its
+/// radius times the noise's angle.
+fn section_dir(n: Point3, axis: Point3, ref_dir: Point3) -> Option<Point3> {
+    const MIN_SINE: f64 = 1e-3;
+    let c = n.cross(axis);
+    if c.length() >= MIN_SINE {
+        c.normalize()
+    } else {
+        n.cross(ref_dir).normalize()
+    }
+}
+
 fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
     let n = plane.normal();
     let k = cone.half_angle.tan();
     let fac = 1.0 + k * k;
-    let e1 = n
-        .cross(cone.axis)
-        .normalize()
-        .or_else(|| n.cross(cone.ref_dir).normalize())?;
+    let e1 = section_dir(n, cone.axis, cone.ref_dir)?;
     let e2 = n.cross(e1);
     let x0 = plane.p0 - cone.apex;
     let a1 = e1.dot(cone.axis);
@@ -7409,6 +7423,61 @@ mod tests {
         let e = plane_cone_ellipse(&plane, &cone).unwrap();
         assert!((e.a - 1.5).abs() < 1e-7 && (e.b - 1.5).abs() < 1e-7);
         assert!(e.a >= e.b);
+    }
+
+    /// A plane perpendicular to a sphere's or a cone's axis, in an oblique frame: the
+    /// normal and the axis are parallel only up to rounding, so `n x axis` is noise.
+    /// The section must still lie in the plane and on the surface (the grid's
+    /// `box:sphere:*:overlap:rotate`, backlog G-1).
+    #[test]
+    fn plane_sections_perpendicular_to_an_oblique_axis_stay_on_both_surfaces() {
+        let m = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        let (ex, ey, ez) = (m.axis_x(), m.axis_y(), m.axis_z());
+        let plane = Plane {
+            p0: m.transform_point(Point3::new(0.0, 0.0, 0.33)),
+            u_dir: ex,
+            v_dir: ey,
+        };
+        let n = plane.normal();
+        let sphere = crate::geom::Sphere {
+            center: m.transform_point(Point3::ZERO),
+            axis: ez,
+            ref_dir: ex,
+            radius: 0.5,
+        };
+        let cone = crate::geom::Cone {
+            apex: m.transform_point(Point3::new(0.0, 0.0, 1.0)),
+            axis: -ez,
+            ref_dir: ex,
+            half_angle: 0.4,
+        };
+        let e = plane_sphere_ellipse(&plane, &sphere).unwrap();
+        for k in 0..16 {
+            let p = e.eval(std::f64::consts::TAU * k as f64 / 16.0);
+            assert!(
+                (p - plane.p0).dot(n).abs() < 1e-14,
+                "sphere section leaves the plane"
+            );
+            assert!(
+                (p.distance(sphere.center) - 0.5).abs() < 1e-14,
+                "and the sphere"
+            );
+        }
+        let e = plane_cone_ellipse(&plane, &cone).unwrap();
+        for k in 0..16 {
+            let p = e.eval(std::f64::consts::TAU * k as f64 / 16.0);
+            assert!(
+                (p - plane.p0).dot(n).abs() < 1e-14,
+                "cone section leaves the plane"
+            );
+            let q = p - cone.apex;
+            let along = q.dot(cone.axis);
+            let off = (q - cone.axis * along).length();
+            assert!(
+                (off - along * cone.half_angle.tan()).abs() < 1e-12,
+                "and the cone"
+            );
+        }
     }
 
     #[test]

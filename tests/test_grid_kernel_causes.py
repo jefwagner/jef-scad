@@ -1,0 +1,82 @@
+"""One focused case per kernel cause fixed from the geometry grid (backlog G-1 to G-3).
+
+Each case is the grid's minimal failing cell for that cause, built here outside the grid
+(``tests/grid_cells.py`` stays the grid's own). It is checked the way the grid checks a
+group (decision 7 of the 2026-12-15 geometry-grid goal), never with jefscad's own
+``volume()``: every op's result is exported to STEP and read back by OCP, valid, with the
+kernel's solid count, and each op's estimate of vol(A n B) (the intersection itself,
+A + B - union, A - (A - B), B - (B - A)) is held to the others within 1e-6 of the larger
+operand's volume, 1e-5 when the file carries an ``INTERSECTION_CURVE``; to a closed form
+too when there is one. A and B's volumes are closed forms.
+"""
+
+import math
+
+import pytest
+
+OCP = pytest.importorskip("OCP")
+
+import jefscad as js  # noqa: E402
+from ocp_support import is_valid, read_step  # noqa: E402
+
+PI = math.pi
+OBLIQUE = ((1.0, 2.0, 3.0), 0.7)  # the grid's "rotate" transform
+
+
+def oblique(node):
+    return node.rotate(*OBLIQUE)
+
+
+def check_ops(a, b, va, vb, closed_form=None, tmp_path=None):
+    """Run the four ops of A and B and hold their estimates of vol(A n B) together."""
+    ops = {
+        "intersection": lambda: js.intersection(a(), b()),
+        "union": lambda: js.union(a(), b()),
+        "a-b": lambda: js.difference(a(), b()),
+        "b-a": lambda: js.difference(b(), a()),
+    }
+    scale = max(va, vb)
+    est, bar = {}, {}
+    for name, fn in ops.items():
+        node = fn()
+        solids = node.num_solids()
+        if solids == 0:
+            volume, ic = 0.0, False
+        else:
+            path = tmp_path / f"{name}.step"
+            node.export_step(str(path))
+            ic = "INTERSECTION_CURVE" in path.read_text()
+            shape, ocp_solids, volume = read_step(path)
+            assert is_valid(shape), f"{name}: OCP finds the shape invalid"
+            assert ocp_solids == solids, f"{name}: OCP reads {ocp_solids} solids, the kernel {solids}"
+        est[name] = {"intersection": volume, "union": va + vb - volume, "a-b": va - volume, "b-a": vb - volume}[name]
+        bar[name] = (1e-5 if ic else 1e-6) * scale
+    for name, e in est.items():
+        if closed_form is not None:
+            assert abs(e - closed_form) <= bar[name], f"{name}: {e} vs the closed form {closed_form}"
+        for other, f in est.items():
+            assert abs(e - f) <= max(bar[name], bar[other]), f"{name} ({e}) vs {other} ({f})"
+
+
+def unit_box():
+    return js.cuboid(1.0, 1.0, 1.0).translate(-0.5, -0.5, -0.5)
+
+
+# ---------------------------------------------------------------- G-1, cause 1
+#
+# A plane perpendicular to a sphere's (or a cone's) axis cuts it in a circle whose
+# in-plane direction was `n x axis`, with a fallback only for an exact zero. In a frame
+# that isn't aligned with the axis the cross product is rounding noise, and normalized
+# it pointed out of the plane: the circle missed the box's edges by ~5e-6, its ends
+# didn't weld to the wall's sections, and the result was open
+# (``box:sphere:*:overlap:rotate``).
+
+
+def test_box_and_sphere_under_an_oblique_rotation(tmp_path):
+    check_ops(
+        lambda: oblique(unit_box()),
+        lambda: oblique(js.sphere(0.5).translate(0.31, 0.23, 0.17)),
+        1.0,
+        4.0 / 3.0 * PI * 0.125,
+        tmp_path=tmp_path,
+    )
