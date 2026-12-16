@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-16, after R2's policy decision):** the code is the
+**Status (2026-12-16, after R2's split):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 35k lines of Rust; `cargo test` 249 passed / 2 ignored,
-`pytest` 2873 passed, 32 skipped, 75 xfailed, 1 xpassed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
+`archive/v1`. About 35k lines of Rust; `cargo test` 250 passed / 2 ignored,
+`pytest` 2882 passed, 32 skipped, 73 xfailed, 1 xpassed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale of boxes and cylinders, STEP export, and booleans between
 parallel ruled walls work (`notes/state-2026-12.md`). **The dice MVP is
 print-ready:** every die of the standard set, d4–d20 and d100, regular and
@@ -48,15 +48,16 @@ uncertainty. **The geometry grid measures the kernel** (`tests/test_grid.py`,
 inclusion–exclusion. No crash or broken file; out-of-matrix cells all give a
 named error. Clear overlaps inside the beta's supported matrix pass 1028 of
 1956: 904 failures wait on gaps 1, 2 and 4, and 24 are OCP's sphere volumes
-(G-5). The kernel bugs G-1 to G-4 are fixed (2026-12-16, 576 more cells,
-5794 of 8388). Other placements pass 52.4%. Every failing cell is a strict xfail in
+(G-5). The kernel bugs G-1 to G-4 are fixed and R2's cells pass (2026-12-16:
+5817 of 8388). Other placements pass 53.0%. Every failing cell is a strict xfail in
 `tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
 (`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
 release"): a beta on PyPI, gated on R1–R8b; R1, R4, R5, R6 and gap 5 are done,
-and so are the grid's G-1 to G-4. R2's policy is decided (split touching
-results into manifold solids, with a named "non-manifold result" fallback;
-`spec/boolean-ops.md` §7.5). Next: the goal implementing it, then R3, the
-gaps, docs, CI wheels (R8a) and the release.
+and so are the grid's G-1 to G-4. R2 is partial: results that touch along a
+curve are split into manifold solids sharing geometry, not topology, with a
+named "non-manifold result" fallback (`spec/boolean-ops.md` §7.5); a face
+whose loops touch at a point is valid b-rep but doesn't mesh yet (backlog).
+Next: R2's last case or R3, the gaps, docs, CI wheels (R8a) and the release.
 
 ## System layout
 

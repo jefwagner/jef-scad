@@ -1,7 +1,12 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-16, after the run `agent/2026-12-16-grid-kernel-bugs`
+Last updated: 2026-12-16, after the run `agent/2026-12-16-r2-split`
+(order item 5, R2: non-manifold results split per §7.5; kinds 1–3 pass, all
+23 R2 grid cells pass; kind 4, loops touching at a point, is valid b-rep but
+doesn't mesh yet: `notes/unsupervised-2026-12-16-r2-split.md`); before that the
+same day, R2's policy decided (brief `brief-2026-12-16-r2-policy`); before that,
+after the run `agent/2026-12-16-grid-kernel-bugs`
 (order item 4: the grid's kernel bugs G-1 to G-4 fixed in eight commits, 576 more
 cells pass; the order renumbered:
 `notes/unsupervised-2026-12-16-grid-kernel-bugs.md`); before that, 2026-12-15, after
@@ -25,10 +30,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-16, r2-policy brief Part 1): `cargo test` 249 passed / 2
-ignored; `pytest` 2873 passed, 32 skipped, 75 xfailed, 1 xpassed (the
-roundoff-lucky `ell-tangent-top-0.001`, state 1a), 0 failed (~6.5 min);
-`pytest -m grid` 5794 passed, 2594 xfailed (~6 min).
+Baseline (2026-12-16, after the run `agent/2026-12-16-r2-split`): `cargo test`
+250 passed / 2 ignored; `pytest` 2882 passed, 32 skipped, 73 xfailed, 1 xpassed
+(the roundoff-lucky `ell-tangent-top-0.001`, state 1a), 0 failed (~6.5 min);
+`pytest -m grid` 5817 passed, 2571 xfailed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -90,11 +95,14 @@ Requirements:
 
 - **R1. Done** — coincident unions in a rotated or mirrored frame (Completed,
   run `agent/2026-12-14-coincident-unions`).
-- **R2. Policy decided 2026-12-16** (`spec/boolean-ops.md` §7.5, "Contact
-  made by the operation"; `notes/r2-non-manifold-options.md`): split into
-  manifold solids that share geometry, not topology, with a named
-  "non-manifold result" error where the faces can't be paired. Implementing
-  it is order item 5.
+- **R2. Partial, 2026-12-16** (run `agent/2026-12-16-r2-split`;
+  `spec/boolean-ops.md` §7.5, "Contact made by the operation";
+  `notes/r2-non-manifold-options.md`): results that touch along a curve are
+  split into manifold solids that share geometry, not topology, with a named
+  "non-manifold result" error where the faces can't be paired (none found).
+  Kinds 1–3 pass, with every grid cell R2 pinned. Left: kind 4, a face whose
+  loops touch at a point (`test_coincident[cylinder-in-cylinder-*]`, 6
+  xfails): valid b-rep, but the mesher can't triangulate it (backlog).
 - **R3.** Tangency and degeneracy (order item 6), to the ≥95% bar.
 - **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
@@ -103,7 +111,7 @@ Requirements:
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
   Today (2026-12-16): clear overlaps in the matrix 1028 of 1956 pass (1028 of
-  1052 without the gap cells), other placements 52.4%; every failure is
+  1052 without the gap cells), other placements 53.0%; every failure is
   pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
@@ -180,26 +188,18 @@ release, above); items marked **[beta]** are needed for it.
    2026-12-16; Completed). G-1, G-2, G-3 and G-4 reach 0 cells; G-5 (OCP's
    sphere volumes, 24 cells) is placed later, with the gap goals or the
    STEP pcurve work.
-5. **[beta: R2]** **Split non-manifold results (policy decided 2026-12-16;
-   the goal is next).**
-
-   The policy is §7.5, "Contact made by the operation": an edge used by 2k
-   faces becomes k edges, paired by radial order, and loops touching at a
-   point get coincident but distinct vertices. Where the pairing is
-   ambiguous, the named error "non-manifold result".
-
-   The goal must flip:
-   - the 16 X-COCY and 7 X-KISS grid cells pinned on R2;
-   - the 8 xfails: `cylinder-in-cylinder-{difference,union}` × 3 and the
-     `{cone,sphere}-x<0-1.83` sweep wedges.
-
-   It should also:
-   - replace `test_boolean_errors`' skipped "open result" case with a test of
-     the named error;
-   - add regression tests for kinds 1–4 of the options note.
-
-   The 7 X-COPL-C cells (curved coplanar patch, dimension 2) are not R2; the
-   goal re-tags them.
+5. **Partial** — **[beta: R2]** **split non-manifold results** (run
+   `agent/2026-12-16-r2-split`, 2026-12-16; Completed). Kinds 1–3 of
+   `notes/r2-non-manifold-options.md` pass: the 16 X-COCY and 7 X-KISS grid
+   cells, the two sweep wedges, and regression tests per kind
+   (`tests/test_r2_split.py`). The 7 X-COPL-C cells are re-tagged G-6. No
+   input found reaches the fallback; its message is tested in Rust, and
+   `test_boolean_errors`' "open result" case stays skipped with that reason.
+   Left, kind 4: `test_coincident[cylinder-in-cylinder-{difference,union}]`
+   × 3 give valid b-rep (OCP reads them back exactly) that the mesher can't
+   triangulate without a zero-area triangle. It needs either welding
+   coincident vertices in the mesh or splitting the walls along their tangent
+   line (R3): backlog, "From the R2 split run".
 6. **[beta: R3]** **Tangency and degeneracy:** the tool through a cone's apex
    (3 scales), the tangent-ellipse and torus-equator xfails, and the two
    extreme-scale xfails (state 1c). Tangent-to-seam and beside-apex pass
@@ -289,8 +289,10 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 - **Partial — curved × curved (numeric):** everyday positions pass at three
   scales; open is a tool through a cone's apex (state 1c, 3). A section
   tangent to a sphere's seam and a tool beside the apex pass since 2026-12-16.
-- **Decided, not implemented — non-manifold results: split (§7.5; order item 5):** internally tangent cylinders (pinched
-  cap) and sweep wedges touching along the axis (state 1c).
+- **Partial — non-manifold results: split (§7.5; order item 5):** sweep
+  wedges touching along the axis and every R2 grid cell pass (2026-12-16);
+  internally tangent cylinders (pinched cap, kind 4) are valid b-rep but don't
+  mesh (state 1c).
 - **Partial — degeneracy coverage:** many tangent / pole / seam cases pass; 20
   of the 22 original xfails are this family, plus truncated Steinmetz at 1e-6
   and a cap loop at scale 1000 (state 1c, 3).
@@ -333,6 +335,16 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-16-r2-split` (2026-12-16), with evidence
+(`notes/unsupervised-2026-12-16-r2-split.md`, `tests/test_r2_split.py`):
+
+- **R2's split, kinds 1–3 (order item 5, partial):** an edge used by 2k faces
+  is split into k edges at reassembly, paired by the faces' radial order (a
+  second-order step into each face where they're tangent), with vertices
+  split per fan; loops that touch get distinct vertices, and the mesher
+  accepts segments meeting at coincident vertices. 23 grid cells pass (5794 →
+  5817), none regress; the two sweep wedges pass; 9 new tests.
 
 Landed in the run `agent/2026-12-16-grid-kernel-bugs` (2026-12-16), with
 evidence (`notes/unsupervised-2026-12-16-grid-kernel-bugs.md`,

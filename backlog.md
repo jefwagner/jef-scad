@@ -142,6 +142,27 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the R2 split run (2026-12-16)
+
+From `agent/2026-12-16-r2-split` (`notes/unsupervised-2026-12-16-r2-split.md`).
+
+- [ ] **R2 kind 4: a face whose loops touch at a point doesn't mesh.**
+      `difference(cyl(r 2, z 0..2), cyl(r 1, z -0.5..2.5, centre (0, 1)))`
+      and the union (`test_coincident[cylinder-in-cylinder-{difference,union}]`
+      × 3 scales, xfail). Since the R2 split each cap's two loops get a
+      vertex each at the touch (0, 2) and the b-rep is valid: OCP reads one
+      solid of volume 6π (9π for the union), and
+      `test_r2_split::test_kind4_*` checks that. `mesh()` fails ("mesh edge
+      … is on an open boundary", or "loops 0 and 1 intersect" where the
+      touch isn't a sample): the cap's crescent passes the touch twice,
+      through two distinct vertices, so its boundary has a zero-length edge
+      and a triangulation needs a zero-area triangle, which the mesher
+      drops. Two ways forward: weld coincident vertices in the mesh (a
+      single mesh vertex there has a manifold link: wall, cusp, wall, cusp),
+      a mesher change the run's goal didn't allow; or split the two walls
+      along their line of tangency (tangent surface intersection, R3), which
+      turns it into kind 2, whose figure-eight loop meshes.
+
 ## From the grid-kernel-bugs run (2026-12-16)
 
 Both made `pytest` fail on the run's branch; jef decided both on 2026-12-16
@@ -222,6 +243,13 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (`cylinder:ex-arc:union:touch:none`, `ex-line:ex-quad:*:touch:none`).
       R4's cases (boxes, the peg in a hole) pass; these are coplanar faces
       whose outlines are curves, offset (X-COPL-C).
+      Since 2026-12-16 (run `agent/2026-12-16-r2-split`) it also holds the
+      7 X-COPL-C cells that were pinned on R2, 461 cells in all:
+      `cylinder:ex-arc:intersection:coincident:*`,
+      `ex-arc:rv-par:a-b:coincident:*`,
+      `ex-arc:rv-perp:intersection:coincident:*`, "open result: edge has 3
+      coedges". They are a flush patch with a curved outline (dimension 2),
+      not a non-manifold contact (`notes/r2-non-manifold-options.md`).
 - [ ] **G-7. Coincident quadratic or cubic walls** (42 cells): a quadratic
       or cubic extrusion against itself (`ex-quad:ex-quad:union:same:none`)
       or stacked on itself, whose walls lie on one surface, gives the named
