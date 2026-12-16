@@ -115,3 +115,24 @@ def test_box_and_a_quadratic_extrusion_lying_across_it(tmp_path):
         outline_area(pillow()),
         tmp_path=tmp_path,
     )
+
+
+# ---------------------------------------------------------------- G-1, cause 3
+#
+# A flat face against an extrusion's wall: the cut is the profile's own curve, clipped
+# where it leaves either face. The clip finds that point by point-in-face, which tests
+# a curved boundary (a cylinder cap's rim) as a polygon, so the end sat up to the
+# polygon's sagitta (~2e-4 here) off the rim, where the ruling of the same wall
+# against the cylinder ends exactly: the two didn't weld and the result was open
+# (``cylinder:ex-quad:*:overlap:none``). The ends are now refined onto the exact
+# boundary edge, as for a conic.
+
+
+def test_cylinder_and_a_quadratic_extrusion_overlapping(tmp_path):
+    check_ops(
+        lambda: js.cylinder(radius=0.5, height=1.0).translate(0.0, 0.0, -0.5),
+        lambda: js.extrude(pillow(), 1.0).translate(0.0, 0.0, -0.5).translate(0.31, 0.23, 0.17),
+        PI * 0.25,
+        outline_area(pillow()),
+        tmp_path=tmp_path,
+    )

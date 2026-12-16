@@ -1618,6 +1618,37 @@ fn plane_extrusion_cuts(
     if let Some(a) = start {
         intervals.push((a, s1));
     }
+    // The crossings were found by point-in-face, which tests a curved boundary as a
+    // polygon: off the true crossing by up to its sagitta (~1e-4 on a cylinder's cap),
+    // and the other cut ending at the same boundary point (a ruling of the wall
+    // against the cylinder) is exact. Move each end onto the boundary edge it lies
+    // on, as `plane_ellipse_clipped_cuts` does for a conic.
+    let lin = |dq: Point2| {
+        let dp = ext.u_dir * dq.u + ext.v_dir * dq.v;
+        dp - ext.dir * (n.dot(dp) / c)
+    };
+    let size = {
+        let pts: Vec<Point3> = (0..=8)
+            .map(|k| p3_at(seg.eval(s0 + (s1 - s0) * k as f64 / 8.0)))
+            .collect();
+        crate::linalg::Aabb::from_points(&pts).diagonal()
+    };
+    let refine = |s: f64| {
+        refine_curve_to_boundary(
+            ctx,
+            &|s| p3_at(seg.eval(s)),
+            &|s| lin(seg.dt(s)),
+            s,
+            [fp, fe],
+            size,
+            0.05 * (s1 - s0),
+        )
+        .clamp(s0.min(s1), s0.max(s1))
+    };
+    let intervals: Vec<(f64, f64)> = intervals
+        .into_iter()
+        .map(|(a, b)| (refine(a), refine(b)))
+        .collect();
     for (a, b) in intervals {
         if (b - a).abs() <= 1e-12 {
             continue;
@@ -3073,8 +3104,31 @@ fn clip_ellipse_to_faces_with(
 /// boundary edge (Gauss-Newton on `E(t) - C(s)`); an endpoint that is not near
 /// any such edge (an arbitrary split of a full circle) is left alone.
 fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId; 2]) -> f64 {
-    let reach = 2e-3 * ellipse.a.max(ellipse.b);
-    let p = ellipse.eval(t);
+    refine_curve_to_boundary(
+        ctx,
+        &|t| ellipse.eval(t),
+        &|t| ellipse.dt(t),
+        t,
+        faces,
+        ellipse.a.max(ellipse.b),
+        0.05,
+    )
+}
+
+/// `refine_to_boundary` for any curve `eval(t)` with derivative `deriv(t)`: `size`
+/// is the curve's size (the reach and the miss scale with it) and `max_step` the
+/// largest parameter move accepted.
+fn refine_curve_to_boundary(
+    ctx: &Context,
+    eval: &dyn Fn(f64) -> Point3,
+    deriv: &dyn Fn(f64) -> Point3,
+    t: f64,
+    faces: [FaceId; 2],
+    size: f64,
+    max_step: f64,
+) -> f64 {
+    let reach = 2e-3 * size;
+    let p = eval(t);
     let mut best: Option<(Curve3, f64, f64)> = None;
     for f in faces {
         let face = ctx.face(f);
@@ -3102,8 +3156,8 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
     };
     let mut tt = t;
     for _ in 0..8 {
-        let f = ellipse.eval(tt) - curve.eval(s);
-        let (de, dc) = (ellipse.dt(tt), curve.dt(s));
+        let f = eval(tt) - curve.eval(s);
+        let (de, dc) = (deriv(tt), curve.dt(s));
         // Normal equations of J = [de, -dc].
         let a11 = de.dot(de);
         let a12 = -de.dot(dc);
@@ -3122,8 +3176,8 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
             break;
         }
     }
-    let miss = (ellipse.eval(tt) - curve.eval(s)).length();
-    if miss <= 1e-9 * ellipse.a.max(ellipse.b) && (tt - t).abs() <= 0.05 {
+    let miss = (eval(tt) - curve.eval(s)).length();
+    if miss <= 1e-9 * size && (tt - t).abs() <= max_step {
         tt
     } else {
         t
