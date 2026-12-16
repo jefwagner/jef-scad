@@ -165,3 +165,15 @@ Keep this file current if the spec changes before the run.
 
   Spec: `boolean-ops.md` §7.5, "Contact made by the operation". Not
   implemented yet: order item 5.
+- **R2's pairing rule (2026-12-16, run `agent/2026-12-16-r2-split`).** The
+  faces around an edge with 2k coedges are sorted by the angle of `n × t_c`
+  about the edge; with that direction a face's material lies toward
+  increasing angle exactly when its coedge is `Reverse`, so pairing needs no
+  material test: the orientations must alternate, and each `Reverse` pairs
+  with the next `Forward`. Vertices are split per fan of faces, not per pair,
+  because a fan is what a vertex's neighbourhood is: in a plate whose two
+  square holes meet at a corner, each material sector at the corner is
+  bounded by one edge of each hole, so the hole loop stays one figure eight
+  whose two visits to the corner get distinct vertices. Splitting that loop
+  per hole was tried and is wrong (it joins edges across sectors). Spec:
+  `boolean-ops.md` §7.5, "The pairing rule".

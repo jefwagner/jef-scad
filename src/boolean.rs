@@ -6849,6 +6849,242 @@ fn describe_bad_edge(ctx: &Context, edge: usize, users: &[FaceId], bad_count: us
     text
 }
 
+/// Angle below which two faces leave an edge in the same direction (radians).
+const RADIAL_TIE: f64 = 1e-6;
+
+/// The direction from an edge into a face at `p`, square to the edge's forward
+/// tangent `t`: `n × t_c`, with `n` the face's outward normal and `t_c` the
+/// coedge's direction of travel (spec `boolean-ops.md` §7.5).
+fn into_face_direction(
+    ctx: &Context,
+    face: FaceId,
+    orientation: Orientation,
+    p: Point3,
+    t: Point3,
+) -> Option<Point3> {
+    let f = ctx.face(face);
+    let surface = ctx.surface(f.surface);
+    let uv = project_to_surface(surface, p)?;
+    let mut n = surface.normal(uv.u, uv.v)?;
+    if f.sense == FaceSense::AntiAligned {
+        n = n * -1.0;
+    }
+    let tc = if orientation == Orientation::Forward {
+        t
+    } else {
+        t * -1.0
+    };
+    let d = n.cross(tc);
+    (d - t * d.dot(t)).normalize()
+}
+
+/// Spec `boolean-ops.md` §7.5, "Contact made by the operation": an edge used by
+/// 2k kept faces (k ≥ 2) is split into k edges. The faces are sorted by the
+/// angle of their into-face directions about the edge; with `n × t_c` as that
+/// direction, a face's material lies toward increasing angle exactly when its
+/// coedge is `Reverse`, so the orientations must alternate around the edge and
+/// each (Reverse, next Forward) pair bounds one wedge of material and keeps one
+/// edge. The extra edges' end vertices are then split per fan of faces. Where
+/// the pairing is ambiguous, the result is the named "non-manifold result"
+/// error.
+fn split_non_manifold_edges(ctx: &mut Context, faces: &[FaceId]) -> Result<()> {
+    let mut uses: BTreeMap<usize, Vec<(CoEdgeId, FaceId)>> = BTreeMap::new();
+    for &f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                uses.entry(ctx.coedge(cid).edge.0)
+                    .or_default()
+                    .push((cid, f));
+            }
+        }
+    }
+    let mut split_vertices: BTreeSet<usize> = BTreeSet::new();
+    for (&e, list) in &uses {
+        if list.len() < 4 || list.len() % 2 != 0 {
+            continue;
+        }
+        let eid = ctx
+            .edges()
+            .find(|(id, _)| id.0 == e)
+            .map(|(id, _)| id)
+            .expect("edge in use");
+        let edge = *ctx.edge(eid);
+        let curve = ctx.curve3(edge.curve).clone();
+        let tm = 0.5 * (edge.t0 + edge.t1);
+        let h = 1e-4 * (edge.t1 - edge.t0);
+        let p = curve.eval(tm);
+        let t = (curve.eval(tm + h) - curve.eval(tm - h)).normalize();
+        let mut entries: Vec<(f64, CoEdgeId, FaceId, Orientation)> = Vec::new();
+        let mut ok = t.is_some();
+        if let Some(t) = t {
+            let mut frame: Option<(Point3, Point3)> = None;
+            for &(cid, f) in list {
+                let o = ctx.coedge(cid).orientation;
+                let Some(d) = into_face_direction(ctx, f, o, p, t) else {
+                    ok = false;
+                    break;
+                };
+                let (e1, e2) = *frame.get_or_insert((d, t.cross(d)));
+                entries.push((d.dot(e2).atan2(d.dot(e1)), cid, f, o));
+            }
+        }
+        if !ok {
+            return non_manifold_error(ctx, eid, list, "no direction into a face");
+        }
+        entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = entries.len();
+        for i in 0..n {
+            let a = entries[i].0;
+            let b = entries[(i + 1) % n].0
+                + if i + 1 == n {
+                    std::f64::consts::TAU
+                } else {
+                    0.0
+                };
+            if (b - a).abs() < RADIAL_TIE {
+                return non_manifold_error(
+                    ctx,
+                    eid,
+                    list,
+                    "two faces leave it tangent to each other",
+                );
+            }
+        }
+        // Start at a Reverse coedge; the orientations must alternate.
+        let Some(start) = entries.iter().position(|x| x.3 == Orientation::Reverse) else {
+            return non_manifold_error(ctx, eid, list, "every face runs it the same way");
+        };
+        let mut pairs: Vec<(CoEdgeId, CoEdgeId)> = Vec::new();
+        for j in 0..n / 2 {
+            let r = entries[(start + 2 * j) % n];
+            let f = entries[(start + 2 * j + 1) % n];
+            if r.3 != Orientation::Reverse || f.3 != Orientation::Forward {
+                return non_manifold_error(
+                    ctx,
+                    eid,
+                    list,
+                    "the faces' orientations don't alternate",
+                );
+            }
+            pairs.push((r.1, f.1));
+        }
+        for &(r, f) in pairs.iter().skip(1) {
+            let ne = ctx.add_edge(edge.curve, edge.v0, edge.v1, edge.t0, edge.t1, edge.class);
+            ctx.coedge_mut(r).edge = ne;
+            ctx.coedge_mut(f).edge = ne;
+        }
+        split_vertices.insert(edge.v0.0);
+        split_vertices.insert(edge.v1.0);
+    }
+    if !split_vertices.is_empty() {
+        split_vertex_fans(ctx, faces, &split_vertices);
+    }
+    Ok(())
+}
+
+/// Gives each fan of faces around a vertex its own vertex: the edges at a
+/// vertex are grouped by the faces' corners there (two edges meeting at a
+/// corner of one face are in one fan), and every fan after the first gets a
+/// new vertex at the same point.
+fn split_vertex_fans(ctx: &mut Context, faces: &[FaceId], vertices: &BTreeSet<usize>) {
+    // Union–find over edge ids at each vertex.
+    let mut parent: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+    fn find(p: &mut BTreeMap<(usize, usize), (usize, usize)>, x: (usize, usize)) -> (usize, usize) {
+        let mut r = x;
+        while let Some(&q) = p.get(&r) {
+            if q == r {
+                break;
+            }
+            r = q;
+        }
+        p.insert(x, r);
+        r
+    }
+    let mut edge_ids: BTreeMap<usize, EdgeId> = BTreeMap::new();
+    for &f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            let cs = &ctx.loop_(*lid).coedges;
+            for i in 0..cs.len() {
+                let a = ctx.coedge(cs[i]);
+                let b = ctx.coedge(cs[(i + 1) % cs.len()]);
+                // The vertex between a and b: a's end.
+                let ea = ctx.edge(a.edge);
+                let v = if a.orientation == Orientation::Forward {
+                    ea.v1
+                } else {
+                    ea.v0
+                };
+                if !vertices.contains(&v.0) {
+                    continue;
+                }
+                edge_ids.insert(a.edge.0, a.edge);
+                edge_ids.insert(b.edge.0, b.edge);
+                let ka = (v.0, a.edge.0);
+                let kb = (v.0, b.edge.0);
+                parent.entry(ka).or_insert(ka);
+                parent.entry(kb).or_insert(kb);
+                let ra = find(&mut parent, ka);
+                let rb = find(&mut parent, kb);
+                if ra != rb {
+                    parent.insert(ra, rb);
+                }
+            }
+        }
+    }
+    let keys: Vec<(usize, usize)> = parent.keys().copied().collect();
+    let mut fans: BTreeMap<usize, BTreeMap<(usize, usize), Vec<usize>>> = BTreeMap::new();
+    for k in keys {
+        let r = find(&mut parent, k);
+        fans.entry(k.0).or_default().entry(r).or_default().push(k.1);
+    }
+    for (v, groups) in fans {
+        if groups.len() < 2 {
+            continue;
+        }
+        let vid = VertexId(v);
+        let point = ctx.vertex(vid).point;
+        for edges in groups.values().skip(1) {
+            let nv = ctx.add_vertex(point);
+            for e in edges {
+                let em = ctx.edge_mut(edge_ids[e]);
+                if em.v0 == vid {
+                    em.v0 = nv;
+                }
+                if em.v1 == vid {
+                    em.v1 = nv;
+                }
+            }
+        }
+    }
+}
+
+/// The named fallback of §7.5: an edge where 2k faces meet that can't be
+/// paired into manifold solids.
+fn non_manifold_error(
+    ctx: &Context,
+    e: EdgeId,
+    list: &[(CoEdgeId, FaceId)],
+    why: &str,
+) -> Result<()> {
+    let edge = ctx.edge(e);
+    let curve = ctx.curve3(edge.curve);
+    let shown: Vec<String> = list
+        .iter()
+        .take(4)
+        .map(|&(_, f)| format!("{f:?} ({})", surface_label(ctx, f)))
+        .collect();
+    topology(format!(
+        "non-manifold result: {} faces meet along the edge from {} to {} and can't be \
+         paired into manifold solids ({why}); used by {}",
+        list.len(),
+        fmt_point(curve.eval(edge.t0)),
+        fmt_point(curve.eval(edge.t1)),
+        shown.join(", ")
+    ))
+}
+
 fn reassemble(
     mut ctx: Context,
     faces: Vec<FaceId>,
@@ -6858,6 +7094,7 @@ fn reassemble(
         let set = ctx.add_solid_set(Vec::new(), 0);
         return Ok((ctx, set));
     }
+    split_non_manifold_edges(&mut ctx, &faces)?;
 
     // Every edge referenced by the new faces must have exactly two coedges.
     let mut edge_coedges: BTreeMap<usize, usize> = BTreeMap::new();

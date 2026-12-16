@@ -693,6 +693,21 @@ non-manifold contact never surfaces as "open result". Edges with more than two
 coedges are not representable and never appear in a result
 (`notes/r2-non-manifold-options.md`).
 
+*The pairing rule* (done at reassembly, before the coedge-count check). At the
+edge's parameter midpoint `p`, with `t` the edge's forward tangent, each kept
+face's direction into the face is `d = n × t_c`: `n` its outward normal and
+`t_c` its coedge's direction of travel. The faces are sorted by the angle of `d`
+about `t`. With this `d`, a face's material lies toward increasing angle exactly
+when its coedge is `Reverse`; so the orientations must alternate around the
+edge, and each `Reverse` coedge pairs with the next `Forward` one, the two faces
+bounding one wedge of material. The first pair keeps the edge and each other
+pair gets a copy of it (same curve and parameters). Then, at each end vertex of
+a split edge, the edges there are grouped into fans (two edges meeting at a
+corner of one face are in one fan), and every fan after the first gets its own
+vertex at the same point. The fallback applies when a face has no direction
+there (no normal), when the orientations don't alternate, or when two faces
+leave the edge within 1e-6 rad of each other.
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.
