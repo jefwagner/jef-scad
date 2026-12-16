@@ -2313,7 +2313,7 @@
 "sphere:rv-perp:union:cross:rotate" = "backlog G-2 (edge endpoints off its vertices): S-SP-CY: RuntimeError: edge endpoints do not match its vertices"
 "sphere:rv-perp:union:overlap:none" = "backlog G-2 (edge endpoints off its vertices): S-SP-CY: RuntimeError: edge endpoints do not match its vertices"
 
-# ---- backlog G-3 (cut pcurve leaves its face's uv domain): 84 cells
+# ---- backlog G-3 (cut pcurve leaves its face's uv domain): 80 cells
 "cylinder:rv-angled:a-b:cross:none" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CY: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "cylinder:rv-angled:a-b:cross:rotate" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CY: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "cylinder:rv-angled:b-a:cross:none" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CY: RuntimeError: boolean: cut pcurve leaves its face uv domain"
@@ -2334,10 +2334,6 @@
 "ex-line:ex-cubic:b-a:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "ex-line:ex-cubic:intersection:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "ex-line:ex-cubic:union:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-quad:a-b:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-quad:b-a:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-quad:intersection:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-quad:union:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "rv-angled:rv-angled:a-b:cross:none" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CO: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "rv-angled:rv-angled:a-b:cross:rotate" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CO: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "rv-angled:rv-angled:a-b:overlap:rotate" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-CO-CO: RuntimeError: boolean: cut pcurve leaves its face uv domain"

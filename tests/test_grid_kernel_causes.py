@@ -18,7 +18,7 @@ OCP = pytest.importorskip("OCP")
 
 import jefscad as js  # noqa: E402
 from ocp_support import is_valid, read_step  # noqa: E402
-from oracles import outline_area  # noqa: E402
+from oracles import outline_area, revolve_volume  # noqa: E402
 
 PI = math.pi
 OBLIQUE = ((1.0, 2.0, 3.0), 0.7)  # the grid's "rotate" transform
@@ -134,5 +134,51 @@ def test_cylinder_and_a_quadratic_extrusion_overlapping(tmp_path):
         lambda: js.extrude(pillow(), 1.0).translate(0.0, 0.0, -0.5).translate(0.31, 0.23, 0.17),
         PI * 0.25,
         outline_area(pillow()),
+        tmp_path=tmp_path,
+    )
+
+
+def polygon(*pts):
+    p = js.Path2D().start_contour(*pts[0])
+    for x, y in pts[1:]:
+        p = p.line_to(x, y)
+    return p.close().finish()
+
+
+def unit_cone():
+    return js.cone(radius=0.5, height=1.0).translate(0.0, 0.0, -0.5)
+
+
+CONE_VOLUME = PI * 0.25 / 3.0
+# the grid's revolved shapes: a tube, a puck and a frustum (with a bore)
+TUBE = polygon((0.25, -0.5), (0.5, -0.5), (0.5, 0.5), (0.25, 0.5))
+PUCK = polygon((0.0, -0.25), (0.5, -0.25), (0.5, 0.25), (0.0, 0.25))
+FRUSTUM = polygon((0.15, -0.5), (0.5, -0.5), (0.25, 0.5), (0.15, 0.5))
+
+
+def crossing(node):
+    """The grid's ``cross`` placement: turned a quarter about x, then moved."""
+    return node.rotate_x(PI / 2).translate(0.11, 0.07, 0.13)
+
+
+# ---------------------------------------------------------------- G-3: a wall's own uv
+#
+# A flat face against an extrusion's wall: the cut's pcurve on the flat face was built in
+# the plane's frame, in world units. A flat face that is itself a wall (a line extruded)
+# has its own uv, the segment parameter and the height, which agree with the plane's only
+# for a wall of unit length: on a pentagon's side the pcurve was off its curve, and left
+# the face's domain (``ex-line:ex-quad:*:cross:scale``).
+
+PENTAGON = polygon((-0.5, -0.4), (0.5, -0.5), (0.4, 0.3), (0.0, 0.5), (-0.45, 0.2))
+SCALE = (1.0, 1.3, 0.7)
+
+
+def test_pentagon_prism_and_a_crossing_quadratic_extrusion_scaled(tmp_path):
+    det = SCALE[0] * SCALE[1] * SCALE[2]
+    check_ops(
+        lambda: js.extrude(PENTAGON, 1.0).translate(0.0, 0.0, -0.5).scale(*SCALE),
+        lambda: crossing(js.extrude(pillow(), 1.0).translate(0.0, 0.0, -0.5)).scale(*SCALE),
+        outline_area(PENTAGON) * det,
+        outline_area(pillow()) * det,
         tmp_path=tmp_path,
     )

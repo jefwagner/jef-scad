@@ -1649,6 +1649,9 @@ fn plane_extrusion_cuts(
         .into_iter()
         .map(|(a, b)| (refine(a), refine(b)))
         .collect();
+    // The flat face's pcurve is in its own natural uv: a plane's frame, or for a
+    // wall that is itself a line extrusion, the segment parameter and the height.
+    let surf_p = *ctx.surface(ctx.face(fp).surface);
     for (a, b) in intervals {
         if (b - a).abs() <= 1e-12 {
             continue;
@@ -1657,7 +1660,7 @@ fn plane_extrusion_cuts(
         let hi = a.max(b);
         let sub = seg.as_curve2().subcurve(lo, hi);
         let (curve3, pc_plane, pc_ruled) =
-            build_plane_extrusion_cut(&sub, lo, hi, plane, ext, &t_at, &p3_at)?;
+            build_plane_extrusion_cut(&sub, lo, hi, &surf_p, ext, &t_at, &p3_at)?;
         let p_start = curve3.eval(0.0);
         let p_end = curve3.eval(1.0);
         add_curve_cut(
@@ -1794,12 +1797,14 @@ fn build_plane_extrusion_cut(
     sub: &Curve2,
     a: f64,
     b: f64,
-    plane: &Plane,
+    surf_p: &Surface,
     _ext: &crate::geom::Extrusion,
     t_at: &impl Fn(Point2) -> f64,
     p3_at: &impl Fn(Point2) -> Point3,
 ) -> Result<(Curve3, Curve2, Curve2)> {
-    let proj = |q: Point2| project_to_plane(plane, p3_at(q));
+    // Both a plane's uv and a line extrusion's are affine in the point, so the
+    // projected control points give the exact pcurve.
+    let proj = |q: Point2| project_to_surface(surf_p, p3_at(q)).unwrap_or(Point2::new(0.0, 0.0));
     let mid = 0.5 * (a + b);
     let third1 = a + (b - a) / 3.0;
     let third2 = a + 2.0 * (b - a) / 3.0;
