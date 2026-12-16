@@ -154,7 +154,11 @@ CASES = {
         "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_x(0.2, -1.5, 1.5, (0.1, 0.7))
     ),
     "cone-apex-clip": _pair(
-        "difference", lambda: cone_z(1.0, 2.0), lambda: cylinder_x(0.15, -1.5, 1.5, (0.0, 1.8))
+        # the bore cuts the tip off: it is its own solid (grid kernel-bugs run, 2026-12-16)
+        "difference",
+        lambda: cone_z(1.0, 2.0),
+        lambda: cylinder_x(0.15, -1.5, 1.5, (0.0, 1.8)),
+        solids=2,
     ),
     # ---- sphere with a sphere
     "spheres-5-3-on-axis": _pair(
@@ -183,19 +187,12 @@ CASES = {
     ),
 }
 
-_TANGENT_SEAM = (
-    "RuntimeError: open result: the section loop is tangent to the sphere's equator / seam "
-    "meridian (one point of contact between the section and a face boundary): several nodes "
-    "coincide (Step 4)"
-)
 _APEX = (
     "RuntimeError: open result: the tool's surface passes through or within a few percent of "
     "the cone's apex; a wall piece around the apex is classified wrongly (apex is a singular uv point)"
 )
 KNOWN: dict = {
-    "ball-hole-z-tangent-to-seam": _TANGENT_SEAM,
     "cone-bore-through-apex": _APEX,
-    "cone-bore-beside-apex": _APEX,
 }
 
 

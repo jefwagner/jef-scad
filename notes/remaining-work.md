@@ -25,8 +25,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline: `cargo test` 247 passed / 2 ignored; `pytest` 2677 passed, 32 skipped,
-22 xfailed, 1 xpassed (~6 min).
+Baseline (2026-12-16, r2-policy brief Part 1): `cargo test` 249 passed / 2
+ignored; `pytest` 2873 passed, 32 skipped, 75 xfailed, 1 xpassed (the
+roundoff-lucky `ell-tangent-top-0.001`, state 1a), 0 failed (~6.5 min);
+`pytest -m grid` 5794 passed, 2594 xfailed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -182,8 +184,10 @@ release, above); items marked **[beta]** are needed for it.
    `test_boolean_errors`' "open result" case is skipped and its message is
    tested in Rust.
    Grid: 30 cells pinned on R2 (`tests/grid_xfail.toml`).
-6. **[beta: R3]** **Tangency and degeneracy:** tangent-to-seam, cone apex and
-   tangent-ellipse xfails, and the two extreme-scale xfails (state 1c).
+6. **[beta: R3]** **Tangency and degeneracy:** the tool through a cone's apex
+   (3 scales), the tangent-ellipse and torus-equator xfails, and the two
+   extreme-scale xfails (state 1c). Tangent-to-seam and beside-apex pass
+   since 2026-12-16 (their marks removed in the r2-policy brief).
    Grid: 8 cells pinned on R3 (equal radii, point or circle contact).
 7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
@@ -267,8 +271,8 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   work (Completed); walls whose directions cross are still an "unsupported
   surface pair". In the beta: gap 1, order item 7.
 - **Partial — curved × curved (numeric):** everyday positions pass at three
-  scales; open are a section tangent to a sphere's seam and a tool through or
-  near a cone apex (state 1c, 3).
+  scales; open is a tool through a cone's apex (state 1c, 3). A section
+  tangent to a sphere's seam and a tool beside the apex pass since 2026-12-16.
 - **Open — non-manifold-edge policy:** internally tangent cylinders (pinched
   cap) and sweep wedges touching along the axis (state 1c).
 - **Partial — degeneracy coverage:** many tangent / pole / seam cases pass; 20
