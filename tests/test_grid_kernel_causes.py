@@ -299,3 +299,33 @@ def test_pentagon_prism_and_a_crossing_wavy_extrusion(tmp_path):
         outline_area(WAVY),
         tmp_path=tmp_path,
     )
+
+
+# ---------------------------------------------------------------- the size of a section
+#
+# A numeric section was seeded and traced at a scale taken from the box around both
+# faces, and a seed within 0.03 of that scale of a traced branch was taken as covered. A
+# cylinder 100 long through a sphere set the scale to 100, the first loop "covered" the
+# whole sphere and the second loop was never traced (backlog: "Sphere minus a long
+# crossing cylinder"). The scale is now the box the faces share.
+
+
+def long_rod(h):
+    return js.cylinder(radius=0.4, height=h).rotate_y(PI / 2).translate(-h / 2, 0.3, 0.0)
+
+
+def test_sphere_and_a_long_crossing_cylinder(tmp_path):
+    short = tmp_path / "short.step"
+    js.intersection(js.sphere(1.0), long_rod(4.0)).export_step(str(short))
+    _, _, lens = read_step(short)
+    for h in (100.0, 1e4):
+        sub = tmp_path / f"h{h:g}"
+        sub.mkdir()
+        check_ops(
+            lambda: js.sphere(1.0),
+            lambda h=h: long_rod(h),
+            4.0 / 3.0 * PI,
+            PI * 0.16 * h,
+            closed_form=lens,
+            tmp_path=sub,
+        )

@@ -4457,11 +4457,18 @@ fn numeric_branch_cuts(
     if seeds.is_empty() {
         return Ok(());
     }
-    let scale = ctx
-        .face_bbox(fa)
-        .union(&ctx.face_bbox(fb))
-        .diagonal()
-        .max(crate::tolerance::MIN_SCALE);
+    // The section lies in both faces, so its size is that of the box they share,
+    // not of the larger face: a sphere against a cylinder 100 long had every seed
+    // "covered" (within 0.03 of a 100-unit scale) by the first branch, and its
+    // second loop was never traced.
+    let (box_a, box_b) = (ctx.face_bbox(fa), ctx.face_bbox(fb));
+    let shared = box_a.intersection(&box_b).diagonal();
+    let scale = if shared > 0.0 {
+        shared
+    } else {
+        box_a.union(&box_b).diagonal()
+    }
+    .max(crate::tolerance::MIN_SCALE);
     let step = 0.004 * scale;
     let covered_tol = 0.03 * scale;
     let cluster_tol = 0.03 * scale;

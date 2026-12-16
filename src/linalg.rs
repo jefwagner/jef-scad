@@ -417,6 +417,22 @@ impl Aabb {
         }
     }
 
+    /// The box both boxes contain (empty if they are disjoint).
+    pub fn intersection(&self, o: &Self) -> Self {
+        Self {
+            min: Point3::new(
+                self.min.x.max(o.min.x),
+                self.min.y.max(o.min.y),
+                self.min.z.max(o.min.z),
+            ),
+            max: Point3::new(
+                self.max.x.min(o.max.x),
+                self.max.y.min(o.max.y),
+                self.max.z.min(o.max.z),
+            ),
+        }
+    }
+
     pub fn expand(&self, margin: f64) -> Self {
         Self {
             min: self.min - Point3::new(margin, margin, margin),
