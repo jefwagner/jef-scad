@@ -28,15 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-16, after the grid's kernel bugs):** the code is the
+**Status (2026-12-16, after R2's policy decision):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
 `archive/v1`. About 35k lines of Rust; `cargo test` 249 passed / 2 ignored,
-`pytest` 2863 passed, 32 skipped, 75 xfailed, 7 xpassed and **4 failed**:
-two test expectations that the run `agent/2026-12-16-grid-kernel-bugs` left
-for jef (`backlog.md`, "From the grid-kernel-bugs run": a cone's tip that
-is really cut off, and a d12 mesh at the edge of the print-quality
-target). Planar, curved and coincident booleans, revolve and torus,
+`pytest` 2873 passed, 32 skipped, 75 xfailed, 1 xpassed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale of boxes and cylinders, STEP export, and booleans between
 parallel ruled walls work (`notes/state-2026-12.md`). **The dice MVP is
 print-ready:** every die of the standard set, d4–d20 and d100, regular and
@@ -57,9 +53,10 @@ named error. Clear overlaps inside the beta's supported matrix pass 1028 of
 `tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
 (`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
 release"): a beta on PyPI, gated on R1–R8b; R1, R4, R5, R6 and gap 5 are done,
-and so are the grid's G-1 to G-4. Next: jef's two test decisions, then R2 (a
-non-manifold-edge policy), R3, the gaps, docs, CI wheels (R8a) and the
-release.
+and so are the grid's G-1 to G-4. R2's policy is decided (split touching
+results into manifold solids, with a named "non-manifold result" fallback;
+`spec/boolean-ops.md` §7.5). Next: the goal implementing it, then R3, the
+gaps, docs, CI wheels (R8a) and the release.
 
 ## System layout
 

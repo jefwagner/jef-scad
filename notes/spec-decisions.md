@@ -147,3 +147,21 @@ Keep this file current if the spec changes before the run.
   least 1e-3 long, else from `n × ref_dir` (§3.1 plane–sphere). A flat face
   containing a wall's direction meets it in rulings along that wall's
   direction, the face taken as its plane (§3.2 parallel ruled walls).
+- **Non-manifold results are split, with a named-error fallback (2026-12-16,
+  R2, brief `brief-2026-12-16-r2-policy.md`).** jef chose option B of
+  `notes/r2-non-manifold-options.md`. A contact of dimension ≤ 1 that the
+  operation's own cuts create gives manifold solids that share geometry, not
+  topology: an edge used by 2k faces becomes k edges, paired by radial order,
+  and loops touching at a point get coincident but distinct vertices. Where
+  the pairing is ambiguous (faces tangent along the contact), the operation
+  fails with "non-manifold result" and the contact's location. Why:
+  - it extends §7.5's existing rule rather than replacing it;
+  - it keeps the DCEL invariants, one `MANIFOLD_SOLID_BREP` per solid, and
+    every contact that works today (OCP reads touching and self-touching
+    solids back as valid);
+  - refusing everywhere (A) would break those working contacts;
+  - a non-manifold b-rep (C) can't export as a solid, mesh as manifold, or
+    pass the grid's read-back.
+
+  Spec: `boolean-ops.md` §7.5, "Contact made by the operation". Not
+  implemented yet: order item 5.
