@@ -3,6 +3,34 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-16 — The grid's kernel bugs G-1 to G-4 fixed
+
+Goal: `goal-2026-12-16-grid-kernel-bugs.md` ("jefscad's grid kernel bugs G-1
+to G-3, on the clear overlaps"), an unsupervised run on
+`agent/2026-12-16-grid-kernel-bugs`
+(`notes/unsupervised-2026-12-16-grid-kernel-bugs.md`). Roadmap order item 4.
+
+- **The kernel bugs the grid found on clear overlaps are fixed at their
+  causes:** G-1 ("open result", 265 cells), G-2 (edge endpoints, 99) and G-3
+  (cut pcurves off their domain, 136) reach 0, and G-4 (2) falls out. Eight
+  commits, one per cause, each with a regression test
+  (`tests/test_grid_kernel_causes.py`). The biggest cause: short pieces of a
+  section, in corners of a face pair, were missed by fixed-step sampling.
+  They are now found from where a face's boundary edge crosses the other
+  surface.
+- **576 more grid cells pass (5218 → 5794 of 8388), none regress.** Clear
+  overlaps in the supported matrix pass 1028 of 1052 outside the gaps; the
+  other 24 are OCP's sphere volumes (G-5). An oblique rotation no longer
+  breaks any pair. R3 drops from 73 cells to 8.
+- **The backlog's "Sphere minus a long crossing cylinder" is fixed:** a
+  section's scale is the box its two faces share.
+- **The beta order is renumbered** (`notes/remaining-work.md`): R2, R3, gaps
+  1, 2 and 4, R7, then CI wheels (R8a) and the release.
+- **Two tests now fail and wait on jef** (`backlog.md`): `cone-apex-clip`
+  expects 1 solid where the kernel now correctly returns the cut-off tip as
+  a second, and the small oblique d12's print mesh falls below the π/9
+  target on a glyph wall (the known circumcenter-walk limit).
+
 ## 2026-12-15 — The geometry grid (R5), R4's coincident cases, the STEP uncertainty
 
 Goal: `goal-2026-12-15-geometry-grid.md` (control

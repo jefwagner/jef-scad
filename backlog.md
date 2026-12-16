@@ -138,6 +138,32 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the grid-kernel-bugs run (2026-12-16)
+
+Both make `pytest` fail on the branch `agent/2026-12-16-grid-kernel-bugs`;
+both need jef's decision, since the goal forbade changing these tests.
+
+- [ ] **`test_curved_curved[cone-apex-clip]` expects 1 solid; the right
+      answer is 2.** `difference(cone(radius=1, height=2), cylinder(radius=0.15)
+      along x at z = 1.8)` cuts the tip off: for z between about 1.73 and 1.95
+      the cone's radius is less than the bore's half-width, so the tip above
+      z = 1.95 is a separate solid. Since `b1fab76` (boundary crossings) the
+      kernel returns it: OCP reads a body up to z = 1.732 (volume 2.0851) and
+      a tip from z = 1.948 to 2 (volume 3.38e-5; the analytic cone above z =
+      1.95 is 3.27e-5). Before, the tip was lost, which the test's 1% volume
+      check can't see. Fails at all three scales. Fix: `solids=2` for this
+      case, which changes `tests/` (a contract change).
+- [ ] **`test_refined_die_is_above_the_floor[d12-oblique-small]` falls
+      below the target π/9** (0.138 rad, the floor π/180 holds) since
+      `e6cf67e`. The b-rep is the same to 5e-16 (vertices identical, curves
+      within 5e-16), yet `print_mesh` leaves a fan of three bad triangles on a
+      glyph wall near (0.03, 0.066, -1.279). Before, the die met the target by
+      8e-5 rad (0.34917 against 0.34907). This looks like the documented limit
+      (`notes/dice-2026-12-print-ready.md`, "Where the target stops": the walk
+      to a circumcenter on a curved glyph wall cycles), now on a d12. Fix:
+      the developed-chart walk that note proposes, or add the case to
+      `BELOW_TARGET` (a test change).
+
 ## From the geometry-grid run (2026-12-15)
 
 Found by the geometry grid (R5): `tests/test_grid.py`, the pinned cells in
