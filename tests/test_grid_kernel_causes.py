@@ -268,3 +268,34 @@ def test_pentagon_prism_and_a_crossing_stadium(tmp_path):
         outline_area(STADIUM),
         tmp_path=tmp_path,
     )
+
+
+# ---------------------------------------------------------------- G-1: a corner piece
+#
+# A flat face against a curved wall was clipped on 256 even samples of the profile, and
+# the distance used to find where a boundary edge crosses another surface had no case for
+# a curved wall: a crossing wavy wall cut 1e-4 past a pentagon's corner, and the piece of
+# the section on the pentagon's side there (1e-4 long) was missed
+# (``ex-line:ex-cubic:*:cross:*``, "open result"). The edges' crossings with a curved wall
+# are now found too, and they add samples to the clip.
+
+WAVY = (
+    js.Path2D()
+    .start_contour(-0.4, -0.4)
+    .cubic_to(-0.1, -0.55, 0.1, -0.25, 0.4, -0.4)
+    .cubic_to(0.55, -0.1, 0.25, 0.1, 0.4, 0.4)
+    .cubic_to(0.1, 0.55, -0.1, 0.25, -0.4, 0.4)
+    .cubic_to(-0.55, 0.1, -0.25, -0.1, -0.4, -0.4)
+    .close()
+    .finish()
+)
+
+
+def test_pentagon_prism_and_a_crossing_wavy_extrusion(tmp_path):
+    check_ops(
+        lambda: prism(PENTAGON),
+        lambda: crossing(prism(WAVY)),
+        outline_area(PENTAGON),
+        outline_area(WAVY),
+        tmp_path=tmp_path,
+    )

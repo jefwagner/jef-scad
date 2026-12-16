@@ -1583,6 +1583,37 @@ fn plane_extrusion_cuts(
     let inside = |s: f64| verdict(s, false);
     const N: usize = 256;
     let step = (s1 - s0) / N as f64;
+    // Samples: N even steps of the profile, plus a pair just either side of each
+    // point where a boundary edge of one face crosses the other's surface. A piece of
+    // the cut shorter than a step (the profile crossing the plane 1e-4 from a corner
+    // of the flat face) is found from its ends, as in `clip_ellipse_to_faces_with`.
+    let mut samples: Vec<f64> = (0..=N)
+        .map(|i| s0 + (s1 - s0) * i as f64 / N as f64)
+        .collect();
+    {
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        let surf_e = *ctx.surface(ctx.face(fe).surface);
+        let (lo, hi) = (s0.min(s1), s0.max(s1));
+        let ds = 1e-6 * (hi - lo);
+        for p in boundary_crossings(ctx, fp, &surf_e)
+            .into_iter()
+            .chain(boundary_crossings(ctx, fe, &surf_p))
+        {
+            let Some(uv) = project_to_surface(&surf_e, p) else {
+                continue;
+            };
+            for s in [uv.u - ds, uv.u + ds] {
+                if s > lo && s < hi {
+                    samples.push(s);
+                }
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        if s1 < s0 {
+            samples.reverse();
+        }
+        samples.dedup();
+    }
     let crossing = |lo0: f64, hi0: f64| {
         let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
             let side = verdict(lo, strict);
@@ -1597,7 +1628,10 @@ fn plane_extrusion_cuts(
             0.5 * (lo + hi)
         };
         let loose = bisect(false, lo0, hi0);
-        let (slo, shi) = ((lo0 - step).max(s0), (hi0 + step).min(s1));
+        // widened by the bracket's own width (a step, between even samples): no
+        // further, or it reaches past the close pair of samples at a short piece
+        let w = step.min((hi0 - lo0).abs());
+        let (slo, shi) = ((lo0 - w).max(s0), (hi0 + w).min(s1));
         if verdict(slo, true) != verdict(shi, true) {
             0.5 * (loose + bisect(true, slo, shi))
         } else {
@@ -1608,8 +1642,7 @@ fn plane_extrusion_cuts(
     let mut prev_s = s0;
     let mut prev = inside(s0);
     let mut start = if prev { Some(s0) } else { None };
-    for i in 1..=N {
-        let s = s0 + (s1 - s0) * i as f64 / N as f64;
+    for &s in samples.iter().skip(1) {
         let cur = inside(s);
         if cur != prev {
             let boundary = crossing(prev_s, s);
@@ -4101,7 +4134,7 @@ fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3
         }
         const M: usize = 64;
         let at = |k: f64| e.t0 + (e.t1 - e.t0) * k / M as f64;
-        let dist = |t: f64| crate::numeric::signed_distance(other, curve.eval(t));
+        let dist = |t: f64| signed_distance_to(other, curve.eval(t));
         let vals: Vec<Option<f64>> = (0..=M).map(|k| dist(at(k as f64))).collect();
         for k in 0..M {
             let (Some(d0), Some(d1)) = (vals[k], vals[k + 1]) else {
@@ -4119,10 +4152,37 @@ fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3
                     hi = mid;
                 }
             }
-            out.push(curve.eval(0.5 * (lo + hi)));
+            // A curved profile's distance jumps where the closest point passes the
+            // end of the profile: a sign change there is not a crossing.
+            let t = 0.5 * (lo + hi);
+            let reach = 1e-9 * (1.0 + curve.eval(e.t0).distance(curve.eval(e.t1)));
+            if dist(t).is_some_and(|d| d.abs() <= reach) {
+                out.push(curve.eval(t));
+            }
         }
     }
     out
+}
+
+/// The signed distance from `p` to a surface, as `numeric::signed_distance`, and
+/// for an extrusion of a curved profile the distance in the profile's plane to
+/// the profile's closest point (signed by the profile's normal there, so it is
+/// discontinuous where that point reaches an end of the profile).
+fn signed_distance_to(surface: &Surface, p: Point3) -> Option<f64> {
+    if let Surface::Extrusion(e) = surface
+        && !matches!(e.profile, Profile2::Line(_))
+    {
+        let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
+        let (s, _) = e.profile.closest_point(q);
+        let tangent = e.profile.dt(s);
+        let len = (tangent.u * tangent.u + tangent.v * tangent.v).sqrt();
+        if len <= 0.0 {
+            return None;
+        }
+        let normal = Point2::new(tangent.v / len, -tangent.u / len);
+        return Some((q - e.profile.eval(s)).dot(normal));
+    }
+    crate::numeric::signed_distance(surface, p)
 }
 
 fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {

@@ -2093,23 +2093,11 @@
 "rv-arc-off:rv-arc-off:union:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-arc-off:rv-arc-off:union:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 
-# ---- backlog G-1 (open result on a clear overlap): 8 cells
-"ex-line:ex-cubic:a-b:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:a-b:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:b-a:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:b-a:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:intersection:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:intersection:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:union:cross:none" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
-"ex-line:ex-cubic:union:cross:rotate" = "backlog G-1 (open result on a clear overlap): S-PL-EX: RuntimeError: open result: edge # has 1 coedges"
+# ---- backlog G-1 (open result on a clear overlap): 0 cells
 
 # ---- backlog G-2 (edge endpoints off its vertices): 0 cells
 
-# ---- backlog G-3 (cut pcurve leaves its face's uv domain): 4 cells
-"ex-line:ex-cubic:a-b:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-cubic:b-a:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-cubic:intersection:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-line:ex-cubic:union:cross:scale" = "backlog G-3 (cut pcurve leaves its face's uv domain): S-PL-EX: RuntimeError: boolean: cut pcurve leaves its face uv domain"
+# ---- backlog G-3 (cut pcurve leaves its face's uv domain): 0 cells
 
 # ---- backlog G-4 (cone x cone curve between faces of one surface): 0 cells
 
