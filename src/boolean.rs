@@ -3044,10 +3044,36 @@ fn clip_ellipse_to_faces_with(
             })
         })
     };
+    // Samples: 720 even steps, plus a pair just either side of each point where a
+    // boundary edge of one face crosses the other face's surface (which lies on the
+    // section). A piece of the section shorter than a step (between a cone's seam and
+    // the rim of a tube's cap, say) is found from its ends.
     const N: usize = 720;
-    let states: Vec<bool> = (0..N)
-        .map(|i| verdict(tau * i as f64 / N as f64, true))
-        .collect();
+    let mut ts: Vec<f64> = (0..N).map(|i| tau * i as f64 / N as f64).collect();
+    let size = ellipse.a.max(ellipse.b);
+    let surf_a = *ctx.surface(ctx.face(fa).surface);
+    let surf_b = *ctx.surface(ctx.face(fb).surface);
+    for p in boundary_crossings(ctx, fa, &surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, &surf_a))
+    {
+        let t = ellipse_param(ellipse, p);
+        if ellipse.eval(t).distance(p) > 1e-6 * size {
+            continue;
+        }
+        for dt in [-1e-6, 1e-6] {
+            ts.push((t + dt).rem_euclid(tau));
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup();
+    let n = ts.len();
+    // the k-th sample, unwrapped past either end of [0, 2*pi)
+    let t_at = |k: isize| {
+        let m = n as isize;
+        ts[k.rem_euclid(m) as usize] + tau * k.div_euclid(m) as f64
+    };
+    let states: Vec<bool> = ts.iter().map(|&t| verdict(t, true)).collect();
     if states.iter().all(|&b| b) {
         return vec![(0.0, std::f64::consts::PI), (std::f64::consts::PI, tau)];
     }
@@ -3056,7 +3082,6 @@ fn clip_ellipse_to_faces_with(
     }
     // Crossing between sample i and i+1: bisect each band edge, take the middle.
     let boundary = |i: usize| {
-        let step = tau / N as f64;
         let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
             let s = verdict(lo, strict);
             for _ in 0..80 {
@@ -3069,11 +3094,11 @@ fn clip_ellipse_to_faces_with(
             }
             0.5 * (lo + hi)
         };
-        let t_i = step * i as f64;
-        let strict_root = bisect(true, t_i, t_i + step);
+        let i = i as isize;
+        let strict_root = bisect(true, t_at(i), t_at(i + 1));
         // The tolerance band may already contain the sample before/after the
         // strict flip, so search the band edge in a wider bracket.
-        let (lo, hi) = (t_i - step, t_i + 2.0 * step);
+        let (lo, hi) = (t_at(i - 1), t_at(i + 2));
         let loose_root = if verdict(lo, false) != verdict(hi, false) {
             bisect(false, lo, hi)
         } else {
@@ -3085,9 +3110,9 @@ fn clip_ellipse_to_faces_with(
     let first_out = states.iter().position(|&b| !b).unwrap_or(0);
     let mut out = Vec::new();
     let mut start: Option<f64> = None;
-    for k in 0..N {
-        let i = (first_out + k) % N;
-        let j = (i + 1) % N;
+    for k in 0..n {
+        let i = (first_out + k) % n;
+        let j = (i + 1) % n;
         let base = if i < first_out { tau } else { 0.0 };
         if states[i] != states[j] {
             let b = boundary(i) + base;
@@ -3993,6 +4018,103 @@ fn find_numeric_seeds(
             }
         }
     }
+    // Seeds at the face pair's boundary. An open piece of the section starts and ends
+    // where it crosses a boundary edge of one face; a short piece in a corner of the
+    // pair (between a cone's seam and a tube's cap) has no sign change on the grid
+    // above, which spans the whole of `fa`, most of it outside `fb`. From each point
+    // where a boundary edge of either face crosses the other surface, step a march
+    // step along the section into the pair, and seed there.
+    let step = 0.004 * length;
+    let crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, surf_a))
+        .collect();
+    for v in crossings {
+        let (Some(na), Some(nb)) = (
+            crate::numeric::normal_at(surf_a, v),
+            crate::numeric::normal_at(surf_b, v),
+        ) else {
+            continue;
+        };
+        let Some(along) = na.cross(nb).normalize() else {
+            continue;
+        };
+        for sign in [1.0, -1.0] {
+            let q = v + along * (sign * step);
+            let Ok(seed) = crate::numeric::correct_point(*surf_a, *surf_b, q, &ctx.tolerance)
+            else {
+                continue;
+            };
+            let (Some(uva), Some(uvb)) = (surf_a.project_uv(seed), surf_b.project_uv(seed)) else {
+                continue;
+            };
+            if !strict_inside_face(ctx, fa, uva) || !strict_inside_face(ctx, fb, uvb) {
+                continue;
+            }
+            let (Some(na), Some(nb)) = (
+                crate::numeric::normal_at(surf_a, seed),
+                crate::numeric::normal_at(surf_b, seed),
+            ) else {
+                continue;
+            };
+            let dir = na.cross(nb);
+            if dir.length() <= ctx.tolerance.eps_rel {
+                continue;
+            }
+            let Some(dir) = dir.normalize() else {
+                continue;
+            };
+            if !out.iter().any(|(p, _)| p.distance(seed) <= 1e-6 * length) {
+                out.push((seed, dir));
+            }
+        }
+    }
+    out
+}
+
+/// The points where the boundary edges of face `own` cross `other` (a surface of
+/// the other operand), found from sign changes of the signed distance along each
+/// edge, bisected. They bound every piece of the section of `own`'s surface with
+/// `other` that lies in the face, so a piece shorter than a sampling step still has
+/// its ends found. Edges of a curved face that cross a curved surface are not split
+/// in the edge-face pass (only planes are), so these points are not vertices yet.
+fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3> {
+    let face = ctx.face(own);
+    let edges: Vec<EdgeId> = std::iter::once(face.outer)
+        .chain(face.inners.iter().copied())
+        .flat_map(|l| ctx.loop_(l).coedges.clone())
+        .map(|c| ctx.coedge(c).edge)
+        .collect();
+    let mut out = Vec::new();
+    for eid in edges {
+        let e = ctx.edge(eid);
+        let curve = ctx.curve3(e.curve);
+        if matches!(curve, Curve3::Numeric(_)) {
+            continue;
+        }
+        const M: usize = 64;
+        let at = |k: f64| e.t0 + (e.t1 - e.t0) * k / M as f64;
+        let dist = |t: f64| crate::numeric::signed_distance(other, curve.eval(t));
+        let vals: Vec<Option<f64>> = (0..=M).map(|k| dist(at(k as f64))).collect();
+        for k in 0..M {
+            let (Some(d0), Some(d1)) = (vals[k], vals[k + 1]) else {
+                continue;
+            };
+            if d0 == 0.0 || d1 == 0.0 || (d0 > 0.0) == (d1 > 0.0) {
+                continue;
+            }
+            let (mut lo, mut hi) = (at(k as f64), at(k as f64 + 1.0));
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                if dist(mid).is_some_and(|d| (d > 0.0) == (d0 > 0.0)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            out.push(curve.eval(0.5 * (lo + hi)));
+        }
+    }
     out
 }
 
@@ -4444,6 +4566,10 @@ fn numeric_branch_cuts(
     for curve in closed {
         add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
     }
+    let crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, surf_a))
+        .collect();
     for mut segment in open {
         // A singular crossing is a degree-4 node. Give every cut that touches
         // one its singular endpoint as the edge start, so the DCEL orders all
@@ -4456,7 +4582,25 @@ fn numeric_branch_cuts(
             std::mem::swap(&mut segment.start_kind, &mut segment.end_kind);
             std::mem::swap(&mut segment.start_tangent, &mut segment.end_tangent);
         }
-        if segment.start_kind == NumericEndKind::Boundary {
+        // A boundary end is where the section crosses a boundary edge of the pair. The
+        // march finds it by point-in-face, which tests a curved boundary as a polygon,
+        // so it can sit up to the polygon's sagitta off the true crossing, where another
+        // cut's end lies exactly; the crossing itself is exact (`boundary_crossings`).
+        // Only an end with no crossing near it is snapped to a vertex as before.
+        let reach = 2e-3 * scale;
+        let exact_end = |p: Point3| {
+            crossings
+                .iter()
+                .map(|&c| (c.distance(p), c))
+                .filter(|&(d, _)| d <= reach)
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|(_, c)| c)
+        };
+        if segment.start_kind == NumericEndKind::Boundary
+            && let Some(c) = exact_end(segment.start_point)
+        {
+            segment.start_point = c;
+        } else if segment.start_kind == NumericEndKind::Boundary {
             segment.start_point = snap_boundary_endpoint(
                 ctx,
                 surf_a,
@@ -4467,7 +4611,11 @@ fn numeric_branch_cuts(
                 1e-6 * scale,
             );
         }
-        if segment.end_kind == NumericEndKind::Boundary {
+        if segment.end_kind == NumericEndKind::Boundary
+            && let Some(c) = exact_end(segment.end_point)
+        {
+            segment.end_point = c;
+        } else if segment.end_kind == NumericEndKind::Boundary {
             segment.end_point = snap_boundary_endpoint(
                 ctx,
                 surf_a,

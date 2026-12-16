@@ -1116,7 +1116,18 @@ pub fn face_uv_contours_n(ctx: &Context, face_id: FaceId, curved_n: usize) -> Ve
     let mut out = Vec::new();
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
         let mut pts: Vec<Point2> = Vec::new();
-        for &cid in &ctx.loop_(*lid).coedges {
+        let coedges = &ctx.loop_(*lid).coedges;
+        // A coedge's uv point at its start and end (its orientation applied).
+        let ends = |cid: CoEdgeId| {
+            let c = ctx.coedge(cid);
+            let e = ctx.edge(c.edge);
+            let curve = ctx.curve2(c.pcurve);
+            match c.orientation {
+                Orientation::Forward => (curve.eval(e.t0), curve.eval(e.t1)),
+                Orientation::Reverse => (curve.eval(e.t1), curve.eval(e.t0)),
+            }
+        };
+        for (k, &cid) in coedges.iter().enumerate() {
             let c = ctx.coedge(cid);
             let e = ctx.edge(c.edge);
             let curve = ctx.curve2(c.pcurve);
@@ -1137,6 +1148,17 @@ pub fn face_uv_contours_n(ctx: &Context, face_id: FaceId, curved_n: usize) -> Ve
                     Orientation::Reverse => e.t1 + (e.t0 - e.t1) * f,
                 };
                 pts.push(curve.eval(t));
+            }
+            // At a singular point of the surface (a cone's apex, between its two
+            // seams) consecutive coedges meet in 3D but not in uv: (2*pi, 0) and
+            // (pi, 0). Each coedge is sampled without its end, so the polygon would
+            // close the gap with a chord from the last sample, cutting a wedge next to
+            // the apex out of the face. Keep the end: the gap is then closed along the
+            // singular side of the domain.
+            let (_, end) = ends(cid);
+            let (next_start, _) = ends(coedges[(k + 1) % coedges.len()]);
+            if end.distance(next_start) > 1e-9 * (1.0 + end.u.abs().max(end.v.abs())) {
+                pts.push(end);
             }
         }
         if !pts.is_empty() {

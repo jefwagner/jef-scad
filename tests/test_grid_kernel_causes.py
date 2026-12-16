@@ -182,3 +182,54 @@ def test_pentagon_prism_and_a_crossing_quadratic_extrusion_scaled(tmp_path):
         outline_area(pillow()) * det,
         tmp_path=tmp_path,
     )
+
+
+# ---------------------------------------------------------------- G-4: a cone's apex
+#
+# A face's domain is tested against a polygon through its pcurves, each sampled without
+# its end. At a cone's apex the two seams meet in 3D but not in uv ((2*pi, 0) and (pi, 0)),
+# so the polygon closed the gap with a chord and lost a wedge of the face next to the
+# apex: a small loop of the section around the apex (a frustum's wall passing close to a
+# cone's tip) was traced only in part, and STEP export found its pieces between two faces
+# of one surface (``cone:rv-angled:*:cross:*``).
+
+
+def test_cone_tip_cut_off_by_a_crossing_frustum(tmp_path):
+    check_ops(
+        unit_cone,
+        lambda: crossing(js.revolve(FRUSTUM)),
+        CONE_VOLUME,
+        revolve_volume(FRUSTUM),
+        tmp_path=tmp_path,
+    )
+
+
+# ---------------------------------------------------------------- G-1: short pieces
+#
+# A piece of a section shorter than the sampling step, in a corner of a face pair (a
+# cone's seam and a tube's cap, 0.015 apart; a cap's circle between the seam and the
+# tube's bore, 0.003 long), was missed: numeric sections were seeded from a grid over one
+# face, conic ones clipped on 720 samples. The ends of every piece are where a boundary
+# edge of one face crosses the other surface; those crossings now seed the march, add
+# samples to the clip, and are where a numeric branch's ends go (the polygon test left
+# them up to its sagitta off).
+
+
+def test_cone_and_an_overlapping_tube(tmp_path):
+    check_ops(
+        unit_cone,
+        lambda: js.revolve(TUBE).translate(0.31, 0.23, 0.17),
+        CONE_VOLUME,
+        revolve_volume(TUBE),
+        tmp_path=tmp_path,
+    )
+
+
+def test_cone_and_a_crossing_puck(tmp_path):
+    check_ops(
+        unit_cone,
+        lambda: crossing(js.revolve(PUCK)),
+        CONE_VOLUME,
+        revolve_volume(PUCK),
+        tmp_path=tmp_path,
+    )
