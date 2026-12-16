@@ -1231,12 +1231,19 @@ fn edge_face_intersections(
                                 }
                             }
                         } else if prev != 0.0 && prev * val < 0.0 {
+                            // The band decides whether the edge crosses; the crossing
+                            // itself is the root of the raw distance. Bisecting the
+                            // banded one stops at the band's edge, which a shallow
+                            // crossing moves along the edge by the band over the
+                            // crossing angle's sine (~1e-9: off the vertex snap of
+                            // the other cuts through the same point).
+                            let raw = |t: f64| n.dot(curve.eval(t) - plane.p0);
                             let mut lo = prev_t;
                             let mut hi = t;
                             let flo = prev;
                             for _ in 0..70 {
                                 let mid = 0.5 * (lo + hi);
-                                let fm = f(mid);
+                                let fm = raw(mid);
                                 if flo * fm <= 0.0 {
                                     hi = mid;
                                 } else {
@@ -1533,10 +1540,13 @@ fn plane_extrusion_cuts(
     let c = n.dot(ext.dir);
     if c.abs() <= 1e-12 {
         // The plane contains the extrusion direction: it meets the wall in
-        // rulings through the crossings of its trace with the profile.
-        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        // rulings through the crossings of its trace with the profile. The plane
+        // goes in as a plane, not as its face's surface: a flat face may itself be
+        // a wall swept along another direction (a box's side, extruded along its
+        // height), and that direction is not the rulings' (`parallel_ruled_cuts`
+        // takes the first wall's).
         let surf_e = *ctx.surface(ctx.face(fe).surface);
-        return parallel_ruled_cuts(ctx, fp, fe, &surf_p, &surf_e, snap, cuts);
+        return parallel_ruled_cuts(ctx, fp, fe, &Surface::Plane(*plane), &surf_e, snap, cuts);
     }
     let d = n.dot(plane.p0);
     let t_at = |q: Point2| (d - n.dot(ext.point2(q))) / c;
@@ -1573,6 +1583,37 @@ fn plane_extrusion_cuts(
     let inside = |s: f64| verdict(s, false);
     const N: usize = 256;
     let step = (s1 - s0) / N as f64;
+    // Samples: N even steps of the profile, plus a pair just either side of each
+    // point where a boundary edge of one face crosses the other's surface. A piece of
+    // the cut shorter than a step (the profile crossing the plane 1e-4 from a corner
+    // of the flat face) is found from its ends, as in `clip_ellipse_to_faces_with`.
+    let mut samples: Vec<f64> = (0..=N)
+        .map(|i| s0 + (s1 - s0) * i as f64 / N as f64)
+        .collect();
+    {
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        let surf_e = *ctx.surface(ctx.face(fe).surface);
+        let (lo, hi) = (s0.min(s1), s0.max(s1));
+        let ds = 1e-6 * (hi - lo);
+        for p in boundary_crossings(ctx, fp, &surf_e)
+            .into_iter()
+            .chain(boundary_crossings(ctx, fe, &surf_p))
+        {
+            let Some(uv) = project_to_surface(&surf_e, p) else {
+                continue;
+            };
+            for s in [uv.u - ds, uv.u + ds] {
+                if s > lo && s < hi {
+                    samples.push(s);
+                }
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        if s1 < s0 {
+            samples.reverse();
+        }
+        samples.dedup();
+    }
     let crossing = |lo0: f64, hi0: f64| {
         let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
             let side = verdict(lo, strict);
@@ -1587,7 +1628,10 @@ fn plane_extrusion_cuts(
             0.5 * (lo + hi)
         };
         let loose = bisect(false, lo0, hi0);
-        let (slo, shi) = ((lo0 - step).max(s0), (hi0 + step).min(s1));
+        // widened by the bracket's own width (a step, between even samples): no
+        // further, or it reaches past the close pair of samples at a short piece
+        let w = step.min((hi0 - lo0).abs());
+        let (slo, shi) = ((lo0 - w).max(s0), (hi0 + w).min(s1));
         if verdict(slo, true) != verdict(shi, true) {
             0.5 * (loose + bisect(true, slo, shi))
         } else {
@@ -1598,8 +1642,7 @@ fn plane_extrusion_cuts(
     let mut prev_s = s0;
     let mut prev = inside(s0);
     let mut start = if prev { Some(s0) } else { None };
-    for i in 1..=N {
-        let s = s0 + (s1 - s0) * i as f64 / N as f64;
+    for &s in samples.iter().skip(1) {
         let cur = inside(s);
         if cur != prev {
             let boundary = crossing(prev_s, s);
@@ -1615,6 +1658,40 @@ fn plane_extrusion_cuts(
     if let Some(a) = start {
         intervals.push((a, s1));
     }
+    // The crossings were found by point-in-face, which tests a curved boundary as a
+    // polygon: off the true crossing by up to its sagitta (~1e-4 on a cylinder's cap),
+    // and the other cut ending at the same boundary point (a ruling of the wall
+    // against the cylinder) is exact. Move each end onto the boundary edge it lies
+    // on, as `plane_ellipse_clipped_cuts` does for a conic.
+    let lin = |dq: Point2| {
+        let dp = ext.u_dir * dq.u + ext.v_dir * dq.v;
+        dp - ext.dir * (n.dot(dp) / c)
+    };
+    let size = {
+        let pts: Vec<Point3> = (0..=8)
+            .map(|k| p3_at(seg.eval(s0 + (s1 - s0) * k as f64 / 8.0)))
+            .collect();
+        crate::linalg::Aabb::from_points(&pts).diagonal()
+    };
+    let refine = |s: f64| {
+        refine_curve_to_boundary(
+            ctx,
+            &|s| p3_at(seg.eval(s)),
+            &|s| lin(seg.dt(s)),
+            s,
+            [fp, fe],
+            size,
+            0.05 * (s1 - s0),
+        )
+        .clamp(s0.min(s1), s0.max(s1))
+    };
+    let intervals: Vec<(f64, f64)> = intervals
+        .into_iter()
+        .map(|(a, b)| (refine(a), refine(b)))
+        .collect();
+    // The flat face's pcurve is in its own natural uv: a plane's frame, or for a
+    // wall that is itself a line extrusion, the segment parameter and the height.
+    let surf_p = *ctx.surface(ctx.face(fp).surface);
     for (a, b) in intervals {
         if (b - a).abs() <= 1e-12 {
             continue;
@@ -1623,7 +1700,7 @@ fn plane_extrusion_cuts(
         let hi = a.max(b);
         let sub = seg.as_curve2().subcurve(lo, hi);
         let (curve3, pc_plane, pc_ruled) =
-            build_plane_extrusion_cut(&sub, lo, hi, plane, ext, &t_at, &p3_at)?;
+            build_plane_extrusion_cut(&sub, lo, hi, &surf_p, ext, &t_at, &p3_at)?;
         let p_start = curve3.eval(0.0);
         let p_end = curve3.eval(1.0);
         add_curve_cut(
@@ -1760,12 +1837,14 @@ fn build_plane_extrusion_cut(
     sub: &Curve2,
     a: f64,
     b: f64,
-    plane: &Plane,
+    surf_p: &Surface,
     _ext: &crate::geom::Extrusion,
     t_at: &impl Fn(Point2) -> f64,
     p3_at: &impl Fn(Point2) -> Point3,
 ) -> Result<(Curve3, Curve2, Curve2)> {
-    let proj = |q: Point2| project_to_plane(plane, p3_at(q));
+    // Both a plane's uv and a line extrusion's are affine in the point, so the
+    // projected control points give the exact pcurve.
+    let proj = |q: Point2| project_to_surface(surf_p, p3_at(q)).unwrap_or(Point2::new(0.0, 0.0));
     let mid = 0.5 * (a + b);
     let third1 = a + (b - a) / 3.0;
     let third2 = a + 2.0 * (b - a) / 3.0;
@@ -3005,10 +3084,36 @@ fn clip_ellipse_to_faces_with(
             })
         })
     };
+    // Samples: 720 even steps, plus a pair just either side of each point where a
+    // boundary edge of one face crosses the other face's surface (which lies on the
+    // section). A piece of the section shorter than a step (between a cone's seam and
+    // the rim of a tube's cap, say) is found from its ends.
     const N: usize = 720;
-    let states: Vec<bool> = (0..N)
-        .map(|i| verdict(tau * i as f64 / N as f64, true))
-        .collect();
+    let mut ts: Vec<f64> = (0..N).map(|i| tau * i as f64 / N as f64).collect();
+    let size = ellipse.a.max(ellipse.b);
+    let surf_a = *ctx.surface(ctx.face(fa).surface);
+    let surf_b = *ctx.surface(ctx.face(fb).surface);
+    for p in boundary_crossings(ctx, fa, &surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, &surf_a))
+    {
+        let t = ellipse_param(ellipse, p);
+        if ellipse.eval(t).distance(p) > 1e-6 * size {
+            continue;
+        }
+        for dt in [-1e-6, 1e-6] {
+            ts.push((t + dt).rem_euclid(tau));
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup();
+    let n = ts.len();
+    // the k-th sample, unwrapped past either end of [0, 2*pi)
+    let t_at = |k: isize| {
+        let m = n as isize;
+        ts[k.rem_euclid(m) as usize] + tau * k.div_euclid(m) as f64
+    };
+    let states: Vec<bool> = ts.iter().map(|&t| verdict(t, true)).collect();
     if states.iter().all(|&b| b) {
         return vec![(0.0, std::f64::consts::PI), (std::f64::consts::PI, tau)];
     }
@@ -3017,7 +3122,6 @@ fn clip_ellipse_to_faces_with(
     }
     // Crossing between sample i and i+1: bisect each band edge, take the middle.
     let boundary = |i: usize| {
-        let step = tau / N as f64;
         let bisect = |strict: bool, mut lo: f64, mut hi: f64| {
             let s = verdict(lo, strict);
             for _ in 0..80 {
@@ -3030,11 +3134,11 @@ fn clip_ellipse_to_faces_with(
             }
             0.5 * (lo + hi)
         };
-        let t_i = step * i as f64;
-        let strict_root = bisect(true, t_i, t_i + step);
+        let i = i as isize;
+        let strict_root = bisect(true, t_at(i), t_at(i + 1));
         // The tolerance band may already contain the sample before/after the
         // strict flip, so search the band edge in a wider bracket.
-        let (lo, hi) = (t_i - step, t_i + 2.0 * step);
+        let (lo, hi) = (t_at(i - 1), t_at(i + 2));
         let loose_root = if verdict(lo, false) != verdict(hi, false) {
             bisect(false, lo, hi)
         } else {
@@ -3046,9 +3150,9 @@ fn clip_ellipse_to_faces_with(
     let first_out = states.iter().position(|&b| !b).unwrap_or(0);
     let mut out = Vec::new();
     let mut start: Option<f64> = None;
-    for k in 0..N {
-        let i = (first_out + k) % N;
-        let j = (i + 1) % N;
+    for k in 0..n {
+        let i = (first_out + k) % n;
+        let j = (i + 1) % n;
         let base = if i < first_out { tau } else { 0.0 };
         if states[i] != states[j] {
             let b = boundary(i) + base;
@@ -3070,8 +3174,31 @@ fn clip_ellipse_to_faces_with(
 /// boundary edge (Gauss-Newton on `E(t) - C(s)`); an endpoint that is not near
 /// any such edge (an arbitrary split of a full circle) is left alone.
 fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId; 2]) -> f64 {
-    let reach = 2e-3 * ellipse.a.max(ellipse.b);
-    let p = ellipse.eval(t);
+    refine_curve_to_boundary(
+        ctx,
+        &|t| ellipse.eval(t),
+        &|t| ellipse.dt(t),
+        t,
+        faces,
+        ellipse.a.max(ellipse.b),
+        0.05,
+    )
+}
+
+/// `refine_to_boundary` for any curve `eval(t)` with derivative `deriv(t)`: `size`
+/// is the curve's size (the reach and the miss scale with it) and `max_step` the
+/// largest parameter move accepted.
+fn refine_curve_to_boundary(
+    ctx: &Context,
+    eval: &dyn Fn(f64) -> Point3,
+    deriv: &dyn Fn(f64) -> Point3,
+    t: f64,
+    faces: [FaceId; 2],
+    size: f64,
+    max_step: f64,
+) -> f64 {
+    let reach = 2e-3 * size;
+    let p = eval(t);
     let mut best: Option<(Curve3, f64, f64)> = None;
     for f in faces {
         let face = ctx.face(f);
@@ -3099,8 +3226,8 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
     };
     let mut tt = t;
     for _ in 0..8 {
-        let f = ellipse.eval(tt) - curve.eval(s);
-        let (de, dc) = (ellipse.dt(tt), curve.dt(s));
+        let f = eval(tt) - curve.eval(s);
+        let (de, dc) = (deriv(tt), curve.dt(s));
         // Normal equations of J = [de, -dc].
         let a11 = de.dot(de);
         let a12 = -de.dot(dc);
@@ -3119,8 +3246,8 @@ fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId;
             break;
         }
     }
-    let miss = (ellipse.eval(tt) - curve.eval(s)).length();
-    if miss <= 1e-9 * ellipse.a.max(ellipse.b) && (tt - t).abs() <= 0.05 {
+    let miss = (eval(tt) - curve.eval(s)).length();
+    if miss <= 1e-9 * size && (tt - t).abs() <= max_step {
         tt
     } else {
         t
@@ -3718,10 +3845,7 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
         .max(0.0)
         .sqrt();
     let center = sphere.center + n * signed;
-    let ref_dir = n
-        .cross(sphere.axis)
-        .normalize()
-        .or_else(|| n.cross(sphere.ref_dir).normalize())?;
+    let ref_dir = section_dir(n, sphere.axis, sphere.ref_dir)?;
     Some(Ellipse3 {
         center,
         normal: n,
@@ -3731,14 +3855,31 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
     })
 }
 
+/// A unit direction in the plane of normal `n`, for the section of a surface of
+/// revolution with `axis` and `ref_dir` (perpendicular unit vectors): `n x axis`,
+/// or `n x ref_dir` when the plane is (nearly) perpendicular to the axis.
+///
+/// "Nearly" is a relative test on `|n x axis|` (the sine of the angle between the
+/// normal and the axis), not a test for an exact zero: a plane perpendicular to an
+/// axis gives an exact zero only in a frame aligned with both. In any other frame
+/// (a rotated model) the cross product is rounding noise, and normalized it points
+/// anywhere, out of the plane too, so the section drifts off the plane by its
+/// radius times the noise's angle.
+fn section_dir(n: Point3, axis: Point3, ref_dir: Point3) -> Option<Point3> {
+    const MIN_SINE: f64 = 1e-3;
+    let c = n.cross(axis);
+    if c.length() >= MIN_SINE {
+        c.normalize()
+    } else {
+        n.cross(ref_dir).normalize()
+    }
+}
+
 fn plane_cone_ellipse(plane: &Plane, cone: &crate::geom::Cone) -> Option<Ellipse3> {
     let n = plane.normal();
     let k = cone.half_angle.tan();
     let fac = 1.0 + k * k;
-    let e1 = n
-        .cross(cone.axis)
-        .normalize()
-        .or_else(|| n.cross(cone.ref_dir).normalize())?;
+    let e1 = section_dir(n, cone.axis, cone.ref_dir)?;
     let e2 = n.cross(e1);
     let x0 = plane.p0 - cone.apex;
     let a1 = e1.dot(cone.axis);
@@ -3917,7 +4058,131 @@ fn find_numeric_seeds(
             }
         }
     }
+    // Seeds at the face pair's boundary. An open piece of the section starts and ends
+    // where it crosses a boundary edge of one face; a short piece in a corner of the
+    // pair (between a cone's seam and a tube's cap) has no sign change on the grid
+    // above, which spans the whole of `fa`, most of it outside `fb`. From each point
+    // where a boundary edge of either face crosses the other surface, step a march
+    // step along the section into the pair, and seed there.
+    let step = 0.004 * length;
+    let crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, surf_a))
+        .collect();
+    for v in crossings {
+        let (Some(na), Some(nb)) = (
+            crate::numeric::normal_at(surf_a, v),
+            crate::numeric::normal_at(surf_b, v),
+        ) else {
+            continue;
+        };
+        let Some(along) = na.cross(nb).normalize() else {
+            continue;
+        };
+        for sign in [1.0, -1.0] {
+            let q = v + along * (sign * step);
+            let Ok(seed) = crate::numeric::correct_point(*surf_a, *surf_b, q, &ctx.tolerance)
+            else {
+                continue;
+            };
+            let (Some(uva), Some(uvb)) = (surf_a.project_uv(seed), surf_b.project_uv(seed)) else {
+                continue;
+            };
+            if !strict_inside_face(ctx, fa, uva) || !strict_inside_face(ctx, fb, uvb) {
+                continue;
+            }
+            let (Some(na), Some(nb)) = (
+                crate::numeric::normal_at(surf_a, seed),
+                crate::numeric::normal_at(surf_b, seed),
+            ) else {
+                continue;
+            };
+            let dir = na.cross(nb);
+            if dir.length() <= ctx.tolerance.eps_rel {
+                continue;
+            }
+            let Some(dir) = dir.normalize() else {
+                continue;
+            };
+            if !out.iter().any(|(p, _)| p.distance(seed) <= 1e-6 * length) {
+                out.push((seed, dir));
+            }
+        }
+    }
     out
+}
+
+/// The points where the boundary edges of face `own` cross `other` (a surface of
+/// the other operand), found from sign changes of the signed distance along each
+/// edge, bisected. They bound every piece of the section of `own`'s surface with
+/// `other` that lies in the face, so a piece shorter than a sampling step still has
+/// its ends found. Edges of a curved face that cross a curved surface are not split
+/// in the edge-face pass (only planes are), so these points are not vertices yet.
+fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3> {
+    let face = ctx.face(own);
+    let edges: Vec<EdgeId> = std::iter::once(face.outer)
+        .chain(face.inners.iter().copied())
+        .flat_map(|l| ctx.loop_(l).coedges.clone())
+        .map(|c| ctx.coedge(c).edge)
+        .collect();
+    let mut out = Vec::new();
+    for eid in edges {
+        let e = ctx.edge(eid);
+        let curve = ctx.curve3(e.curve);
+        if matches!(curve, Curve3::Numeric(_)) {
+            continue;
+        }
+        const M: usize = 64;
+        let at = |k: f64| e.t0 + (e.t1 - e.t0) * k / M as f64;
+        let dist = |t: f64| signed_distance_to(other, curve.eval(t));
+        let vals: Vec<Option<f64>> = (0..=M).map(|k| dist(at(k as f64))).collect();
+        for k in 0..M {
+            let (Some(d0), Some(d1)) = (vals[k], vals[k + 1]) else {
+                continue;
+            };
+            if d0 == 0.0 || d1 == 0.0 || (d0 > 0.0) == (d1 > 0.0) {
+                continue;
+            }
+            let (mut lo, mut hi) = (at(k as f64), at(k as f64 + 1.0));
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                if dist(mid).is_some_and(|d| (d > 0.0) == (d0 > 0.0)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            // A curved profile's distance jumps where the closest point passes the
+            // end of the profile: a sign change there is not a crossing.
+            let t = 0.5 * (lo + hi);
+            let reach = 1e-9 * (1.0 + curve.eval(e.t0).distance(curve.eval(e.t1)));
+            if dist(t).is_some_and(|d| d.abs() <= reach) {
+                out.push(curve.eval(t));
+            }
+        }
+    }
+    out
+}
+
+/// The signed distance from `p` to a surface, as `numeric::signed_distance`, and
+/// for an extrusion of a curved profile the distance in the profile's plane to
+/// the profile's closest point (signed by the profile's normal there, so it is
+/// discontinuous where that point reaches an end of the profile).
+fn signed_distance_to(surface: &Surface, p: Point3) -> Option<f64> {
+    if let Surface::Extrusion(e) = surface
+        && !matches!(e.profile, Profile2::Line(_))
+    {
+        let q = Point2::new((p - e.origin).dot(e.u_dir), (p - e.origin).dot(e.v_dir));
+        let (s, _) = e.profile.closest_point(q);
+        let tangent = e.profile.dt(s);
+        let len = (tangent.u * tangent.u + tangent.v * tangent.v).sqrt();
+        if len <= 0.0 {
+            return None;
+        }
+        let normal = Point2::new(tangent.v / len, -tangent.u / len);
+        return Some((q - e.profile.eval(s)).dot(normal));
+    }
+    crate::numeric::signed_distance(surface, p)
 }
 
 fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {
@@ -4192,11 +4457,18 @@ fn numeric_branch_cuts(
     if seeds.is_empty() {
         return Ok(());
     }
-    let scale = ctx
-        .face_bbox(fa)
-        .union(&ctx.face_bbox(fb))
-        .diagonal()
-        .max(crate::tolerance::MIN_SCALE);
+    // The section lies in both faces, so its size is that of the box they share,
+    // not of the larger face: a sphere against a cylinder 100 long had every seed
+    // "covered" (within 0.03 of a 100-unit scale) by the first branch, and its
+    // second loop was never traced.
+    let (box_a, box_b) = (ctx.face_bbox(fa), ctx.face_bbox(fb));
+    let shared = box_a.intersection(&box_b).diagonal();
+    let scale = if shared > 0.0 {
+        shared
+    } else {
+        box_a.union(&box_b).diagonal()
+    }
+    .max(crate::tolerance::MIN_SCALE);
     let step = 0.004 * scale;
     let covered_tol = 0.03 * scale;
     let cluster_tol = 0.03 * scale;
@@ -4368,6 +4640,10 @@ fn numeric_branch_cuts(
     for curve in closed {
         add_numeric_closed_cut(ctx, fa, fb, Arc::new(curve), surf_a, surf_b, snap, cuts)?;
     }
+    let crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
+        .into_iter()
+        .chain(boundary_crossings(ctx, fb, surf_a))
+        .collect();
     for mut segment in open {
         // A singular crossing is a degree-4 node. Give every cut that touches
         // one its singular endpoint as the edge start, so the DCEL orders all
@@ -4380,7 +4656,25 @@ fn numeric_branch_cuts(
             std::mem::swap(&mut segment.start_kind, &mut segment.end_kind);
             std::mem::swap(&mut segment.start_tangent, &mut segment.end_tangent);
         }
-        if segment.start_kind == NumericEndKind::Boundary {
+        // A boundary end is where the section crosses a boundary edge of the pair. The
+        // march finds it by point-in-face, which tests a curved boundary as a polygon,
+        // so it can sit up to the polygon's sagitta off the true crossing, where another
+        // cut's end lies exactly; the crossing itself is exact (`boundary_crossings`).
+        // Only an end with no crossing near it is snapped to a vertex as before.
+        let reach = 2e-3 * scale;
+        let exact_end = |p: Point3| {
+            crossings
+                .iter()
+                .map(|&c| (c.distance(p), c))
+                .filter(|&(d, _)| d <= reach)
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|(_, c)| c)
+        };
+        if segment.start_kind == NumericEndKind::Boundary
+            && let Some(c) = exact_end(segment.start_point)
+        {
+            segment.start_point = c;
+        } else if segment.start_kind == NumericEndKind::Boundary {
             segment.start_point = snap_boundary_endpoint(
                 ctx,
                 surf_a,
@@ -4391,7 +4685,11 @@ fn numeric_branch_cuts(
                 1e-6 * scale,
             );
         }
-        if segment.end_kind == NumericEndKind::Boundary {
+        if segment.end_kind == NumericEndKind::Boundary
+            && let Some(c) = exact_end(segment.end_point)
+        {
+            segment.end_point = c;
+        } else if segment.end_kind == NumericEndKind::Boundary {
             segment.end_point = snap_boundary_endpoint(
                 ctx,
                 surf_a,
@@ -7409,6 +7707,61 @@ mod tests {
         let e = plane_cone_ellipse(&plane, &cone).unwrap();
         assert!((e.a - 1.5).abs() < 1e-7 && (e.b - 1.5).abs() < 1e-7);
         assert!(e.a >= e.b);
+    }
+
+    /// A plane perpendicular to a sphere's or a cone's axis, in an oblique frame: the
+    /// normal and the axis are parallel only up to rounding, so `n x axis` is noise.
+    /// The section must still lie in the plane and on the surface (the grid's
+    /// `box:sphere:*:overlap:rotate`, backlog G-1).
+    #[test]
+    fn plane_sections_perpendicular_to_an_oblique_axis_stay_on_both_surfaces() {
+        let m = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        let (ex, ey, ez) = (m.axis_x(), m.axis_y(), m.axis_z());
+        let plane = Plane {
+            p0: m.transform_point(Point3::new(0.0, 0.0, 0.33)),
+            u_dir: ex,
+            v_dir: ey,
+        };
+        let n = plane.normal();
+        let sphere = crate::geom::Sphere {
+            center: m.transform_point(Point3::ZERO),
+            axis: ez,
+            ref_dir: ex,
+            radius: 0.5,
+        };
+        let cone = crate::geom::Cone {
+            apex: m.transform_point(Point3::new(0.0, 0.0, 1.0)),
+            axis: -ez,
+            ref_dir: ex,
+            half_angle: 0.4,
+        };
+        let e = plane_sphere_ellipse(&plane, &sphere).unwrap();
+        for k in 0..16 {
+            let p = e.eval(std::f64::consts::TAU * k as f64 / 16.0);
+            assert!(
+                (p - plane.p0).dot(n).abs() < 1e-14,
+                "sphere section leaves the plane"
+            );
+            assert!(
+                (p.distance(sphere.center) - 0.5).abs() < 1e-14,
+                "and the sphere"
+            );
+        }
+        let e = plane_cone_ellipse(&plane, &cone).unwrap();
+        for k in 0..16 {
+            let p = e.eval(std::f64::consts::TAU * k as f64 / 16.0);
+            assert!(
+                (p - plane.p0).dot(n).abs() < 1e-14,
+                "cone section leaves the plane"
+            );
+            let q = p - cone.apex;
+            let along = q.dot(cone.axis);
+            let off = (q - cone.axis * along).length();
+            assert!(
+                (off - along * cone.half_angle.tan()).abs() < 1e-12,
+                "and the cone"
+            );
+        }
     }
 
     #[test]

@@ -28,12 +28,15 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-15, after the geometry grid):** the code is the
+**Status (2026-12-16, after the grid's kernel bugs):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 34k lines of Rust; `cargo test` 248 passed / 2 ignored,
-`pytest` 2845 passed, 32 skipped, 93 xfailed (71 of them the grid's sample),
-1 xpassed. Planar, curved and coincident booleans, revolve and torus,
+`archive/v1`. About 35k lines of Rust; `cargo test` 249 passed / 2 ignored,
+`pytest` 2863 passed, 32 skipped, 75 xfailed, 7 xpassed and **4 failed**:
+two test expectations that the run `agent/2026-12-16-grid-kernel-bugs` left
+for jef (`backlog.md`, "From the grid-kernel-bugs run": a cone's tip that
+is really cut off, and a d12 mesh at the edge of the print-quality
+target). Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale of boxes and cylinders, STEP export, and booleans between
 parallel ruled walls work (`notes/state-2026-12.md`). **The dice MVP is
 print-ready:** every die of the standard set, d4–d20 and d100, regular and
@@ -47,15 +50,16 @@ uncertainty. **The geometry grid measures the kernel** (`tests/test_grid.py`,
 `notes/grid-2026-12.md`): 16 shapes × 4 ops × 7 placements × 3 transforms,
 8388 cells, each read back through OCP and checked by closed forms and
 inclusion–exclusion. No crash or broken file; out-of-matrix cells all give a
-named error. Clear overlaps inside the beta's supported matrix pass 526 of
-1956: 904 failures wait on gaps 1, 2 and 4, and 526 are kernel bugs (backlog
-G-1 to G-5; an oblique rotation alone breaks box × sphere and box × cone).
-Other placements pass 50.3%. Every failing cell is a strict xfail in
+named error. Clear overlaps inside the beta's supported matrix pass 1028 of
+1956: 904 failures wait on gaps 1, 2 and 4, and 24 are OCP's sphere volumes
+(G-5). The kernel bugs G-1 to G-4 are fixed (2026-12-16, 576 more cells,
+5794 of 8388). Other placements pass 52.4%. Every failing cell is a strict xfail in
 `tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
 (`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
-release"): a beta on PyPI, gated on R1–R8b; R1, R4, R5, R6 and gap 5 are done.
-Next comes CI wheels (R8a); where the grid's G-1 to G-5 fit the order is
-control's call.
+release"): a beta on PyPI, gated on R1–R8b; R1, R4, R5, R6 and gap 5 are done,
+and so are the grid's G-1 to G-4. Next: jef's two test decisions, then R2 (a
+non-manifold-edge policy), R3, the gaps, docs, CI wheels (R8a) and the
+release.
 
 ## System layout
 

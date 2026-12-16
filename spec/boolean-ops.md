@@ -142,7 +142,11 @@ two-line case if acceptance does not need it).
 `S(u,v) = c + r(cos v(cos u·ref + sin u·perp) + sin v·axis)`.
 For `n·p = d` the intersection is a circle whenever `|d - n·c| < r`: emit
 `SsiKind::Ellipse` with `a == b`. Empty when `|d - n·c| > r`. Exact tangency
-(`= r`) is a single point, i.e. a degeneracy, not a curve.
+(`= r`) is a single point, i.e. a degeneracy, not a curve. The circle's (and a
+plane–cone ellipse's) in-plane reference direction is `n × axis` only when
+`|n × axis| ≥ 1e-3`; below that (the plane square to the axis) it is
+`n × ref_dir`. In a frame not aligned with the axis `n × axis` is rounding
+noise, and normalized it points out of the plane (2026-12-16).
 
 **Plane–cone (Tier 2, ellipse and line only).**
 `K(u,v) = apex + v·axis + v·k(cos u·ref + sin u·perp)`.
@@ -207,7 +211,10 @@ marcher:
   section, bisected; two Béziers by convex-hull subdivision and Newton. Each
   ruling is clipped to both faces. Tangent sections touch (contact, no cut);
   sections that overlap along a stretch (coincident curved walls) are a named
-  error. Two conic walls keep their own closed form (`parallel_wall_rulings`),
+  error. A flat face containing `d` goes in as its plane, even when the face is
+  itself a wall swept along another direction (a box's side): the rulings run
+  along the other wall's `d`, not the flat face's own sweep (2026-12-16).
+  Two conic walls keep their own closed form (`parallel_wall_rulings`),
   two cylinders theirs (`parallel_cylinder_cuts`). This is the glyph-against-glyph
   case of a multi-digit dice label.
 - **Sphere–sphere**: one circle, in the plane perpendicular to the line of centres at
@@ -275,7 +282,12 @@ For each edge of A against each face of B whose boxes overlap (and vice versa):
   - cylinder: substitute the curve into the cylinder equation (quadratic for a
     line, higher degree for beziers; use root isolation).
   - extrusion: solve in the profile plane (2D ray/curve) then the height.
-- Keep roots with `t` inside the edge’s range.
+- Keep roots with `t` inside the edge’s range. Where a root is found by sign
+  changes of a distance widened by a tolerance band, the band decides only
+  *whether* the edge crosses; the point is the root of the raw distance. A
+  bisection of the banded distance stops at the band's edge, which a shallow
+  crossing moves along the edge by the band over the crossing angle's sine,
+  off the exact line two planes meet in (2026-12-16).
 - Keep only points whose pcurve lies inside the face domain (`pip2d`).
 - Create a vertex at the point, snapped to an existing endpoint if within
   tolerance.
@@ -296,12 +308,25 @@ For an SSI curve candidate:
    inside/outside status changes).
 3. At each sample, compute `inside_a = pip2d(pcurve_a(t), face_a)` and
    `inside_b = pip2d(pcurve_b(t), face_b)`.
+   The samples also include a pair either side of each point where a
+   boundary edge of one face crosses the other face's surface
+   (`boundary_crossings`: sign changes of the signed distance along the edge,
+   bisected; for an extrusion of a curved profile, the distance in the
+   profile's plane to the profile's closest point). Every piece of the section
+   inside both faces ends at such points, so a piece shorter than the sampling
+   step is still found (2026-12-16).
 4. Keep only intervals where both are `Inside`. Treat `OnBoundary` as inside for
    clipping, but record it: an endpoint on the boundary is expected; a long
    stretch on the boundary signals coincidence and is deferred to Phase 4.5.
 5. At each transition, bisect to the boundary parameter and, where possible,
    compute the exact intersection with the face boundary edge. Snap to an
-   existing vertex within tolerance.
+   existing vertex within tolerance. A numeric branch that stops at a face
+   boundary ends at the nearest boundary crossing (step 2) within
+   `2e-3 · scale`: the polygon test leaves it up to its sagitta off.
+   The face's polygon for `pip2d` keeps a pcurve's end where it doesn't meet
+   the next pcurve's start in uv (a cone's apex, between its two seams), so
+   the gap is closed along the domain's singular side, not by a chord that
+   cuts a wedge off the face (2026-12-16).
 6. Split a closed SSI that lies entirely inside both faces into two edges at
    stable parameters (`t0` and the midpoint) so no edge has `v0 == v1`.
 
@@ -819,7 +844,10 @@ Rules that keep this true:
   parallel test (`pip2d::classify_sampled`), and uv area tolerances are
   fractions of the uv bounding-box *area*. An angle or a normalized parameter is
   never used as a 3D length: seed spacing, snap distances and step sizes come
-  from 3D sizes (face or surface bounding boxes, radii).
+  from 3D sizes (face or surface bounding boxes, radii). For a section of two
+  faces that size is the box the two faces *share* (the section lies in
+  both), not the box around both: a long face must not make the section's
+  seeds "covered" by its first branch (2026-12-16).
 - Thresholds on dimensionless quantities (for example `|n_a x n_b|` of unit
   normals, used to detect singular SSI crossings) are fixed numbers, never
   multiplied by a length scale. Polynomial root finding normalises by the
