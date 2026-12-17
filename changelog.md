@@ -3,6 +3,29 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-17 — Gap 2: a torus against a tilted plane (done)
+
+Goal: `goal-2026-12-17-gap2-torus-plane.md` ("jefscad's gap 2, a torus against
+a tilted plane"), an unsupervised run on `agent/2026-12-17-gap2-torus-plane`
+(`notes/unsupervised-2026-12-17-gap2-torus-plane.md`). Roadmap order item 8.
+
+- **Any plane cuts a torus:** a plane neither perpendicular to the axis nor
+  containing it was "unsupported"; the spiric section is now traced by the
+  numeric marcher and exported to STEP as an `INTERSECTION_CURVE`. A torus
+  against a non-coaxial cylinder, cone, sphere or torus stays a named error.
+- **The special planes work at three scales:** the bitangent plane (two
+  Villarceau circles), a plane tangent along the top parallel, planes tangent
+  at the outer and inner equator (a figure eight), and a tilted tangent plane.
+- **Meshing trimmed torus faces** is scale-free and correct: the uv chart is
+  (u·R/r, v), chords across the tube split at their uv midpoint, and a chord
+  one face takes is never taken by another (the mesh-edge bookkeeping now
+  covers every face).
+- All 88 grid cells pinned on gap 2 pass (64 clear, 24 touch), none re-pinned,
+  none regress: grid 6327 → 6415 of 8388 (clear overlaps in the matrix 73.8%,
+  98.4% without gap 4; other placements 58.2%). `pytest` 3184 passed; 201 tests
+  in `tests/test_gap2_torus_plane.py`. `test_boolean_errors`' two skipped tests
+  run again on an extrusion × torus input.
+
 ## 2026-12-17 — Gap 1: curved extrusion walls (done)
 
 Goal: `goal-2026-12-17-gap1-extrusion.md` ("jefscad's gap 1, curved extrusion
