@@ -139,6 +139,102 @@ impl Profile2 {
     pub fn bbox(&self) -> (Point2, Point2) {
         self.as_curve2().bbox()
     }
+
+    /// The second derivative, for the polynomial and conic kinds.
+    fn d2t(&self, t: f64) -> Point2 {
+        match *self {
+            Self::Line(_) => Point2::new(0.0, 0.0),
+            Self::Arc(a) => {
+                let (s, c) = t.sin_cos();
+                Point2::new(-a.radius * c, -a.radius * s)
+            }
+            Self::Ellipse(e) => (self.eval(t) - e.center) * -1.0,
+            Self::Quad(q) => (q.p0 - q.p1 * 2.0 + q.p2) * 2.0,
+            Self::Cubic(c) => {
+                let mt = 1.0 - t;
+                (c.p2 - c.p1 * 2.0 + c.p0) * (6.0 * mt) + (c.p3 - c.p2 * 2.0 + c.p1) * (6.0 * t)
+            }
+        }
+    }
+
+    /// The point of the profile's *unbounded* curve closest to `q`: the whole
+    /// line, circle or ellipse, and a Bézier's polynomial continued past its
+    /// ends (searched over `[-1, 2]`). A curved extrusion wall is the sweep of
+    /// that curve, so this is the wall's closest point in its cross-section.
+    ///
+    /// Returns `(t, foot, n, d)`: the parameter (an angle within pi of the
+    /// middle of the profile's range for a conic), the foot point, the unit
+    /// normal `(t'.v, -t'.u) / |t'|` (outward for a counter-clockwise circle),
+    /// and the signed distance `(q - foot) . n`. `None` only where the normal
+    /// is undefined (the centre of a circle, a cusp).
+    pub fn closest_unbounded(&self, q: Point2) -> Option<(f64, Point2, Point2, f64)> {
+        let tau = std::f64::consts::TAU;
+        let (t0, t1) = self.domain();
+        let mid = 0.5 * (t0 + t1);
+        let wrap = |t: f64| t + tau * ((mid - t) / tau).round();
+        let t = match *self {
+            Self::Line(l) => {
+                let d = l.p1 - l.p0;
+                let len2 = d.dot(d);
+                if len2 <= 0.0 {
+                    return None;
+                }
+                (q - l.p0).dot(d) / len2
+            }
+            Self::Arc(a) => {
+                let rel = q - a.center;
+                if rel.u == 0.0 && rel.v == 0.0 {
+                    return None;
+                }
+                wrap(rel.v.atan2(rel.u))
+            }
+            Self::Ellipse(_) | Self::Quad(_) | Self::Cubic(_) => {
+                let (lo, hi, n) = match self {
+                    Self::Ellipse(_) => (mid - 0.5 * tau, mid + 0.5 * tau, 32),
+                    _ => (-1.0, 2.0, 48),
+                };
+                let mut best = (f64::INFINITY, lo);
+                for i in 0..=n {
+                    let t = lo + (hi - lo) * i as f64 / n as f64;
+                    let d = self.eval(t).distance(q);
+                    if d < best.0 {
+                        best = (d, t);
+                    }
+                }
+                // Newton on (B(t) - q) . B'(t) = 0, kept to the samples' bracket.
+                let h = (hi - lo) / n as f64;
+                let (blo, bhi) = (best.1 - h, best.1 + h);
+                let mut t = best.1;
+                for _ in 0..40 {
+                    let (p, d1, d2) = (self.eval(t), self.dt(t), self.d2t(t));
+                    let g = (p - q).dot(d1);
+                    let dg = d1.dot(d1) + (p - q).dot(d2);
+                    if dg <= 0.0 {
+                        break;
+                    }
+                    let next = (t - g / dg).clamp(blo, bhi);
+                    let done = (next - t).abs() <= 1e-15 * (1.0 + t.abs());
+                    t = next;
+                    if done {
+                        break;
+                    }
+                }
+                if matches!(self, Self::Ellipse(_)) {
+                    wrap(t)
+                } else {
+                    t
+                }
+            }
+        };
+        let foot = self.eval(t);
+        let d1 = self.dt(t);
+        let len = d1.length();
+        if !(len > 0.0) {
+            return None;
+        }
+        let n = Point2::new(d1.v / len, -d1.u / len);
+        Some((t, foot, n, (q - foot).dot(n)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -628,6 +724,20 @@ pub enum ProjectSurface {
     /// An elliptical-arc extrusion wall in its natural uv: `u` the eccentric
     /// anomaly, `v` the height.
     EllipseWall(EllipseWall),
+    /// A quadratic or cubic Bézier extrusion wall in its natural uv: `u` the
+    /// Bézier parameter, `v` the height. A point beyond the profile's ends
+    /// projects past `[0, 1]` (the polynomial continued), not onto an end.
+    BezierWall(BezierWall),
+}
+
+/// Flat description of a quadratic or cubic Bézier extrusion wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BezierWall {
+    pub origin: Point3,
+    pub u_dir: Point3,
+    pub v_dir: Point3,
+    pub dir: Point3,
+    pub profile: Profile2,
 }
 
 /// Flat description of an elliptical-arc extrusion wall (see [`ArcWall`]).
@@ -715,13 +825,25 @@ impl ProjectSurface {
                     ellipse: ell,
                     u_ref: 0.5 * (ell.t0 + ell.t1),
                 })),
-                _ => None,
+                Profile2::Quad(_) | Profile2::Cubic(_) => Some(Self::BezierWall(BezierWall {
+                    origin: e.origin,
+                    u_dir: e.u_dir,
+                    v_dir: e.v_dir,
+                    dir: e.dir,
+                    profile: e.profile,
+                })),
             },
         }
     }
 
     pub fn project_uv(&self, p: Point3) -> Option<Point2> {
         match self {
+            Self::BezierWall(w) => {
+                let rel = p - w.origin;
+                let q = Point2::new(rel.dot(w.u_dir), rel.dot(w.v_dir));
+                let (t, ..) = w.profile.closest_unbounded(q)?;
+                Some(Point2::new(t, rel.dot(w.dir)))
+            }
             Self::EllipseWall(w) => {
                 let q = Point2::new((p - w.origin).dot(w.u_dir), (p - w.origin).dot(w.v_dir));
                 let rel = q - w.ellipse.center;
@@ -946,7 +1068,7 @@ impl NumericPcurve2 {
         // away from its 3D curve for models larger than a few units.
         if matches!(
             self.surface,
-            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_)
+            ProjectSurface::Plane(_) | ProjectSurface::LineWall(_) | ProjectSurface::BezierWall(_)
         ) {
             return uv;
         }
@@ -2645,6 +2767,55 @@ mod tests {
     fn cubic(p: [(f64, f64); 4]) -> Curve2 {
         let [p0, p1, p2, p3] = p.map(|(u, v)| Point2::new(u, v));
         Curve2::Cubic(CubicBezier2 { p0, p1, p2, p3 })
+    }
+
+    /// Gap 1: a point offset by `d` along the normal at `t` (inside the range and past
+    /// its ends) comes back with that `t` and that signed distance, for every kind.
+    #[test]
+    fn closest_unbounded_inverts_a_normal_offset() {
+        let pt = Point2::new;
+        let profiles = [
+            Profile2::Arc(Arc2 {
+                center: pt(0.5, 0.0),
+                radius: 0.4,
+                t0: -1.5,
+                t1: 1.5,
+            }),
+            Profile2::Ellipse(Ellipse2 {
+                center: pt(0.1, -0.2),
+                rx: 0.9,
+                ry: 0.5,
+                rot: 0.3,
+                t0: 0.0,
+                t1: std::f64::consts::PI,
+            }),
+            Profile2::Quad(QuadBezier2 {
+                p0: pt(-0.8, -0.4),
+                p1: pt(0.0, -0.6),
+                p2: pt(0.8, -0.4),
+            }),
+            Profile2::Cubic(CubicBezier2 {
+                p0: pt(-0.8, -0.4),
+                p1: pt(-0.3, -0.6),
+                p2: pt(0.3, -0.2),
+                p3: pt(0.8, -0.4),
+            }),
+        ];
+        for profile in profiles {
+            let (t0, t1) = profile.domain();
+            for f in [-0.1, 0.0, 0.3, 0.5, 0.9, 1.1] {
+                let t = t0 + (t1 - t0) * f;
+                let d1 = profile.dt(t);
+                let n = Point2::new(d1.v, -d1.u) * (1.0 / d1.length());
+                for d in [-0.02, 0.0, 0.03] {
+                    let q = profile.eval(t) + n * d;
+                    let (tt, foot, _, dd) = profile.closest_unbounded(q).unwrap();
+                    assert!(approx(tt, t, 1e-9), "{profile:?} t {t} -> {tt}");
+                    assert!(approx(dd, d, 1e-12), "{profile:?} d {d} -> {dd}");
+                    assert!(foot.distance(profile.eval(t)) <= 1e-9);
+                }
+            }
+        }
     }
 
     #[test]

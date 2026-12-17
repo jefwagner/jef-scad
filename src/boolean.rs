@@ -544,6 +544,11 @@ fn boolean_core(
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
             ) {
                 numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+            } else if curved_wall_pair(&surf_a, &surf_b) {
+                // Gap 1: a curved extrusion wall against a cylinder, cone or sphere
+                // (spec §3.2, "Curved extrusion walls"). Parallel walls were taken
+                // above; the marcher measures the wall in its cross-section.
+                numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else {
                 return unsupported("boolean: unsupported surface pair");
             }
@@ -1835,7 +1840,7 @@ fn plane_ellipse_wall_cuts(
     let tol = ctx.tolerance;
     for t in [phi + delta, phi - delta] {
         let origin = c3 + a3 * t.cos() + b3 * t.sin();
-        for (ta, tb) in clip_line_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
+        for (ta, tb) in clip_ruling_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
             let p0 = origin + ext.dir * ta;
             let p1 = origin + ext.dir * tb;
             if p0.distance(p1) <= snap * 1e-3 {
@@ -2120,6 +2125,35 @@ fn vertices_on_line(
     ts.sort_by(|a, b| a.total_cmp(b));
     ts.dedup_by(|a, b| (*a - *b).abs() <= snap);
     ts
+}
+
+/// `clip_line_to_faces` for a ruling of a curved wall, with each end moved onto
+/// the exact crossing with a curved boundary edge near it (`refine_curve_to_boundary`).
+/// The clip bisects on point-in-face, which tests a circular boundary as a polygon,
+/// so an end there sits up to the polygon's sagitta off the circle (2e-4 on a puck's
+/// rim of radius 0.5); the section that a marcher or a conic gives through the same
+/// point is exact, and the two would never share a vertex (gap 1, 2026-12-17).
+fn clip_ruling_to_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    origin: Point3,
+    dir: Point3,
+    scene_scale: f64,
+    tol: &Tolerance,
+) -> Vec<(f64, f64)> {
+    let eval = |t: f64| origin + dir * t;
+    let deriv = |_t: f64| dir;
+    clip_line_to_faces(ctx, fa, fb, origin, dir, scene_scale, tol)
+        .into_iter()
+        .map(|(ta, tb)| {
+            let span = (tb - ta).abs();
+            let refine = |t: f64| {
+                refine_curve_to_boundary(ctx, &eval, &deriv, t, [fa, fb], scene_scale, 0.05 * span)
+            };
+            (refine(ta), refine(tb))
+        })
+        .collect()
 }
 
 fn clip_line_to_faces(
@@ -2621,6 +2655,28 @@ fn wall_conic(e: &crate::geom::Extrusion) -> Option<(Point3, [(Point3, f64); 2])
 /// conic): its base conic and extrusion direction.
 type ConicAxes = [(Point3, f64); 2];
 
+/// A curved extrusion wall (gap 1) whose sections the marcher traces: an arc wall
+/// (a piece of a cylinder), an elliptical wall (of an elliptic cylinder), or a
+/// quadratic or cubic Bézier wall.
+fn marched_wall(surface: &Surface) -> bool {
+    matches!(surface, Surface::Extrusion(e) if !matches!(e.profile, Profile2::Line(_)))
+}
+
+/// A curved extrusion wall against a cylinder, cone or sphere, or two curved walls
+/// whose directions cross: traced by the numeric march (`numeric_ssi_cuts`).
+/// Extrusion × torus stays a named error.
+fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
+    let quadric = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        )
+    };
+    (marched_wall(a) && quadric(b))
+        || (marched_wall(b) && quadric(a))
+        || (marched_wall(a) && marched_wall(b))
+}
+
 fn conic_wall_of(surface: &Surface) -> Option<(Point3, ConicAxes, Point3)> {
     match surface {
         Surface::Cylinder(c) => Some((
@@ -2825,9 +2881,17 @@ fn parallel_ruled_cuts(
         );
     };
     let tol = ctx.tolerance;
+    // A ruling on a curved wall can end on a curved boundary (a cylinder's rim):
+    // refine its ends onto that boundary, as for a plane against an arc wall.
+    let curved = marched_wall(surf_a) || marched_wall(surf_b);
     for q in points {
         let origin = frame.lift(q);
-        for (t0, t1) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
+        let intervals = if curved {
+            clip_ruling_to_faces(ctx, fa, fb, origin, dir, scene, &tol)
+        } else {
+            clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol)
+        };
+        for (t0, t1) in intervals {
             let p0 = origin + dir * t0;
             let p1 = origin + dir * t1;
             if p0.distance(p1) <= snap * 1e-3 {
@@ -3113,7 +3177,7 @@ fn plane_cylinder_rulings(
     let tol = ctx.tolerance;
     for sign in [-1.0, 1.0] {
         let origin = centre + w * (sign * offset);
-        for (ta, tb) in clip_line_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
+        for (ta, tb) in clip_ruling_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
             let p0 = origin + cyl.axis * ta;
             let p1 = origin + cyl.axis * tb;
             if p0.distance(p1) <= snap * 1e-3 {
@@ -4219,17 +4283,21 @@ fn find_numeric_seeds(
             continue;
         };
         for sign in [1.0, -1.0] {
-            let q = v + along * (sign * step);
-            let Ok(seed) = crate::numeric::correct_point(*surf_a, *surf_b, q, &ctx.tolerance)
-            else {
+            // A piece shorter than a step (a section that dips out of the pair and
+            // back within 0.004 of the scene, on a wavy wall near a cap) is stepped
+            // over: retry at a quarter and a sixteenth of the step (gap 1).
+            let inside_seed = [1.0, 0.25, 0.0625].into_iter().find_map(|frac| {
+                let q = v + along * (sign * step * frac);
+                let seed =
+                    crate::numeric::correct_point(*surf_a, *surf_b, q, &ctx.tolerance).ok()?;
+                let uva = surf_a.project_uv(seed)?;
+                let uvb = surf_b.project_uv(seed)?;
+                (strict_inside_face(ctx, fa, uva) && strict_inside_face(ctx, fb, uvb))
+                    .then_some(seed)
+            });
+            let Some(seed) = inside_seed else {
                 continue;
             };
-            let (Some(uva), Some(uvb)) = (surf_a.project_uv(seed), surf_b.project_uv(seed)) else {
-                continue;
-            };
-            if !strict_inside_face(ctx, fa, uva) || !strict_inside_face(ctx, fb, uvb) {
-                continue;
-            }
             let (Some(na), Some(nb)) = (
                 crate::numeric::normal_at(surf_a, seed),
                 crate::numeric::normal_at(surf_b, seed),
@@ -4258,6 +4326,18 @@ fn find_numeric_seeds(
 /// its ends found. Edges of a curved face that cross a curved surface are not split
 /// in the edge-face pass (only planes are), so these points are not vertices yet.
 fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3> {
+    boundary_crossings_on_edges(ctx, own, other)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
+}
+
+/// `boundary_crossings`, each with the edge it lies on.
+fn boundary_crossings_on_edges(
+    ctx: &Context,
+    own: FaceId,
+    other: &Surface,
+) -> Vec<(Point3, EdgeId)> {
     let face = ctx.face(own);
     let edges: Vec<EdgeId> = std::iter::once(face.outer)
         .chain(face.inners.iter().copied())
@@ -4296,7 +4376,7 @@ fn boundary_crossings(ctx: &Context, own: FaceId, other: &Surface) -> Vec<Point3
             let t = 0.5 * (lo + hi);
             let reach = 1e-9 * (1.0 + curve.eval(e.t0).distance(curve.eval(e.t1)));
             if dist(t).is_some_and(|d| d.abs() <= reach) {
-                out.push(curve.eval(t));
+                out.push((curve.eval(t), eid));
             }
         }
     }
@@ -4325,7 +4405,15 @@ fn signed_distance_to(surface: &Surface, p: Point3) -> Option<f64> {
 }
 
 fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {
-    let Some(uv) = surface.project_uv(p) else {
+    // A curved wall projects without clamping to its profile's range: a point
+    // past the wall's end must read outside it, not on its end edge (gap 1).
+    let uv = match surface {
+        Surface::Extrusion(e) if !matches!(e.profile, Profile2::Line(_)) => {
+            ProjectSurface::from_surface(surface).and_then(|s| s.project_uv(p))
+        }
+        _ => surface.project_uv(p),
+    };
+    let Some(uv) = uv else {
         return false;
     };
     matches!(
@@ -4541,10 +4629,28 @@ fn numeric_ssi_cuts(
         .max(crate::tolerance::MIN_SCALE);
     let step = 0.004 * scale;
     let mut covered: Vec<Point3> = Vec::new();
+    // The traced curves as polylines: a seed on a curve already traced can lie
+    // more than a step from its nodes, where the march took longer steps (gap 1:
+    // a small closed loop of two near-tangent Bézier walls was traced twice).
+    let mut traced: Vec<Vec<Point3>> = Vec::new();
+    let on_traced = |traced: &[Vec<Point3>], q: Point3| {
+        traced.iter().any(|poly| {
+            poly.windows(2).any(|w| {
+                let d = w[1] - w[0];
+                let len2 = d.dot(d);
+                let t = if len2 > 0.0 {
+                    ((q - w[0]).dot(d) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (w[0] + d * t).distance(q) <= step * 0.5
+            })
+        })
+    };
     let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
     let mut march_failed = false;
     for (seed, dir) in seeds {
-        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) {
+        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) || on_traced(&traced, seed) {
             continue;
         }
         let covered_by_edge = ctx.edges().any(|(id, e)| {
@@ -4566,6 +4672,13 @@ fn numeric_ssi_cuts(
         for n in &curve.nodes {
             covered.push(n.point);
         }
+        let mut poly: Vec<Point3> = curve.nodes.iter().map(|n| n.point).collect();
+        if curve.closed
+            && let Some(&first) = poly.first()
+        {
+            poly.push(first);
+        }
+        traced.push(poly);
         let clipped = clip_numeric_to_pair(ctx, fa, fb, surf_a, surf_b, &curve, step);
         segments.extend(clipped);
     }
@@ -4614,6 +4727,57 @@ fn numeric_branch_cuts(
     let mut covered: Vec<Point3> = Vec::new();
     let mut open: Vec<NumericBranchSegment> = Vec::new();
     let mut closed: Vec<NumericCurve> = Vec::new();
+    // A branch ends where bisection on face containment puts it, and a flat face
+    // with a Bézier outline is tested as a polygon: a section crossing that outline
+    // at a shallow angle ended 1e-3 from it (gap 1, a cylinder against a wavy cap).
+    // The points where boundary edges cross the other surface are exact: an end
+    // within a march step of one, but not on it, moves there.
+    // Only a crossing on the boundary edge the end stopped at counts: the edge
+    // nearest the end, within 2e-3 of the scale or a chord's sag of a Bézier edge,
+    // as in `refine_curve_to_boundary`.
+    let crossings: Vec<(Point3, EdgeId)> = boundary_crossings_on_edges(ctx, fa, surf_b)
+        .into_iter()
+        .chain(boundary_crossings_on_edges(ctx, fb, surf_a))
+        .collect();
+    let boundary_edges: Vec<EdgeId> = [fa, fb]
+        .into_iter()
+        .flat_map(|f| {
+            let face = ctx.face(f);
+            std::iter::once(face.outer)
+                .chain(face.inners.iter().copied())
+                .flat_map(|l| ctx.loop_(l).coedges.clone())
+                .map(|c| ctx.coedge(c).edge)
+                .collect::<Vec<_>>()
+        })
+        .filter(|&e| !matches!(ctx.curve3(ctx.edge(e).curve), Curve3::Numeric(_)))
+        .collect();
+    let snap_end = |p: Point3| {
+        let Some((near, dist)) = boundary_edges
+            .iter()
+            .map(|&e| (e, ctx.curve3(ctx.edge(e).curve).closest_point(p).1))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            return p;
+        };
+        let curve = ctx.curve3(ctx.edge(near).curve);
+        let reach = match curve {
+            Curve3::Quad(_) | Curve3::Cubic(_) => {
+                (2e-3 * scale).max(1e-2 * curve.bbox().diagonal())
+            }
+            _ => 2e-3 * scale,
+        };
+        if dist > reach {
+            return p;
+        }
+        crossings
+            .iter()
+            .filter(|(c, eid)| {
+                *eid == near && c.distance(p) > 1e-9 * scale && c.distance(p) <= step
+            })
+            .map(|(c, _)| (c.distance(p), *c))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(p, |(_, c)| c)
+    };
 
     for (seed, dir) in seeds {
         if covered.iter().any(|p| p.distance(seed) <= covered_tol) {
@@ -4694,6 +4858,44 @@ fn numeric_branch_cuts(
                 t: shift + n.t,
                 point: n.point,
             });
+        }
+        if nodes.len() >= 2 {
+            let mut moved = false;
+            for at_start in [true, false] {
+                let stop = if at_start { back.stop } else { fwd.stop };
+                if stop != MarchStop::Boundary {
+                    continue;
+                }
+                if at_start {
+                    nodes.reverse();
+                }
+                let last = nodes.len() - 1;
+                let end = snap_end(nodes[last].point);
+                if end != nodes[last].point {
+                    moved = true;
+                    nodes[last].point = end;
+                    // A node the end moved past would turn the curve back on itself.
+                    while nodes.len() > 2 {
+                        let n = nodes.len();
+                        let along = nodes[n - 2].point - nodes[n - 3].point;
+                        if along.dot(end - nodes[n - 2].point) > 0.0 {
+                            break;
+                        }
+                        nodes.remove(n - 2);
+                    }
+                }
+                if at_start {
+                    nodes.reverse();
+                }
+            }
+            if moved {
+                // `t` is the chord length along the nodes.
+                let mut t = nodes[0].t;
+                for i in 1..nodes.len() {
+                    t += nodes[i].point.distance(nodes[i - 1].point);
+                    nodes[i].t = t;
+                }
+            }
         }
         let curve = NumericCurve {
             surface_a: fwd.curve.surface_a,
@@ -8556,6 +8758,10 @@ mod tests {
                                 + c.axis * uv.v
                         }
                         ProjectSurface::Torus(t) => Surface::Torus(t).eval(uv.u, uv.v),
+                        ProjectSurface::BezierWall(w) => {
+                            let p2 = w.profile.eval(uv.u);
+                            w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
+                        }
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }

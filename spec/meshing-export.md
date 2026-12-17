@@ -154,6 +154,12 @@ normal to the boundary). If a triangle’s interior deviates more than
      facet normals.
    - If either exceeds the deflection, split that edge and the two adjacent
      triangles (or one, on the boundary).
+   - On an extrusion wall `u` is the profile's parameter over the face's own range,
+     never periodic: the midpoint is not wrapped by 2π, and where the projection of
+     the chord's midpoint lands within 0.1% of the edge's `u` span from either end
+     (the chord between the two ends of a half-circle arc passes through its axis,
+     where every point of the arc is closest) the uv midpoint is used (gap 1,
+     2026-12-17).
 3. **Never split a shared b-rep boundary edge during face refinement.** Boundary
    edges are pre-sampled in §3 to the final resolution; only interior edges may be
    split. This keeps the watertight guarantee.

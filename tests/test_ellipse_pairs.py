@@ -1,8 +1,9 @@
 """Elliptical walls against other curved solids and against themselves.
 
 Walls with parallel axes (circular or elliptical) meet in rulings and work; coincident
-equal walls follow the quadric rules; an elliptical wall against a sphere, a cone or a
-cylinder with a crossing axis is an unsupported surface pair with a clear error.
+equal walls follow the quadric rules; an elliptical wall against a torus is an
+unsupported surface pair with a clear error (against a sphere, a cone or a cylinder
+with a crossing axis it works since gap 1: ``test_gap1_extrusion.py``).
 Reference volumes are midpoint integrals of the exact indicators.
 """
 
@@ -84,13 +85,28 @@ CASES = {
 
 KNOWN: dict = {}
 
-# unsupported pairs: they must say so
+def torus_z(major, minor, centre):
+    """A torus about the z axis: the oval's caps cut it in circles, its wall doesn't."""
+    path = (
+        js.Path2D()
+        .start_contour(major + minor, 0.0)
+        .arc_to(major, 0.0, minor, 0.0, PI)
+        .arc_to(major, 0.0, minor, PI, 2 * PI)
+        .close()
+        .finish()
+    )
+    return js.revolve(path).translate(*centre)
+
+
+# unsupported pairs: they must say so. An elliptical wall against a sphere, a cone or
+# a crossing cylinder works since gap 1 (2026-12-17); a wall against a torus stays a
+# named error through the beta (R6).
 UNSUPPORTED = {
-    "oval-minus-sphere": lambda: js.difference(oval(1.5, 0.8, 0, 1)[0], sphere(0.5, (0.3, 0.0, 0.5))[0]),
-    "oval-minus-crossing-cylinder": lambda: js.difference(
-        oval(1.5, 0.8, 0, 1)[0], cylinder_x(0.2, -2.0, 2.0, (0.0, 0.5))[0]
+    "oval-minus-torus": lambda: js.difference(oval(1.5, 0.8, 0, 1)[0], torus_z(0.5, 0.15, (1.4, 0.0, 0.5))),
+    "oval-union-torus": lambda: js.union(oval(1.5, 0.8, 0, 1)[0], torus_z(0.5, 0.15, (1.4, 0.0, 0.5))),
+    "oval-intersection-torus": lambda: js.intersection(
+        oval(1.5, 0.8, 0, 1)[0], torus_z(0.5, 0.15, (1.4, 0.0, 0.5))
     ),
-    "oval-minus-cone": lambda: js.difference(oval(1.5, 0.8, 0, 1)[0], js.cone(0.5, 2.0).translate(0.3, 0, -0.5)),
 }
 
 

@@ -894,14 +894,22 @@ fn closest_and_normal(surface: &Surface, p: Point3) -> Option<(Point3, f64)> {
         }
         Surface::Extrusion(e) => {
             // A straight-profile extrusion is a plane (the tool walls and cube
-            // sides); curved profiles are not supported here.
-            let crate::geom::Profile2::Line(l) = e.profile else {
-                return None;
-            };
-            let p0 = e.point2(l.p0);
-            let u = (e.point2(l.p1) - p0).normalize()?;
-            let n = u.cross(e.dir).normalize()?;
-            Some((n, (p - p0).dot(n)))
+            // sides).
+            if let crate::geom::Profile2::Line(l) = e.profile {
+                let p0 = e.point2(l.p0);
+                let u = (e.point2(l.p1) - p0).normalize()?;
+                let n = u.cross(e.dir).normalize()?;
+                return Some((n, (p - p0).dot(n)));
+            }
+            // A curved wall (gap 1): the sweep of its profile's unbounded curve
+            // (a circle, an ellipse, a Bézier continued past its ends) along `dir`.
+            // The distance is the cross-section's, since the frame is orthonormal
+            // and `dir` is normal to the profile plane.
+            let rel = p - e.origin;
+            let q = crate::linalg::Point2::new(rel.dot(e.u_dir), rel.dot(e.v_dir));
+            let (_, _, n2, d) = e.profile.closest_unbounded(q)?;
+            let n = (e.u_dir * n2.u + e.v_dir * n2.v).normalize()?;
+            Some((n, d))
         }
     }
 }

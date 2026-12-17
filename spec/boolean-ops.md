@@ -115,9 +115,10 @@ Let `c = n·dir`.
   Arc-profile extrusions build (stadium, D, rounded rectangle, circles from two
   arcs, holes drawn with clockwise arcs), mesh, and take planar tools. Supported:
   plane × arc wall, with the wall cut at any height and angle, across caps, ends
-  and the join of a line and an arc, at any scale. Unsupported: an arc wall against
-  a non-parallel extrusion wall or cylinder, a cone or a sphere (`unsupported
-  surface pair`);
+  and the join of a line and an arc, at any scale. An arc wall against a cylinder
+  with a crossing axis, a cone or a sphere is traced by the marcher ("Curved
+  extrusion walls", below), and so is an arc wall against any curved wall whose
+  direction crosses its own. Unsupported:
   a tool face through an exact join vertex or a hole's seam vertex (degenerate,
   treat as untested); a *touching* union of coplanar faces with curved outlines
   (`coincident faces in union/intersection are not implemented`).
@@ -198,8 +199,9 @@ marcher:
   cylinders) with **parallel axes** meet in rulings through the crossings of their base
   conics (`parallel_wall_rulings`); equal walls (same axis line and semi-axes up to
   order and sign) are the same surface and follow the coincident-pair rules. An
-  elliptical wall against a sphere, a cone or a cylinder with a crossing axis is an
-  unsupported surface pair.
+  elliptical wall against a sphere, a cone or a cylinder with a crossing axis, and
+  two circular or elliptical walls whose directions cross, are traced by the marcher
+  ("Curved extrusion walls", below).
 - **Parallel ruled walls**: two surfaces swept along a common direction `d` (an
   extrusion of any profile segment, a cylinder, or a plane containing `d`) meet
   only in rulings along `d`, one through each transversal crossing of their
@@ -237,14 +239,63 @@ used for classification are chosen with distances measured in the unit-scaled uv
 (an angle and a length have no common unit) and have ranked fallbacks.
 A cut that ends at a sphere's pole needs the pole row (the degenerate top or bottom
 edge of a u-half face) in the planar arrangement: virtual segments between the
-nodes of the row, one DCEL node per (vertex, uv) at a pole. Unsupported: a section
-tangent to a sphere's equator or seam meridian (one point of contact with a face
-boundary). A cone's apex that lies on the other surface (within `1e-9` of the
+nodes of the row, one DCEL node per (vertex, uv) at a pole. A section tangent to a
+sphere's equator or seam meridian (one point of contact with a face boundary) is
+tested for one tool, a cylinder of radius 0.3 bored through a unit sphere, as a
+difference at scales 1, 1e-3 and 1e3: along x, its section loop touching the equator
+(`test_curved_curved[ball-hole-x-tangent-to-equator]`), and along z, touching the
+seam meridian (`[ball-hole-z-tangent-to-seam]`); both pass since 2026-12-16.
+Untested, so not claimed: other ops, other tools (a cone, a sphere, a curved
+extrusion wall), and a contact at a pole or where the equator meets the seam.
+A cone's apex that lies on the other surface (within `1e-9` of the
 march's length scale) is a point of the section where the cone has no normal and
 the march can't correct: a branch that comes within 1.5 steps of it, heading toward
 it, or whose correction fails within 3 steps of it, ends at the apex, a vertex of
 the cone's faces, as at a face boundary (R3, 2026-12-17). A cylinder whose surface
 passes through the apex and one beside it (2% of the height) both work.
+
+**Curved extrusion walls (gap 1, 2026-12-17).** A wall swept from a curved
+profile segment against a cylinder whose axis crosses the sweep direction, a cone
+or a sphere has no closed form here; its section is a `Numeric` curve
+(`numeric_ssi_cuts`, the Tier 3 marcher below), exported as an
+`INTERSECTION_CURVE` (`meshing-export.md` §6.4). The marcher sees the wall as the
+sweep of its profile's *unbounded* curve: an arc's whole circle (so an arc wall is
+exactly the cylinder it is a piece of), and its distance and normal are those of
+the cross-section, the profile plane being normal to the sweep
+(`Profile2::closest_unbounded`). Classifying a marched point against a curved
+wall projects it without clamping to the profile's range (`ProjectSurface`), so a
+point past the wall's end reads outside it rather than on its end edge. Parallel
+walls keep the rulings above; a wall against a torus stays `unsupported surface
+pair` (R6). The pairs done: arc, elliptical, quadratic and cubic walls against a
+cylinder, cone or sphere; any two curved walls whose directions cross (a
+stretched cylinder is an elliptical wall). A line wall is a plane, so it meets a
+crossing curved wall in the plane–extrusion section above. A quadratic or
+cubic profile is a Bézier segment; its unbounded curve is the same polynomial for
+parameters outside [0, 1], and the closest point on it is found by sampling
+[-1, 2] and Newton's method on (B − q)·B′.
+
+*Branch ends on a Bézier outline.* A marched branch ends where bisection on face
+containment puts it, and a flat face whose outline is a Bézier curve is tested as
+a polygon, so a section that crosses the outline at a shallow angle ended up to
+1e-3 (of a unit part) from it, and from the end of the section on the adjacent
+wall. Each end at a boundary moves to the exact point where the boundary edge
+nearest it crosses the other surface (`boundary_crossings_on_edges`), when that
+point is within a march step; nodes the end moved past are dropped. A piece of a
+section shorter than a march step (one that dips out of the face pair and back)
+is seeded at a quarter or a sixteenth of the step from its boundary crossing. A
+seed within half a step of a curve already traced (measured to its polyline, not
+only its nodes, which can be further apart than a step) starts no new trace: a
+small closed loop of two near-tangent Bézier walls was traced twice.
+
+*Rulings that end on a curved boundary.* A ruling of a plane against a curved
+wall (a plane containing the sweep direction) is clipped to both faces
+by bisecting on point-in-face, which tests a circular boundary as a polygon; each
+end is then moved onto the exact crossing with a curved boundary edge near it
+(`clip_ruling_to_faces`, as `refine_to_boundary` does for conics). A cylinder that
+ends inside an extrusion has a disc face that cuts an arc wall along a ruling
+ending on the disc's rim, where the marched section of the cylinder's wall also
+ends: unrefined, the ruling's end sat 2e-4 off the rim (radius 0.5) and the two
+never met.
 
 **Curved–curved, other pairs (Tier 3).**
 Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
@@ -267,6 +318,8 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | plane × sphere | 2 | `Ellipse` with `a == b` |
 | plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Numeric`; a plane through the apex gives generator `Line`s |
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
+| curved extrusion wall × cylinder (crossing), cone, sphere | 3 | `Numeric` (gap 1) |
+| curved extrusion wall × curved extrusion wall, directions crossing | 3 | `Numeric` (gap 1) |
 | NURBS × anything | 3 | `Numeric` |
 
 **Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a

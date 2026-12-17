@@ -142,11 +142,47 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the gap-1 extrusion run (2026-12-17)
+
+From `agent/2026-12-17-gap1-extrusion`
+(`notes/unsupervised-2026-12-17-gap1-extrusion.md`).
+
+- [ ] **Two-face slivers don't mesh.** A wavy (cubic) extrusion minus a
+      half-size stadium crossing it 0.008 below the wavy wall's bump (tool
+      centred at y = 0.1 in `test_gap1_extrusion.py`'s `crossing`) leaves a
+      sliver solid of two faces, an arc-wall piece and a wavy-wall piece,
+      bounded by one closed section loop. The b-rep is valid (OCP, 2
+      solids); the mesher triangulates both faces from the same boundary
+      samples with the same diagonal, so a mesh edge has 4 triangles and the
+      watertight check fails. Likewise `sphere:ex-cubic:a-b:cross:rotate`
+      passes the grid (which doesn't mesh) but `mesh()` fails with "mesh
+      edge has more than two incident faces" near a 0.004 piece of section
+      between the sphere's split edge and the cap. Fix: split an interior
+      diagonal that another face's triangulation also uses.
+- [ ] **A crossing tool whose edge touches a wall's apex** (the pillow tool
+      at y = 0.1: its corner line at y = 0.5 against the pillow wall's apex
+      at y = 0.5) works at scale 1 and fails at 1e-3 and 1e3 ("mesh edge is
+      on an open boundary", "loop is self-intersecting"). A tangent contact
+      of an edge with a curved wall (R3 handled surfaces) hasn't been
+      looked at.
+- [ ] **The 48 + 18 gap-1 re-pins on G-6.** The flush or stacked cells of
+      curved walls against cones, and of an arc, quadratic or cubic
+      extrusion stacked on or flush with `rv-angled`, now reach the boolean
+      and fail as G-6 does ("cut pcurve leaves its face uv domain", "open
+      result"): the flush caps' curved-outline pass misses short arc and rim
+      pieces inside a cone's base. They are G-6's, not gap 1's.
+
 ## From the R3 tangency run (2026-12-17)
 
 From `agent/2026-12-17-r3-tangency` (`notes/unsupervised-2026-12-17-r3-tangency.md`).
 
-- [ ] **`test_boolean_errors`' two operand-context tests skip.**
+- [x] **`test_boolean_errors`' two operand-context tests skip.** Closed
+      2026-12-17 (gap-1 run, `notes/gap1-extrusion-base.md`): they stay
+      skipped. jef allowed an extrusion × torus or Bézier-revolve input, but
+      those fail with a `ValueError` ("unsupported surface pair"), and the
+      file's `failure()` catches `RuntimeError` only; changing that changes
+      the acceptance test. Inputs that fail by bug with a `RuntimeError`
+      would go stale like the last one. Was:
       `test_classification_failure_names_operation_and_operands` and
       `test_uv_domain_failure_has_operand_context` used the bore through a
       cone's apex as an input known to fail; it works since R3, so by the
@@ -157,8 +193,9 @@ From `agent/2026-12-17-r3-tangency` (`notes/unsupervised-2026-12-17-r3-tangency.
       transform): the grid's out-of-matrix cells, e.g. a curved extrusion
       wall against a cylinder (gap 1) or a torus against a tilted plane
       (gap 2), which last only until those gaps close.
-- [ ] **`spec/boolean-ops.md` §3.2 still calls a section tangent to a
-      sphere's equator or seam meridian unsupported,** but
+- [x] **`spec/boolean-ops.md` §3.2 still calls a section tangent to a
+      sphere's equator or seam meridian unsupported,** fixed 2026-12-17
+      (gap-1 run, step 0): the sentence now says what is tested. Was: but
       `test_curved_curved[ball-hole-x-tangent-to-equator]` and
       `[ball-hole-z-tangent-to-seam]` pass at 3 scales (since 2026-12-16).
       Whether every such contact works hasn't been checked; the sentence

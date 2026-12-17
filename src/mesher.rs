@@ -1505,13 +1505,18 @@ fn edge_split_metrics(
     let h1 = mesh.half_edge(h0).twin?;
     let h0_next = mesh.half_edge(h0).next;
     let (uv0, uv1) = (mesh.half_edge(h0).uv?, mesh.half_edge(h0_next).uv?);
+    // An extrusion wall's `u` is its profile's parameter over the face's own
+    // range, never periodic: an arc wall of exactly half a circle has edges whose
+    // ends differ by pi in `u`, and wrapping put their midpoint on the back of the
+    // circle (gap 1, 2026-12-17).
+    let wall = matches!(surface, crate::geom::Surface::Extrusion(_));
     // Periodic faces can store the two endpoints on different u branches.
     // Interpolate in the branch closest to the first endpoint.
     let mut u1 = uv1.u;
-    while u1 - uv0.u > std::f64::consts::PI {
+    while !wall && u1 - uv0.u > std::f64::consts::PI {
         u1 -= std::f64::consts::TAU;
     }
-    while u1 - uv0.u < -std::f64::consts::PI {
+    while !wall && u1 - uv0.u < -std::f64::consts::PI {
         u1 += std::f64::consts::TAU;
     }
     let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + uv1.v) * 0.5);
@@ -1526,16 +1531,26 @@ fn edge_split_metrics(
     let mut mid_uv = surface
         .project_uv(chord_mid)
         .map(|mut p| {
-            while p.u - uv0.u > std::f64::consts::PI {
+            while !wall && p.u - uv0.u > std::f64::consts::PI {
                 p.u -= std::f64::consts::TAU;
             }
-            while p.u - uv0.u < -std::f64::consts::PI {
+            while !wall && p.u - uv0.u < -std::f64::consts::PI {
                 p.u += std::f64::consts::TAU;
             }
             p
         })
         .unwrap_or(uv_mid);
     if !mid_uv.u.is_finite() || !mid_uv.v.is_finite() {
+        mid_uv = uv_mid;
+    }
+    // On a wall, the chord between the two ends of a half-circle arc passes through
+    // the arc's axis, where every point of the arc is closest: the projection lands
+    // on an end, a vertex of the edge. The midpoint lies between the ends in `u`.
+    let margin = 1e-3 * (u1 - uv0.u).abs();
+    if wall
+        && margin > 0.0
+        && !(mid_uv.u > uv0.u.min(u1) + margin && mid_uv.u < uv0.u.max(u1) - margin)
+    {
         mid_uv = uv_mid;
     }
     let surface_mid = surface.eval(mid_uv.u, mid_uv.v);

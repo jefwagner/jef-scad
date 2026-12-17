@@ -271,3 +271,72 @@ Keep this file current if the spec changes before the run.
   stretch) they read as crossing: "loop 0 is self-intersecting". Segments
   whose bounding boxes don't overlap can't meet; that test is exact and
   now comes first. Spec unchanged (it already requires a correct check).
+- **A section tangent to a sphere's equator or seam meridian says what is tested
+  (2026-12-17, run `agent/2026-12-17-gap1-extrusion`, Step 0).** §3.2 called it
+  unsupported, but `test_curved_curved[ball-hole-x-tangent-to-equator]` and
+  `[ball-hole-z-tangent-to-seam]` pass at 3 scales since 2026-12-16 (R3's
+  backlog item). The sentence now names those two cases (a cylinder bored
+  through a sphere, difference) and lists what is untested: other ops, other
+  tools, a contact at a pole or where the equator meets the seam. No code
+  change. Spec: `boolean-ops.md` §3.2.
+- **Arc walls against cylinders, cones and spheres are marched (2026-12-17,
+  run `agent/2026-12-17-gap1-extrusion`, Step 1).** Gap 1, decided in control
+  (decision 4: exact where it's cheap, numeric otherwise). An arc wall is a piece
+  of a cylinder, and the marcher now measures it as that whole cylinder: the
+  distance and normal of the profile's unbounded curve in the cross-section
+  (`Profile2::closest_unbounded`; for an arc, the circle). So the pair takes the
+  existing numeric quadric section, `numeric_ssi_cuts`, and exports as an
+  `INTERSECTION_CURVE`; parallel axes keep `parallel_wall_rulings`. A marched point
+  is classified against a curved wall without clamping to the profile's range,
+  since a clamped point past the wall's end read as on its end edge. Rulings of a
+  plane against an arc or elliptical wall now end on the exact crossing with a
+  curved boundary (`clip_ruling_to_faces`): a cylinder ending inside a stadium cuts
+  its arc wall with its end disc along a ruling, and the ruling's bisected end sat
+  2e-4 off the disc's rim, where the marched section ends exactly. Spec:
+  `boolean-ops.md` §3.2, "Curved extrusion walls".
+- **Elliptical walls, and conic walls crossing, are marched (2026-12-17, same
+  run, Step 2).** An elliptical wall is an elliptic cylinder; the marcher
+  measures it by the closest point on its whole ellipse. The grid's only
+  elliptical cells are a stretched stadium against a stretched cylinder, and the
+  kernel stores both as elliptical walls, so step 2 also opens two conic walls
+  (arc or elliptical) whose directions cross; the crossings that involve a
+  Bézier wall stay for step 4. `test_ellipse_pairs`' unsupported-pair inputs (an
+  oval against a sphere, a crossing cylinder, a cone) work now; by the goal's
+  decision 9 they became an oval against a torus (difference, union,
+  intersection), which stays a named error through the beta.
+- **The mesher doesn't wrap an extrusion wall's `u` (same run, Step 2).** A
+  conic wall crossing a stadium cuts a hole in its half-circle arc wall, so the
+  wall is meshed as a trimmed curved face and refined. An edge joining the arc's
+  two ends differs by π in `u`; `edge_split_metrics` wrapped it as if `u` were
+  periodic and put the midpoint on the back of the circle, and the chord's
+  midpoint, which lies on the arc's axis, projected onto an end: a zero-area
+  triangle. On walls `u` isn't wrapped, and a projected midpoint within 0.1% of
+  the span from an end falls back to the uv midpoint. The b-rep was already exact
+  (OCP, inclusion–exclusion to 1e-11). Spec: `meshing-export.md` §4.3.
+- **Quadratic and cubic walls are marched (2026-12-17, same run, Step 3).** A
+  Bézier wall against a cylinder, cone or sphere is traced like an arc wall; the
+  marcher measures it by the closest point on the Bézier polynomial extended past
+  [0, 1]. A conic wall (arc or elliptical) against a Bézier wall whose direction
+  crosses it is marched too, because a stretched cylinder against a Bézier wall
+  (the grid's `cylinder:ex-quad:*:cross:scale`) is one; two Bézier walls crossing
+  stay for step 4. Three fixes came with it:
+  rulings of a plane against a Bézier wall that end on a curved boundary are
+  refined as for arc walls (`parallel_ruled_cuts`, only where one side is a curved
+  wall); a marched branch's end at a boundary moves to the exact crossing of the
+  boundary edge nearest it, within a march step, dropping nodes it moved past (a
+  cylinder against the wavy cap, crossing the cap's cubic outline at 10 degrees,
+  ended 1.2e-3 from it, and the cap split into the wrong regions); and a boundary
+  seed retries at a quarter and a sixteenth of the step, for a piece of section
+  0.004 long between a sphere's split edge and a cap. No new tolerance: the reach
+  (2e-3 of the scale, or a Bézier chord's sag) is `refine_curve_to_boundary`'s, and
+  the step is the march's.
+- **Any two curved walls crossing are marched (2026-12-17, same run, Step 4).**
+  The last gap-1 pairs: two quadratic or cubic walls whose directions cross. The
+  grid's pillow against the wavy extrusion meets in a small closed loop (the
+  wavy wall's least x, 0.4667, just inside the pillow's apex at 0.475), and the
+  loop was traced twice: a second seed on it lay more than 0.75 step from every
+  node. A seed within half a step of a traced curve's *polyline* is now covered.
+  Line walls are planes and needed nothing. The regression test's crossing tool
+  moved from y = 0.1 to 0.13: at 0.1 it touched the pillow's apex and left a
+  sliver under the wavy bump (whose mesh the mesher can't make: see backlog
+  "Two-face slivers"), cases this test didn't set out to cover.
