@@ -208,3 +208,15 @@ No global tolerance changed. Local thresholds of the tangent tests:
 | `numeric.rs` `APEX_ON_SURFACE_REL` | a cone's apex is on the other surface when within `1e-9` of the march's length scale (`feature_scale`) | relative, like `TANGENT_REL`; the march ends at the apex within 1.5 steps (3 when correction fails), the march's own step |
 | `boolean.rs` `PARALLEL_DOT` | a plane is parallel to a cylinder's axis when `|n · axis| <= 1e-12` | dimensionless (two unit vectors); replaces `1e-12 × radius`, which wasn't, at five sites (the old value at unit radius) |
 | `mesher.rs` `segments_conflict` | segments whose bounding boxes are disjoint never conflict | exact comparison, no tolerance |
+
+## Gap 1 run (2026-12-17): curved extrusion walls
+
+No global tolerance changed. Local thresholds added:
+
+| Where | Threshold | Derived from |
+|---|---|---|
+| `geom.rs` `Profile2::closest_unbounded` | an ellipse sampled at 32 points over its middle ± π, a Bézier at 48 over [-1, 2], then up to 40 Newton steps clamped to the bracket | parameter counts (dimensionless); Newton converges to roundoff, so the distance is exact for the marcher |
+| `mesher.rs` `edge_split_metrics` (extrusion walls) | a projected midpoint within `1e-3` of the edge's `u` span from either end falls back to the uv midpoint | relative to the edge's own span |
+| `boolean.rs` `clip_ruling_to_faces` | an end moves at most `0.05` of the ruling's clipped length | relative to the ruling; reach as in `refine_curve_to_boundary` (2e-3 of the scale, or a Bézier chord's sag) |
+| `boolean.rs` `find_numeric_seeds` | a boundary seed retries at `0.25` and `0.0625` of the march step | fractions of the existing step (dimensionless) |
+| `boolean.rs` `numeric_branch_cuts` end snap | an end moves to the crossing on its nearest boundary edge when more than `1e-9` of the scale and at most one march step from it | the scale's roundoff and the march step (both existing); reach as in `refine_curve_to_boundary` |

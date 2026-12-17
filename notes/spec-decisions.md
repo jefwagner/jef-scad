@@ -313,3 +313,20 @@ Keep this file current if the spec changes before the run.
   triangle. On walls `u` isn't wrapped, and a projected midpoint within 0.1% of
   the span from an end falls back to the uv midpoint. The b-rep was already exact
   (OCP, inclusion–exclusion to 1e-11). Spec: `meshing-export.md` §4.3.
+- **Quadratic and cubic walls are marched (2026-12-17, same run, Step 3).** A
+  Bézier wall against a cylinder, cone or sphere is traced like an arc wall; the
+  marcher measures it by the closest point on the Bézier polynomial extended past
+  [0, 1]. A conic wall (arc or elliptical) against a Bézier wall whose direction
+  crosses it is marched too, because a stretched cylinder against a Bézier wall
+  (the grid's `cylinder:ex-quad:*:cross:scale`) is one; two Bézier walls crossing
+  stay for step 4. Three fixes came with it:
+  rulings of a plane against a Bézier wall that end on a curved boundary are
+  refined as for arc walls (`parallel_ruled_cuts`, only where one side is a curved
+  wall); a marched branch's end at a boundary moves to the exact crossing of the
+  boundary edge nearest it, within a march step, dropping nodes it moved past (a
+  cylinder against the wavy cap, crossing the cap's cubic outline at 10 degrees,
+  ended 1.2e-3 from it, and the cap split into the wrong regions); and a boundary
+  seed retries at a quarter and a sixteenth of the step, for a piece of section
+  0.004 long between a sphere's split edge and a cap. No new tolerance: the reach
+  (2e-3 of the scale, or a Bézier chord's sag) is `refine_curve_to_boundary`'s, and
+  the step is the march's.

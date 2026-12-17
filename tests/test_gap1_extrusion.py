@@ -133,7 +133,7 @@ OTHERS = {"cylinder": cylinder_x, "cone": cone_x, "sphere": sphere}
 
 # The wall kinds done so far, in the goal's order (arc, elliptical, quad, cubic), and
 # those whose crossing case is done.
-WALL_KINDS = ("arc", "elliptical")
+WALL_KINDS = ("arc", "elliptical", "quad", "cubic")
 CROSSING_KINDS = ("arc", "elliptical")
 
 CASES = {f"{kind}-wall-x-{other}": (kind, OTHERS[other]) for kind in WALL_KINDS for other in OTHERS}
