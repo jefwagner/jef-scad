@@ -85,7 +85,10 @@ bitangent plane, which cross at its two points of tangency. It is traced by the 
 (`numeric_ssi_cuts`, seeded from a grid over the torus face, which is bounded where the plane
 face may not be), clipped to both faces like any curved × curved section, and written to STEP as
 an `INTERSECTION_CURVE`; no exact form is used, not even for the Villarceau circles. A plane
-tangent at a point of the outer half touches without a section and gives no cut. A torus against
+tangent at a point of the outer half touches without a section and gives no cut; where that point
+lies on the equator between the torus's two faces, a boundary seed there marches a closed curve
+of no extent (its ends snap to one vertex), which is contact too, not an error (it was
+`numeric SSI closed curve has no extent`). A torus against
 a cylinder, cone, sphere or torus that is not coaxial with it stays `unsupported surface pair`.
 Two coaxial surfaces of
 revolution (cylinder, cone, sphere centred on the axis, torus) meet in circles about the axis: the

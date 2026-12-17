@@ -224,3 +224,69 @@ def test_tilted_plane_against_a_torus(name, op, s, tmp_path):
     kind, theta, d, cut_off = GENERAL[name]
     run_case(kind, theta, d, op, cut_off if op == "a-b" else 1, s, tmp_path)
 
+
+
+# ------------------------------------------------------- the special cases (decision 4)
+#
+# The ring torus against a plane where the section degenerates, each at three scales,
+# with the box on either side of the plane. A section that is only contact gives no
+# cut: an op whose result is that contact alone is empty, and the torus and a box
+# touching it from outside stay two solids (R2: solids that touch share geometry, not
+# topology).
+
+
+def touching(theta):
+    """The largest n . p over the ring torus, for n at angle theta to its axis."""
+    return BIG * math.sin(theta) + SMALL
+
+
+SPECIAL = {
+    # The bitangent plane through the centre: the section is two Villarceau circles,
+    # crossing at the plane's two points of tangency.
+    "villarceau": (math.asin(SMALL / BIG), 0.0),
+    # Perpendicular to the axis, tangent along the top parallel (radius R), where the
+    # outer and inner halves meet.
+    "top-parallel": (0.0, SMALL),
+    # Parallel to the axis, tangent at a point of the outer equator (an elliptic
+    # point, on the edge between the torus's two faces): contact only.
+    "outer-equator": (PI / 2, BIG + SMALL),
+    # Parallel to the axis, tangent at a point of the inner equator (a saddle): the
+    # section is a figure eight crossing there.
+    "inner-equator": (PI / 2, BIG - SMALL),
+    # Tilted, tangent at one point of the outer half: contact only.
+    "tilted-point": (0.6, touching(0.6)),
+}
+# Results of contact alone (no shared volume): empty.
+CONTACT_ONLY = {"top-parallel", "outer-equator", "tilted-point"}
+
+
+def special_solids(name, side, op):
+    if name not in CONTACT_ONLY:
+        return 1
+    # below: the box holds the torus, touching it; above: the box touches it outside
+    if side == "below":
+        return 0 if op == "a-b" else 1
+    return {"union": 2, "intersection": 0}.get(op, 1)
+
+
+@pytest.mark.parametrize("s", SCALES, ids=lambda s: f"{s:g}")
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("side", ["below", "above"])
+@pytest.mark.parametrize("name", list(SPECIAL))
+def test_special_plane_against_a_torus(name, side, op, s, tmp_path):
+    theta, d = SPECIAL[name]
+    make, slices, zrange, v_solid = KINDS["convex"]
+    v_below = below(slices, zrange, theta, d)
+    if side == "below":
+        tool = half_space(theta, d)
+    else:
+        tool = half_space(theta + PI, -d)
+        v_below = v_solid - v_below
+    node = apply(op, make().scale(s, s, s), tool.scale(s, s, s))
+    solids = special_solids(name, side, op)
+    volume = expected_volume(op, v_solid, v_below)
+    if solids == 0:
+        assert node.num_solids() == 0
+        assert abs(volume) <= 1e-9 * v_solid
+        return
+    check(node, solids, volume, s, v_solid, tmp_path)

@@ -150,7 +150,12 @@ normal to the boundary). If a triangle’s interior deviates more than
    comes from the boundary sampling (which already honours
    `angular_deflection`), not from an independently chosen count.
 
-1. Start from the same boundary-loop triangulation in uv (ear clipping).
+1. Start from the same boundary-loop triangulation in uv (ear clipping). Ears are
+   taken in index order, avoiding a diagonal another face already used (both of its
+   sides are taken); where the clipping can only finish on one, it is retried from up
+   to 64 other starting vertices, and the first result that needs none is kept (gap 2:
+   the lune between two Villarceau branches is bounded by the same section edges in
+   the plane face and the torus face).
 2. Refine by **longest-edge bisection in uv**:
    - For each triangle, compute the midpoint of its longest edge in uv.
    - Evaluate the surface at the midpoint. Compute the distance from the 3D

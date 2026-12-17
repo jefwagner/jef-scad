@@ -4463,7 +4463,10 @@ fn add_numeric_closed_cut(
     let va = snap_vertex(ctx, p0, snap);
     let vh = snap_vertex(ctx, ph, snap);
     if va == vh {
-        return unsupported("boolean: numeric SSI closed curve has no extent");
+        // A closed curve within the vertex snap of one point: the surfaces touch
+        // there (a plane tangent to a torus at a point of its equator, the edge
+        // between its two faces, seeded from that edge: gap 2). Contact, not a cut.
+        return Ok(());
     }
     let proj_a = ProjectSurface::from_surface(surf_a)
         .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
@@ -8857,6 +8860,65 @@ mod tests {
         }
         assert!(plane_cylinder > 0, "expected plane/cylinder cut edges");
         assert!(cylinder_cylinder > 0, "expected cylinder seam edges");
+    }
+
+    /// Gap 2: a ring torus (R 1, r 0.4) minus the half space below a plane tilted
+    /// 0.25 rad from its equator plane, 0.1 above its centre (two closed sections).
+    /// The volume left, 1.1428152769, is the integral of the solid of revolution above
+    /// the plane (`tests/test_gap2_torus_plane.py`'s oracle). The b-rep and the mesh
+    /// are the same at 1 and 1e3, to roundoff and to the triangle.
+    fn torus_minus_tilted_half_space(s: f64) -> (usize, f64, usize) {
+        use std::f64::consts::PI;
+        let mut ctx = Context::new(Tolerance::default());
+        let circle = PathData::new()
+            .start_contour(1.4, 0.0)
+            .unwrap()
+            .arc_to(1.0, 0.0, 0.4, 0.0, PI)
+            .unwrap()
+            .arc_to(1.0, 0.0, 0.4, PI, 2.0 * PI)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let scale = Mat4::scaling(s, s, s);
+        let torus = crate::revolve::build_revolve(&mut ctx, &circle, 2.0 * PI, scale).unwrap();
+        let (theta, d) = (0.25_f64, 0.1);
+        let place = scale
+            * Mat4::translation(0.0, -theta.sin() * d, theta.cos() * d)
+            * Mat4::rotation_x(theta)
+            * Mat4::translation(-2.0, -2.0, -4.0);
+        let tool = build_cuboid(&mut ctx, 4.0, 4.0, 4.0, place).unwrap();
+        let (mut ctx, set) = boolean(ctx, torus, tool, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        (
+            ctx.solid_set(set).solids.len(),
+            mesh.volume() / s.powi(3),
+            mesh.face_count(),
+        )
+    }
+
+    #[test]
+    fn a_tilted_plane_cuts_a_torus_the_same_at_every_scale() {
+        let (solids, volume, triangles) = torus_minus_tilted_half_space(1.0);
+        assert_eq!(solids, 1);
+        let expected = 1.142_815_276_9;
+        assert!(
+            (volume - expected).abs() / expected < 0.01,
+            "volume {volume} expected {expected}"
+        );
+        let (solids_k, volume_k, triangles_k) = torus_minus_tilted_half_space(1e3);
+        assert_eq!(solids_k, 1);
+        assert!(
+            (volume_k - volume).abs() / volume < 1e-9,
+            "{volume_k} vs {volume}"
+        );
+        assert_eq!(triangles_k, triangles);
     }
 
     #[test]

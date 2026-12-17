@@ -372,3 +372,20 @@ Keep this file current if the spec changes before the run.
   - **Numeric edges get four segments at least** (§3): a section edge nearly
     straight in 3D bounding a sliver of a groove's lip collapsed the face's uv loop
     ("outer loop has zero area").
+- **A torus's special planes (2026-12-17, gap-2 run, Step 2).** Decision 4's
+  cases (the bitangent plane, a plane tangent along the top parallel, planes
+  parallel to the axis tangent at the outer and the inner equator, a tilted
+  plane tangent at one point), each with the box on either side and all four
+  ops at three scales (`test_gap2_torus_plane::test_special_plane_against_a_torus`),
+  pass. Two changes:
+  - A closed numeric curve whose ends snap to one vertex is a point of contact
+    and gives no cut (`spec/boolean-ops.md` §3.2). A plane tangent at the outer
+    equator touches the torus on the edge between its two faces; the boundary
+    seed there marched a curve of no extent and raised "numeric SSI closed curve
+    has no extent". No test or grid cell raised it at the base.
+  - Ear clipping that can only finish on another face's diagonal is retried from
+    other starting vertices (`meshing-export.md` §4.3 step 1). The Villarceau
+    section's lune near the inner equator is bounded by the same two section
+    edges in the plane face and the torus face; the torus face's index-order
+    fan left one quad whose only ear closed the plane's diagonal ("mesh edge has
+    more than two incident faces", in 3 of the 8 Villarceau ops at every scale).

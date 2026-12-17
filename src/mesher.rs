@@ -1785,7 +1785,7 @@ fn triangulate_with_holes(
                 continue;
             }
             let mut attempt_used = used_diagonals.clone();
-            match ear_clip(&poly, &mut attempt_used, position, avoid_chords) {
+            match ear_clip_avoiding_used(&poly, &mut attempt_used, position, avoid_chords) {
                 Ok(tris) => {
                     *used_diagonals = attempt_used;
                     return Ok(tris);
@@ -1953,12 +1953,53 @@ fn flat_in_3d(a: Point3, b: Point3, c: Point3) -> bool {
     (b - a).cross(c - a).length() <= 1e-9 * longest * longest
 }
 
-fn ear_clip(
+/// Ear clipping that reuses another face's diagonal only when it must. Ears are
+/// taken in index order, so where the first pass could only finish on a diagonal
+/// another face already has (both of its sides taken: a third face on that edge),
+/// it is retried from other starting vertices (gap 2: the lune between the two
+/// Villarceau circles, bounded by the same section edges in the plane face and the
+/// torus face, left the torus face one quad whose only free ear was the plane's
+/// diagonal).
+fn ear_clip_avoiding_used(
     poly: &[(Point2, u32)],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
     position: &dyn Fn(u32) -> Point3,
     avoid_chords: bool,
 ) -> Result<Vec<[u32; 3]>> {
+    let mut first_used = used_diagonals.clone();
+    let (tris, reused) = ear_clip(poly, &mut first_used, position, avoid_chords)?;
+    if !reused {
+        *used_diagonals = first_used;
+        return Ok(tris);
+    }
+    const MAX_STARTS: usize = 64;
+    let n = poly.len();
+    let step = n.div_ceil(MAX_STARTS).max(1);
+    for start in (1..n).step_by(step) {
+        let rotated: Vec<(Point2, u32)> = poly[start..]
+            .iter()
+            .chain(&poly[..start])
+            .copied()
+            .collect();
+        let mut attempt = used_diagonals.clone();
+        if let Ok((t, false)) = ear_clip(&rotated, &mut attempt, position, avoid_chords) {
+            *used_diagonals = attempt;
+            return Ok(t);
+        }
+    }
+    *used_diagonals = first_used;
+    Ok(tris)
+}
+
+/// Ear clipping in uv. Also says whether it had to take a diagonal another face
+/// already used.
+fn ear_clip(
+    poly: &[(Point2, u32)],
+    used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+    position: &dyn Fn(u32) -> Point3,
+    avoid_chords: bool,
+) -> Result<(Vec<[u32; 3]>, bool)> {
+    let mut reused = false;
     let mut idx: Vec<usize> = (0..poly.len()).collect();
     // Smallest triangle area (in uv) that still counts as non-degenerate. The
     // historical absolute 1e-16 is kept for polygons of unit extent or larger,
@@ -2089,6 +2130,9 @@ fn ear_clip(
         let cur = idx[i];
         let next = idx[(i + 1) % n];
         tris.push([poly[prev].1, poly[cur].1, poly[next].1]);
+        if used_diagonals.contains(&diag) && !local.contains(&diag) {
+            reused = true;
+        }
         if diag.0 != diag.1 {
             local.insert(diag);
             used_diagonals.insert(diag);
@@ -2108,7 +2152,7 @@ fn ear_clip(
     // that the neighbouring triangles already share, so dropping it keeps the
     // mesh closed.
     tris.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
-    Ok(tris)
+    Ok((tris, reused))
 }
 
 fn point_in_triangle(p: Point2, a: Point2, b: Point2, c: Point2) -> bool {

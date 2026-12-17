@@ -232,3 +232,5 @@ a size:
 | `mesher.rs` trimmed torus face legalization | the uv chart's `u` scaled by `R / r` | a ratio of the torus's radii (dimensionless). It was `R`, a length against `v` in radians: the chart's aspect grew with the model's size, and at 1e3 refinement of a trimmed torus face didn't converge in 20 passes (28 s, a wrong mesh) |
 | `mesher.rs` `edge_split_metrics` (torus) | a chord midpoint within `0.5 r` of the core circle uses the uv midpoint; `v` unwrapped strictly beyond π | relative to the tube radius; π as for `u` |
 | `mesher.rs` `sample_curve` (numeric edges) | at least 4 segments | a count (dimensionless) |
+| `mesher.rs` `ear_clip_avoiding_used` | up to 64 starting vertices | a count (dimensionless) |
+| `boolean.rs` `add_numeric_closed_cut` | a closed curve whose ends snap to one vertex is contact | the vertex snap (unchanged); it was an error |
