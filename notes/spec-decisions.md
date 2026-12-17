@@ -271,3 +271,11 @@ Keep this file current if the spec changes before the run.
   stretch) they read as crossing: "loop 0 is self-intersecting". Segments
   whose bounding boxes don't overlap can't meet; that test is exact and
   now comes first. Spec unchanged (it already requires a correct check).
+- **A section tangent to a sphere's equator or seam meridian says what is tested
+  (2026-12-17, run `agent/2026-12-17-gap1-extrusion`, Step 0).** §3.2 called it
+  unsupported, but `test_curved_curved[ball-hole-x-tangent-to-equator]` and
+  `[ball-hole-z-tangent-to-seam]` pass at 3 scales since 2026-12-16 (R3's
+  backlog item). The sentence now names those two cases (a cylinder bored
+  through a sphere, difference) and lists what is untested: other ops, other
+  tools, a contact at a pole or where the equator meets the seam. No code
+  change. Spec: `boolean-ops.md` §3.2.

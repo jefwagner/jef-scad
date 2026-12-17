@@ -237,9 +237,15 @@ used for classification are chosen with distances measured in the unit-scaled uv
 (an angle and a length have no common unit) and have ranked fallbacks.
 A cut that ends at a sphere's pole needs the pole row (the degenerate top or bottom
 edge of a u-half face) in the planar arrangement: virtual segments between the
-nodes of the row, one DCEL node per (vertex, uv) at a pole. Unsupported: a section
-tangent to a sphere's equator or seam meridian (one point of contact with a face
-boundary). A cone's apex that lies on the other surface (within `1e-9` of the
+nodes of the row, one DCEL node per (vertex, uv) at a pole. A section tangent to a
+sphere's equator or seam meridian (one point of contact with a face boundary) is
+tested for one tool, a cylinder of radius 0.3 bored through a unit sphere, as a
+difference at scales 1, 1e-3 and 1e3: along x, its section loop touching the equator
+(`test_curved_curved[ball-hole-x-tangent-to-equator]`), and along z, touching the
+seam meridian (`[ball-hole-z-tangent-to-seam]`); both pass since 2026-12-16.
+Untested, so not claimed: other ops, other tools (a cone, a sphere, a curved
+extrusion wall), and a contact at a pole or where the equator meets the seam.
+A cone's apex that lies on the other surface (within `1e-9` of the
 march's length scale) is a point of the section where the cone has no normal and
 the march can't correct: a branch that comes within 1.5 steps of it, heading toward
 it, or whose correction fails within 3 steps of it, ends at the apex, a vertex of
