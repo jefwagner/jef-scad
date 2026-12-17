@@ -693,6 +693,37 @@ non-manifold contact never surfaces as "open result". Edges with more than two
 coedges are not representable and never appear in a result
 (`notes/r2-non-manifold-options.md`).
 
+*The pairing rule* (done at reassembly, before the coedge-count check). At the
+edge's parameter midpoint `p`, with `t` the edge's forward tangent, each kept
+face's direction into the face is `d = n × t_c`: `n` its outward normal and
+`t_c` its coedge's direction of travel. The faces are sorted by the angle of `d`
+about `t`. With this `d`, a face's material lies toward increasing angle exactly
+when its coedge is `Reverse`; so the orientations must alternate around the
+edge, and each `Reverse` coedge pairs with the next `Forward` one, the two faces
+bounding one wedge of material. The first pair keeps the edge and each other
+pair gets a copy of it (same curve and parameters). Then, at each end vertex of
+a split edge, the edges there are grouped into fans (two edges meeting at a
+corner of one face are in one fan), and every fan after the first gets its own
+vertex at the same point. Faces that leave the edge within 1e-6 rad of each
+other (tangent along the contact, as a torus standing on a plane) are ordered
+at second order: by the angle about `t` of the point a step `δ` into each face
+(`p + δ·d` projected onto the face's surface), `δ` being 1e-3 of the edge's
+reach from `p`. The fallback applies when a face has no direction or no such
+point there, when the orientations don't alternate, or when two faces still
+tie within 1e-7 rad at second order.
+
+*Loops that touch.* Before the pairing, every face with two or more loops is
+searched for a point where an edge of one loop comes within 1e-9 of the face's
+size of an edge of another, inside both edges (away from their ends). Both
+edges are split there, each with a new vertex on its own curve, in every kept
+face that uses them. The mesher accepts boundary segments, of one loop or two,
+that meet only at coincident but distinct vertices (`meshing-export.md`
+§4); nothing else in its loop checks changes. A face whose two loops meet that
+way is valid b-rep and exports, but meshing it needs a zero-area triangle
+across the touch (the region passes the point twice, through two vertices),
+which the mesher doesn't make: such a face doesn't mesh yet. A figure-eight
+loop whose two visits are in different fans (kind 2) meshes.
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.

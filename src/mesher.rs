@@ -1160,6 +1160,26 @@ fn segments_conflict(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
     o1 != o2 && o3 != o4
 }
 
+/// Spec `boolean-ops.md` §7.5 (R2, kind 4): loops may meet at coincident but
+/// distinct vertices. True when two boundary segments touch only at such a
+/// point: an endpoint of each at one position, without overlapping.
+fn meet_at_coincident_vertices(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
+    let close = |p: Point2, q: Point2| p.distance(q) <= 1e-12 * (1.0 + p.u.abs().max(p.v.abs()));
+    let (p, q1, q2) = if close(a, c) {
+        (a, b, d)
+    } else if close(a, d) {
+        (a, b, c)
+    } else if close(b, c) {
+        (b, a, d)
+    } else if close(b, d) {
+        (b, a, c)
+    } else {
+        return false;
+    };
+    !(orient2d(p, q1, q2) == Sign::Zero
+        && (point_on_segment(q2, p, q1) || point_on_segment(q1, p, q2)))
+}
+
 fn validate_domain_loops(
     loops: &[Vec<(Point2, u32)>],
     face_id: FaceId,
@@ -1191,6 +1211,9 @@ fn validate_domain_loops(
                     let c = loop_[j];
                     let d = loop_[(j + 1) % n];
                     if a.1 == c.1 || a.1 == d.1 || b.1 == c.1 || b.1 == d.1 {
+                        continue;
+                    }
+                    if meet_at_coincident_vertices(a.0, b.0, c.0, d.0) {
                         continue;
                     }
                     if segments_conflict(a.0, b.0, c.0, d.0) {
@@ -1236,6 +1259,9 @@ fn validate_domain_loops(
                         let c = loops[j][bi];
                         let d = loops[j][(bi + 1) % loops[j].len()];
                         if a.1 == c.1 || a.1 == d.1 || b.1 == c.1 || b.1 == d.1 {
+                            continue;
+                        }
+                        if meet_at_coincident_vertices(a.0, b.0, c.0, d.0) {
                             continue;
                         }
                         if segments_conflict(a.0, b.0, c.0, d.0) {

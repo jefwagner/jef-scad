@@ -1,8 +1,8 @@
 # todo
 
-Last chunk: `dev` green and R2's non-manifold policy decided (brief
-`brief-2026-12-16-r2-policy`, pair session on `agent/r2-policy`), closed
-2026-12-16 (`changelog.md`). The next planning session rewrites this file;
-the roadmap is `notes/remaining-work.md`, Suggested order item 5: the goal
-that implements R2's policy (`notes/r2-non-manifold-options.md`), drafted by
-control.
+Last chunk: R2, non-manifold results split (goal `goal-2026-12-16-r2-split`,
+run `agent/2026-12-16-r2-split`), closed 2026-12-16, partial (`changelog.md`).
+The next planning session rewrites this file; the roadmap is
+`notes/remaining-work.md`. Open from that run: R2's kind 4 (a face whose loops
+touch at a point doesn't mesh; backlog, "From the R2 split run"), waiting on
+jef's choice of route; then Suggested order item 6, R3.

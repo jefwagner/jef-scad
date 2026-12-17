@@ -165,3 +165,36 @@ Keep this file current if the spec changes before the run.
 
   Spec: `boolean-ops.md` §7.5, "Contact made by the operation". Not
   implemented yet: order item 5.
+- **R2's pairing rule (2026-12-16, run `agent/2026-12-16-r2-split`).** The
+  faces around an edge with 2k coedges are sorted by the angle of `n × t_c`
+  about the edge; with that direction a face's material lies toward
+  increasing angle exactly when its coedge is `Reverse`, so pairing needs no
+  material test: the orientations must alternate, and each `Reverse` pairs
+  with the next `Forward`. Vertices are split per fan of faces, not per pair,
+  because a fan is what a vertex's neighbourhood is: in a plate whose two
+  square holes meet at a corner, each material sector at the corner is
+  bounded by one edge of each hole, so the hole loop stays one figure eight
+  whose two visits to the corner get distinct vertices. Splitting that loop
+  per hole was tried and is wrong (it joins edges across sectors). Spec:
+  `boolean-ops.md` §7.5, "The pairing rule".
+- **R2's tie-break is second order, by a step into each face (2026-12-16,
+  same run).** Faces tangent along the contact (a half torus on a plane, a
+  sphere in a tube of its radius) tie at first order. A point `δ` = 1e-3 of
+  the edge's reach into each face separates them by about `κδ/2` (1.5e-3 rad
+  for the grid's torus), far above roundoff; a tie that survives that means
+  coincident surfaces, which is the fallback. No input in the grid or the
+  tests reaches the fallback, so its message is tested in Rust on a box's
+  faces given twice. Spec: §7.5, "The pairing rule".
+- **Touching loops get distinct vertices, and such a face doesn't mesh yet
+  (2026-12-16, same run).** Where two loops of one face touch at a point
+  inside an edge of each (an internally tangent cylinder's hole in a cap),
+  both edges are split there with a vertex each, as §7.5 decides; OCP reads
+  the result back as a valid solid of exact volume. Meshing it needs a
+  zero-area triangle: the crescent passes the touch point twice, through two
+  vertices, so its boundary walk has a zero-length edge. The mesher drops
+  zero-area triangles, and decision 7 of the run's goal allows only the loop
+  check to change, so `test_coincident[cylinder-in-cylinder-*]` stay xfail.
+  The ways forward, each outside that run: weld coincident vertices in the
+  mesh; or split the two walls along their line of tangency (tangent
+  surface intersection, R3), which makes it kind 2, whose figure-eight loop
+  meshes. Spec: §7.5, "Loops that touch"; `meshing-export.md` §4.1.

@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-16 — R2: non-manifold results split (partial)
+
+Goal: `goal-2026-12-16-r2-split.md` ("jefscad's R2, split non-manifold
+results"), an unsupervised run on `agent/2026-12-16-r2-split`
+(`notes/unsupervised-2026-12-16-r2-split.md`). Roadmap order item 5.
+
+- **Results that touch along a curve are now split into manifold solids**
+  that share geometry but not topology (spec `boolean-ops.md` §7.5). At
+  reassembly, an edge used by 2k faces becomes k edges, paired by the faces'
+  order around it (a second-order step into each where they're tangent), and
+  vertices are split per fan of faces. Where faces can't be paired, the named
+  error "non-manifold result" gives the edge's location; no input found
+  reaches it.
+- **Every grid cell pinned on R2 passes:** 23 cells (pieces left touching
+  along a circle, a half torus standing on a box), 5794 → 5817 of 8388, none
+  regress. The 7 flush curved-outline cells that were pinned on R2 move to
+  G-6. The two sweep wedges touching along an axis pass; 9 new tests.
+- **Left: a face whose loops touch at a point** (a cylinder internally
+  tangent to a larger one). It is now valid b-rep that OCP reads back
+  exactly, but the mesher can't triangulate it without a zero-area triangle.
+  It needs a mesh weld or R3's tangent intersection (backlog).
+
 ## 2026-12-16 — `dev` green; R2's non-manifold policy decided
 
 Brief: `brief-2026-12-16-r2-policy.md` (a pair session on `agent/r2-policy`).

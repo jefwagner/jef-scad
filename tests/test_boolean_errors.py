@@ -21,9 +21,11 @@ def failure(build):
 
 
 @pytest.mark.skip(
-    reason="no input fails with 'open result' by design: those that do are non-manifold "
-    "results, which the planned non-manifold-edge policy may resolve; the message format is "
-    "tested in Rust (boolean::tests::an_open_result_names_the_edge_its_location_and_its_faces)"
+    reason="no input fails with 'open result' by design, and none found reaches R2's named "
+    "'non-manifold result' fallback (spec boolean-ops.md §7.5): the second-order tie-break "
+    "pairs every tangent contact in the grid and the tests. Both message formats are tested "
+    "in Rust (boolean::tests::an_open_result_names_the_edge_its_location_and_its_faces, "
+    "boolean::tests::an_unpairable_edge_is_a_named_non_manifold_result)"
 )
 def test_open_result_names_edge_location_and_faces():
     # A cylinder whose rim is tangent to the sphere's equator: the section touches a face
