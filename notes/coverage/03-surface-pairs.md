@@ -91,7 +91,7 @@ General `Revolution`, ellipsoid, elliptic cone, NURBS fallback. See 02.
 |---|---|---|---|---|
 | S-PL-TO-P | plane ⟂ axis – torus | 0–2 concentric circles (`plane_torus_circles`) | ✅ ×3 scales | `test_revolve` (torus cut by a perpendicular plane, slab, block with a ring groove) |
 | S-PL-TO-A | plane containing the axis – torus | 2 circles of the minor radius | ✅ ×3 scales | `test_torus_halved…`, `test_grooved_disc_halved` |
-| S-PL-TO-O | other planes – torus | spiric / Villarceau | ❌ named `unsupported surface pair` | `test_tilted_plane_through_a_torus…` |
+| S-PL-TO-O | other planes – torus | spiric / Villarceau, marched (`numeric_ssi_cuts`), `INTERSECTION_CURVE` in STEP | ✅ ×3 scales (2026-12-17, gap 2): one and two closed curves, convex and concave torus faces, 4 ops; the bitangent plane (Villarceau circles), a plane tangent along the top parallel, at an outer- or inner-equator point (figure eight) or at a tilted point; grid S-PL-TO, all 88 cells | `test_gap2_torus_plane` (201 tests) |
 | S-REV-REV | coaxial cylinder / cone / sphere / torus pairs | circles from the meridian crossings (`coaxial_revolved_circles`) | ✅ ×3 scales (10 pairs, inclusion–exclusion) ❌ through a profile vertex (xfail) | `test_revolve::test_coaxial_pairs_obey_inclusion_exclusion` |
 
 

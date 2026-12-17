@@ -368,10 +368,15 @@ fn boolean_core(
     }
     // 2. Surface-surface intersection clipped to both face domains.
     let mut cuts: Vec<CutSeg> = Vec::new();
+    let cull_boxes: BTreeMap<FaceId, crate::linalg::Aabb> = a_faces
+        .iter()
+        .chain(b_faces.iter())
+        .map(|&f| (f, cull_bbox(&ctx, f)))
+        .collect();
     for &fa in &a_faces {
         for &fb in &b_faces {
-            let ba = ctx.face_bbox(fa);
-            let bb = ctx.face_bbox(fb);
+            let ba = cull_boxes[&fa];
+            let bb = cull_boxes[&fb];
             if !bbox_overlap(&ba, &bb, 1e-9 * scene_scale) {
                 continue;
             }
@@ -474,14 +479,10 @@ fn boolean_core(
                         }
                     }
                     None => {
-                        // A spiric or Villarceau section is not traced: an error, unless
-                        // the plane's face is nowhere near the torus's face.
-                        if torus_face_near_box(&ctx, fb, &ctx.face_bbox(fa)) {
-                            return unsupported(
-                                "boolean: unsupported surface pair (a plane cuts a torus only \
-                                 when it is perpendicular to the axis or contains it)",
-                            );
-                        }
+                        // Gap 2: a spiric or Villarceau section, marched (spec §3.2,
+                        // "Torus and coaxial revolved pairs"). The torus face is
+                        // sampled for seeds: it is bounded, the plane face may not be.
+                        numeric_ssi_cuts(&mut ctx, fb, fa, &surf_b, &surf_a, snap, &mut cuts)?;
                     }
                 }
             } else if let (Surface::Torus(t), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
@@ -492,14 +493,10 @@ fn boolean_core(
                         }
                     }
                     None => {
-                        // A spiric or Villarceau section is not traced: an error, unless
-                        // the plane's face is nowhere near the torus's face.
-                        if torus_face_near_box(&ctx, fa, &ctx.face_bbox(fb)) {
-                            return unsupported(
-                                "boolean: unsupported surface pair (a plane cuts a torus only \
-                                 when it is perpendicular to the axis or contains it)",
-                            );
-                        }
+                        // Gap 2: a spiric or Villarceau section, marched (spec §3.2,
+                        // "Torus and coaxial revolved pairs"). The torus face is
+                        // sampled for seeds: it is bounded, the plane face may not be.
+                        numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
                     }
                 }
             } else if let (Some(pl), Surface::Sphere(sph)) = (planar_surface(&surf_a), &surf_b) {
@@ -3948,18 +3945,29 @@ fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<E
     )
 }
 
-/// Whether any sample of the torus face `f` lies within a sample spacing of `bx`.
-fn torus_face_near_box(ctx: &Context, f: FaceId, bx: &crate::linalg::Aabb) -> bool {
+/// A face's box for pair culling. A face's box comes from its loops, which bounds a
+/// torus face only where its boundary reaches its bulge: a half torus whose corner
+/// circles have radius 0.3 reaches 0.5 from its axis between them, and a plane there
+/// was culled (gap 2). A torus face's box also holds a sample grid of its uv
+/// rectangle, padded by the grid's largest spacing.
+fn cull_bbox(ctx: &Context, f: FaceId) -> crate::linalg::Aabb {
+    let mut bx = ctx.face_bbox(f);
     let surface = *ctx.surface(ctx.face(f).surface);
+    if !matches!(surface, Surface::Torus(_)) {
+        return bx;
+    }
     let (u0, u1, v0, v1) = face_uv_range(ctx, f);
-    const N: usize = 64;
+    if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite()) {
+        return bx;
+    }
+    const N: usize = 32;
     let at = |i: usize, j: usize| {
         surface.eval(
             u0 + (u1 - u0) * i as f64 / N as f64,
             v0 + (v1 - v0) * j as f64 / N as f64,
         )
     };
-    let mut grid = Vec::with_capacity((N + 1) * (N + 1));
+    let mut grid = crate::linalg::Aabb::empty();
     let mut spacing = 0.0_f64;
     for i in 0..=N {
         for j in 0..=N {
@@ -3970,18 +3978,11 @@ fn torus_face_near_box(ctx: &Context, f: FaceId, bx: &crate::linalg::Aabb) -> bo
             if j > 0 {
                 spacing = spacing.max(p.distance(at(i, j - 1)));
             }
-            grid.push(p);
+            grid.grow(p);
         }
     }
-    let pad = 1.01 * spacing;
-    grid.iter().any(|p| {
-        p.x >= bx.min.x - pad
-            && p.x <= bx.max.x + pad
-            && p.y >= bx.min.y - pad
-            && p.y <= bx.max.y + pad
-            && p.z >= bx.min.z - pad
-            && p.z <= bx.max.z + pad
-    })
+    bx = bx.union(&grid.expand(spacing));
+    bx
 }
 
 /// The circles in which a plane cuts a ring torus: a plane perpendicular to the axis
@@ -4462,7 +4463,10 @@ fn add_numeric_closed_cut(
     let va = snap_vertex(ctx, p0, snap);
     let vh = snap_vertex(ctx, ph, snap);
     if va == vh {
-        return unsupported("boolean: numeric SSI closed curve has no extent");
+        // A closed curve within the vertex snap of one point: the surfaces touch
+        // there (a plane tangent to a torus at a point of its equator, the edge
+        // between its two faces, seeded from that edge: gap 2). Contact, not a cut.
+        return Ok(());
     }
     let proj_a = ProjectSurface::from_surface(surf_a)
         .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
@@ -8856,6 +8860,65 @@ mod tests {
         }
         assert!(plane_cylinder > 0, "expected plane/cylinder cut edges");
         assert!(cylinder_cylinder > 0, "expected cylinder seam edges");
+    }
+
+    /// Gap 2: a ring torus (R 1, r 0.4) minus the half space below a plane tilted
+    /// 0.25 rad from its equator plane, 0.1 above its centre (two closed sections).
+    /// The volume left, 1.1428152769, is the integral of the solid of revolution above
+    /// the plane (`tests/test_gap2_torus_plane.py`'s oracle). The b-rep and the mesh
+    /// are the same at 1 and 1e3, to roundoff and to the triangle.
+    fn torus_minus_tilted_half_space(s: f64) -> (usize, f64, usize) {
+        use std::f64::consts::PI;
+        let mut ctx = Context::new(Tolerance::default());
+        let circle = PathData::new()
+            .start_contour(1.4, 0.0)
+            .unwrap()
+            .arc_to(1.0, 0.0, 0.4, 0.0, PI)
+            .unwrap()
+            .arc_to(1.0, 0.0, 0.4, PI, 2.0 * PI)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let scale = Mat4::scaling(s, s, s);
+        let torus = crate::revolve::build_revolve(&mut ctx, &circle, 2.0 * PI, scale).unwrap();
+        let (theta, d) = (0.25_f64, 0.1);
+        let place = scale
+            * Mat4::translation(0.0, -theta.sin() * d, theta.cos() * d)
+            * Mat4::rotation_x(theta)
+            * Mat4::translation(-2.0, -2.0, -4.0);
+        let tool = build_cuboid(&mut ctx, 4.0, 4.0, 4.0, place).unwrap();
+        let (mut ctx, set) = boolean(ctx, torus, tool, BoolOp::Difference).unwrap();
+        ctx.rebuild_indices();
+        ctx.validate_set(set).unwrap();
+        let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+        let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+        assert!(mesh.is_watertight());
+        assert!(mesh.is_manifold());
+        (
+            ctx.solid_set(set).solids.len(),
+            mesh.volume() / s.powi(3),
+            mesh.face_count(),
+        )
+    }
+
+    #[test]
+    fn a_tilted_plane_cuts_a_torus_the_same_at_every_scale() {
+        let (solids, volume, triangles) = torus_minus_tilted_half_space(1.0);
+        assert_eq!(solids, 1);
+        let expected = 1.142_815_276_9;
+        assert!(
+            (volume - expected).abs() / expected < 0.01,
+            "volume {volume} expected {expected}"
+        );
+        let (solids_k, volume_k, triangles_k) = torus_minus_tilted_half_space(1e3);
+        assert_eq!(solids_k, 1);
+        assert!(
+            (volume_k - volume).abs() / volume < 1e-9,
+            "{volume_k} vs {volume}"
+        );
+        assert_eq!(triangles_k, triangles);
     }
 
     #[test]

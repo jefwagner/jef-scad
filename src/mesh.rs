@@ -188,6 +188,18 @@ impl MeshBuilder {
             let a = idx[k];
             let b = idx[(k + 1) % 3];
             let key = if a < b { (a, b) } else { (b, a) };
+            // An entry is stale when a later edit of the mesh (a uv Delaunay flip of
+            // a curved face's diagonal) moved its half-edge to other vertices: the
+            // chord is gone, and a face on the same two vertices makes a new edge
+            // (gap 2: a plane face on a torus's two section curves).
+            let stale = self.edge_map.get(&key).is_some_and(|&h| {
+                let he = &self.mesh.half_edges[h.0];
+                let (o, d) = (he.origin.0, self.mesh.half_edges[he.next.0].origin.0);
+                !((o == a && d == b) || (o == b && d == a))
+            });
+            if stale {
+                self.edge_map.remove(&key);
+            }
             if let Some(&existing) = self.edge_map.get(&key) {
                 let (existing_twin, existing_origin, existing_edge) = {
                     let h = &self.mesh.half_edges[existing.0];

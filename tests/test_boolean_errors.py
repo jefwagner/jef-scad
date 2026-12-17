@@ -15,7 +15,7 @@ import jefscad as js
 def failure(build):
     try:
         build().mesh()
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         return str(exc)
     pytest.skip("input no longer fails; pick a new failing example")
 
@@ -42,25 +42,43 @@ def test_open_result_names_edge_location_and_faces():
     assert "Common causes" in message
 
 
-def _cone_and_apex_bore():
-    """A bore whose surface passes through the cone's apex (a known unsupported case)."""
-    cone = js.cone(radius=1, height=2)
-    bore = js.cylinder(radius=0.1, height=4).translate(0.1, 0.0, -1.0)
-    return cone, bore
+def _stadium_and_torus():
+    """A stadium extrusion (arc walls) and a torus about z through its rounded end: an
+    extrusion against a torus stays a named error through the beta (R6)."""
+    pi = math.pi
+    stadium = (
+        js.Path2D()
+        .start_contour(-0.5, -0.4)
+        .line_to(0.5, -0.4)
+        .arc_to(0.5, 0.0, 0.4, -pi / 2, pi / 2)
+        .line_to(-0.5, 0.4)
+        .arc_to(-0.5, 0.0, 0.4, pi / 2, 3 * pi / 2)
+        .close()
+        .finish()
+    )
+    ring = (
+        js.Path2D()
+        .start_contour(0.65, 0.0)
+        .arc_to(0.5, 0.0, 0.15, 0.0, pi)
+        .arc_to(0.5, 0.0, 0.15, pi, 2 * pi)
+        .close()
+        .finish()
+    )
+    return js.extrude(stadium, 1.0), js.revolve(ring).translate(0.6, 0.0, 0.5)
 
 
 def test_classification_failure_names_operation_and_operands():
-    cone, bore = _cone_and_apex_bore()
-    message = failure(lambda: js.difference(cone, bore))
+    extrusion, torus = _stadium_and_torus()
+    message = failure(lambda: js.difference(extrusion, torus))
     assert "[while computing Difference" in message
     # Operand extents locate the offending tool in model coordinates.
-    assert "operand A (1 solid(s)) spans (-1.000000e0, -1.000000e0, 0.000000e0)" in message
-    assert "operand B (1 solid(s)) spans (0.000000e0, -1.000000e-1, -1.000000e0)" in message
+    assert "operand A (1 solid(s)) spans (-9.000000e-1, -4.000000e-1, 0.000000e0)" in message
+    assert "operand B (1 solid(s)) spans (-5.000000e-2, -6.500000e-1, 3.500000e-1)" in message
 
 
 def test_uv_domain_failure_has_operand_context():
-    cone, bore = _cone_and_apex_bore()
-    message = failure(lambda: js.union(cone, bore))
+    extrusion, torus = _stadium_and_torus()
+    message = failure(lambda: js.union(extrusion, torus))
     assert "[while computing Union" in message
     assert "operand B" in message
 

@@ -76,6 +76,10 @@ Shared b-rep edges MUST be sampled once and reused by both adjacent faces. Do th
      from the exact curve by <= `linear_deflection` and the tangent angle change
      is <= `angular_deflection`.
    - use the curve’s exact `eval` and `dt`; for `SsiCurve3` use its `eval`.
+   - a numeric section edge (`Curve3::Numeric`) gets at least four segments: one
+     nearly straight in 3D can still bound a thin region of a curved face, whose
+     uv loop collapses onto its other edge with the two ends alone (gap 2: a
+     plane cutting a groove's lip next to its corner circle).
 2. Create one mesh vertex per `(EdgeId, t)` sample. Store
    `edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>`.
 3. For each face, its boundary loops are assembled from these shared vertices in
@@ -146,7 +150,15 @@ normal to the boundary). If a triangle’s interior deviates more than
    comes from the boundary sampling (which already honours
    `angular_deflection`), not from an independently chosen count.
 
-1. Start from the same boundary-loop triangulation in uv (ear clipping).
+1. Start from the same boundary-loop triangulation in uv (ear clipping). Ears are
+   taken in index order, avoiding a diagonal another face already used (both of its
+   sides are taken); where the clipping can only finish on one, it is retried from up
+   to 64 other starting vertices, and the first result that needs none is kept (gap 2:
+   the lune between two Villarceau branches is bounded by the same section edges in
+   the plane face and the torus face). Every edge of every face's triangles is
+   recorded as used, whichever path made them (the patch grid, a ruled or strip
+   wall, or ear clipping and refinement): a strip's diagonal across a half torus's
+   cylinder wall ended on the torus face's boundary too.
 2. Refine by **longest-edge bisection in uv**:
    - For each triangle, compute the midpoint of its longest edge in uv.
    - Evaluate the surface at the midpoint. Compute the distance from the 3D
@@ -160,11 +172,25 @@ normal to the boundary). If a triangle’s interior deviates more than
      (the chord between the two ends of a half-circle arc passes through its axis,
      where every point of the arc is closest) the uv midpoint is used (gap 1,
      2026-12-17).
+   - On a torus both `u` and `v` are angles and both are periodic: an edge's far end
+     and its projected midpoint are unwrapped to within π of its first end, in `v` as
+     in `u` (an edge from the outer equator, v = 0, to the inner one, v = π, keeps its
+     ends). A chord whose midpoint lies within half the tube radius of the core circle
+     (across the tube) projects to an arbitrary tube angle; the uv midpoint is used
+     (gap 2, 2026-12-17).
+   - Before refinement a trimmed curved face's ear-clipped triangulation is legalized
+     in its arc-length chart: `u` scaled by the radius for a cylinder or a wall, by
+     `R / r` for a torus (both of its parameters are angles: the chart is `(R u, r v)`
+     up to the factor `r`, so its aspect doesn't change with the model's size).
 3. **Never split a shared b-rep boundary edge during face refinement.** Boundary
    edges are pre-sampled in §3 to the final resolution; only interior edges may be
    split. This keeps the watertight guarantee.
 4. Use an edge-keyed map (`(u32,u32)` with `min/max`) so a split is shared by both
-   incident triangles, and recursively propagate.
+   incident triangles, and recursively propagate. An entry whose half-edge no longer
+   joins its two vertices (a legalization flip or a split moved it) is stale: a later
+   face on the same two vertices makes a new edge. Every edge of a legalized and
+   refined curved face is recorded as used, so a later face's ear clipping and hole
+   bridging avoid it where they can (a plane face on a torus's section curves, gap 2).
 5. Terminate at a maximum depth (e.g. 20) and return `Degenerate` if deflection
    cannot be met; this catches a broken surface/domain.
 

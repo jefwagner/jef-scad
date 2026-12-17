@@ -445,6 +445,15 @@ impl<'a> MeshBuilder<'a> {
         );
         let mut added_faces = Vec::with_capacity(tris.len());
         for tri in tris {
+            // Every chord a face's triangles take is one another face on the same
+            // vertices must not take again; the patch grid, ruled and strip paths
+            // don't ear clip, so record theirs here (gap 2: a half torus's cylinder
+            // wall's strip diagonal ended on the torus face's boundary too).
+            for k in 0..3 {
+                let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                self.used_diagonals
+                    .insert(if a < b { (a, b) } else { (b, a) });
+            }
             let uvs = [
                 uv_by_vertex.get(&tri[0]).copied(),
                 uv_by_vertex.get(&tri[1]).copied(),
@@ -504,7 +513,12 @@ impl<'a> MeshBuilder<'a> {
                             .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
                         (sum / n.max(1) as f64) * c.half_angle.tan().abs()
                     }
-                    crate::geom::Surface::Torus(t) => t.major_radius,
+                    // `u` and `v` are both angles: the arc-length chart is
+                    // (R u, r v), so scale `u` by R / r. Scaling it by R alone made
+                    // the chart's aspect grow with the model's size, and a trimmed
+                    // torus face at 1e3 was legalized into slivers that refinement
+                    // never finished (gap 2, 2026-12-17).
+                    crate::geom::Surface::Torus(t) => t.major_radius / t.minor_radius,
                     _ => 1.0,
                 };
                 let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
@@ -516,6 +530,29 @@ impl<'a> MeshBuilder<'a> {
                 let _ = stats;
             }
             let refined_faces = self.refine_curved_faces(face_id, *surface)?;
+            // The uv Delaunay pass and refinement make edges ear clipping never
+            // chose. One between two vertices of the face's boundary is a chord
+            // another face on those vertices could pick too (a plane face on a
+            // torus's section curve, gap 2): record them all as used.
+            {
+                let mesh = self.dcel.mesh_mut();
+                let mut edges = Vec::new();
+                for f in faces_for_source(mesh, face_id) {
+                    let h0 = mesh.face(f).half_edge;
+                    let mut h = h0;
+                    loop {
+                        let he = mesh.half_edge(h);
+                        let next = mesh.half_edge(he.next);
+                        let (a, b) = (he.origin.0 as u32, next.origin.0 as u32);
+                        edges.push(if a < b { (a, b) } else { (b, a) });
+                        h = he.next;
+                        if h == h0 {
+                            break;
+                        }
+                    }
+                }
+                self.used_diagonals.extend(edges);
+            }
             #[cfg(test)]
             {
                 added_faces = refined_faces;
@@ -1519,7 +1556,22 @@ fn edge_split_metrics(
     while !wall && u1 - uv0.u < -std::f64::consts::PI {
         u1 += std::f64::consts::TAU;
     }
-    let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + uv1.v) * 0.5);
+    // A torus's `v` (the tube angle) is periodic too: a face that reaches the inner
+    // equator (v = pi) has midpoints that project onto the -pi branch (gap 2).
+    let torus = matches!(surface, crate::geom::Surface::Torus(_));
+    let wrap_v = |mut v: f64| {
+        // Strictly beyond pi, as for `u`: an edge from the outer equator (v = 0) to
+        // the inner one (v = pi) keeps its ends.
+        while torus && v - uv0.v > std::f64::consts::PI {
+            v -= std::f64::consts::TAU;
+        }
+        while torus && v - uv0.v < -std::f64::consts::PI {
+            v += std::f64::consts::TAU;
+        }
+        v
+    };
+    let v1 = wrap_v(uv1.v);
+    let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + v1) * 0.5);
     let p0 = mesh.vertex(mesh.half_edge(h0).origin).position;
     let p1 = mesh.vertex(mesh.half_edge(h0_next).origin).position;
     let chord_mid = (p0 + p1) * 0.5;
@@ -1537,6 +1589,7 @@ fn edge_split_metrics(
             while !wall && p.u - uv0.u < -std::f64::consts::PI {
                 p.u += std::f64::consts::TAU;
             }
+            p.v = wrap_v(p.v);
             p
         })
         .unwrap_or(uv_mid);
@@ -1552,6 +1605,19 @@ fn edge_split_metrics(
         && !(mid_uv.u > uv0.u.min(u1) + margin && mid_uv.u < uv0.u.max(u1) - margin)
     {
         mid_uv = uv_mid;
+    }
+    // On a torus, a chord across the tube (from the outer equator to the inner one)
+    // passes near the core circle, where every tube angle is about as close: the
+    // projection lands anywhere around the tube, off the face (gap 2). Within half
+    // the tube radius of the core, the midpoint is the uv midpoint.
+    if let crate::geom::Surface::Torus(t) = surface {
+        let local = chord_mid - t.center;
+        let h = local.dot(t.axis);
+        let radial = (local - t.axis * h).length();
+        let to_core = ((radial - t.major_radius).powi(2) + h * h).sqrt();
+        if to_core < 0.5 * t.minor_radius.abs() {
+            mid_uv = uv_mid;
+        }
     }
     let surface_mid = surface.eval(mid_uv.u, mid_uv.v);
     let deviation = surface_mid.distance(chord_mid);
@@ -1639,7 +1705,13 @@ fn sample_curve(
         (Some(a), Some(b)) => a.cross(b).length().atan2(a.dot(b)),
         _ => 0.0,
     };
-    let need_split = deviation > params.linear_deflection || angle > params.angular_deflection;
+    // A numeric section edge gets at least four segments: one that is nearly straight
+    // in 3D can still bound a thin region of a curved face, and with its two ends
+    // alone the face's uv loop collapsed onto its other edge (gap 2: a plane cutting
+    // a groove's lip next to its corner circle).
+    let numeric_min = matches!(curve, crate::geom::Curve3::Numeric(_)) && *depth < 2;
+    let need_split =
+        deviation > params.linear_deflection || angle > params.angular_deflection || numeric_min;
     if need_split && (t1 - t0).abs() > 1e-12 {
         *depth += 1;
         sample_curve(curve, t0, tm, params, out, depth);
@@ -1710,7 +1782,7 @@ fn triangulate_with_holes(
             let mut poly = loops[0].clone();
             let mut ok = true;
             for hole in &ordered {
-                match bridge_hole(&poly, hole, &outer_ids, mode) {
+                match bridge_hole(&poly, hole, &outer_ids, mode, used_diagonals) {
                     Ok(next) => poly = next,
                     Err(_) => {
                         ok = false;
@@ -1722,7 +1794,7 @@ fn triangulate_with_holes(
                 continue;
             }
             let mut attempt_used = used_diagonals.clone();
-            match ear_clip(&poly, &mut attempt_used, position, avoid_chords) {
+            match ear_clip_avoiding_used(&poly, &mut attempt_used, position, avoid_chords) {
                 Ok(tris) => {
                     *used_diagonals = attempt_used;
                     return Ok(tris);
@@ -1769,6 +1841,7 @@ fn bridge_hole(
     hole: &[(Point2, u32)],
     outer_ids: &std::collections::HashSet<u32>,
     mode: BridgeMode,
+    used_diagonals: &std::collections::HashSet<(u32, u32)>,
 ) -> Result<Vec<(Point2, u32)>> {
     if hole.len() < 3 {
         return degenerate("hole has fewer than three vertices");
@@ -1790,10 +1863,18 @@ fn bridge_hole(
         .map(|(i, _)| i)
         .unwrap();
     let hp = hole[h].0;
-    let find = |restrict_outer: bool| -> Option<(usize, f64)> {
+    // A bridge is an edge of the mesh between two boundary vertices: one another
+    // face already has (a chord of a curved face on the same section curves, gap 2)
+    // is taken only when no other bridge is visible.
+    let hid = hole[h].1;
+    let used = |id: u32| used_diagonals.contains(&if hid < id { (hid, id) } else { (id, hid) });
+    let find_with = |restrict_outer: bool, avoid_used: bool| -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
         for (k, &(c, _)) in poly.iter().enumerate() {
             if restrict_outer && !outer_ids.contains(&poly[k].1) {
+                continue;
+            }
+            if avoid_used && used(poly[k].1) {
                 continue;
             }
             if c.u + 1e-12 < hp.u {
@@ -1811,6 +1892,9 @@ fn bridge_hole(
             }
         }
         best
+    };
+    let find = |restrict_outer: bool| {
+        find_with(restrict_outer, true).or_else(|| find_with(restrict_outer, false))
     };
     let best = match mode {
         BridgeMode::OuterThenAny => find(true).or_else(|| find(false)),
@@ -1878,12 +1962,53 @@ fn flat_in_3d(a: Point3, b: Point3, c: Point3) -> bool {
     (b - a).cross(c - a).length() <= 1e-9 * longest * longest
 }
 
-fn ear_clip(
+/// Ear clipping that reuses another face's diagonal only when it must. Ears are
+/// taken in index order, so where the first pass could only finish on a diagonal
+/// another face already has (both of its sides taken: a third face on that edge),
+/// it is retried from other starting vertices (gap 2: the lune between the two
+/// Villarceau circles, bounded by the same section edges in the plane face and the
+/// torus face, left the torus face one quad whose only free ear was the plane's
+/// diagonal).
+fn ear_clip_avoiding_used(
     poly: &[(Point2, u32)],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
     position: &dyn Fn(u32) -> Point3,
     avoid_chords: bool,
 ) -> Result<Vec<[u32; 3]>> {
+    let mut first_used = used_diagonals.clone();
+    let (tris, reused) = ear_clip(poly, &mut first_used, position, avoid_chords)?;
+    if !reused {
+        *used_diagonals = first_used;
+        return Ok(tris);
+    }
+    const MAX_STARTS: usize = 64;
+    let n = poly.len();
+    let step = n.div_ceil(MAX_STARTS).max(1);
+    for start in (1..n).step_by(step) {
+        let rotated: Vec<(Point2, u32)> = poly[start..]
+            .iter()
+            .chain(&poly[..start])
+            .copied()
+            .collect();
+        let mut attempt = used_diagonals.clone();
+        if let Ok((t, false)) = ear_clip(&rotated, &mut attempt, position, avoid_chords) {
+            *used_diagonals = attempt;
+            return Ok(t);
+        }
+    }
+    *used_diagonals = first_used;
+    Ok(tris)
+}
+
+/// Ear clipping in uv. Also says whether it had to take a diagonal another face
+/// already used.
+fn ear_clip(
+    poly: &[(Point2, u32)],
+    used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+    position: &dyn Fn(u32) -> Point3,
+    avoid_chords: bool,
+) -> Result<(Vec<[u32; 3]>, bool)> {
+    let mut reused = false;
     let mut idx: Vec<usize> = (0..poly.len()).collect();
     // Smallest triangle area (in uv) that still counts as non-degenerate. The
     // historical absolute 1e-16 is kept for polygons of unit extent or larger,
@@ -2014,6 +2139,9 @@ fn ear_clip(
         let cur = idx[i];
         let next = idx[(i + 1) % n];
         tris.push([poly[prev].1, poly[cur].1, poly[next].1]);
+        if used_diagonals.contains(&diag) && !local.contains(&diag) {
+            reused = true;
+        }
         if diag.0 != diag.1 {
             local.insert(diag);
             used_diagonals.insert(diag);
@@ -2033,7 +2161,7 @@ fn ear_clip(
     // that the neighbouring triangles already share, so dropping it keeps the
     // mesh closed.
     tris.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
-    Ok(tris)
+    Ok((tris, reused))
 }
 
 fn point_in_triangle(p: Point2, a: Point2, b: Point2, c: Point2) -> bool {

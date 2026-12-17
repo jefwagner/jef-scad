@@ -45,7 +45,11 @@ Any SSI/arrangement scratch data lives in local structs in `boolean.rs`, never i
 
 Compute an axis-aligned bounding box per solid and per face. Only test face pairs
 whose boxes overlap. AABB overlap must be conservative: expand by
-`eps_rel * ref_scale`.
+`eps_rel * ref_scale`. A face's box comes from its loops; for a torus face it also
+holds a 33 × 33 sample grid of the face's uv rectangle, padded by the grid's
+largest spacing, because a torus face's boundary need not reach its bulge (a half
+torus whose corner circles have radius 0.3 reaches 0.5 from its axis between them;
+a plane there was culled, gap 2).
 
 ### 3.1.1 Independent groups
 
@@ -74,9 +78,19 @@ Required analytic cases:
 
 **Torus and coaxial revolved pairs.** A plane perpendicular to a ring torus's axis cuts it in up
 to two concentric circles, a plane containing the axis in two circles of the minor radius; a plane
-that misses the torus (`|n·(p0-c)| > R|n_perp| + r`) in none. Any other plane gives a spiric or
-Villarceau section, which is not traced: `unsupported surface pair` (raised only when a sample of
-the torus face comes within a sample spacing of the plane face's box). Two coaxial surfaces of
+that misses the torus (`|n·(p0-c)| > R|n_perp| + r`) in none. Any other plane (gap 2,
+2026-12-17) gives a spiric section: one or two closed curves, a curve that crosses itself where
+the plane is tangent at a saddle point of the inner half, or the two Villarceau circles of a
+bitangent plane, which cross at its two points of tangency. It is traced by the numeric marcher
+(`numeric_ssi_cuts`, seeded from a grid over the torus face, which is bounded where the plane
+face may not be), clipped to both faces like any curved × curved section, and written to STEP as
+an `INTERSECTION_CURVE`; no exact form is used, not even for the Villarceau circles. A plane
+tangent at a point of the outer half touches without a section and gives no cut; where that point
+lies on the equator between the torus's two faces, a boundary seed there marches a closed curve
+of no extent (its ends snap to one vertex), which is contact too, not an error (it was
+`numeric SSI closed curve has no extent`). A torus against
+a cylinder, cone, sphere or torus that is not coaxial with it stays `unsupported surface pair`.
+Two coaxial surfaces of
 revolution (cylinder, cone, sphere centred on the axis, torus) meet in circles about the axis: the
 crossings of their meridians in the (r, z) half-plane (line/line, line/circle, circle/circle;
 tangent contacts give no cut), each clipped to both faces. Equal tori are the same surface.

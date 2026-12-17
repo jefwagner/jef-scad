@@ -1,7 +1,12 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-17, after the run `agent/2026-12-17-gap1-extrusion`
+Last updated: 2026-12-17, after the run `agent/2026-12-17-gap2-torus-plane`
+(order item 8, gap 2 done: a plane neither perpendicular to a torus's axis nor
+containing it is marched; all 88 gap-2 grid cells pass, decision 4's special
+planes pass at three scales:
+`notes/unsupervised-2026-12-17-gap2-torus-plane.md`); before that the same day,
+after the run `agent/2026-12-17-gap1-extrusion`
 (order item 7, gap 1 done: curved extrusion walls against cylinders, cones,
 spheres and each other are marched; all 348 gap-1 clear cells pass, 66 others
 re-pinned on G-6: `notes/unsupervised-2026-12-17-gap1-extrusion.md`); before
@@ -39,10 +44,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-17, after the run `agent/2026-12-17-gap1-extrusion`): `cargo test`
-252 passed / 2 ignored; `pytest` 2981 passed, 34 skipped, 47 xfailed, 0 failed
-(~8 min; the two skips in `test_boolean_errors` stay, `backlog.md`);
-`pytest -m grid` 6327 passed, 2061 xfailed (~7 min).
+Baseline (2026-12-17, after the run `agent/2026-12-17-gap2-torus-plane`): `cargo test`
+253 passed / 2 ignored; `pytest` 3184 passed, 32 skipped, 47 xfailed, 0 failed
+(~9 min; `test_boolean_errors`' two operand-context tests run again, on an
+extrusion × torus input); `pytest -m grid` 6415 passed, 1973 xfailed (~7 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -120,15 +125,16 @@ Requirements:
   "≥95% of other placements" figure is reported, not gated on (decision 8
   of its goal): 53.3%, 78.7% without the gap cells, and what's left waits on
   the gaps and G-6/G-7. After gap 1 (2026-12-17): 57.5%, and 78.0% without the
-  gap cells (66 gap-1 cells now wait on G-6, so they count).
+  gap cells (66 gap-1 cells now wait on G-6, so they count). After gap 2
+  (2026-12-17): 58.2%, and 78.2% without the gap cells.
 - **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
   offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-17, after gap 1): clear overlaps in the matrix 1380 of 1956
-  pass (1380 of 1404 without the gap cells), other placements 57.5%; every failure is
+  Today (2026-12-17, after gap 2): clear overlaps in the matrix 1444 of 1956
+  pass (1444 of 1468 without the gap cells), other placements 58.2%; every failure is
   pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
@@ -165,8 +171,9 @@ each names the order item that does it.
 - **Gap 1, done** (order item 7, Completed below): curved extrusion walls (arc,
   elliptical, quadratic, cubic) against cylinders, cones and spheres, and
   extrusions whose directions cross. Extrusion × torus stays a named error.
-- **Gap 2, in** (order item 8): a torus against a tilted plane. A torus against
-  a non-coaxial cylinder, cone, sphere or torus stays a named error.
+- **Gap 2, done** (order item 8, Completed below): a torus against a tilted
+  plane. A torus against a non-coaxial cylinder, cone, sphere or torus stays a
+  named error.
 - **Gap 3, out** (after the beta): quadratic and cubic revolves (the general
   `Revolution` surface) stay a documented named error.
 - **Gap 4, in, by a limited NURBS goal over two runs** (order items 9, 10):
@@ -225,9 +232,11 @@ release, above); items marked **[beta]** are needed for it.
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross.
    Grid: of the 564 cells pinned on gap 1, all 348 clear overlaps pass and 150
    of the 216 others; 66 are re-pinned on G-6.
-8. **[beta: gap 2]** **A torus against a tilted plane** (may become the last
-   step of 7).
-   Grid: 88 cells pinned on gap 2, 64 of them clear overlaps.
+8. **Done, 2026-12-17** (run `agent/2026-12-17-gap2-torus-plane`; Completed) —
+   **[beta: gap 2]** **A torus against a tilted plane.** Grid: all 88 cells
+   pinned on gap 2 pass (64 clear overlaps, 24 touch), none re-pinned; decision
+   4's special planes (bitangent, tangent along a parallel, tangent at an
+   outer- or inner-equator point, tangent at a tilted point) pass at 3 scales.
 9. **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
    ellipsoid.**
 10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
@@ -312,11 +321,10 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   extreme-scale xfail of state 1c passes since 2026-12-17. The spec's
   "unsupported" note on a section tangent to a sphere's equator or seam is
   stale for the tested cases (backlog, "From the R3 tangency run").
-- **Partial — torus / revolution pairs:** coaxial revolved pairs and planes ⟂ or ∋
-  the axis work; a tilted plane against a torus is a named error; a cone
-  meridian through a torus profile vertex is an xfail; non-coaxial pairs not
-  established (state 3, 4). In the beta: the tilted plane (gap 2, order item
-  8); non-coaxial pairs stay named errors.
+- **Partial — torus / revolution pairs:** coaxial revolved pairs and every plane
+  work (a tilted plane since gap 2, 2026-12-17, convex and concave torus faces,
+  the special planes included); a cone meridian through a torus profile vertex
+  is an xfail; non-coaxial pairs stay named errors through the beta (state 3, 4).
 
 ### Surfaces (track 5)
 
@@ -351,6 +359,21 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-17-gap2-torus-plane` (2026-12-17), with evidence
+(`notes/unsupervised-2026-12-17-gap2-torus-plane.md`, `tests/test_gap2_torus_plane.py`):
+
+- **Gap 2, a torus against a tilted plane (order item 8):** the spiric section
+  is traced by the marcher, seeded from the torus face, and exported as an
+  `INTERSECTION_CURVE`; a torus face's culling box holds its bulge; a closed
+  section of no extent is contact. The mesher legalizes a trimmed torus face in
+  a scale-free chart, unwraps `v`, takes the uv midpoint across the tube, drops
+  stale edge-map entries, avoids other faces' diagonals in ear clipping and hole
+  bridges, records every face's mesh edges, and gives numeric edges four segments
+  at least. All 88 gap-2 cells pass (6327 → 6415) and mesh, none regress; 201
+  regression and special-case tests
+  (convex and concave torus faces, 3 scales, OCP read-back, mesh, a volume
+  oracle).
 
 Landed in the run `agent/2026-12-17-gap1-extrusion` (2026-12-17), with evidence
 (`notes/unsupervised-2026-12-17-gap1-extrusion.md`, `tests/test_gap1_extrusion.py`):

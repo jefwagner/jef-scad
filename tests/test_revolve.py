@@ -388,8 +388,12 @@ def test_block_with_a_ring_groove(s):
 
 @pytest.mark.parametrize("s", SCALES)
 def test_tilted_plane_through_a_torus_is_a_named_error(s):
+    # A tilted plane cuts a torus since gap 2 (test_gap2_torus_plane.py); a torus
+    # against a non-coaxial cylinder stays a named error through the beta.
     ring = js.revolve(circle(3.0)).scale(s)
-    tilted = js.cuboid(10.0, 10.0, 10.0).translate(-5.0, -5.0, 0.0).rotate_x(0.4).scale(s)
+    tilted = (
+        js.cylinder(radius=1.0, height=10.0).translate(0.0, 0.0, -5.0).rotate_x(PI / 2).translate(3.0, 0.0, 0.0).scale(s)
+    )
     with pytest.raises((RuntimeError, ValueError)) as exc:
         js.difference(ring, tilted).mesh()
     assert "unsupported" in str(exc.value).lower()
