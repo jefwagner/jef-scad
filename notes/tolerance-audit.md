@@ -220,3 +220,15 @@ No global tolerance changed. Local thresholds added:
 | `boolean.rs` `clip_ruling_to_faces` | an end moves at most `0.05` of the ruling's clipped length | relative to the ruling; reach as in `refine_curve_to_boundary` (2e-3 of the scale, or a Bézier chord's sag) |
 | `boolean.rs` `find_numeric_seeds` | a boundary seed retries at `0.25` and `0.0625` of the march step | fractions of the existing step (dimensionless) |
 | `boolean.rs` `numeric_branch_cuts` end snap | an end moves to the crossing on its nearest boundary edge when more than `1e-9` of the scale and at most one march step from it | the scale's roundoff and the march step (both existing); reach as in `refine_curve_to_boundary` |
+
+## Gap 2 run (2026-12-17): a torus against a tilted plane
+
+No global tolerance changed. Local thresholds added, all dimensionless or relative to
+a size:
+
+| Where | Threshold | Derived from |
+|---|---|---|
+| `boolean.rs` `cull_bbox` (torus faces) | a 33 × 33 grid of the face's uv rectangle, padded by its largest spacing | a sample count (dimensionless) and the grid's own spacing (relative); replaces `torus_face_near_box`'s 65 × 65 grid, which only decided whether to raise the gap-2 error |
+| `mesher.rs` trimmed torus face legalization | the uv chart's `u` scaled by `R / r` | a ratio of the torus's radii (dimensionless). It was `R`, a length against `v` in radians: the chart's aspect grew with the model's size, and at 1e3 refinement of a trimmed torus face didn't converge in 20 passes (28 s, a wrong mesh) |
+| `mesher.rs` `edge_split_metrics` (torus) | a chord midpoint within `0.5 r` of the core circle uses the uv midpoint; `v` unwrapped strictly beyond π | relative to the tube radius; π as for `u` |
+| `mesher.rs` `sample_curve` (numeric edges) | at least 4 segments | a count (dimensionless) |

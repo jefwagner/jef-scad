@@ -340,3 +340,35 @@ Keep this file current if the spec changes before the run.
   moved from y = 0.1 to 0.13: at 0.1 it touched the pillow's apex and left a
   sliver under the wavy bump (whose mesh the mesher can't make: see backlog
   "Two-face slivers"), cases this test didn't set out to cover.
+- **A tilted plane cuts a torus (2026-12-17, gap-2 run, Step 1).** A plane
+  neither perpendicular to a torus's axis nor containing it gives a spiric
+  section, now traced by the numeric marcher, seeded from the torus face (bounded,
+  where a box face may not be), and exported as an `INTERSECTION_CURVE` (gap 5).
+  No exact form, not even for the Villarceau circles (decision 3 allows one only
+  where cheap and tested; the marcher was enough). A torus against a non-coaxial
+  cylinder, cone, sphere or torus stays `unsupported surface pair`
+  (`test_revolve::test_tilted_plane_through_a_torus_is_a_named_error` now uses a
+  crossing cylinder). Two kernel changes came with it and four mesher ones
+  (decision 6), each found by the regression tests
+  (`tests/test_gap2_torus_plane.py`):
+  - **Pair culling** (`spec/boolean-ops.md` §3.1): a torus face's box also holds a
+    sample grid of its uv rectangle. A face's box comes from its loops, and the
+    grid's half torus on a tube (corner circles of radius 0.3, bulge at 0.5) had
+    its pair with a box's top face culled: 8 `rv-arc-off` `cross:none` cells.
+  - **Legalization chart** (`meshing-export.md` §4.3): a trimmed torus face is
+    legalized with `u` scaled by `R / r`, not `R` (`v` is an angle). The old chart's
+    aspect grew with the model: at 1e3 and 1e-3 refinement didn't converge (up to
+    530 s, wrong volumes); now the mesh is the same at every scale.
+  - **Torus midpoints** (§4.3): `v` is unwrapped like `u`, strictly beyond π, and a
+    chord across the tube (its midpoint within r/2 of the core circle) takes the uv
+    midpoint, not the projection, which lands anywhere around the tube. Faces
+    reaching the inner equator were meshed over the other half of the tube
+    (watertight, a fifth of the volume).
+  - **Stale edge-map entries** (§4.3 item 4): the mesh builder's edge map kept the
+    ear-clip chord a later legalization flip removed, so a plane face on the same two
+    vertices read as a third face ("more than two incident faces"). A stale entry is
+    dropped; a curved face's final edges are recorded as used, and hole bridges
+    avoid used pairs where another bridge is visible.
+  - **Numeric edges get four segments at least** (§3): a section edge nearly
+    straight in 3D bounding a sliver of a groove's lip collapsed the face's uv loop
+    ("outer loop has zero area").

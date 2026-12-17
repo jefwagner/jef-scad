@@ -504,7 +504,12 @@ impl<'a> MeshBuilder<'a> {
                             .fold((0.0, 0usize), |(s, n), p| (s + p.0.v.abs(), n + 1));
                         (sum / n.max(1) as f64) * c.half_angle.tan().abs()
                     }
-                    crate::geom::Surface::Torus(t) => t.major_radius,
+                    // `u` and `v` are both angles: the arc-length chart is
+                    // (R u, r v), so scale `u` by R / r. Scaling it by R alone made
+                    // the chart's aspect grow with the model's size, and a trimmed
+                    // torus face at 1e3 was legalized into slivers that refinement
+                    // never finished (gap 2, 2026-12-17).
+                    crate::geom::Surface::Torus(t) => t.major_radius / t.minor_radius,
                     _ => 1.0,
                 };
                 let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
@@ -516,6 +521,29 @@ impl<'a> MeshBuilder<'a> {
                 let _ = stats;
             }
             let refined_faces = self.refine_curved_faces(face_id, *surface)?;
+            // The uv Delaunay pass and refinement make edges ear clipping never
+            // chose. One between two vertices of the face's boundary is a chord
+            // another face on those vertices could pick too (a plane face on a
+            // torus's section curve, gap 2): record them all as used.
+            {
+                let mesh = self.dcel.mesh_mut();
+                let mut edges = Vec::new();
+                for f in faces_for_source(mesh, face_id) {
+                    let h0 = mesh.face(f).half_edge;
+                    let mut h = h0;
+                    loop {
+                        let he = mesh.half_edge(h);
+                        let next = mesh.half_edge(he.next);
+                        let (a, b) = (he.origin.0 as u32, next.origin.0 as u32);
+                        edges.push(if a < b { (a, b) } else { (b, a) });
+                        h = he.next;
+                        if h == h0 {
+                            break;
+                        }
+                    }
+                }
+                self.used_diagonals.extend(edges);
+            }
             #[cfg(test)]
             {
                 added_faces = refined_faces;
@@ -1519,7 +1547,22 @@ fn edge_split_metrics(
     while !wall && u1 - uv0.u < -std::f64::consts::PI {
         u1 += std::f64::consts::TAU;
     }
-    let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + uv1.v) * 0.5);
+    // A torus's `v` (the tube angle) is periodic too: a face that reaches the inner
+    // equator (v = pi) has midpoints that project onto the -pi branch (gap 2).
+    let torus = matches!(surface, crate::geom::Surface::Torus(_));
+    let wrap_v = |mut v: f64| {
+        // Strictly beyond pi, as for `u`: an edge from the outer equator (v = 0) to
+        // the inner one (v = pi) keeps its ends.
+        while torus && v - uv0.v > std::f64::consts::PI {
+            v -= std::f64::consts::TAU;
+        }
+        while torus && v - uv0.v < -std::f64::consts::PI {
+            v += std::f64::consts::TAU;
+        }
+        v
+    };
+    let v1 = wrap_v(uv1.v);
+    let uv_mid = Point2::new((uv0.u + u1) * 0.5, (uv0.v + v1) * 0.5);
     let p0 = mesh.vertex(mesh.half_edge(h0).origin).position;
     let p1 = mesh.vertex(mesh.half_edge(h0_next).origin).position;
     let chord_mid = (p0 + p1) * 0.5;
@@ -1537,6 +1580,7 @@ fn edge_split_metrics(
             while !wall && p.u - uv0.u < -std::f64::consts::PI {
                 p.u += std::f64::consts::TAU;
             }
+            p.v = wrap_v(p.v);
             p
         })
         .unwrap_or(uv_mid);
@@ -1552,6 +1596,19 @@ fn edge_split_metrics(
         && !(mid_uv.u > uv0.u.min(u1) + margin && mid_uv.u < uv0.u.max(u1) - margin)
     {
         mid_uv = uv_mid;
+    }
+    // On a torus, a chord across the tube (from the outer equator to the inner one)
+    // passes near the core circle, where every tube angle is about as close: the
+    // projection lands anywhere around the tube, off the face (gap 2). Within half
+    // the tube radius of the core, the midpoint is the uv midpoint.
+    if let crate::geom::Surface::Torus(t) = surface {
+        let local = chord_mid - t.center;
+        let h = local.dot(t.axis);
+        let radial = (local - t.axis * h).length();
+        let to_core = ((radial - t.major_radius).powi(2) + h * h).sqrt();
+        if to_core < 0.5 * t.minor_radius.abs() {
+            mid_uv = uv_mid;
+        }
     }
     let surface_mid = surface.eval(mid_uv.u, mid_uv.v);
     let deviation = surface_mid.distance(chord_mid);
@@ -1639,7 +1696,13 @@ fn sample_curve(
         (Some(a), Some(b)) => a.cross(b).length().atan2(a.dot(b)),
         _ => 0.0,
     };
-    let need_split = deviation > params.linear_deflection || angle > params.angular_deflection;
+    // A numeric section edge gets at least four segments: one that is nearly straight
+    // in 3D can still bound a thin region of a curved face, and with its two ends
+    // alone the face's uv loop collapsed onto its other edge (gap 2: a plane cutting
+    // a groove's lip next to its corner circle).
+    let numeric_min = matches!(curve, crate::geom::Curve3::Numeric(_)) && *depth < 2;
+    let need_split =
+        deviation > params.linear_deflection || angle > params.angular_deflection || numeric_min;
     if need_split && (t1 - t0).abs() > 1e-12 {
         *depth += 1;
         sample_curve(curve, t0, tm, params, out, depth);
@@ -1710,7 +1773,7 @@ fn triangulate_with_holes(
             let mut poly = loops[0].clone();
             let mut ok = true;
             for hole in &ordered {
-                match bridge_hole(&poly, hole, &outer_ids, mode) {
+                match bridge_hole(&poly, hole, &outer_ids, mode, used_diagonals) {
                     Ok(next) => poly = next,
                     Err(_) => {
                         ok = false;
@@ -1769,6 +1832,7 @@ fn bridge_hole(
     hole: &[(Point2, u32)],
     outer_ids: &std::collections::HashSet<u32>,
     mode: BridgeMode,
+    used_diagonals: &std::collections::HashSet<(u32, u32)>,
 ) -> Result<Vec<(Point2, u32)>> {
     if hole.len() < 3 {
         return degenerate("hole has fewer than three vertices");
@@ -1790,10 +1854,18 @@ fn bridge_hole(
         .map(|(i, _)| i)
         .unwrap();
     let hp = hole[h].0;
-    let find = |restrict_outer: bool| -> Option<(usize, f64)> {
+    // A bridge is an edge of the mesh between two boundary vertices: one another
+    // face already has (a chord of a curved face on the same section curves, gap 2)
+    // is taken only when no other bridge is visible.
+    let hid = hole[h].1;
+    let used = |id: u32| used_diagonals.contains(&if hid < id { (hid, id) } else { (id, hid) });
+    let find_with = |restrict_outer: bool, avoid_used: bool| -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
         for (k, &(c, _)) in poly.iter().enumerate() {
             if restrict_outer && !outer_ids.contains(&poly[k].1) {
+                continue;
+            }
+            if avoid_used && used(poly[k].1) {
                 continue;
             }
             if c.u + 1e-12 < hp.u {
@@ -1811,6 +1883,9 @@ fn bridge_hole(
             }
         }
         best
+    };
+    let find = |restrict_outer: bool| {
+        find_with(restrict_outer, true).or_else(|| find_with(restrict_outer, false))
     };
     let best = match mode {
         BridgeMode::OuterThenAny => find(true).or_else(|| find(false)),
