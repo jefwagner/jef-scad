@@ -418,9 +418,7 @@ fn boolean_core(
             } else if let (Some(pl), Some(ext)) = (planar_surface(&surf_b), extrusion_of(&surf_a)) {
                 plane_extrusion_cuts(&mut ctx, fb, fa, &pl, &ext, snap, &mut cuts)?;
             } else if let (Some(pl), Surface::Cylinder(cyl)) = (planar_surface(&surf_a), &surf_b) {
-                if pl.normal().dot(cyl.axis).abs()
-                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
-                {
+                if pl.normal().dot(cyl.axis).abs() <= PARALLEL_DOT {
                     parallel_plane_cylinder_cuts(
                         &mut ctx, fa, fb, &surf_a, &pl, cyl, snap, &mut cuts,
                     )?;
@@ -437,9 +435,7 @@ fn boolean_core(
                     }
                 }
             } else if let (Surface::Cylinder(cyl), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                if pl.normal().dot(cyl.axis).abs()
-                    <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE)
-                {
+                if pl.normal().dot(cyl.axis).abs() <= PARALLEL_DOT {
                     parallel_plane_cylinder_cuts(
                         &mut ctx, fb, fa, &surf_b, &pl, cyl, snap, &mut cuts,
                     )?;
@@ -1733,7 +1729,7 @@ fn plane_arc_wall_cuts(
     };
     let cyl = arc.cylinder();
     let n = plane.normal();
-    if n.dot(cyl.axis).abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
+    if n.dot(cyl.axis).abs() <= PARALLEL_DOT {
         return plane_cylinder_rulings(ctx, fp, fe, plane, &cyl, snap, cuts);
     }
     let Some(ellipse) = plane_cylinder_ellipse(plane, &cyl) else {
@@ -2219,8 +2215,7 @@ fn clip_line_to_faces(
 fn plane_cylinder_ellipse(plane: &Plane, cyl: &Cylinder) -> Option<Ellipse3> {
     let n = plane.normal();
     let denom = n.dot(cyl.axis);
-    let scale = cyl.radius.max(crate::tolerance::MIN_SCALE);
-    if denom.abs() <= 1e-12 * scale {
+    if denom.abs() <= PARALLEL_DOT {
         return None;
     }
     let d = n.dot(plane.p0);
@@ -2389,7 +2384,7 @@ fn plane_cylinder_cuts(
 ) -> Result<bool> {
     let n = plane.normal();
     let denom = n.dot(cyl.axis);
-    if denom.abs() <= 1e-12 * cyl.radius.max(crate::tolerance::MIN_SCALE) {
+    if denom.abs() <= PARALLEL_DOT {
         // Plane parallel to the axis: empty or one/two ruling lines.
         let dist = (n.dot(cyl.p0 - plane.p0)).abs();
         if dist > cyl.radius + snap {
@@ -3045,6 +3040,12 @@ fn attach_boundary_edges_on_conic(
 /// distance `r` from a cylinder's axis, two conics touching): `1e-9` of the radius.
 /// The same threshold as the existing "tangent planes touch" test.
 const TANGENT_REL: f64 = 1e-9;
+
+/// A plane is parallel to a cylinder's axis when `|n · axis|` (two unit vectors,
+/// dimensionless) is at most this. It used to be `1e-12 × radius`, a length, so a
+/// rotated axis's roundoff (~1e-16) read as oblique below a radius of 1e-4 and the
+/// pair got no cut (R3, 2026-12-17).
+const PARALLEL_DOT: f64 = 1e-12;
 
 /// A tangent contact along the straight line through `origin` along `dir` is a
 /// real section edge (§3.2, tangent sections): clipped to both faces and added as

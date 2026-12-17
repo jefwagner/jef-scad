@@ -256,3 +256,18 @@ Keep this file current if the spec changes before the run.
   within 3 steps of it now ends there with a boundary stop. Offsets of 0.0999
   and 0.1001 of the 0.1 bore already passed; only the exact case failed. Spec:
   `boolean-ops.md` §3.2.
+- **Parallelism of a plane and a cylinder axis is dimensionless (2026-12-17,
+  same run, Step 4).** Five tests compared `|n · axis|`, a dot product of unit
+  vectors, with `1e-12 × radius`. Below a radius of 1e-4 a rotated axis's
+  roundoff (6e-17 after `rotate_y(π/2)`) exceeded it, so a cap plane parallel
+  to a cylinder read as oblique, the degenerate "ellipse" gave no cut, and the
+  truncated Steinmetz at 1e-5 and smaller was open. The test is now
+  `|n · axis| <= 1e-12` (`PARALLEL_DOT`), the old value at unit radius.
+- **The mesher's loop check rejects segments with disjoint boxes first (same
+  run, Step 4).** `segments_conflict` used plain floating-point `orient2d`;
+  for two collinear pieces of one line (the cut line of half a ring, on
+  either side of the hole) roundoff can give each a sign on either side of
+  the other, and at some scales (500, 1000, 2000 after a rotation and
+  stretch) they read as crossing: "loop 0 is self-intersecting". Segments
+  whose bounding boxes don't overlap can't meet; that test is exact and
+  now comes first. Spec unchanged (it already requires a correct check).

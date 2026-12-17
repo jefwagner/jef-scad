@@ -127,3 +127,31 @@ def test_bore_whose_wall_passes_through_a_cone_apex(s, tmp_path):
     bore = cyl(0.1, -1.0, 3.0, 0.1, 0.0).scale(s, s, s)
     volume = 2 * PI / 3 - (PI / 50 - 0.064 / 9)
     check(js.difference(cone, bore), 1, volume * s**3, tmp_path)
+
+
+# ---- extreme scale
+
+
+@pytest.mark.parametrize("s", [1e-5, 1e-6])
+def test_truncated_steinmetz_at_a_small_scale(s, tmp_path):
+    """A cylinder (r 1, |z| <= 1/2) and a long one along x: each cap plane is
+    parallel to the second axis. That test compared a dot product of unit vectors
+    with 1e-12 of the radius, a length, so below a radius of 1e-4 the rotated axis's
+    roundoff read as oblique and the caps went uncut. Volume
+    4 ((1 - 0.75^1.5) / 3 + pi / 6 - sqrt(3) / 2 + 1)."""
+    a = js.cylinder(radius=s, height=s).translate(0.0, 0.0, -0.5 * s)
+    b = js.cylinder(radius=s, height=4.0 * s).rotate_y(PI / 2).translate(-2.0 * s, 0.0, 0.0)
+    volume = 4 * ((1 - 0.75**1.5) / 3 + PI / 6 - math.sqrt(3) / 2 + 1)
+    check(js.intersection(a, b), 1, volume * s**3, tmp_path)
+
+
+@pytest.mark.parametrize("s", [500.0, 1e3, 2e3])
+def test_half_ring_rotated_and_stretched(s, tmp_path):
+    """Half a ring (r 1..2, z 0..1) rotated by 0.5 and stretched 2x along x, then
+    scaled. Two collinear pieces of one cap outline (the cut line) read as crossing
+    through roundoff in the mesher's loop check; boxes that are apart are now
+    rejected exactly. Volume 1.5 pi x 2 x s^3."""
+    ring = js.Path2D().start_contour(1, 0).line_to(2, 0).line_to(2, 1).line_to(1, 1).close().finish()
+    half = js.difference(js.revolve(ring), js.cuboid(5, 10, 4).translate(0, -5, -1))
+    node = half.rotate_z(0.5).scale(2.0, 1.0, 1.0).scale(s, s, s)
+    check(node, 1, 3 * PI * s**3, tmp_path)

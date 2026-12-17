@@ -206,3 +206,5 @@ No global tolerance changed. Local thresholds of the tangent tests:
 | `boolean.rs` bend probe | the chord to the point `1e-3` of the edge's parameter range along it | relative to the edge; the bend `d × c / |c|²` is about half the curvature, independent of the step to first order |
 | `boolean.rs` `split_cuts_at_cut_ends` | an end vertex splits another cut when it is within the vertex snap of it and more than `1e-6` of its parameter span from its ends | the snap (unchanged) and the cut's own span |
 | `numeric.rs` `APEX_ON_SURFACE_REL` | a cone's apex is on the other surface when within `1e-9` of the march's length scale (`feature_scale`) | relative, like `TANGENT_REL`; the march ends at the apex within 1.5 steps (3 when correction fails), the march's own step |
+| `boolean.rs` `PARALLEL_DOT` | a plane is parallel to a cylinder's axis when `|n · axis| <= 1e-12` | dimensionless (two unit vectors); replaces `1e-12 × radius`, which wasn't, at five sites (the old value at unit radius) |
+| `mesher.rs` `segments_conflict` | segments whose bounding boxes are disjoint never conflict | exact comparison, no tolerance |
