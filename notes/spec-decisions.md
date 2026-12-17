@@ -247,3 +247,12 @@ Keep this file current if the spec changes before the run.
   topology it ends up with anyway, for every face; separate solids keep
   their own vertices. The b-rep itself still has distinct vertices (§7.5).
   Spec: `meshing-export.md` §6.4.
+- **A numeric branch ends at a cone's apex on the other surface (2026-12-17,
+  same run).** A bore whose wall passes through the apex has a section that
+  reaches the apex, where the cone's normal is undefined; the march's
+  correction failed there and the whole branch was dropped, leaving the bore
+  uncut ("edge has 1 coedges"). The apex is a vertex of the cone's faces, so a
+  branch that nears it (1.5 steps, heading toward it) or fails to correct
+  within 3 steps of it now ends there with a boundary stop. Offsets of 0.0999
+  and 0.1001 of the 0.1 bore already passed; only the exact case failed. Spec:
+  `boolean-ops.md` §3.2.

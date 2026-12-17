@@ -112,3 +112,18 @@ def test_cylinder_internally_tangent_to_a_cylinder(op, volume, tmp_path):
     one vertex per fan (§7.5), and meshes."""
     node = getattr(js, op)(cyl(2.0, 0.0, 2.0), cyl(1.0, -0.5, 2.5, 0.0, 1.0))
     check(node, 1, volume, tmp_path)
+
+
+# ---- a tool through a cone's apex
+
+
+@pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
+def test_bore_whose_wall_passes_through_a_cone_apex(s, tmp_path):
+    """A cone (base radius 1, apex at z = 2) minus a bore of radius 0.1 whose wall
+    passes through the apex (axis at x = 0.1). The section reaches the apex, where
+    the cone has no normal; it ends there. The bore takes the integral of the cone's
+    height 2 - 2 rho over its disc rho <= 0.2 cos(theta): pi / 50 - 0.064 / 9."""
+    cone = js.cone(radius=1.0, height=2.0).scale(s, s, s)
+    bore = cyl(0.1, -1.0, 3.0, 0.1, 0.0).scale(s, s, s)
+    volume = 2 * PI / 3 - (PI / 50 - 0.064 / 9)
+    check(js.difference(cone, bore), 1, volume * s**3, tmp_path)

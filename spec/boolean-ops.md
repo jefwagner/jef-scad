@@ -239,8 +239,12 @@ A cut that ends at a sphere's pole needs the pole row (the degenerate top or bot
 edge of a u-half face) in the planar arrangement: virtual segments between the
 nodes of the row, one DCEL node per (vertex, uv) at a pole. Unsupported: a section
 tangent to a sphere's equator or seam meridian (one point of contact with a face
-boundary), a cylinder whose surface passes through or within about 2% of the height
-of a cone's apex.
+boundary). A cone's apex that lies on the other surface (within `1e-9` of the
+march's length scale) is a point of the section where the cone has no normal and
+the march can't correct: a branch that comes within 1.5 steps of it, heading toward
+it, or whose correction fails within 3 steps of it, ends at the apex, a vertex of
+the cone's faces, as at a face boundary (R3, 2026-12-17). A cylinder whose surface
+passes through the apex and one beside it (2% of the height) both work.
 
 **Curved–curved, other pairs (Tier 3).**
 Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
