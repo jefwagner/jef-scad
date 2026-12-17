@@ -221,3 +221,29 @@ Keep this file current if the spec changes before the run.
   attached to the other face as cuts where their midpoints are strictly inside
   it, reusing the edge (`attach_existing_edge`), so no second edge exists at
   the same place. Spec: §3.2, "Sections along an existing edge".
+- **Kind 4 is split along the tangent line (2026-12-17, run
+  `agent/2026-12-17-r3-tangency`, R3 decision 2).** Two cylinders with
+  parallel axes whose circles touch now cut each other along the tangent
+  ruling (the same `tangent_ruling_cut`). For an internally tangent cylinder
+  that alone isn't enough: the ruling ends on the hole circle cut into each
+  cap, at the point where it touches the rim, and that cut wasn't split there,
+  so the ruling dangled in the inner wall. Cuts are now split at other cuts'
+  end vertices that lie inside them (where they share a face), and the cap
+  becomes the figure eight of kind 2. Its arrangement then has four rays at
+  the touch point, rim and hole leaving along the same tangent: the DCEL's
+  angular sort tied and built a zero-area cycle. Ties within `1e-9` rad are
+  ordered by bend (second order), the same idea as R2's tie-break at
+  reassembly, one level down. The mesher is unchanged (decision 2): the
+  figure eight meshes. Spec: `boolean-ops.md` §3.2, "A cut that ends on
+  another cut"; §6 step 1.
+- **Coincident vertices of one solid are one STEP vertex (2026-12-17, same
+  run).** With the fan split, the cap's figure eight passes the touch point
+  through two vertices. OCP's reader merges them while healing that wire and
+  rewrites the cap's edges, but not the copy of the tangent ruling, which
+  isn't in the cap: the wall's wire next to it is left open and
+  `BRepCheck` fails (the kind 2 plate passed, apparently by the order OCP
+  healed its faces in).
+  Writing one `VERTEX_POINT` per position within a solid gives OCP the
+  topology it ends up with anyway, for every face; separate solids keep
+  their own vertices. The b-rep itself still has distinct vertices (§7.5).
+  Spec: `meshing-export.md` §6.4.

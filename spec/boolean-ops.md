@@ -290,6 +290,14 @@ are attached as cuts to the other face wherever their midpoint is strictly
 inside it: the other face is cut along the existing edge, and no second edge is
 made.
 
+*A cut that ends on another cut.* A tangent ruling of two parallel cylinders ends
+on the circles their walls cut in the caps, at the point where those circles touch
+the rim (an internally tangent cylinder). Before the boundaries are split at cut
+endpoints, each cut is split at the end vertex of any other cut that lies inside
+it (more than `1e-6` of its parameter span from its ends, within the vertex snap),
+where the two share a face: the face's arrangement needs that vertex on both. The
+pieces keep the cut's curve, faces and pcurves.
+
 **Exactness of the split result.** A curved face split by an SSI curve keeps
 that curve as the new edge: no polyline edge may be created from an analytic
 SSI. Where a pcurve has no authored form (the cylinder-side sinusoid above) only
@@ -395,8 +403,13 @@ all incident half-edges.
 Work per face in its uv domain.
 
 1. For each node, sort incident half-edges by outgoing tangent angle (CCW).
-   Ties (coincident tangents) are a degeneracy: snap/merge the edges if they are
-   geometrically identical, otherwise return `Degenerate`.
+   Rays within `1e-9` rad of each other (`dcel::TANGENT_TIE`; cyclically, so `π`
+   and `-π` are one direction) are curves tangent at the node, as a crescent's
+   rim and hole are where they touch (R3, 2026-12-17). They are ordered at second
+   order by their *bend*, `d × c / |c|²` with `d` the unit tangent and `c` the
+   chord to the point `1e-3` of the edge's parameter range along it (about half
+   the curvature in uv, positive turning left): the ray that turns left more
+   comes later counter-clockwise.
 2. Define `next(half_edge)` as the next outgoing half-edge clockwise from the
    twin around the end node. Walking `next` enumerates the cycles of the planar
    graph.
@@ -737,7 +750,12 @@ reach from `p`. The fallback applies when a face has no direction or no such
 point there, when the orientations don't alternate, or when two faces still
 tie within 1e-7 rad at second order.
 
-*Loops that touch.* Before the pairing, every face with two or more loops is
+*Loops that touch.* (Since R3, 2026-12-17, the case that motivated this, a
+cylinder internally tangent to another, no longer reaches it: the tangent ruling
+of the two walls is a section edge (§3.2), so each cap is cut at the touch point
+and is a figure eight whose two visits are in different fans, which meshes. The
+rule stays for loops that touch without a tangent section.) Before the pairing,
+every face with two or more loops is
 searched for a point where an edge of one loop comes within 1e-9 of the face's
 size of an edge of another, inside both edges (away from their ends). Both
 edges are split there, each with a new vertex on its own curve, in every kept

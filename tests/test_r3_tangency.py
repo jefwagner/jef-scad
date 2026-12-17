@@ -97,3 +97,18 @@ def test_cylinder_on_a_half_torus_tube_along_its_corner_circle(tmp_path):
     cylinder = PI * 0.3**2 * 0.9
     node = js.union(half_torus_on_a_tube(), cyl(0.3, 0.1, 1.0))
     check(node, 1, torus + cylinder, tmp_path)
+
+
+# ---- two cylinders tangent along a line (R2's kind 4)
+
+
+@pytest.mark.parametrize(
+    "op,volume", [("difference", 6 * PI), ("union", 9 * PI), ("intersection", 2 * PI)]
+)
+def test_cylinder_internally_tangent_to_a_cylinder(op, volume, tmp_path):
+    """A cylinder (r 1, centre (0, 1)) inside one of radius 2, touching it along the
+    line x = 0, y = 2. The walls are split along that line, a section edge; each cap
+    of the difference and the union is a crescent pinched there, a figure eight with
+    one vertex per fan (§7.5), and meshes."""
+    node = getattr(js, op)(cyl(2.0, 0.0, 2.0), cyl(1.0, -0.5, 2.5, 0.0, 1.0))
+    check(node, 1, volume, tmp_path)

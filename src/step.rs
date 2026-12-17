@@ -151,6 +151,8 @@ struct Writer {
     points: HashMap<String, usize>,
     directions: HashMap<String, usize>,
     vertices: HashMap<usize, usize>,
+    /// The vertex entity written at each position.
+    vertex_at: HashMap<String, usize>,
     curves: HashMap<usize, usize>,
     edges: HashMap<usize, usize>,
     surfaces: HashMap<usize, (usize, StepNormal)>,
@@ -173,6 +175,7 @@ impl Writer {
             points: HashMap::new(),
             directions: HashMap::new(),
             vertices: HashMap::new(),
+            vertex_at: HashMap::new(),
             curves: HashMap::new(),
             edges: HashMap::new(),
             surfaces: HashMap::new(),
@@ -291,9 +294,19 @@ impl Writer {
         if let Some(&e) = self.vertices.get(&v.0) {
             return Ok(e);
         }
-        let p = self.point(ctx.vertex(v).point)?;
+        // Distinct vertices at one position (where a result touches itself, §7.5,
+        // one per fan) are written as one vertex: a reader heals a wire that passes
+        // a point twice by merging them, and does so only in some faces.
+        let point = ctx.vertex(v).point;
+        let c = Self::coords(point)?;
+        if let Some(&e) = self.vertex_at.get(&c) {
+            self.vertices.insert(v.0, e);
+            return Ok(e);
+        }
+        let p = self.point(point)?;
         let e = self.add(format!("VERTEX_POINT('',#{p})"));
         self.vertices.insert(v.0, e);
+        self.vertex_at.insert(c, e);
         Ok(e)
     }
 
@@ -702,6 +715,9 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
     let solids = ctx.solid_set(set).solids.clone();
     for sid in solids {
         let solid = ctx.solid(sid).clone();
+        // coincident vertices are merged within a solid only: separate solids
+        // that touch share no topology
+        w.vertex_at.clear();
         let mut shell_ents = Vec::new();
         let shells: Vec<(_, bool)> = std::iter::once((solid.outer, false))
             .chain(solid.inners.iter().map(|&s| (s, true)))

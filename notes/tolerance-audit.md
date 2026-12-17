@@ -202,3 +202,6 @@ No global tolerance changed. Local thresholds of the tangent tests:
 |---|---|---|
 | `boolean.rs` `TANGENT_REL` (plane ∥ cylinder axis, plane ∥ elliptical wall, parallel cylinders) | a gap within `1e-9` of the radius (the larger radius; the ellipse's larger semi-axis) | the same relative test that used to return "tangent: no cut" (`r - |d| <= 1e-9 r`, `(|dd| - r) <= 1e-9 scale`, `1e-9 max(r1, r2)` for parallel cylinders); dimensionless, so scale-invariant |
 | `boolean.rs` `attach_boundary_edges_on_conic` | an edge lies on the section circle when 5 samples are within the vertex snap | the snap (`VERTEX_SNAP_REL` of the scene), unchanged |
+| `dcel.rs` `TANGENT_TIE` | rays leaving a node within `1e-9` rad are tangent there and ordered by bend | an angle (dimensionless); tangents come from exact `dt`, so tangent curves tie to roundoff (~1e-16) and transversal ones differ by far more |
+| `boolean.rs` bend probe | the chord to the point `1e-3` of the edge's parameter range along it | relative to the edge; the bend `d × c / |c|²` is about half the curvature, independent of the step to first order |
+| `boolean.rs` `split_cuts_at_cut_ends` | an end vertex splits another cut when it is within the vertex snap of it and more than `1e-6` of its parameter span from its ends | the snap (unchanged) and the cut's own span |

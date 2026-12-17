@@ -220,15 +220,7 @@ CASES = {
 }
 
 # Root causes (see notes/run-status.md, "Coincident faces, Step 1").
-_PINCHED = (
-    "RuntimeError: face loops 0 and 1 intersect: an internally tangent cylinder pinches a cap "
-    "face (its hole touches the outer loop at one point) and the difference is a solid "
-    "that touches itself along the contact line; neither is representable (non-manifold)"
-)
-KNOWN: dict = {
-    "cylinder-in-cylinder-difference": _PINCHED,
-    "cylinder-in-cylinder-union": _PINCHED,
-}
+KNOWN: dict = {}
 
 
 SCALES = (1.0, 1e-3, 1e3)

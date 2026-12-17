@@ -572,6 +572,10 @@ fn boolean_core(
             );
         }
     }
+    // A cut that ends inside another cut of a face they share (a tangent ruling
+    // ending on the section circle that touches the rim there) splits it: the
+    // face's arrangement needs the vertex on both.
+    split_cuts_at_cut_ends(&mut ctx, &mut cuts, snap);
     // Split every face boundary at cut endpoints. Numeric arcs terminate on
     // seams and cap rims here; the analytic cuts may also have endpoints that
     // were not discovered by edge-face intersection.
@@ -2859,13 +2863,28 @@ fn parallel_cylinder_cuts(
     let d = d_vec.length();
     let (r1, r2) = (ca.radius, cb.radius);
     // Relative tolerance on tangency: dimensionless, against the radii.
-    let eps = 1e-9 * r1.max(r2);
-    if d <= eps || d >= r1 + r2 - eps || d <= (r1 - r2).abs() + eps {
+    let eps = TANGENT_REL * r1.max(r2);
+    if d <= eps {
         return Ok(());
     }
     let Some(dir) = d_vec.normalize() else {
         return Ok(());
     };
+    // Tangent circles (externally, or one inside the other) touch along one
+    // ruling, a section edge: on A's circle toward B, or away from it when B is
+    // the larger circle around A.
+    if (d - (r1 + r2)).abs() <= eps || (d - (r1 - r2).abs()).abs() <= eps {
+        let toward = if (d - (r2 - r1)).abs() <= eps && r2 > r1 {
+            -1.0
+        } else {
+            1.0
+        };
+        let origin = ca.p0 + dir * (toward * r1);
+        return tangent_ruling_cut(ctx, fa, fb, origin, axis, snap, cuts);
+    }
+    if d >= r1 + r2 || d <= (r1 - r2).abs() {
+        return Ok(());
+    }
     let side = axis.cross(dir);
     // Circle-circle intersection in the cross-section plane.
     let x = (d * d + r1 * r1 - r2 * r2) / (2.0 * d);
@@ -5054,6 +5073,66 @@ fn project_to_face_boundary(ctx: &Context, faces: &[FaceId], p: Point3, snap: f6
     best.map(|(_, q)| q).unwrap_or(p)
 }
 
+/// Splits each cut at the end vertices of other cuts that lie inside it, where the
+/// two cuts share a face. The pieces keep the cut's curve, faces and pcurves (a
+/// cut's pcurves are in the edge's own parameter).
+fn split_cuts_at_cut_ends(ctx: &mut Context, cuts: &mut Vec<CutSeg>, snap: f64) {
+    let ends: Vec<(VertexId, Vec<FaceId>)> = cuts
+        .iter()
+        .flat_map(|c| {
+            let e = ctx.edge(c.edge);
+            let faces: Vec<FaceId> = c.face_pcurves.iter().map(|(f, _)| *f).collect();
+            [(e.v0, faces.clone()), (e.v1, faces)]
+        })
+        .collect();
+    let mut i = 0;
+    while i < cuts.len() {
+        let eid = cuts[i].edge;
+        let e = *ctx.edge(eid);
+        if e.v0 == e.v1 {
+            i += 1;
+            continue;
+        }
+        let curve = ctx.curve3(e.curve).clone();
+        let (lo, hi) = (e.t0.min(e.t1), e.t0.max(e.t1));
+        let span = (hi - lo).max(1e-12);
+        let mut hit: Option<(f64, VertexId)> = None;
+        for (v, faces) in &ends {
+            if *v == e.v0 || *v == e.v1 {
+                continue;
+            }
+            if !faces
+                .iter()
+                .any(|f| cuts[i].face_pcurves.iter().any(|(g, _)| g == f))
+            {
+                continue;
+            }
+            let p = ctx.vertex(*v).point;
+            let (t, _) = curve.closest_point(p);
+            if t <= lo + 1e-6 * span || t >= hi - 1e-6 * span {
+                continue;
+            }
+            if curve.eval(t).distance(p) <= snap {
+                hit = Some((t, *v));
+                break;
+            }
+        }
+        let Some((t, v)) = hit else {
+            i += 1;
+            continue;
+        };
+        let first = ctx.add_edge(e.curve, e.v0, v, e.t0, t, e.class);
+        let second = ctx.add_edge(e.curve, v, e.v1, t, e.t1, e.class);
+        let face_pcurves = cuts[i].face_pcurves.clone();
+        cuts[i].edge = first;
+        cuts.push(CutSeg {
+            edge: second,
+            face_pcurves,
+        });
+        // `first` may hold another end vertex: look at it again.
+    }
+}
+
 fn split_face_boundary_at_many(
     ctx: &mut Context,
     face: FaceId,
@@ -5490,7 +5569,22 @@ fn split_face_candidates(
             .dt(e.t1)
             .normalize()
             .map(|d| Point2::new(-sgn * d.u, -sgn * d.v));
-        dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
+        let de = dcel.add_edge_with_tangents(n0, n1, idx, dir_a, dir_b);
+        // The bend at each end, from a point a small step along the edge: orders
+        // edges that leave a node tangent to each other (§3.2, tangent sections).
+        let bend = |dir: Option<Point2>, from: Point2, t: f64| {
+            let (Some(d), c) = (dir, curve2.eval(t) - from) else {
+                return 0.0;
+            };
+            let len2 = c.dot(c);
+            if len2 > 0.0 { d.cross(c) / len2 } else { 0.0 }
+        };
+        let step = 1e-3 * (e.t1 - e.t0);
+        dcel.set_bends(
+            de,
+            bend(dir_a, uv0, e.t0 + step),
+            bend(dir_b, uv1, e.t1 - step),
+        );
     }
     // The pole itself is not an edge of the face, but the arrangement needs the
     // segments of the pole row between its nodes to close the regions.
