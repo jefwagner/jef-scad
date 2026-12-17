@@ -117,8 +117,10 @@ Let `c = n·dir`.
   plane × arc wall, with the wall cut at any height and angle, across caps, ends
   and the join of a line and an arc, at any scale. An arc wall against a cylinder
   with a crossing axis, a cone or a sphere is traced by the marcher ("Curved
-  extrusion walls", below). Unsupported: an arc wall against a non-parallel
-  extrusion wall (`unsupported surface pair`);
+  extrusion walls", below), and so is an arc wall against another arc or
+  elliptical wall whose direction crosses its own. Unsupported: an arc wall against
+  a quadratic or cubic wall whose direction crosses its own (`unsupported surface
+  pair`);
   a tool face through an exact join vertex or a hole's seam vertex (degenerate,
   treat as untested); a *touching* union of coplanar faces with curved outlines
   (`coincident faces in union/intersection are not implemented`).
@@ -199,8 +201,9 @@ marcher:
   cylinders) with **parallel axes** meet in rulings through the crossings of their base
   conics (`parallel_wall_rulings`); equal walls (same axis line and semi-axes up to
   order and sign) are the same surface and follow the coincident-pair rules. An
-  elliptical wall against a sphere, a cone or a cylinder with a crossing axis is an
-  unsupported surface pair.
+  elliptical wall against a sphere, a cone or a cylinder with a crossing axis, and
+  two circular or elliptical walls whose directions cross, are traced by the marcher
+  ("Curved extrusion walls", below).
 - **Parallel ruled walls**: two surfaces swept along a common direction `d` (an
   extrusion of any profile segment, a cylinder, or a plane containing `d`) meet
   only in rulings along `d`, one through each transversal crossing of their
@@ -265,7 +268,9 @@ the cross-section, the profile plane being normal to the sweep
 wall projects it without clamping to the profile's range (`ProjectSurface`), so a
 point past the wall's end reads outside it rather than on its end edge. Parallel
 walls keep the rulings above; a wall against a torus stays `unsupported surface
-pair` (R6). The pairs done: arc walls.
+pair` (R6). The pairs done: arc walls and elliptical walls against a cylinder,
+cone or sphere; two conic walls (arc or elliptical, a stretched cylinder being
+one) whose directions cross.
 
 *Rulings that end on a curved boundary.* A ruling of a plane against an arc or
 elliptical wall (a plane containing the sweep direction) is clipped to both faces
@@ -299,6 +304,7 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Numeric`; a plane through the apex gives generator `Line`s |
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
 | curved extrusion wall × cylinder (crossing), cone, sphere | 3 | `Numeric` (gap 1) |
+| conic extrusion wall × conic extrusion wall, directions crossing | 3 | `Numeric` (gap 1) |
 | NURBS × anything | 3 | `Numeric` |
 
 **Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a

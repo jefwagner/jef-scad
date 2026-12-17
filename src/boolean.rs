@@ -2656,13 +2656,20 @@ fn wall_conic(e: &crate::geom::Extrusion) -> Option<(Point3, [(Point3, f64); 2])
 type ConicAxes = [(Point3, f64); 2];
 
 /// A curved extrusion wall (gap 1) whose sections the marcher traces: an arc wall
-/// (a piece of a cylinder).
+/// (a piece of a cylinder) or an elliptical wall (of an elliptic cylinder).
 fn marched_wall(surface: &Surface) -> bool {
-    matches!(surface, Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_)))
+    matches!(surface, Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_) | Profile2::Ellipse(_)))
 }
 
-/// A curved extrusion wall against a cylinder, cone or sphere: traced by the
-/// numeric march (`numeric_ssi_cuts`). Extrusion × torus stays a named error.
+/// A wall of a circular or elliptic cylinder swept from a conic profile: an arc or
+/// elliptical extrusion wall (a stretched cylinder is one).
+fn conic_extrusion_wall(surface: &Surface) -> bool {
+    matches!(surface, Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_) | Profile2::Ellipse(_)))
+}
+
+/// A curved extrusion wall against a cylinder, cone or sphere, or two conic walls
+/// whose directions cross: traced by the numeric march (`numeric_ssi_cuts`).
+/// Extrusion × torus stays a named error.
 fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
     let quadric = |s: &Surface| {
         matches!(
@@ -2670,7 +2677,9 @@ fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
             Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
         )
     };
-    (marched_wall(a) && quadric(b)) || (marched_wall(b) && quadric(a))
+    (marched_wall(a) && quadric(b))
+        || (marched_wall(b) && quadric(a))
+        || (conic_extrusion_wall(a) && conic_extrusion_wall(b))
 }
 
 fn conic_wall_of(surface: &Surface) -> Option<(Point3, ConicAxes, Point3)> {

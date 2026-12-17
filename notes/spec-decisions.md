@@ -294,3 +294,22 @@ Keep this file current if the spec changes before the run.
   its arc wall with its end disc along a ruling, and the ruling's bisected end sat
   2e-4 off the disc's rim, where the marched section ends exactly. Spec:
   `boolean-ops.md` §3.2, "Curved extrusion walls".
+- **Elliptical walls, and conic walls crossing, are marched (2026-12-17, same
+  run, Step 2).** An elliptical wall is an elliptic cylinder; the marcher
+  measures it by the closest point on its whole ellipse. The grid's only
+  elliptical cells are a stretched stadium against a stretched cylinder, and the
+  kernel stores both as elliptical walls, so step 2 also opens two conic walls
+  (arc or elliptical) whose directions cross; the crossings that involve a
+  Bézier wall stay for step 4. `test_ellipse_pairs`' unsupported-pair inputs (an
+  oval against a sphere, a crossing cylinder, a cone) work now; by the goal's
+  decision 9 they became an oval against a torus (difference, union,
+  intersection), which stays a named error through the beta.
+- **The mesher doesn't wrap an extrusion wall's `u` (same run, Step 2).** A
+  conic wall crossing a stadium cuts a hole in its half-circle arc wall, so the
+  wall is meshed as a trimmed curved face and refined. An edge joining the arc's
+  two ends differs by π in `u`; `edge_split_metrics` wrapped it as if `u` were
+  periodic and put the midpoint on the back of the circle, and the chord's
+  midpoint, which lies on the arc's axis, projected onto an end: a zero-area
+  triangle. On walls `u` isn't wrapped, and a projected midpoint within 0.1% of
+  the span from an end falls back to the uv midpoint. The b-rep was already exact
+  (OCP, inclusion–exclusion to 1e-11). Spec: `meshing-export.md` §4.3.
