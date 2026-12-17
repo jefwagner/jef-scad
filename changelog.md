@@ -3,6 +3,32 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-17 — R3: tangency and degeneracy (done); R2's kind 4 closed
+
+Goal: `goal-2026-12-17-r3-tangency.md` ("jefscad's R3, tangency and
+degeneracy"), an unsupervised run on `agent/2026-12-17-r3-tangency`
+(`notes/unsupervised-2026-12-17-r3-tangency.md`). Roadmap order item 6.
+
+- **Tangent contacts are section edges:** a plane or wall tangent to a
+  cylinder or an elliptical wall along a ruling, and two cylinders tangent
+  along a line, now cut each other along that line. A coaxial section that
+  runs along an existing edge attaches that edge to the other face (spec
+  `boolean-ops.md` §3.2).
+- **Internally tangent cylinders work, mesh included** (R2's kind 4,
+  closed): the walls are split along their tangent line, so each cap is a
+  figure eight that meshes. This needed cuts split at other cuts' ends, a
+  second-order tie-break in the planar arrangement, and one STEP vertex
+  per position within a solid (OCP read the cap otherwise as invalid).
+- **A bore through a cone's apex works:** the numeric section ends at the
+  apex.
+- **Two extreme-scale failures fixed at their causes:** a dimensioned
+  parallel test (any plane ∥ cylinder below a radius of 1e-4) and roundoff
+  in the mesher's loop check.
+- 14 xfails and the 8 grid cells pinned on R3 pass (5817 → 5825 of 8388;
+  other placements 53.3%), none regress; 16 tests in
+  `tests/test_r3_tangency.py`. Two `test_boolean_errors` cases now skip
+  because their known-failing input works: they need a new one (backlog).
+
 ## 2026-12-16 — R2: non-manifold results split (partial)
 
 Goal: `goal-2026-12-16-r2-split.md` ("jefscad's R2, split non-manifold
