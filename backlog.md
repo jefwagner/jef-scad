@@ -142,11 +142,36 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the R3 tangency run (2026-12-17)
+
+From `agent/2026-12-17-r3-tangency` (`notes/unsupervised-2026-12-17-r3-tangency.md`).
+
+- [ ] **`test_boolean_errors`' two operand-context tests skip.**
+      `test_classification_failure_names_operation_and_operands` and
+      `test_uv_domain_failure_has_operand_context` used the bore through a
+      cone's apex as an input known to fail; it works since R3, so by the
+      file's design they skip ("pick a new failing example"), and the
+      operand-span format is untested in Python. A new input changes an
+      acceptance test's input and expected spans: jef's call. Candidates are
+      inputs unsupported by design, failing inside the boolean (not at a
+      transform): the grid's out-of-matrix cells, e.g. a curved extrusion
+      wall against a cylinder (gap 1) or a torus against a tilted plane
+      (gap 2), which last only until those gaps close.
+- [ ] **`spec/boolean-ops.md` §3.2 still calls a section tangent to a
+      sphere's equator or seam meridian unsupported,** but
+      `test_curved_curved[ball-hole-x-tangent-to-equator]` and
+      `[ball-hole-z-tangent-to-seam]` pass at 3 scales (since 2026-12-16).
+      Whether every such contact works hasn't been checked; the sentence
+      should say what is tested.
+
 ## From the R2 split run (2026-12-16)
 
 From `agent/2026-12-16-r2-split` (`notes/unsupervised-2026-12-16-r2-split.md`).
 
-- [ ] **R2 kind 4: a face whose loops touch at a point doesn't mesh.**
+- [x] **R2 kind 4: a face whose loops touch at a point doesn't mesh.**
+      Closed 2026-12-17 (run `agent/2026-12-17-r3-tangency`, the second way
+      below): the walls are split along their line of tangency, the cap is
+      kind 2's figure eight and meshes; no mesh weld. Was:
       `difference(cyl(r 2, z 0..2), cyl(r 1, z -0.5..2.5, centre (0, 1)))`
       and the union (`test_coincident[cylinder-in-cylinder-{difference,union}]`
       × 3 scales, xfail). Since the R2 split each cap's two loops get a

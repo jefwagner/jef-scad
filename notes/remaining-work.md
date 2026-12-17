@@ -1,7 +1,12 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-16, after the run `agent/2026-12-16-r2-split`
+Last updated: 2026-12-17, after the run `agent/2026-12-17-r3-tangency`
+(order item 6, R3 done: tangent contacts are section edges, R2's kind 4
+split along the tangent line, a section ends at a cone's apex, the two
+extreme-scale failures fixed; the 8 R3 grid cells pass:
+`notes/unsupervised-2026-12-17-r3-tangency.md`); before that, 2026-12-16, after
+the run `agent/2026-12-16-r2-split`
 (order item 5, R2: non-manifold results split per §7.5; kinds 1–3 pass, all
 23 R2 grid cells pass; kind 4, loops touching at a point, is valid b-rep but
 doesn't mesh yet: `notes/unsupervised-2026-12-16-r2-split.md`); before that the
@@ -30,10 +35,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-16, after the run `agent/2026-12-16-r2-split`): `cargo test`
-250 passed / 2 ignored; `pytest` 2882 passed, 32 skipped, 73 xfailed, 1 xpassed
-(the roundoff-lucky `ell-tangent-top-0.001`, state 1a), 0 failed (~6.5 min);
-`pytest -m grid` 5817 passed, 2571 xfailed (~6 min).
+Baseline (2026-12-17, after the run `agent/2026-12-17-r3-tangency`): `cargo test`
+251 passed / 2 ignored; `pytest` 2911 passed, 34 skipped, 59 xfailed, 0 failed
+(~7 min; the two new skips are `test_boolean_errors` cases whose known-failing
+input now works); `pytest -m grid` 5825 passed, 2563 xfailed (~6 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -95,15 +100,22 @@ Requirements:
 
 - **R1. Done** — coincident unions in a rotated or mirrored frame (Completed,
   run `agent/2026-12-14-coincident-unions`).
-- **R2. Partial, 2026-12-16** (run `agent/2026-12-16-r2-split`;
+- **R2. Done, 2026-12-17** (kinds 1–3 in the run `agent/2026-12-16-r2-split`, kind 4 in `agent/2026-12-17-r3-tangency`;
   `spec/boolean-ops.md` §7.5, "Contact made by the operation";
   `notes/r2-non-manifold-options.md`): results that touch along a curve are
   split into manifold solids that share geometry, not topology, with a named
   "non-manifold result" error where the faces can't be paired (none found).
-  Kinds 1–3 pass, with every grid cell R2 pinned. Left: kind 4, a face whose
-  loops touch at a point (`test_coincident[cylinder-in-cylinder-*]`, 6
-  xfails): valid b-rep, but the mesher can't triangulate it (backlog).
-- **R3.** Tangency and degeneracy (order item 6), to the ≥95% bar.
+  Kinds 1–3 pass, with every grid cell R2 pinned. Kind 4, a face whose loops
+  touch at a point (`test_coincident[cylinder-in-cylinder-*]`), was moved to
+  R3 and passes since 2026-12-17: the walls are split along their tangent
+  line, so each cap is kind 2's figure eight, which meshes.
+- **R3. Done, 2026-12-17** (run `agent/2026-12-17-r3-tangency`; Completed;
+  `spec/boolean-ops.md` §3.2, "Tangent sections") — tangency and degeneracy
+  (order item 6): every case named R3 passes (tangent contact, kind 4, the
+  cone apex, the 8 grid cells, and the two extreme-scale cases). The
+  "≥95% of other placements" figure is reported, not gated on (decision 8
+  of its goal): 53.3%, 78.7% without the gap cells, and what's left waits on
+  the gaps and G-6/G-7.
 - **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
   offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
@@ -188,23 +200,21 @@ release, above); items marked **[beta]** are needed for it.
    2026-12-16; Completed). G-1, G-2, G-3 and G-4 reach 0 cells; G-5 (OCP's
    sphere volumes, 24 cells) is placed later, with the gap goals or the
    STEP pcurve work.
-5. **Partial** — **[beta: R2]** **split non-manifold results** (run
+5. **Done** (kind 4 closed by R3, 2026-12-17) — **[beta: R2]** **split non-manifold results** (run
    `agent/2026-12-16-r2-split`, 2026-12-16; Completed). Kinds 1–3 of
    `notes/r2-non-manifold-options.md` pass: the 16 X-COCY and 7 X-KISS grid
    cells, the two sweep wedges, and regression tests per kind
    (`tests/test_r2_split.py`). The 7 X-COPL-C cells are re-tagged G-6. No
    input found reaches the fallback; its message is tested in Rust, and
    `test_boolean_errors`' "open result" case stays skipped with that reason.
-   Left, kind 4: `test_coincident[cylinder-in-cylinder-{difference,union}]`
-   × 3 give valid b-rep (OCP reads them back exactly) that the mesher can't
-   triangulate without a zero-area triangle. It needs either welding
-   coincident vertices in the mesh or splitting the walls along their tangent
-   line (R3): backlog, "From the R2 split run".
-6. **[beta: R3]** **Tangency and degeneracy:** the tool through a cone's apex
-   (3 scales), the tangent-ellipse and torus-equator xfails, and the two
-   extreme-scale xfails (state 1c). Tangent-to-seam and beside-apex pass
-   since 2026-12-16 (their marks removed in the r2-policy brief).
-   Grid: 8 cells pinned on R3 (equal radii, point or circle contact).
+   Kind 4, `test_coincident[cylinder-in-cylinder-{difference,union}]` × 3,
+   passes since 2026-12-17, mesh included: the walls are split along their
+   tangent line (R3, item 6), no mesh weld.
+6. **Done, 2026-12-17** (run `agent/2026-12-17-r3-tangency`; Completed) —
+   **[beta: R3]** **Tangency and degeneracy:** the tool through a cone's apex
+   (3 scales), the tangent-ellipse and torus-equator xfails, kind 4 and the
+   two extreme-scale xfails (state 1c) pass; so do the 8 grid cells pinned
+   on R3, whose lines are deleted.
 7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
    (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
    named errors today (state 3).
@@ -287,15 +297,17 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   work (Completed); walls whose directions cross are still an "unsupported
   surface pair". In the beta: gap 1, order item 7.
 - **Partial — curved × curved (numeric):** everyday positions pass at three
-  scales; open is a tool through a cone's apex (state 1c, 3). A section
-  tangent to a sphere's seam and a tool beside the apex pass since 2026-12-16.
-- **Partial — non-manifold results: split (§7.5; order item 5):** sweep
+  scales; a section tangent to a sphere's seam and a tool beside the apex
+  pass since 2026-12-16, a tool through the apex since 2026-12-17. Left:
+  the pairs gap 4 names.
+- **Done — non-manifold results: split (§7.5; order item 5):** sweep
   wedges touching along the axis and every R2 grid cell pass (2026-12-16);
-  internally tangent cylinders (pinched cap, kind 4) are valid b-rep but don't
-  mesh (state 1c).
-- **Partial — degeneracy coverage:** many tangent / pole / seam cases pass; 20
-  of the 22 original xfails are this family, plus truncated Steinmetz at 1e-6
-  and a cap loop at scale 1000 (state 1c, 3).
+  internally tangent cylinders (kind 4) pass, mesh included, since
+  2026-12-17.
+- **Done for the beta — degeneracy coverage (R3):** every tangent / apex /
+  extreme-scale xfail of state 1c passes since 2026-12-17. The spec's
+  "unsupported" note on a section tangent to a sphere's equator or seam is
+  stale for the tested cases (backlog, "From the R3 tangency run").
 - **Partial — torus / revolution pairs:** coaxial revolved pairs and planes ⟂ or ∋
   the axis work; a tilted plane against a torus is a named error; a cone
   meridian through a torus profile vertex is an xfail; non-coaxial pairs not
@@ -335,6 +347,20 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-17-r3-tangency` (2026-12-17), with evidence
+(`notes/unsupervised-2026-12-17-r3-tangency.md`, `tests/test_r3_tangency.py`):
+
+- **R3, tangency and degeneracy (order item 6):** a plane or wall tangent to
+  a cylinder or an elliptical wall along a ruling, and two cylinders tangent
+  along a line, cut each other along it; a coaxial section along an existing
+  edge attaches that edge to the other face; cuts are split at other cuts'
+  end vertices; tied rays in the DCEL are ordered by bend; one STEP vertex
+  per position within a solid; a numeric section ends at a cone's apex; the
+  plane-parallel test is dimensionless; the mesher's loop check rejects
+  disjoint boxes exactly. The 14 remaining xfails of state 1c pass (73 →
+  59 xfailed) and so do the 8 R3 grid cells (5817 → 5825); none regress;
+  16 tests in `tests/test_r3_tangency.py`.
 
 Landed in the run `agent/2026-12-16-r2-split` (2026-12-16), with evidence
 (`notes/unsupervised-2026-12-16-r2-split.md`, `tests/test_r2_split.py`):
