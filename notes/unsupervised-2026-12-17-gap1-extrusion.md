@@ -1,7 +1,7 @@
 # Unsupervised run: gap 1, curved extrusion walls (2026-12-17)
 
 Goal: `notes/goal-2026-12-17-gap1-extrusion.md` (approved by jef 2026-12-17).
-Branch `agent/2026-12-17-gap1-extrusion` from `dev` at `e6a4546`; 7 commits;
+Branch `agent/2026-12-17-gap1-extrusion` from `dev` at `e6a4546`; 8 commits;
 first commit 17:14 UTC, last ~19:20 UTC (about 2 h of the 10 h limit). Spend:
 not tracked (Claude Code on jef's plan; the goal omits `--spend`).
 

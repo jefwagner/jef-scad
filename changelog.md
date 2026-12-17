@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-17 — Gap 1: curved extrusion walls (done)
+
+Goal: `goal-2026-12-17-gap1-extrusion.md` ("jefscad's gap 1, curved extrusion
+walls"), an unsupervised run on `agent/2026-12-17-gap1-extrusion`
+(`notes/unsupervised-2026-12-17-gap1-extrusion.md`). Roadmap order item 7.
+
+- **Curved extrusion walls meet quadrics:** arc, elliptical, quadratic and
+  cubic walls against a cylinder whose axis crosses them, a cone or a sphere
+  are traced by the numeric marcher, which measures a wall by the closest
+  point on its profile's unbounded curve. Before, they were "unsupported
+  surface pair"; extrusion × torus stays that named error.
+- **Extrusions whose directions cross** work too, for any two curved walls.
+- **Exact ends on curved outlines:** section ends found by bisecting
+  point-in-face (which treats curved outlines as polygons) are moved onto
+  the exact boundary crossing, for rulings and for marched branches; the
+  mesher no longer treats a wall's profile parameter as periodic.
+- All 348 clear-overlap grid cells pinned on gap 1 pass, and 150 of its 216
+  other placements; 66 flush or stacked cells are re-pinned on G-6. Grid
+  5825 → 6327 of 8388 (clear overlaps in the matrix 70.6%, other placements
+  57.5%), none regress; 58 tests in `tests/test_gap1_extrusion.py`.
+  `test_boolean_errors`' two skips stay (the allowed inputs raise ValueError).
+
 ## 2026-12-17 — R3: tangency and degeneracy (done); R2's kind 4 closed
 
 Goal: `goal-2026-12-17-r3-tangency.md` ("jefscad's R3, tangency and
