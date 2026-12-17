@@ -28,14 +28,14 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-17, after gap 1):** the code is the
+**Status (2026-12-17, after gap 2):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 35k lines of Rust; `cargo test` 252 passed / 2 ignored,
-`pytest` 2981 passed, 34 skipped, 47 xfailed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
+`archive/v1`. About 35k lines of Rust; `cargo test` 253 passed / 2 ignored,
+`pytest` 3184 passed, 32 skipped, 47 xfailed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale of boxes and cylinders, STEP export, booleans between
-parallel ruled walls, and curved extrusion walls against cylinders, cones,
-spheres and each other work (`notes/state-2026-12.md`). **The dice MVP is
+parallel ruled walls, curved extrusion walls against cylinders, cones,
+spheres and each other, and a torus against any plane work (`notes/state-2026-12.md`). **The dice MVP is
 print-ready:** every die of the standard set, d4–d20 and d100, regular and
 oblique, engraves single- and multi-digit labels into a correct solid, a real
 d4 carries a number per vertex, and `dice.print_mesh` refines the mesh for
@@ -47,14 +47,15 @@ uncertainty. **The geometry grid measures the kernel** (`tests/test_grid.py`,
 `notes/grid-2026-12.md`): 16 shapes × 4 ops × 7 placements × 3 transforms,
 8388 cells, each read back through OCP and checked by closed forms and
 inclusion–exclusion. No crash or broken file; out-of-matrix cells all give a
-named error. Clear overlaps inside the beta's supported matrix pass 1380 of
-1956 (70.6%): 552 failures wait on gaps 2 and 4, and 24 are OCP's sphere
-volumes (G-5). The kernel bugs G-1 to G-4 are fixed and R2's, R3's and gap 1's
-cells pass (2026-12-17: 6327 of 8388). Other placements pass 57.5%. Every failing cell is a strict xfail in
+named error. Clear overlaps inside the beta's supported matrix pass 1444 of
+1956 (73.8%; 98.4% without gap 4's cells): 488 failures wait on gap 4, and 24
+are OCP's sphere volumes (G-5). The kernel bugs G-1 to G-4 are fixed and R2's,
+R3's and gaps 1 and 2's cells pass (2026-12-17: 6415 of 8388). Other placements
+pass 58.2%. Every failing cell is a strict xfail in
 `tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
 (`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
 release"): a beta on PyPI, gated on R1–R8b; R1–R6 and gap 5 are done,
-and so are the grid's G-1 to G-4 and gap 1. R2: results that touch along a curve are
+and so are the grid's G-1 to G-4 and gaps 1 and 2. R2: results that touch along a curve are
 split into manifold solids sharing geometry, not topology, with a named
 "non-manifold result" fallback (`spec/boolean-ops.md` §7.5). R3 (2026-12-17):
 tangent contacts are section edges, so internally tangent cylinders mesh, and
@@ -62,7 +63,11 @@ a section ends at a cone's apex (`notes/unsupervised-2026-12-17-r3-tangency.md`)
 Gap 1 (2026-12-17): arc, elliptical, quadratic and cubic walls are marched
 against crossing cylinders, cones, spheres and crossing walls; extrusion × torus
 stays a named error (`notes/unsupervised-2026-12-17-gap1-extrusion.md`).
-Next: gaps 2 and 4, docs (R7), CI wheels (R8a) and the release.
+Gap 2 (2026-12-17): a plane tilted against a torus is marched, the special
+planes (bitangent, tangent along a parallel or at a point) included; a torus
+against a non-coaxial quadric stays a named error
+(`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
+Next: gap 4, docs (R7), CI wheels (R8a) and the release.
 
 ## System layout
 

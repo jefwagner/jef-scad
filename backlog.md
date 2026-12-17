@@ -142,6 +142,26 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the gap-2 torus-plane run (2026-12-17)
+
+From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
+
+- [ ] **The grid doesn't mesh its cells.** It reads each STEP file back
+      through OCP and checks the volume, but never calls `mesh()`. Meshing
+      the 88 gap-2 cells found 4 that failed ("mesh edge has more than two
+      incident faces", fixed in this run). A mesh check per cell (watertight,
+      manifold) would add time to the 5-minute grid; maybe on the clear
+      overlaps only.
+- [ ] **A face meshed by the patch grid, a ruled wall or a strip can't avoid
+      a chord another face took first.** Only ear clipping looks at
+      `used_diagonals`; the order of faces decides. Every face's edges are
+      recorded since this run, so a strip meshed *before* an ear-clipped face
+      is safe; one meshed after isn't. No case found.
+- [ ] **A spiric section's STEP edges are `INTERSECTION_CURVE`s, not the
+      exact quartic.** STEP has no spiric entity; the Villarceau circles
+      (bitangent plane) are circles but are marched like any other section.
+      Exact circles there would be a special case with its own tests.
+
 ## From the gap-1 extrusion run (2026-12-17)
 
 From `agent/2026-12-17-gap1-extrusion`
