@@ -239,8 +239,12 @@ A cut that ends at a sphere's pole needs the pole row (the degenerate top or bot
 edge of a u-half face) in the planar arrangement: virtual segments between the
 nodes of the row, one DCEL node per (vertex, uv) at a pole. Unsupported: a section
 tangent to a sphere's equator or seam meridian (one point of contact with a face
-boundary), a cylinder whose surface passes through or within about 2% of the height
-of a cone's apex.
+boundary). A cone's apex that lies on the other surface (within `1e-9` of the
+march's length scale) is a point of the section where the cone has no normal and
+the march can't correct: a branch that comes within 1.5 steps of it, heading toward
+it, or whose correction fails within 3 steps of it, ends at the apex, a vertex of
+the cone's faces, as at a face boundary (R3, 2026-12-17). A cylinder whose surface
+passes through the apex and one beside it (2% of the height) both work.
 
 **Curved–curved, other pairs (Tier 3).**
 Use `SsiKind::Numeric` (`geometry.md` §6.1). No polyline SSI is permitted for a
@@ -264,6 +268,39 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | plane × cone | 2 | `Ellipse` in the ellipse case; parabola/hyperbola `Numeric`; a plane through the apex gives generator `Line`s |
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
 | NURBS × anything | 3 | `Numeric` |
+
+**Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a
+straight ruling, the ruling is a section edge like any other: clipped to both
+faces and added as a line cut, so that both faces get the contact as an edge.
+The cases: a plane parallel to a cylinder's axis at distance `r` (a plane face or
+a flat wall), a plane parallel to an elliptical wall's direction touching its
+ellipse, and two cylinders with parallel axes whose circles touch, externally or
+one inside the other. Tangency is decided relative to the radius (the larger
+radius, or the ellipse's larger semi-axis): a gap within `1e-9` of it
+(`TANGENT_REL`, the threshold the "tangent plane touches" test already used).
+Without the edge a face's classification sample can land on the contact (the
+middle of a half cylinder's `u` range is its crown) and read `Inside`; with it,
+the pieces either side are classified separately, and at reassembly the edge is
+paired by §7.5. Where the contact is in the interior of the other face too (a
+crown line on a flat back), the cut doesn't divide that face: it is dropped from
+its arrangement as a dangling edge, and only the face it divides keeps it.
+
+*Sections along an existing edge.* A coaxial section circle that runs along a
+boundary edge of one face is not strictly inside that face, so clipping finds no
+interval for it (a cone through a torus's equator circle, which is the edge
+between the torus's two faces; the corner circle of a half torus on a tube, lying
+on another cylinder of the tube's radius). The face's own edges along the circle
+are attached as cuts to the other face wherever their midpoint is strictly
+inside it: the other face is cut along the existing edge, and no second edge is
+made.
+
+*A cut that ends on another cut.* A tangent ruling of two parallel cylinders ends
+on the circles their walls cut in the caps, at the point where those circles touch
+the rim (an internally tangent cylinder). Before the boundaries are split at cut
+endpoints, each cut is split at the end vertex of any other cut that lies inside
+it (more than `1e-6` of its parameter span from its ends, within the vertex snap),
+where the two share a face: the face's arrangement needs that vertex on both. The
+pieces keep the cut's curve, faces and pcurves.
 
 **Exactness of the split result.** A curved face split by an SSI curve keeps
 that curve as the new edge: no polyline edge may be created from an analytic
@@ -370,8 +407,13 @@ all incident half-edges.
 Work per face in its uv domain.
 
 1. For each node, sort incident half-edges by outgoing tangent angle (CCW).
-   Ties (coincident tangents) are a degeneracy: snap/merge the edges if they are
-   geometrically identical, otherwise return `Degenerate`.
+   Rays within `1e-9` rad of each other (`dcel::TANGENT_TIE`; cyclically, so `π`
+   and `-π` are one direction) are curves tangent at the node, as a crescent's
+   rim and hole are where they touch (R3, 2026-12-17). They are ordered at second
+   order by their *bend*, `d × c / |c|²` with `d` the unit tangent and `c` the
+   chord to the point `1e-3` of the edge's parameter range along it (about half
+   the curvature in uv, positive turning left): the ray that turns left more
+   comes later counter-clockwise.
 2. Define `next(half_edge)` as the next outgoing half-edge clockwise from the
    twin around the end node. Walking `next` enumerates the cycles of the planar
    graph.
@@ -712,7 +754,12 @@ reach from `p`. The fallback applies when a face has no direction or no such
 point there, when the orientations don't alternate, or when two faces still
 tie within 1e-7 rad at second order.
 
-*Loops that touch.* Before the pairing, every face with two or more loops is
+*Loops that touch.* (Since R3, 2026-12-17, the case that motivated this, a
+cylinder internally tangent to another, no longer reaches it: the tangent ruling
+of the two walls is a section edge (§3.2), so each cap is cut at the touch point
+and is a figure eight whose two visits are in different fans, which meshes. The
+rule stays for loops that touch without a tangent section.) Before the pairing,
+every face with two or more loops is
 searched for a point where an edge of one loop comes within 1e-9 of the face's
 size of an edge of another, inside both edges (away from their ends). Both
 edges are split there, each with a new vertex on its own curve, in every kept

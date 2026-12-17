@@ -2051,16 +2051,6 @@
 "torus:torus:union:same:scale" = "gap 4 (order items 9, 10): S-TO-TO, X-IDEM: ValueError: non-uniform scale of a revolved solid makes an ellipsoid or an elliptic torus, which is not suppor"
 "torus:torus:union:touch:scale" = "gap 4 (order items 9, 10): S-TO-TO, X-KISS: ValueError: non-uniform scale of a revolved solid makes an ellipsoid or an elliptic torus, which is not suppor"
 
-# ---- R3 (order item 6): 8 cells
-"rv-arc-off:rv-arc-off:a-b:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:a-b:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:b-a:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:b-a:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:intersection:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:intersection:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:union:equal-radii:none" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-arc-off:rv-arc-off:union:equal-radii:rotate" = "R3 (order item 6): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-
 # ---- backlog G-1 (open result on a clear overlap): 0 cells
 
 # ---- backlog G-2 (edge endpoints off its vertices): 0 cells

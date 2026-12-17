@@ -16,7 +16,7 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | X-COCY-CAP | stacked equal cylinders (coplanar circular caps) | ✅ union, intersection, difference | `test_coincident::stacked-equal-cylinders-*`, `test_scale_curved::stacked-cylinders-union` |
 | X-COPL-CV | coplanar cap vs curved face boundary (flush equator, cap corner) | ✅ | `test_plane_curved` (sph-half-through-center, cone-through-base-edge) |
 | X-TANG | tangency (plane–cylinder) | 🟡 | see S-PL-CY-T |
-| X-TANG-CC | tangency curved–curved | 🟡 spheres ✅, external cylinders ✅, internal cylinders ✅ intersection only (difference/union: pinched; since 2026-12-16 valid b-rep, read back by OCP, but they don't mesh: R2 kind 4, ❌) | `test_coincident::cylinder-in-cylinder-*`, `cylinders-external-*`, `sphere-on-cap-union` |
+| X-TANG-CC | tangency curved–curved | ✅ spheres, external and internal cylinders (all ops, mesh included, since 2026-12-17), half-cylinders back to back, a cylinder on a half torus's corner circle (`test_r3_tangency`) | `test_coincident::cylinder-in-cylinder-*`, `cylinders-external-*`, `sphere-on-cap-union` |
 | X-IDEM | silent no-op guard (difference that removed nothing) | ✅ | `boolean.rs::ensure_not_silent_noop`, `test_boolean_errors` |
 
 ## Parametric singularities
@@ -27,7 +27,7 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | D-SEAM-SP | cut crossing the sphere seam / hemisphere boundary | ✅ | `sph-cap-seam-side`, `sph-half-through-center` |
 | D-SEAM-CO | cut crossing the cone seam | ✅ ✅scale 1e-3, 1e3 (state 6) | `cone-parallel-hyperbola` |
 | D-POLE | section through/near a sphere pole | ✅ | `sph-cap-near-pole` |
-| D-APEX | cut through the cone apex | 🟡 | S-PL-CO-A |
+| D-APEX | cut through the cone apex | ✅ plane (S-PL-CO-A); a cylinder through the apex since 2026-12-17 (S-CO-CY-Z) | S-PL-CO-A, S-CO-CY-Z |
 | D-SEAM-CC | curved–curved cut across a seam | ✅ (state 6); a section tangent to a seam stays ❌ (S-SP-CY-X) | S-CY-CY-X |
 | D-CAP | cut crossing a cap rim | ✅ | `cyl-steep-crosses-caps`, `cyl-cap-corner` |
 
@@ -46,7 +46,7 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | ID | Case | Status | Evidence |
 |---|---|---|---|
 | K-PLANAR | planar booleans, squares 1e-10..1e10, labels 1e-8..1e8 | ✅ | `test_scale_robust` |
-| K-CURVED | curved pairs 1e-6..1e6 | 🟡 (steinmetz-trunc 1e-6 xfail) | `test_scale_curved` |
+| K-CURVED | curved pairs 1e-6..1e6 | ✅ (steinmetz-trunc 1e-6 passes since 2026-12-17) | `test_scale_curved` |
 | K-PL-CV | plane–curved matrix at 1e-3, 1e3 | ✅ (state 6: no xfails) | `test_plane_curved` scaled params |
 | K-ANISO | anisotropic uv (thin cylinders, fine cones) | ✅ | `cargo test` pip2d anisotropic tests, `test_scale_robust` |
 | K-MESH | mesher legalization is scale invariant | ✅ cyl/cone | `test_plane_curved` scaled |

@@ -1,8 +1,8 @@
 # todo
 
-Last chunk: R2, non-manifold results split (goal `goal-2026-12-16-r2-split`,
-run `agent/2026-12-16-r2-split`), closed 2026-12-16, partial (`changelog.md`).
+Last chunk: R3, tangency and degeneracy (goal `goal-2026-12-17-r3-tangency`,
+run `agent/2026-12-17-r3-tangency`), closed 2026-12-17, done (`changelog.md`).
 The next planning session rewrites this file; the roadmap is
-`notes/remaining-work.md`. Open from that run: R2's kind 4 (a face whose loops
-touch at a point doesn't mesh; backlog, "From the R2 split run"), waiting on
-jef's choice of route; then Suggested order item 6, R3.
+`notes/remaining-work.md`. Next in its Suggested order: item 7, gap 1
+(extrusion × cylinder / cone / sphere). Open from this run: a new failing input
+for `test_boolean_errors` (backlog, "From the R3 tangency run").

@@ -1141,6 +1141,16 @@ fn dedupe_loop(points: &mut Vec<(Point2, u32)>, eps_u: f64, eps_v: f64) {
 }
 
 fn segments_conflict(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
+    // Segments whose boxes are apart can't meet. Exact, and it keeps the signs of
+    // `orient2d` (plain floating point) out of it for two collinear pieces of one
+    // line, where roundoff can put each on either side of the other.
+    if a.u.max(b.u) < c.u.min(d.u)
+        || c.u.max(d.u) < a.u.min(b.u)
+        || a.v.max(b.v) < c.v.min(d.v)
+        || c.v.max(d.v) < a.v.min(b.v)
+    {
+        return false;
+    }
     let o1 = orient2d(a, b, c);
     let o2 = orient2d(a, b, d);
     let o3 = orient2d(c, d, a);

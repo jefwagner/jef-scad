@@ -198,3 +198,76 @@ Keep this file current if the spec changes before the run.
   mesh; or split the two walls along their line of tangency (tangent
   surface intersection, R3), which makes it kind 2, whose figure-eight loop
   meshes. Spec: §7.5, "Loops that touch"; `meshing-export.md` §4.1.
+- **Tangent sections are real edges (2026-12-17, run
+  `agent/2026-12-17-r3-tangency`, R3 decision 3).** Where a plane is tangent
+  to a cylinder or an elliptical wall along a ruling, the ruling is a line cut
+  in both faces, found from the same distance test that used to return "no
+  cut" (`|d| - r` within `1e-9 r`). The no-cut answer was wrong in a way that
+  only showed by chance: a face's classification sample is the middle of its
+  `u` range, which for a half cylinder is the crown, so a box tangent at
+  90° or 270° put the sample exactly on the contact and read `Inside`
+  ("edge has 1 coedges"), while every other angle passed. With the edge the
+  wall is two faces either side of the contact and each samples away from
+  it. Where the contact is interior to the flat face (a box face larger than
+  the wall), the cut makes a zero-area cycle there and is dropped; where it
+  spans the face (a half cylinder's flat back) it divides it, and the edge is
+  paired at reassembly by §7.5. Spec: `boolean-ops.md` §3.2, "Tangent
+  sections".
+- **A coaxial section along an existing edge cuts the other face with that
+  edge (2026-12-17, same run).** A section circle that is a boundary edge of
+  one face (a torus's equator between its two faces, a half torus's corner
+  circle) is never strictly inside that face, so the clip finds no interval
+  and the other face went uncut. The face's own edges along the circle are now
+  attached to the other face as cuts where their midpoints are strictly inside
+  it, reusing the edge (`attach_existing_edge`), so no second edge exists at
+  the same place. Spec: §3.2, "Sections along an existing edge".
+- **Kind 4 is split along the tangent line (2026-12-17, run
+  `agent/2026-12-17-r3-tangency`, R3 decision 2).** Two cylinders with
+  parallel axes whose circles touch now cut each other along the tangent
+  ruling (the same `tangent_ruling_cut`). For an internally tangent cylinder
+  that alone isn't enough: the ruling ends on the hole circle cut into each
+  cap, at the point where it touches the rim, and that cut wasn't split there,
+  so the ruling dangled in the inner wall. Cuts are now split at other cuts'
+  end vertices that lie inside them (where they share a face), and the cap
+  becomes the figure eight of kind 2. Its arrangement then has four rays at
+  the touch point, rim and hole leaving along the same tangent: the DCEL's
+  angular sort tied and built a zero-area cycle. Ties within `1e-9` rad are
+  ordered by bend (second order), the same idea as R2's tie-break at
+  reassembly, one level down. The mesher is unchanged (decision 2): the
+  figure eight meshes. Spec: `boolean-ops.md` §3.2, "A cut that ends on
+  another cut"; §6 step 1.
+- **Coincident vertices of one solid are one STEP vertex (2026-12-17, same
+  run).** With the fan split, the cap's figure eight passes the touch point
+  through two vertices. OCP's reader merges them while healing that wire and
+  rewrites the cap's edges, but not the copy of the tangent ruling, which
+  isn't in the cap: the wall's wire next to it is left open and
+  `BRepCheck` fails (the kind 2 plate passed, apparently by the order OCP
+  healed its faces in).
+  Writing one `VERTEX_POINT` per position within a solid gives OCP the
+  topology it ends up with anyway, for every face; separate solids keep
+  their own vertices. The b-rep itself still has distinct vertices (§7.5).
+  Spec: `meshing-export.md` §6.4.
+- **A numeric branch ends at a cone's apex on the other surface (2026-12-17,
+  same run).** A bore whose wall passes through the apex has a section that
+  reaches the apex, where the cone's normal is undefined; the march's
+  correction failed there and the whole branch was dropped, leaving the bore
+  uncut ("edge has 1 coedges"). The apex is a vertex of the cone's faces, so a
+  branch that nears it (1.5 steps, heading toward it) or fails to correct
+  within 3 steps of it now ends there with a boundary stop. Offsets of 0.0999
+  and 0.1001 of the 0.1 bore already passed; only the exact case failed. Spec:
+  `boolean-ops.md` §3.2.
+- **Parallelism of a plane and a cylinder axis is dimensionless (2026-12-17,
+  same run, Step 4).** Five tests compared `|n · axis|`, a dot product of unit
+  vectors, with `1e-12 × radius`. Below a radius of 1e-4 a rotated axis's
+  roundoff (6e-17 after `rotate_y(π/2)`) exceeded it, so a cap plane parallel
+  to a cylinder read as oblique, the degenerate "ellipse" gave no cut, and the
+  truncated Steinmetz at 1e-5 and smaller was open. The test is now
+  `|n · axis| <= 1e-12` (`PARALLEL_DOT`), the old value at unit radius.
+- **The mesher's loop check rejects segments with disjoint boxes first (same
+  run, Step 4).** `segments_conflict` used plain floating-point `orient2d`;
+  for two collinear pieces of one line (the cut line of half a ring, on
+  either side of the hole) roundoff can give each a sign on either side of
+  the other, and at some scales (500, 1000, 2000 after a rotation and
+  stretch) they read as crossing: "loop 0 is self-intersecting". Segments
+  whose bounding boxes don't overlap can't meet; that test is exact and
+  now comes first. Spec unchanged (it already requires a correct check).

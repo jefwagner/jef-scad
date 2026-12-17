@@ -29,7 +29,16 @@ pub struct Edge {
     /// crossing with a tangent that differs from its chord.
     pub dir_a: Option<Point2>,
     pub dir_b: Option<Point2>,
+    /// Signed bend of the edge leaving each end (about half its curvature in uv;
+    /// positive turns left of the leaving direction). Orders rays that leave a
+    /// node along the same tangent (two curves tangent there).
+    pub bend_a: f64,
+    pub bend_b: f64,
 }
+
+/// Rays leaving a node within this angle of each other (radians) are ordered by
+/// their bend: they are tangent there, and their angles differ only by roundoff.
+pub const TANGENT_TIE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HalfEdge {
@@ -85,6 +94,8 @@ impl Dcel {
             payload,
             dir_a,
             dir_b,
+            bend_a: 0.0,
+            bend_b: 0.0,
         });
         let h0 = self.half_edges.len();
         let h1 = h0 + 1;
@@ -101,6 +112,12 @@ impl Dcel {
             origin: b,
         });
         edge
+    }
+
+    /// Sets the bends of `edge` at its two ends (see `Edge::bend_a`).
+    pub fn set_bends(&mut self, edge: usize, bend_a: f64, bend_b: f64) {
+        self.edges[edge].bend_a = bend_a;
+        self.edges[edge].bend_b = bend_b;
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
@@ -127,14 +144,17 @@ impl Dcel {
         for h in 0..self.half_edges.len() {
             outgoing[self.half_edges[h].origin.0].push(HalfEdgeId(h));
         }
+        let angle = |h: HalfEdgeId| {
+            let d = self.direction(h);
+            d.v.atan2(d.u)
+        };
         for list in &mut outgoing {
             list.sort_by(|a, b| {
-                let da = self.direction(*a);
-                let db = self.direction(*b);
-                da.v.atan2(da.u)
-                    .partial_cmp(&db.v.atan2(db.u))
+                angle(*a)
+                    .partial_cmp(&angle(*b))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
+            self.order_tangent_runs(list, &angle);
         }
         for h in 0..self.half_edges.len() {
             let twin = self.half_edges[h].twin;
@@ -148,6 +168,45 @@ impl Dcel {
             self.half_edges[h].next = next;
         }
         self.built = true;
+    }
+
+    /// Within a node's angle-sorted rays, each run of rays tied within
+    /// `TANGENT_TIE` (cyclically: `pi` and `-pi` are one direction) is ordered
+    /// by bend, so that the ray turning left comes later counter-clockwise.
+    fn order_tangent_runs(&self, list: &mut [HalfEdgeId], angle: &impl Fn(HalfEdgeId) -> f64) {
+        let n = list.len();
+        if n < 2 {
+            return;
+        }
+        let tau = std::f64::consts::TAU;
+        let close = |a: f64, b: f64| {
+            let d = (a - b).abs() % tau;
+            d.min(tau - d) <= TANGENT_TIE
+        };
+        // Start at the first ray that isn't tied with the one before it; if every
+        // ray is tied with its neighbour there is no run boundary to start at.
+        let Some(start) = (0..n).find(|&i| !close(angle(list[(i + n - 1) % n]), angle(list[i])))
+        else {
+            return;
+        };
+        list.rotate_left(start);
+        let mut i = 0;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && close(angle(list[j - 1]), angle(list[j])) {
+                j += 1;
+            }
+            if j - i > 1 {
+                list[i..j].sort_by(|a, b| self.bend(*a).total_cmp(&self.bend(*b)));
+            }
+            i = j;
+        }
+    }
+
+    fn bend(&self, h: HalfEdgeId) -> f64 {
+        let he = &self.half_edges[h.0];
+        let e = &self.edges[he.edge];
+        if he.origin == e.a { e.bend_a } else { e.bend_b }
     }
 
     fn direction(&self, h: HalfEdgeId) -> Point2 {
@@ -255,6 +314,61 @@ mod tests {
         // Each sector is bounded by two spokes and one boundary edge.
         for c in &positive {
             assert_eq!(c.half_edges.len(), 3);
+        }
+    }
+
+    /// A crescent: an outer diamond and an inner one touching it at the top node
+    /// `t`, both leaving `t` along the same two tangents (as two internally tangent
+    /// circles do). Their rays at `t` tie in angle; the bends order them (the inner
+    /// curve turns more), so the arrangement has the crescent (passing `t` twice)
+    /// and the inner region, whichever order the edges are added in.
+    #[test]
+    fn rays_tied_in_angle_are_ordered_by_bend() {
+        for reversed in [false, true] {
+            let mut d = Dcel::new();
+            let p = |d: &mut Dcel, u: f64, v: f64| d.add_node(Point2::new(u, v), Point3::ZERO);
+            let t = p(&mut d, 0.0, 2.0);
+            let (r, b, l) = (
+                p(&mut d, 2.0, 0.0),
+                p(&mut d, 0.0, -2.0),
+                p(&mut d, -2.0, 0.0),
+            );
+            let (ri, bi, li) = (
+                p(&mut d, 1.0, 1.0),
+                p(&mut d, 0.0, 0.0),
+                p(&mut d, -1.0, 1.0),
+            );
+            let right = Some(Point2::new(1.0, 0.0));
+            let left = Some(Point2::new(-1.0, 0.0));
+            // (a, b, dir at a, dir at b, bend at a, bend at b): the outer circle has
+            // curvature 1/2, the inner 1; leaving `t` both turn downward.
+            let mut edges = [
+                (t, r, right, None, -0.25, 0.0),
+                (r, b, None, None, 0.0, 0.0),
+                (b, l, None, None, 0.0, 0.0),
+                (l, t, None, left, 0.0, 0.25),
+                (t, ri, right, None, -0.5, 0.0),
+                (ri, bi, None, None, 0.0, 0.0),
+                (bi, li, None, None, 0.0, 0.0),
+                (li, t, None, left, 0.0, 0.5),
+            ];
+            if reversed {
+                edges.reverse();
+            }
+            for (k, &(a, b, da, db, ba, bb)) in edges.iter().enumerate() {
+                let e = d.add_edge_with_tangents(a, b, k, da, db);
+                d.set_bends(e, ba, bb);
+            }
+            d.build();
+            let mut areas: Vec<(f64, usize)> = d
+                .positive_cycles()
+                .iter()
+                .map(|c| (c.area, c.half_edges.len()))
+                .collect();
+            areas.sort_by(|x, y| x.0.total_cmp(&y.0));
+            assert_eq!(areas.len(), 2, "reversed {reversed}: {areas:?}");
+            assert!((areas[0].0 - 2.0).abs() < 1e-12 && areas[0].1 == 4);
+            assert!((areas[1].0 - 6.0).abs() < 1e-12 && areas[1].1 == 8);
         }
     }
 }

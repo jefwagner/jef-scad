@@ -193,3 +193,18 @@ Still absolute: `mesher.rs::validate_domain_loops` zero-length test `1e-12`
 Still open: the apex of a cone is one DCEL node but a segment in the uv chart
 (plane-through-apex cuts at 1e3), and the symmetric configurations where a section
 passes through several seam/equator crossings at once.
+
+## R3 tangency run (2026-12-17): tangent sections
+
+No global tolerance changed. Local thresholds of the tangent tests:
+
+| Where | Threshold | Derived from |
+|---|---|---|
+| `boolean.rs` `TANGENT_REL` (plane ∥ cylinder axis, plane ∥ elliptical wall, parallel cylinders) | a gap within `1e-9` of the radius (the larger radius; the ellipse's larger semi-axis) | the same relative test that used to return "tangent: no cut" (`r - |d| <= 1e-9 r`, `(|dd| - r) <= 1e-9 scale`, `1e-9 max(r1, r2)` for parallel cylinders); dimensionless, so scale-invariant |
+| `boolean.rs` `attach_boundary_edges_on_conic` | an edge lies on the section circle when 5 samples are within the vertex snap | the snap (`VERTEX_SNAP_REL` of the scene), unchanged |
+| `dcel.rs` `TANGENT_TIE` | rays leaving a node within `1e-9` rad are tangent there and ordered by bend | an angle (dimensionless); tangents come from exact `dt`, so tangent curves tie to roundoff (~1e-16) and transversal ones differ by far more |
+| `boolean.rs` bend probe | the chord to the point `1e-3` of the edge's parameter range along it | relative to the edge; the bend `d × c / |c|²` is about half the curvature, independent of the step to first order |
+| `boolean.rs` `split_cuts_at_cut_ends` | an end vertex splits another cut when it is within the vertex snap of it and more than `1e-6` of its parameter span from its ends | the snap (unchanged) and the cut's own span |
+| `numeric.rs` `APEX_ON_SURFACE_REL` | a cone's apex is on the other surface when within `1e-9` of the march's length scale (`feature_scale`) | relative, like `TANGENT_REL`; the march ends at the apex within 1.5 steps (3 when correction fails), the march's own step |
+| `boolean.rs` `PARALLEL_DOT` | a plane is parallel to a cylinder's axis when `|n · axis| <= 1e-12` | dimensionless (two unit vectors); replaces `1e-12 × radius`, which wasn't, at five sites (the old value at unit radius) |
+| `mesher.rs` `segments_conflict` | segments whose bounding boxes are disjoint never conflict | exact comparison, no tolerance |

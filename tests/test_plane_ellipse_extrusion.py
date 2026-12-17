@@ -95,16 +95,7 @@ CASES = {
 }
 
 # case (or (case, scale)) -> reason for cases that still fail.
-_TANGENT = (
-    "RuntimeError: open result: a box face exactly tangent to the ellipse's end (a plane "
-    "touching the wall along a ruling): whether the contact counts as touching or crossing "
-    "depends on roundoff, which changes with scale (same family as cyl-tangent-box)"
-)
-KNOWN: dict = {
-    "ell-tangent-top": _TANGENT,
-    ("ell-tangent-top", 1e3): _TANGENT,
-    ("ell-tangent-top", 1e-3): _TANGENT,
-}
+KNOWN: dict = {}
 
 
 @functools.lru_cache(maxsize=None)

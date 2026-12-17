@@ -107,12 +107,14 @@ def test_kind2_plate_whose_two_round_holes_are_tangent(tmp_path):
 def test_kind4_cylinder_inside_a_cylinder_gives_a_valid_solid(op, volume, tmp_path):
     """A cylinder internally tangent to a larger one pinches each cap: the hole's
     circle touches the outer circle at one point, where each loop gets its own vertex
-    (§7.5). The b-rep is checked through OCP; meshing it is not: the cap's crescent
-    passes that point twice through two distinct vertices, which the mesher can't
-    triangulate without a zero-area triangle (test_coincident's cylinder-in-cylinder
-    cases stay xfail; notes/unsupervised-2026-12-16-r2-split.md)."""
+    (§7.5). Since R3 the walls are split along their line of tangency (a tangent
+    section, boolean-ops §3.2), so each cap is a figure eight whose two visits are in
+    different fans, and it meshes (kind 2)."""
     node = getattr(js, op)(cyl(2.0, 0.0, 2.0), cyl(1.0, -0.5, 2.5, 0.0, 1.0))
     assert node.num_solids() == 1
+    mesh = node.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
     path = tmp_path / "r.step"
     node.export_step(str(path))
     shape, ocp_solids, ocp_volume = read_step(path)

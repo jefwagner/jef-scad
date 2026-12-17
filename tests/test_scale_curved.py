@@ -221,12 +221,7 @@ CASES = {
 
 # (case, scale) -> xfail reason; filled from the sweep.
 # (case, scale) -> xfail reason for the cells that still fail.
-KNOWN_FAILURES: dict = {
-    ("steinmetz-trunc", 1e-6): (
-        "open result at the singular crossing (plane/cylinder cuts of the "
-        "truncated Steinmetz); works at 1e-4, not investigated further"
-    ),
-}
+KNOWN_FAILURES: dict = {}
 
 
 def params():

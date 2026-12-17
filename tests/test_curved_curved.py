@@ -187,13 +187,7 @@ CASES = {
     ),
 }
 
-_APEX = (
-    "RuntimeError: open result: the tool's surface passes through or within a few percent of "
-    "the cone's apex; a wall piece around the apex is classified wrongly (apex is a singular uv point)"
-)
-KNOWN: dict = {
-    "cone-bore-through-apex": _APEX,
-}
+KNOWN: dict = {}
 
 
 SCALES = (1.0, 1e-3, 1e3)

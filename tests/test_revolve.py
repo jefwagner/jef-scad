@@ -575,12 +575,6 @@ def test_coaxial_pairs_obey_inclusion_exclusion(pair, s):
     assert 0.0 < inter < min(va, vb) * 1.0001
 
 
-@pytest.mark.xfail(
-    reason="a cone whose meridian passes exactly through a torus profile vertex (here the "
-    "equator circle r = 2): the cut circle is an existing seam-like edge shared by two torus "
-    "faces; see run-status Step 5",
-    strict=False,
-)
 def test_cone_through_a_torus_equator_circle():
     ring = js.revolve(circle(3.0))
     cone = js.revolve(poly((0, 2), (4, 2), (0, -2)))

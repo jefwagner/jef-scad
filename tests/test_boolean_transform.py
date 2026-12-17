@@ -541,13 +541,7 @@ _ROTATE_SCALE = {
 @pytest.mark.parametrize("s", (1e-3, 1.0, 1e3))
 @pytest.mark.parametrize("name", sorted(_ROTATE_SCALE))
 @pytest.mark.parametrize("part", ["cylinder-bore", "stadium-with-a-hole", "revolve-with-a-cut"])
-def test_rotate_then_stretch_a_boolean_result(part, name, s, request):
-    if (part, name, s) == ("revolve-with-a-cut", "rz05-sx2", 1e3):
-        # exact only at this scale (999 and 1001 pass): the mesher's loop check sees a
-        # self-intersection in a cap's elliptic outline; not a transform problem
-        request.applymarker(
-            pytest.mark.xfail(reason="mesher: a cap loop touches itself at exactly this scale", strict=False)
-        )
+def test_rotate_then_stretch_a_boolean_result(part, name, s):
     ops = _ROTATE_SCALE[name] + [("scale", s, s, s)]
     m = _mat(*ops)
     base = PARTS[part](ident)

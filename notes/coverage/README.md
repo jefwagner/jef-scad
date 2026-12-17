@@ -63,11 +63,12 @@ In the roadmap's Suggested order (`notes/remaining-work.md`):
 3. Mesh quality: every die's caps mesh closed but with minimum angles near 0°
    (state 2).
 4. Non-manifold contact: pinched results of internally tangent cylinders
-   (S-CY-CY-ST): valid b-rep since the R2 split (2026-12-16), but they don't
-   mesh; the sweep wedges touching along the axis (S-CP-SWEEP) pass (state 1c).
-5. Tangency and the cone apex: a section tangent to a sphere's seam (S-SP-CY-X),
-   a tool through or near the apex (S-CO-CY-Z), a plane tangent to an
-   elliptical wall (S-PL-EXE) (state 1c).
+   (S-CY-CY-ST) pass since 2026-12-17 (R3), mesh included; the sweep wedges
+   touching along the axis (S-CP-SWEEP) since 2026-12-16 (state 1c).
+5. Tangency and the cone apex: a section tangent to a sphere's seam
+   (S-SP-CY-X), a tool through or near the apex (S-CO-CY-Z), a plane tangent
+   to an elliptical wall (S-PL-EXE): all pass since 2026-12-17 (R3,
+   state 1c).
 6. Extrusion × cylinder / cone / sphere (03, S-EX-CY / CO / SP): a named error
    (state 3).
 7. General `Revolution` surface and the NURBS fallback (01 P-BZ-RV, P-EL-RV; 02)

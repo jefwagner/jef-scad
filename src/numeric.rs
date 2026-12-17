@@ -582,6 +582,29 @@ where
             "numeric SSI: branch seed is outside the face domains".into(),
         ));
     }
+    // A cone's apex that lies on the other surface is a point of the section where
+    // the cone has no normal: the march can't correct onto it, so a branch that
+    // reaches it ends there (a vertex of the cone's faces), as at a face boundary.
+    let apex = apex_on_other(&surface_a, &surface_b, scale);
+    let finish_at_apex = |mut nodes: Vec<NumericNode>, s: f64, p: Point3, dir: Point3| {
+        let a = apex.expect("apex");
+        nodes.push(NumericNode {
+            t: s + p.distance(a),
+            point: a,
+        });
+        BranchTrace {
+            curve: NumericCurve {
+                surface_a,
+                surface_b,
+                seed,
+                closed: false,
+                nodes,
+            },
+            stop: MarchStop::Boundary,
+            tangent: (a - p).normalize().unwrap_or(dir),
+            cross: 1.0,
+        }
+    };
     let mut nodes = vec![NumericNode { t: 0.0, point: p }];
     let mut s = 0.0;
     let mut last_dir: Option<Point3> = seed_dir.normalize();
@@ -621,6 +644,12 @@ where
             dir = -dir;
         }
         last_dir = Some(dir);
+        if let Some(a) = apex
+            && p.distance(a) <= 1.5 * current_step
+            && dir.dot(a - p) > 0.0
+        {
+            return Ok(finish_at_apex(nodes, s, p, dir));
+        }
 
         let near_singular = cross_len < adapt_threshold;
         let slope = match prev_cross {
@@ -640,6 +669,9 @@ where
         let (next, next_cross) = loop {
             let mut candidate = p + dir * trial_step;
             if let Err(err) = correct(&surface_a, &surface_b, &mut candidate, eps, tol) {
+                if apex.is_some_and(|a| p.distance(a) <= 3.0 * step) {
+                    return Ok(finish_at_apex(nodes, s, p, dir));
+                }
                 if near_singular {
                     return Ok(BranchTrace {
                         curve: NumericCurve {
@@ -765,6 +797,21 @@ where
         "numeric SSI: branch march reached its step limit".into(),
     ))
 }
+
+/// The apex of a cone among the two surfaces when it lies on the other one (within
+/// `1e-9` of the march's length scale): a point of their section.
+fn apex_on_other(a: &Surface, b: &Surface, scale: f64) -> Option<Point3> {
+    let on = |s: &Surface, p: Point3| {
+        signed_distance(s, p).is_some_and(|d| d.abs() <= APEX_ON_SURFACE_REL * scale)
+    };
+    match (a, b) {
+        (Surface::Cone(c), other) | (other, Surface::Cone(c)) if on(other, c.apex) => Some(c.apex),
+        _ => None,
+    }
+}
+
+/// Relative distance within which a cone's apex counts as lying on the other surface.
+const APEX_ON_SURFACE_REL: f64 = 1e-9;
 
 fn correct(
     surface_a: &Surface,

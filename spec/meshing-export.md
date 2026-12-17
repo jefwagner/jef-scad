@@ -276,6 +276,11 @@ Conventions that matter and were checked by an independent reader (`tests/step_r
   `ORIENTED_CLOSED_SHELL(.F.)`, as `BREP_WITH_VOIDS` requires.
 - Degenerate (zero-length) edges, a sphere pole or a cone apex, are not written: the loop closes at the
   shared vertex. A loop with nothing else is a `VERTEX_LOOP`. A seam is one edge used twice in one loop.
+- Distinct vertices of one solid at the same position (where a result touches itself, one vertex per
+  fan, `boolean-ops.md` §7.5) are written as one `VERTEX_POINT`. A reader heals a wire that passes a
+  point twice through two vertices by merging them, and only in the faces whose wires it heals: OCP
+  then leaves an edge outside that face on the old vertex and the wire next to it open (R3,
+  2026-12-17). Vertices of separate solids are never merged.
 - Reals always contain a `.`; the numbers are never scaled by `units`.
 - **Declared uncertainty.** The context's `UNCERTAINTY_MEASURE_WITH_UNIT` is the length the kernel
   snaps vertices at, `U = 1e-6 x L` (`tolerance::VERTEX_SNAP_REL`), so every vertex in the file lies
