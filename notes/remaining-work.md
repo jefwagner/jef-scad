@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-17, after the run `agent/2026-12-17-r3-tangency`
+Last updated: 2026-12-17, after the run `agent/2026-12-17-gap1-extrusion`
+(order item 7, gap 1 done: curved extrusion walls against cylinders, cones,
+spheres and each other are marched; all 348 gap-1 clear cells pass, 66 others
+re-pinned on G-6: `notes/unsupervised-2026-12-17-gap1-extrusion.md`); before
+that the same day, after the run `agent/2026-12-17-r3-tangency`
 (order item 6, R3 done: tangent contacts are section edges, R2's kind 4
 split along the tangent line, a section ends at a cone's apex, the two
 extreme-scale failures fixed; the 8 R3 grid cells pass:
@@ -35,10 +39,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-17, after the run `agent/2026-12-17-r3-tangency`): `cargo test`
-251 passed / 2 ignored; `pytest` 2911 passed, 34 skipped, 59 xfailed, 0 failed
-(~7 min; the two new skips are `test_boolean_errors` cases whose known-failing
-input now works); `pytest -m grid` 5825 passed, 2563 xfailed (~6 min).
+Baseline (2026-12-17, after the run `agent/2026-12-17-gap1-extrusion`): `cargo test`
+252 passed / 2 ignored; `pytest` 2981 passed, 34 skipped, 47 xfailed, 0 failed
+(~8 min; the two skips in `test_boolean_errors` stay, `backlog.md`);
+`pytest -m grid` 6327 passed, 2061 xfailed (~7 min).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -115,15 +119,16 @@ Requirements:
   cone apex, the 8 grid cells, and the two extreme-scale cases). The
   "≥95% of other placements" figure is reported, not gated on (decision 8
   of its goal): 53.3%, 78.7% without the gap cells, and what's left waits on
-  the gaps and G-6/G-7.
+  the gaps and G-6/G-7. After gap 1 (2026-12-17): 57.5%, and 78.0% without the
+  gap cells (66 gap-1 cells now wait on G-6, so they count).
 - **R4. Done** (run `agent/2026-12-15-geometry-grid`; Completed) — required coincident cases, union and A−B, 100%, each also
   under an oblique rotation and a mirror: planar (same size, contained,
   offset, flush); cylindrical (equal-radius peg in hole, partial coaxial
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-16): clear overlaps in the matrix 1028 of 1956 pass (1028 of
-  1052 without the gap cells), other placements 53.0%; every failure is
+  Today (2026-12-17, after gap 1): clear overlaps in the matrix 1380 of 1956
+  pass (1380 of 1404 without the gap cells), other placements 57.5%; every failure is
   pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
@@ -157,9 +162,9 @@ control, in the Suggested order below.
 Decided in control, 2026-12-15 (decision 8). The gaps are control's numbering;
 each names the order item that does it.
 
-- **Gap 1, in** (order item 7): curved extrusion walls (arc, elliptical,
-  quadratic, cubic) against cylinders, cones and spheres, and extrusions whose
-  directions cross. Extrusion × torus stays a named error.
+- **Gap 1, done** (order item 7, Completed below): curved extrusion walls (arc,
+  elliptical, quadratic, cubic) against cylinders, cones and spheres, and
+  extrusions whose directions cross. Extrusion × torus stays a named error.
 - **Gap 2, in** (order item 8): a torus against a tilted plane. A torus against
   a non-coaxial cylinder, cone, sphere or torus stays a named error.
 - **Gap 3, out** (after the beta): quadratic and cubic revolves (the general
@@ -215,10 +220,11 @@ release, above); items marked **[beta]** are needed for it.
    (3 scales), the tangent-ellipse and torus-equator xfails, kind 4 and the
    two extreme-scale xfails (state 1c) pass; so do the 8 grid cells pinned
    on R3, whose lines are deleted.
-7. **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
-   (arc, elliptical, quadratic, cubic), and extrusions whose directions cross:
-   named errors today (state 3).
-   Grid: 564 cells pinned on gap 1, 348 of them clear overlaps.
+7. **Done, 2026-12-17** (run `agent/2026-12-17-gap1-extrusion`; Completed) —
+   **[beta: gap 1]** **Extrusion × cylinder / cone / sphere** for curved walls
+   (arc, elliptical, quadratic, cubic), and extrusions whose directions cross.
+   Grid: of the 564 cells pinned on gap 1, all 348 clear overlaps pass and 150
+   of the 216 others; 66 are re-pinned on G-6.
 8. **[beta: gap 2]** **A torus against a tilted plane** (may become the last
    step of 7).
    Grid: 88 cells pinned on gap 2, 64 of them clear overlaps.
@@ -235,11 +241,11 @@ release, above); items marked **[beta]** are needed for it.
 
 Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
 grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
-release. G-6 (454 other-placement cells) and G-7 (42) are placed once the
-gap goals land. The grid (`notes/grid-2026-12.md`, regenerated 2026-12-16):
-clear overlaps in the matrix pass 1028 of 1956, and 1028 of 1052 without the
-gap cells; the other 24 are G-5. The beta's 100% bar for clear overlaps
-needs G-5 and gaps 1, 2 and 4.
+release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
+are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
+regenerated 2026-12-17 after gap 1): clear overlaps in the matrix pass 1380 of
+1956, and 1380 of 1404 without the gap cells; the other 24 are G-5. The beta's
+100% bar for clear overlaps needs G-5 and gaps 2 and 4.
 
 After the beta, not ordered:
 
@@ -288,14 +294,12 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 ### Booleans: surface–surface intersections (track 4)
 
-- **Open — extrusion × cylinder / cone / sphere:** "boolean: unsupported surface
-  pair" for curved glyph walls and elliptical walls alike (state 3;
-  `notes/probes-2026-12/ssi_probe.py`,
-  `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`). In the beta:
-  gap 1, order item 7.
-- **Partial — extrusion × extrusion (non-planar):** parallel walls of any profile
-  work (Completed); walls whose directions cross are still an "unsupported
-  surface pair". In the beta: gap 1, order item 7.
+- **Done — extrusion × cylinder / cone / sphere** (gap 1, 2026-12-17,
+  Completed): curved walls of every profile kind are marched. Extrusion ×
+  torus stays a named error (`test_gap1_extrusion.py`,
+  `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error`).
+- **Done — extrusion × extrusion (non-planar):** parallel walls of any profile
+  work, and walls whose directions cross are marched (gap 1, 2026-12-17).
 - **Partial — curved × curved (numeric):** everyday positions pass at three
   scales; a section tangent to a sphere's seam and a tool beside the apex
   pass since 2026-12-16, a tool through the apex since 2026-12-17. Left:
@@ -347,6 +351,19 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-17-gap1-extrusion` (2026-12-17), with evidence
+(`notes/unsupervised-2026-12-17-gap1-extrusion.md`, `tests/test_gap1_extrusion.py`):
+
+- **Gap 1, curved extrusion walls (order item 7):** arc, elliptical, quadratic
+  and cubic walls against cylinders, cones and spheres, and any two curved walls
+  whose directions cross, are traced by the marcher, which measures a wall by the
+  closest point on its profile's unbounded curve. With it: rulings ending on a
+  curved boundary are refined onto it; a marched branch's end moves to the exact
+  boundary crossing; short pieces of section are seeded; a closed loop isn't
+  traced twice; and the mesher doesn't wrap a wall's `u`. All 348 gap-1 clear
+  cells pass, 150 of the 216 others, and 66 are re-pinned on G-6 (5825 → 6327,
+  with 4 gap-4 cells that pass too); none regress; 58 regression cases.
 
 Landed in the run `agent/2026-12-17-r3-tangency` (2026-12-17), with evidence
 (`notes/unsupervised-2026-12-17-r3-tangency.md`, `tests/test_r3_tangency.py`):

@@ -11,15 +11,16 @@ Types: PL plane, WL line-profile extrusion wall (treated as PL via
 |  | PL/WL | EX (quad/cubic) | EX (arc) | CY | CO | SP |
 |---|---|---|---|---|---|---|
 | **PL/WL** | line, A ✅ | profile image, A ✅ | ellipse / circle arc, A ✅ (state 6) | see below | see below | see below |
-| **EX (quad/cubic)** | — | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ❌ | ❌ |
-| **EX (arc)** | — | — | ∥ rulings, A ✅; crossing ❌ | ∥ rulings, A ✅; crossing ❌ | ❌ | ❌ |
+| **EX (quad/cubic)** | — | ∥ rulings, A ✅; crossing N ✅ | ∥ rulings, A ✅; crossing N ✅ | ∥ rulings, A ✅; crossing N ✅ | N ✅ | N ✅ |
+| **EX (arc)** | — | — | ∥ rulings, A ✅; crossing N ✅ | ∥ rulings, A ✅; crossing N ✅ | N ✅ | N ✅ |
 | **CY** | — | — | — | N 🟡 | N 🟡 | N 🟡 |
 | **CO** | — | — | — | — | N 🟡 | N 🟡 |
 | **SP** | — | — | — | — | — | N 🟡 |
 
 "∥" is a pair with parallel ruling directions (S-EX-EX-RULED, below); a pair
-whose directions cross is still ❌. Cells with ❌ in the EX rows fall through to
-`unsupported("boolean: unsupported surface pair")` (or the arc-profile error).
+whose directions cross is marched (N), since gap 1 (2026-12-17). An EX wall
+against a torus still falls through to `unsupported("boolean: unsupported
+surface pair")` (R6: out of the beta's matrix).
 
 ## Plane with each surface
 
@@ -72,11 +73,12 @@ covers S-CY-CY-X, S-SP-CY-X, S-CO-CY-X, S-CY-CY-S).
 
 | ID | Pair | Status |
 |---|---|---|
-| S-EX-EX | extrusion–extrusion (non-planar, incl. arc walls), crossing directions | ❌ unsupported surface pair |
+| S-EX-EX | extrusion–extrusion (non-planar: arc, elliptical, quad, cubic walls), crossing directions | ✅ N (gap 1, 2026-12-17): `numeric_ssi_cuts`, the wall measured by the closest point on its unbounded profile; ×3 scales `test_gap1_extrusion` (every kind × a stadium, quad/cubic × a pillow); grid `ex-*:ex-*:*:cross` all pass |
 | S-EX-EX-RULED | parallel ruled walls: quad/cubic wall against a quad/cubic, line, arc or elliptical wall, a cylinder, or a plane ∋ the direction | rulings through the 2D crossings of the cross-sections (`parallel_ruled_cuts`, `src/section2d.rs`; spec §3.2 "Parallel ruled walls"); tangent = contact; overlapping curved walls a named error | ✅ ×3 scales `test_parallel_ruled_walls` (dome-dome, cubic-dome-dome, dome-cylinder, dome-arc-wall, dome-box; 3 ops; two-glyph tool unions "10", "60", "00", "69"); `section2d` unit tests; the dice xfails d12 oblique, d100 regular and the two-digit tool union (2026-12-13) |
 | S-EX-EX-PAR | elliptic/circular walls with parallel axes | rulings (`parallel_wall_rulings`); equal walls = same surface | ✅ ×3 scales `test_ellipse_pairs` |
 | S-PL-EXE | plane–elliptical wall | exact ellipse via conjugate semi-diameters | ✅ ×3 scales `test_plane_ellipse_extrusion`, tangent-top included since 2026-12-17; `test_r3_tangency::test_box_tangent_to_an_elliptical_wall_along_a_ruling` |
-| S-EX-CY / CO / SP | curved extrusion with an analytic quadric | ❌ unsupported surface pair |
+| S-EX-CY / CO / SP | curved extrusion (arc, elliptical, quad, cubic) with a crossing cylinder, a cone or a sphere | ✅ N (gap 1, 2026-12-17): ×3 scales `test_gap1_extrusion` (4 kinds × 3 surfaces, 4 ops, OCP read-back); grid: all clear cells pass; flush or stacked cells against cones are G-6 (`backlog.md`) |
+| S-EX-TO | curved extrusion with a torus | ❌ named error "unsupported surface pair" (R6), tested: `test_gap1_extrusion::test_a_curved_wall_against_a_torus_is_a_named_error`, `test_ellipse_pairs::test_unsupported_pair_is_a_clear_error` |
 
 ## Missing surface types (rows/columns to add later)
 
