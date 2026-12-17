@@ -193,3 +193,12 @@ Still absolute: `mesher.rs::validate_domain_loops` zero-length test `1e-12`
 Still open: the apex of a cone is one DCEL node but a segment in the uv chart
 (plane-through-apex cuts at 1e3), and the symmetric configurations where a section
 passes through several seam/equator crossings at once.
+
+## R3 tangency run (2026-12-17): tangent sections
+
+No global tolerance changed. Local thresholds of the tangent tests:
+
+| Where | Threshold | Derived from |
+|---|---|---|
+| `boolean.rs` `TANGENT_REL` (plane ∥ cylinder axis, plane ∥ elliptical wall, parallel cylinders) | a gap within `1e-9` of the radius (the larger radius; the ellipse's larger semi-axis) | the same relative test that used to return "tangent: no cut" (`r - |d| <= 1e-9 r`, `(|dd| - r) <= 1e-9 scale`, `1e-9 max(r1, r2)` for parallel cylinders); dimensionless, so scale-invariant |
+| `boolean.rs` `attach_boundary_edges_on_conic` | an edge lies on the section circle when 5 samples are within the vertex snap | the snap (`VERTEX_SNAP_REL` of the scene), unchanged |

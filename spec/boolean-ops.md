@@ -265,6 +265,31 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
 | NURBS × anything | 3 | `Numeric` |
 
+**Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a
+straight ruling, the ruling is a section edge like any other: clipped to both
+faces and added as a line cut, so that both faces get the contact as an edge.
+The cases: a plane parallel to a cylinder's axis at distance `r` (a plane face or
+a flat wall), a plane parallel to an elliptical wall's direction touching its
+ellipse, and two cylinders with parallel axes whose circles touch, externally or
+one inside the other. Tangency is decided relative to the radius (the larger
+radius, or the ellipse's larger semi-axis): a gap within `1e-9` of it
+(`TANGENT_REL`, the threshold the "tangent plane touches" test already used).
+Without the edge a face's classification sample can land on the contact (the
+middle of a half cylinder's `u` range is its crown) and read `Inside`; with it,
+the pieces either side are classified separately, and at reassembly the edge is
+paired by §7.5. Where the contact is in the interior of the other face too (a
+crown line on a flat back), the cut doesn't divide that face: it is dropped from
+its arrangement as a dangling edge, and only the face it divides keeps it.
+
+*Sections along an existing edge.* A coaxial section circle that runs along a
+boundary edge of one face is not strictly inside that face, so clipping finds no
+interval for it (a cone through a torus's equator circle, which is the edge
+between the torus's two faces; the corner circle of a half torus on a tube, lying
+on another cylinder of the tube's radius). The face's own edges along the circle
+are attached as cuts to the other face wherever their midpoint is strictly
+inside it: the other face is cut along the existing edge, and no second edge is
+made.
+
 **Exactness of the split result.** A curved face split by an SSI curve keeps
 that curve as the new edge: no polyline edge may be created from an analytic
 SSI. Where a pcurve has no authored form (the cylinder-side sinusoid above) only

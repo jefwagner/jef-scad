@@ -51,8 +51,49 @@ def half_cylinders_back_to_back():
     return a, b
 
 
-@pytest.mark.xfail(reason="R3: open result: edge has 1 coedges (a tangent contact)", strict=True)
 @pytest.mark.parametrize("op,solids,volume", [("union", 2, PI), ("difference", 1, PI / 2)])
 def test_half_cylinders_back_to_back_touch_along_a_ruling(op, solids, volume, tmp_path):
     a, b = half_cylinders_back_to_back()
     check(getattr(js, op)(a, b), solids, volume, tmp_path)
+
+
+def elliptical_extrusion():
+    """An elliptical wall (semi-axes 1.5 and 0.8), z 0..1, built from two arcs."""
+    p = (
+        js.Path2D()
+        .start_contour(1.5, 0.0)
+        .ellipse_arc_to(0, 0, 1.5, 0.8, 0.0, 0, PI)
+        .ellipse_arc_to(0, 0, 1.5, 0.8, 0.0, PI, 2 * PI)
+        .close()
+        .finish()
+    )
+    return js.extrude(p, 1.0)
+
+
+@pytest.mark.parametrize("op,solids,volume", [("difference", 1, 1.2 * PI), ("union", 2, 1.2 * PI + 24.0)])
+def test_box_tangent_to_an_elliptical_wall_along_a_ruling(op, solids, volume, tmp_path):
+    """A box whose face y = 0.8 touches the wall along the ruling x = 0 (the minimal
+    form of test_plane_ellipse_extrusion's ell-tangent-top)."""
+    tool = box(-3, 3, 0.8, 2.8, -0.5, 1.5)
+    check(getattr(js, op)(elliptical_extrusion(), tool), solids, volume, tmp_path)
+
+
+# ---- a section along an existing edge of one face
+
+
+def half_torus_on_a_tube():
+    """The grid's rv-arc-off: a half disc right of r = 0.3 (radius 0.2), revolved."""
+    d = js.Path2D().start_contour(0.3, -0.2).arc_to(0.3, 0.0, 0.2, -PI / 2, PI / 2).close().finish()
+    return js.revolve(d)
+
+
+def test_cylinder_on_a_half_torus_tube_along_its_corner_circle(tmp_path):
+    """A cylinder of the tube's radius (z 0.1..1) in the hole of a half torus on a tube: their
+    walls coincide for z 0.1..0.2, and the torus's top corner circle (r 0.3, z 0.2)
+    lies on the cylinder, tangent to it. The section there is the torus face's own
+    edge; the cylinder's wall is cut along it (the minimal form of the grid's R3
+    cells, two such tori at equal radii)."""
+    torus = 2 * PI * (0.3 + 4 * 0.2 / (3 * PI)) * (PI * 0.2**2 / 2)
+    cylinder = PI * 0.3**2 * 0.9
+    node = js.union(half_torus_on_a_tube(), cyl(0.3, 0.1, 1.0))
+    check(node, 1, torus + cylinder, tmp_path)

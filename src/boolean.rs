@@ -1808,10 +1808,24 @@ fn plane_ellipse_wall_cuts(
     let dd = n.dot(plane.p0) - n.dot(c3);
     let r = pa.hypot(pb);
     let scale = e.rx.max(e.ry);
-    if r <= 1e-12 * scale || (dd.abs() - r).abs() <= 1e-9 * scale || dd.abs() > r {
+    if r <= 1e-12 * scale {
         return Ok(());
     }
     let phi = pb.atan2(pa);
+    if (dd.abs() - r).abs() <= TANGENT_REL * scale {
+        // Tangent: the plane touches the wall along the ruling where `cos(t - phi)`
+        // is the sign of `dd`, a section edge.
+        let t = if dd > 0.0 {
+            phi
+        } else {
+            phi + std::f64::consts::PI
+        };
+        let origin = c3 + a3 * t.cos() + b3 * t.sin();
+        return tangent_ruling_cut(ctx, fp, fe, origin, ext.dir, snap, cuts);
+    }
+    if dd.abs() > r {
+        return Ok(());
+    }
     let delta = (dd / r).acos();
     let scene = ctx
         .face_bbox(fp)
@@ -2561,6 +2575,18 @@ fn parallel_plane_cylinder_cuts(
     if matches!(plane_surface, Surface::Extrusion(_)) {
         return plane_cylinder_rulings(ctx, fp, fc, plane, cyl, snap, cuts);
     }
+    let d = plane.normal().dot(cyl.p0 - plane.p0);
+    if (cyl.radius - d.abs()).abs() <= TANGENT_REL * cyl.radius {
+        return tangent_ruling_cut(
+            ctx,
+            fp,
+            fc,
+            cyl.p0 - plane.normal() * d,
+            cyl.axis,
+            snap,
+            cuts,
+        );
+    }
     let surf_cyl = *ctx.surface(ctx.face(fc).surface);
     numeric_ssi_cuts(ctx, fp, fc, plane_surface, &surf_cyl, snap, cuts)
 }
@@ -2917,7 +2943,16 @@ fn sphere_sphere_cuts(
             breaks.extend(sphere_boundary_params(circle, sph));
         }
     }
-    for (t0, t1) in clip_ellipse_to_faces_with(ctx, fa, fb, circle, &tol, &breaks) {
+    let ivs = clip_ellipse_to_faces_with(ctx, fa, fb, circle, &tol, &breaks);
+    if ivs.is_empty() {
+        // The section may run along a boundary edge of one face (a cone through a
+        // torus's equator circle): not strictly inside that face, so not clipped,
+        // but it still cuts the other face along the existing edge.
+        attach_boundary_edges_on_conic(ctx, fa, fb, circle, snap, cuts)?;
+        attach_boundary_edges_on_conic(ctx, fb, fa, circle, snap, cuts)?;
+        return Ok(());
+    }
+    for (t0, t1) in ivs {
         if t1 - t0 <= 1e-12 {
             continue;
         }
@@ -2940,6 +2975,87 @@ fn sphere_sphere_cuts(
     Ok(())
 }
 
+/// The boundary edges of `f_on` that lie along the conic `section` of the two
+/// faces' surfaces, attached as cuts to `f_other` where they pass strictly inside
+/// it. Such a section is an existing edge of one face; on the other it is a cut
+/// like any other (§3.2, sections along an existing edge).
+fn attach_boundary_edges_on_conic(
+    ctx: &mut Context,
+    f_on: FaceId,
+    f_other: FaceId,
+    section: &Ellipse3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let tol = ctx.tolerance;
+    let on_conic = |p: Point3| section.eval(ellipse_param(section, p)).distance(p) <= snap;
+    let face = ctx.face(f_on).clone();
+    let mut edges: Vec<EdgeId> = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let eid = ctx.coedge(cid).edge;
+            let e = *ctx.edge(eid);
+            if e.v0 == e.v1 || edges.contains(&eid) {
+                continue;
+            }
+            let c = ctx.curve3(e.curve);
+            if (0..=4).all(|k| on_conic(c.eval(e.t0 + (e.t1 - e.t0) * k as f64 / 4.0))) {
+                edges.push(eid);
+            }
+        }
+    }
+    let surf_other = *ctx.surface(ctx.face(f_other).surface);
+    for eid in edges {
+        let e = *ctx.edge(eid);
+        let mid = ctx.curve3(e.curve).eval(0.5 * (e.t0 + e.t1));
+        let inside = project_to_surface(&surf_other, mid).is_some_and(|uv| {
+            crate::brep::point_in_face(ctx, f_other, uv, &tol) == Containment::Inside
+        });
+        if !inside {
+            continue;
+        }
+        let Some(curve) = edge_ssi_curve(ctx, eid) else {
+            continue;
+        };
+        attach_existing_edge(ctx, [f_on, f_other], eid, &curve, snap, cuts)?;
+    }
+    Ok(())
+}
+
+/// Relative gap below which two surfaces count as tangent along a curve (a plane at
+/// distance `r` from a cylinder's axis, two conics touching): `1e-9` of the radius.
+/// The same threshold as the existing "tangent planes touch" test.
+const TANGENT_REL: f64 = 1e-9;
+
+/// A tangent contact along the straight line through `origin` along `dir` is a
+/// real section edge (§3.2, tangent sections): clipped to both faces and added as
+/// a line cut, so that both faces get the contact as an edge.
+fn tangent_ruling_cut(
+    ctx: &mut Context,
+    fa: FaceId,
+    fb: FaceId,
+    origin: Point3,
+    dir: Point3,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let scene = ctx
+        .face_bbox(fa)
+        .union(&ctx.face_bbox(fb))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    let tol = ctx.tolerance;
+    for (ta, tb) in clip_line_to_faces(ctx, fa, fb, origin, dir, scene, &tol) {
+        let p0 = origin + dir * ta;
+        let p1 = origin + dir * tb;
+        if p0.distance(p1) <= snap * 1e-3 {
+            continue;
+        }
+        add_cut_segment(ctx, fa, fb, p0, p1, snap, &tol, cuts)?;
+    }
+    Ok(())
+}
+
 /// Plane parallel to a cylinder's axis: zero, one (tangent) or two straight
 /// rulings, each clipped to both face domains and added as a line cut.
 fn plane_cylinder_rulings(
@@ -2955,10 +3071,13 @@ fn plane_cylinder_rulings(
     let d = n.dot(cyl.p0 - plane.p0);
     let r = cyl.radius;
     let gap = r * r - d * d;
-    // Tangent (or missing) planes touch along at most a line: no cut. "Tangent"
-    // is relative to the radius; r*r - d*d cancels catastrophically near
-    // tangency, so compare the distance itself.
-    if r - d.abs() <= 1e-9 * r || gap <= 0.0 {
+    // A tangent plane touches along one ruling, which is a section edge; a plane
+    // farther away misses. "Tangent" is relative to the radius; r*r - d*d cancels
+    // catastrophically near tangency, so compare the distance itself.
+    if (r - d.abs()).abs() <= TANGENT_REL * r {
+        return tangent_ruling_cut(ctx, fp, fc, cyl.p0 - n * d, cyl.axis, snap, cuts);
+    }
+    if gap <= 0.0 {
         return Ok(());
     }
     let Some(w) = cyl.axis.cross(n).normalize() else {

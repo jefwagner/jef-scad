@@ -198,3 +198,26 @@ Keep this file current if the spec changes before the run.
   mesh; or split the two walls along their line of tangency (tangent
   surface intersection, R3), which makes it kind 2, whose figure-eight loop
   meshes. Spec: §7.5, "Loops that touch"; `meshing-export.md` §4.1.
+- **Tangent sections are real edges (2026-12-17, run
+  `agent/2026-12-17-r3-tangency`, R3 decision 3).** Where a plane is tangent
+  to a cylinder or an elliptical wall along a ruling, the ruling is a line cut
+  in both faces, found from the same distance test that used to return "no
+  cut" (`|d| - r` within `1e-9 r`). The no-cut answer was wrong in a way that
+  only showed by chance: a face's classification sample is the middle of its
+  `u` range, which for a half cylinder is the crown, so a box tangent at
+  90° or 270° put the sample exactly on the contact and read `Inside`
+  ("edge has 1 coedges"), while every other angle passed. With the edge the
+  wall is two faces either side of the contact and each samples away from
+  it. Where the contact is interior to the flat face (a box face larger than
+  the wall), the cut makes a zero-area cycle there and is dropped; where it
+  spans the face (a half cylinder's flat back) it divides it, and the edge is
+  paired at reassembly by §7.5. Spec: `boolean-ops.md` §3.2, "Tangent
+  sections".
+- **A coaxial section along an existing edge cuts the other face with that
+  edge (2026-12-17, same run).** A section circle that is a boundary edge of
+  one face (a torus's equator between its two faces, a half torus's corner
+  circle) is never strictly inside that face, so the clip finds no interval
+  and the other face went uncut. The face's own edges along the circle are now
+  attached to the other face as cuts where their midpoints are strictly inside
+  it, reusing the edge (`attach_existing_edge`), so no second edge exists at
+  the same place. Spec: §3.2, "Sections along an existing edge".
