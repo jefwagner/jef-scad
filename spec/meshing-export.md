@@ -155,7 +155,10 @@ normal to the boundary). If a triangle’s interior deviates more than
    sides are taken); where the clipping can only finish on one, it is retried from up
    to 64 other starting vertices, and the first result that needs none is kept (gap 2:
    the lune between two Villarceau branches is bounded by the same section edges in
-   the plane face and the torus face).
+   the plane face and the torus face). Every edge of every face's triangles is
+   recorded as used, whichever path made them (the patch grid, a ruled or strip
+   wall, or ear clipping and refinement): a strip's diagonal across a half torus's
+   cylinder wall ended on the torus face's boundary too.
 2. Refine by **longest-edge bisection in uv**:
    - For each triangle, compute the midpoint of its longest edge in uv.
    - Evaluate the surface at the midpoint. Compute the distance from the 3D

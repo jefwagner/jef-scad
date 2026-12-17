@@ -389,3 +389,10 @@ Keep this file current if the spec changes before the run.
     edges in the plane face and the torus face; the torus face's index-order
     fan left one quad whose only ear closed the plane's diagonal ("mesh edge has
     more than two incident faces", in 3 of the 8 Villarceau ops at every scale).
+- **Every face's mesh edges are used (2026-12-17, gap-2 run, Step 3).** The
+  grid reads each cell's STEP file back but doesn't mesh it; meshing the 88
+  gap-2 cells found 4 (`box:rv-arc-off:a-b:{cross,overlap}:{none,rotate}`)
+  that failed: the half torus's cylinder wall is meshed as a strip, whose
+  diagonals were never recorded, and the torus face's ear clip took one.
+  Every triangle edge is now recorded (`meshing-export.md` §4.3 step 1);
+  `test_gap2_torus_plane::test_gap2_grid_cell_meshes` meshes 32 such cells.

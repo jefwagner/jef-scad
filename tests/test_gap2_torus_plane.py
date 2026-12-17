@@ -290,3 +290,30 @@ def test_special_plane_against_a_torus(name, side, op, s, tmp_path):
         assert abs(volume) <= 1e-9 * v_solid
         return
     check(node, solids, volume, s, v_solid, tmp_path)
+
+
+# The grid reads each cell's STEP file back but doesn't mesh it. A box minus a half
+# torus (`rv-arc-off`, whose inner wall is a cylinder meshed as a strip) failed to
+# mesh: the torus face's ear clipping took the strip's diagonal across the cylinder
+# ("mesh edge has more than two incident faces").
+GRID_MESH_CELLS = [
+    f"box:{b}:{op}:{p}:{t}"
+    for b in ("torus", "rv-arc-off")
+    for op in OPS
+    for p in ("cross", "overlap")
+    for t in ("none", "rotate")
+]
+
+
+@pytest.mark.parametrize("cell", GRID_MESH_CELLS)
+def test_gap2_grid_cell_meshes(cell):
+    import grid_cells as G
+
+    a, b, op, placement, transform = cell.split(":")
+    A, B = G.SHAPES[a], G.SHAPES[b]
+    f = G.TRANSFORMS[transform][0]
+    node = apply(op, f(A.build()), f(G.place(A, B, placement, B.build())))
+    if node.num_solids() == 0:
+        return
+    mesh = node.mesh()
+    assert mesh.is_watertight() and mesh.is_manifold()

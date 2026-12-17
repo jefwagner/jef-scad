@@ -445,6 +445,15 @@ impl<'a> MeshBuilder<'a> {
         );
         let mut added_faces = Vec::with_capacity(tris.len());
         for tri in tris {
+            // Every chord a face's triangles take is one another face on the same
+            // vertices must not take again; the patch grid, ruled and strip paths
+            // don't ear clip, so record theirs here (gap 2: a half torus's cylinder
+            // wall's strip diagonal ended on the torus face's boundary too).
+            for k in 0..3 {
+                let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                self.used_diagonals
+                    .insert(if a < b { (a, b) } else { (b, a) });
+            }
             let uvs = [
                 uv_by_vertex.get(&tri[0]).copied(),
                 uv_by_vertex.get(&tri[1]).copied(),
