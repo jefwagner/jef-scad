@@ -2662,13 +2662,7 @@ fn marched_wall(surface: &Surface) -> bool {
     matches!(surface, Surface::Extrusion(e) if !matches!(e.profile, Profile2::Line(_)))
 }
 
-/// A wall of a circular or elliptic cylinder swept from a conic profile: an arc or
-/// elliptical extrusion wall (a stretched cylinder is one).
-fn conic_extrusion_wall(surface: &Surface) -> bool {
-    matches!(surface, Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_) | Profile2::Ellipse(_)))
-}
-
-/// A curved extrusion wall against a cylinder, cone or sphere, or two conic walls
+/// A curved extrusion wall against a cylinder, cone or sphere, or two curved walls
 /// whose directions cross: traced by the numeric march (`numeric_ssi_cuts`).
 /// Extrusion × torus stays a named error.
 fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
@@ -2680,8 +2674,7 @@ fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
     };
     (marched_wall(a) && quadric(b))
         || (marched_wall(b) && quadric(a))
-        || (conic_extrusion_wall(a) && marched_wall(b))
-        || (marched_wall(a) && conic_extrusion_wall(b))
+        || (marched_wall(a) && marched_wall(b))
 }
 
 fn conic_wall_of(surface: &Surface) -> Option<(Point3, ConicAxes, Point3)> {
@@ -4636,10 +4629,28 @@ fn numeric_ssi_cuts(
         .max(crate::tolerance::MIN_SCALE);
     let step = 0.004 * scale;
     let mut covered: Vec<Point3> = Vec::new();
+    // The traced curves as polylines: a seed on a curve already traced can lie
+    // more than a step from its nodes, where the march took longer steps (gap 1:
+    // a small closed loop of two near-tangent Bézier walls was traced twice).
+    let mut traced: Vec<Vec<Point3>> = Vec::new();
+    let on_traced = |traced: &[Vec<Point3>], q: Point3| {
+        traced.iter().any(|poly| {
+            poly.windows(2).any(|w| {
+                let d = w[1] - w[0];
+                let len2 = d.dot(d);
+                let t = if len2 > 0.0 {
+                    ((q - w[0]).dot(d) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (w[0] + d * t).distance(q) <= step * 0.5
+            })
+        })
+    };
     let mut segments: Vec<(crate::numeric::NumericCurve, bool)> = Vec::new();
     let mut march_failed = false;
     for (seed, dir) in seeds {
-        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) {
+        if covered.iter().any(|p| p.distance(seed) <= step * 0.75) || on_traced(&traced, seed) {
             continue;
         }
         let covered_by_edge = ctx.edges().any(|(id, e)| {
@@ -4661,6 +4672,13 @@ fn numeric_ssi_cuts(
         for n in &curve.nodes {
             covered.push(n.point);
         }
+        let mut poly: Vec<Point3> = curve.nodes.iter().map(|n| n.point).collect();
+        if curve.closed
+            && let Some(&first) = poly.first()
+        {
+            poly.push(first);
+        }
+        traced.push(poly);
         let clipped = clip_numeric_to_pair(ctx, fa, fb, surf_a, surf_b, &curve, step);
         segments.extend(clipped);
     }

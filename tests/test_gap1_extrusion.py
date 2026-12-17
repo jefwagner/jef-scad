@@ -115,35 +115,39 @@ def sphere():
     return js.sphere(0.45).translate(0.75, 0.1, 0.6), 4.0 / 3.0 * PI * 0.45**3
 
 
-def crossing(kind):
-    """The stadium extruded along x (from -1.2 to 1.2), centred on (y, z) = (0.1, 0.5)
-    and shrunk to half size in its own plane: its arc walls cross the other's walls."""
-    path = stadium()
+def crossing(tool):
+    """A tool profile (the stadium, or the pillow) extruded along x (from -1.2 to 1.2),
+    centred on (y, z) = (0.13, 0.5) and shrunk to half size in its own plane: its
+    curved walls cross the other's walls. At y = 0.1 the pillow's corner line touched
+    the pillow wall's apex (y = 0.5) and the stadium's bottom (y = -0.35) left a
+    sliver under the wavy wall's bump (y = -0.342); at 0.15 the stadium's flat faces
+    ended on the plane of its straight wall (y = 0.4). Every contact is now 0.02 clear."""
+    path = PROFILES[tool]()
     node = (
         js.extrude(path, 2.4)
         .scale(0.5, 0.5, 1.0)
         .rotate_y(PI / 2)
         .rotate_x(PI / 2)
-        .translate(-1.2, 0.1, 0.5)
+        .translate(-1.2, 0.13, 0.5)
     )
     return node, 0.25 * outline_area(path) * 2.4
 
 
 OTHERS = {"cylinder": cylinder_x, "cone": cone_x, "sphere": sphere}
 
-# The wall kinds done so far, in the goal's order (arc, elliptical, quad, cubic), and
-# those whose crossing case is done.
+# The wall kinds, in the goal's order (arc, elliptical, quad, cubic). Each crosses a
+# stadium (arc and line walls); the Bézier kinds also cross a pillow (quadratic walls).
 WALL_KINDS = ("arc", "elliptical", "quad", "cubic")
-CROSSING_KINDS = ("arc", "elliptical")
 
 CASES = {f"{kind}-wall-x-{other}": (kind, OTHERS[other]) for kind in WALL_KINDS for other in OTHERS}
-CASES.update({f"{kind}-wall-x-crossing-stadium": (kind, None) for kind in CROSSING_KINDS})
+CASES.update({f"{kind}-wall-x-crossing-stadium": (kind, "arc") for kind in WALL_KINDS})
+CASES.update({f"{kind}-wall-x-crossing-pillow": (kind, "quad") for kind in ("quad", "cubic")})
 
 
 def operands(name):
     kind, other = CASES[name]
     a, va = extrusion(kind)
-    b, vb = other() if other is not None else crossing(kind)
+    b, vb = crossing(other) if isinstance(other, str) else other()
     return a, va, b, vb
 
 

@@ -330,3 +330,13 @@ Keep this file current if the spec changes before the run.
   0.004 long between a sphere's split edge and a cap. No new tolerance: the reach
   (2e-3 of the scale, or a Bézier chord's sag) is `refine_curve_to_boundary`'s, and
   the step is the march's.
+- **Any two curved walls crossing are marched (2026-12-17, same run, Step 4).**
+  The last gap-1 pairs: two quadratic or cubic walls whose directions cross. The
+  grid's pillow against the wavy extrusion meets in a small closed loop (the
+  wavy wall's least x, 0.4667, just inside the pillow's apex at 0.475), and the
+  loop was traced twice: a second seed on it lay more than 0.75 step from every
+  node. A seed within half a step of a traced curve's *polyline* is now covered.
+  Line walls are planes and needed nothing. The regression test's crossing tool
+  moved from y = 0.1 to 0.13: at 0.1 it touched the pillow's apex and left a
+  sliver under the wavy bump (whose mesh the mesher can't make: see backlog
+  "Two-face slivers"), cases this test didn't set out to cover.
