@@ -544,6 +544,11 @@ fn boolean_core(
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
             ) {
                 numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+            } else if curved_wall_pair(&surf_a, &surf_b) {
+                // Gap 1: a curved extrusion wall against a cylinder, cone or sphere
+                // (spec §3.2, "Curved extrusion walls"). Parallel walls were taken
+                // above; the marcher measures the wall in its cross-section.
+                numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else {
                 return unsupported("boolean: unsupported surface pair");
             }
@@ -1835,7 +1840,7 @@ fn plane_ellipse_wall_cuts(
     let tol = ctx.tolerance;
     for t in [phi + delta, phi - delta] {
         let origin = c3 + a3 * t.cos() + b3 * t.sin();
-        for (ta, tb) in clip_line_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
+        for (ta, tb) in clip_ruling_to_faces(ctx, fp, fe, origin, ext.dir, scene, &tol) {
             let p0 = origin + ext.dir * ta;
             let p1 = origin + ext.dir * tb;
             if p0.distance(p1) <= snap * 1e-3 {
@@ -2120,6 +2125,35 @@ fn vertices_on_line(
     ts.sort_by(|a, b| a.total_cmp(b));
     ts.dedup_by(|a, b| (*a - *b).abs() <= snap);
     ts
+}
+
+/// `clip_line_to_faces` for a ruling of a curved wall, with each end moved onto
+/// the exact crossing with a curved boundary edge near it (`refine_curve_to_boundary`).
+/// The clip bisects on point-in-face, which tests a circular boundary as a polygon,
+/// so an end there sits up to the polygon's sagitta off the circle (2e-4 on a puck's
+/// rim of radius 0.5); the section that a marcher or a conic gives through the same
+/// point is exact, and the two would never share a vertex (gap 1, 2026-12-17).
+fn clip_ruling_to_faces(
+    ctx: &Context,
+    fa: FaceId,
+    fb: FaceId,
+    origin: Point3,
+    dir: Point3,
+    scene_scale: f64,
+    tol: &Tolerance,
+) -> Vec<(f64, f64)> {
+    let eval = |t: f64| origin + dir * t;
+    let deriv = |_t: f64| dir;
+    clip_line_to_faces(ctx, fa, fb, origin, dir, scene_scale, tol)
+        .into_iter()
+        .map(|(ta, tb)| {
+            let span = (tb - ta).abs();
+            let refine = |t: f64| {
+                refine_curve_to_boundary(ctx, &eval, &deriv, t, [fa, fb], scene_scale, 0.05 * span)
+            };
+            (refine(ta), refine(tb))
+        })
+        .collect()
 }
 
 fn clip_line_to_faces(
@@ -2621,6 +2655,24 @@ fn wall_conic(e: &crate::geom::Extrusion) -> Option<(Point3, [(Point3, f64); 2])
 /// conic): its base conic and extrusion direction.
 type ConicAxes = [(Point3, f64); 2];
 
+/// A curved extrusion wall (gap 1) whose sections the marcher traces: an arc wall
+/// (a piece of a cylinder).
+fn marched_wall(surface: &Surface) -> bool {
+    matches!(surface, Surface::Extrusion(e) if matches!(e.profile, Profile2::Arc(_)))
+}
+
+/// A curved extrusion wall against a cylinder, cone or sphere: traced by the
+/// numeric march (`numeric_ssi_cuts`). Extrusion × torus stays a named error.
+fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
+    let quadric = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        )
+    };
+    (marched_wall(a) && quadric(b)) || (marched_wall(b) && quadric(a))
+}
+
 fn conic_wall_of(surface: &Surface) -> Option<(Point3, ConicAxes, Point3)> {
     match surface {
         Surface::Cylinder(c) => Some((
@@ -3113,7 +3165,7 @@ fn plane_cylinder_rulings(
     let tol = ctx.tolerance;
     for sign in [-1.0, 1.0] {
         let origin = centre + w * (sign * offset);
-        for (ta, tb) in clip_line_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
+        for (ta, tb) in clip_ruling_to_faces(ctx, fp, fc, origin, cyl.axis, scene, &tol) {
             let p0 = origin + cyl.axis * ta;
             let p1 = origin + cyl.axis * tb;
             if p0.distance(p1) <= snap * 1e-3 {
@@ -4325,7 +4377,15 @@ fn signed_distance_to(surface: &Surface, p: Point3) -> Option<f64> {
 }
 
 fn face_contains_3d(ctx: &Context, face: FaceId, surface: &Surface, p: Point3) -> bool {
-    let Some(uv) = surface.project_uv(p) else {
+    // A curved wall projects without clamping to its profile's range: a point
+    // past the wall's end must read outside it, not on its end edge (gap 1).
+    let uv = match surface {
+        Surface::Extrusion(e) if !matches!(e.profile, Profile2::Line(_)) => {
+            ProjectSurface::from_surface(surface).and_then(|s| s.project_uv(p))
+        }
+        _ => surface.project_uv(p),
+    };
+    let Some(uv) = uv else {
         return false;
     };
     matches!(
@@ -8556,6 +8616,10 @@ mod tests {
                                 + c.axis * uv.v
                         }
                         ProjectSurface::Torus(t) => Surface::Torus(t).eval(uv.u, uv.v),
+                        ProjectSurface::BezierWall(w) => {
+                            let p2 = w.profile.eval(uv.u);
+                            w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
+                        }
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }

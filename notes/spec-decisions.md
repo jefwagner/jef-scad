@@ -279,3 +279,18 @@ Keep this file current if the spec changes before the run.
   through a sphere, difference) and lists what is untested: other ops, other
   tools, a contact at a pole or where the equator meets the seam. No code
   change. Spec: `boolean-ops.md` §3.2.
+- **Arc walls against cylinders, cones and spheres are marched (2026-12-17,
+  run `agent/2026-12-17-gap1-extrusion`, Step 1).** Gap 1, decided in control
+  (decision 4: exact where it's cheap, numeric otherwise). An arc wall is a piece
+  of a cylinder, and the marcher now measures it as that whole cylinder: the
+  distance and normal of the profile's unbounded curve in the cross-section
+  (`Profile2::closest_unbounded`; for an arc, the circle). So the pair takes the
+  existing numeric quadric section, `numeric_ssi_cuts`, and exports as an
+  `INTERSECTION_CURVE`; parallel axes keep `parallel_wall_rulings`. A marched point
+  is classified against a curved wall without clamping to the profile's range,
+  since a clamped point past the wall's end read as on its end edge. Rulings of a
+  plane against an arc or elliptical wall now end on the exact crossing with a
+  curved boundary (`clip_ruling_to_faces`): a cylinder ending inside a stadium cuts
+  its arc wall with its end disc along a ruling, and the ruling's bisected end sat
+  2e-4 off the disc's rim, where the marched section ends exactly. Spec:
+  `boolean-ops.md` §3.2, "Curved extrusion walls".
