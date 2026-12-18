@@ -1698,7 +1698,27 @@ fn sample_curve(
     let tm = 0.5 * (t0 + t1);
     let pm = curve.eval(tm);
     let chord_mid = p0.lerp(p1, 0.5);
-    let deviation = pm.distance(chord_mid);
+    // The midpoint alone misses an S-shaped piece (a cubic with an inflection):
+    // its midpoint can lie on the chord, with parallel end tangents, while its
+    // quarter points stand off it on either side. Their distance to the chord
+    // counts too; for a convex piece (an arc) it is below the midpoint's, so
+    // those sample as before (G-8, 2026-12-18: a wavy cubic cap's sides were
+    // chords that a section circle inside the true outline crossed).
+    let off_chord = |t: f64| {
+        let p = curve.eval(t);
+        let d = p1 - p0;
+        let len2 = d.dot(d);
+        let s = if len2 > 0.0 {
+            ((p - p0).dot(d) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        p.distance(p0 + d * s)
+    };
+    let deviation = pm
+        .distance(chord_mid)
+        .max(off_chord(t0 + 0.25 * (t1 - t0)))
+        .max(off_chord(t0 + 0.75 * (t1 - t0)));
     let d0 = curve.dt(t0);
     let d1 = curve.dt(t1);
     let angle = match (d0.normalize(), d1.normalize()) {
@@ -2053,6 +2073,21 @@ fn ear_clip(
             return degenerate("ear clipping failed");
         }
         let n = idx.len();
+        // A loop that visits one vertex twice (a figure eight, or a hole's bridge)
+        // leaves, once the region between the visits is clipped, a spike: a vertex
+        // whose neighbours are that one vertex at one uv point, or two copies of it
+        // side by side. Neither bounds any area: drop it without a triangle. An ear
+        // there would repeat the spike's edge, already a side of a triangle (G-8,
+        // 2026-12-18). The uv point matters: a seam's samples carry one mesh id on
+        // both of its sides (u = 0 and 2π), and a pole between them is no spike.
+        let same = |a: usize, b: usize| {
+            let (p, q) = (poly[idx[a % n]], poly[idx[b % n]]);
+            p.1 == q.1 && p.0.distance(q.0) <= near_tol
+        };
+        if let Some(i) = (0..n).find(|&i| same(i, i + 1) || same(i + n - 1, i + 1)) {
+            idx.remove(i);
+            continue;
+        }
         let scan = |forbid_used: bool,
                     avoid_flat: bool,
                     short_only: bool|

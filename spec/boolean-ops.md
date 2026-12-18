@@ -838,6 +838,21 @@ across the touch (the region passes the point twice, through two vertices),
 which the mesher doesn't make: such a face doesn't mesh yet. A figure-eight
 loop whose two visits are in different fans (kind 2) meshes.
 
+*A loop that touches itself* (G-8, 2026-12-18). The same search covers two edges
+of one loop that share no vertex. There both are split through **one** new
+vertex, not two: the loop becomes a figure eight that visits it twice, each
+lobe's corner bounded by one half of each edge, which meshes. Two coincident
+vertices would leave each lobe's corner between two of them, which needs a
+zero-area triangle. The case: a cylinder of radius 0.5 stood on a unit box;
+its bottom circle is inscribed in the box's top square, and the square minus the
+disc is pinched at the tangent points.
+
+*Slits* (G-8, 2026-12-18). An inner loop that runs along each of its edges once
+each way encloses nothing: it is left where a section along an existing edge
+ends inside a face (a prism's flat wall standing on a cap, its bottom edge
+inside the cap's outline). Before the pairing, such a loop is dropped from its
+face, unless another kept face uses one of its edges.
+
 ## 8. Phase 5 — classification
 
 Each candidate face has a parent tag: “on A’s boundary” or “on B’s boundary”.

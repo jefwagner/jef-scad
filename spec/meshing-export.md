@@ -74,7 +74,12 @@ Shared b-rep edges MUST be sampled once and reused by both adjacent faces. Do th
    - start with `t0` and `t1`;
    - subdivide recursively until, for every consecutive pair, the chord deviates
      from the exact curve by <= `linear_deflection` and the tangent angle change
-     is <= `angular_deflection`.
+     is <= `angular_deflection`. The chord's deviation is the larger of the
+     curve's midpoint's distance from the chord's midpoint and its quarter
+     points' distances from the chord: an S-shaped piece (a cubic with an
+     inflection) can have its midpoint on the chord and parallel end tangents,
+     while its quarter points stand off it (G-8, 2026-12-18: a wavy cubic cap's
+     sides were sampled as chords).
    - use the curve’s exact `eval` and `dt`; for `SsiCurve3` use its `eval`.
    - a numeric section edge (`Curve3::Numeric`) gets at least four segments: one
      nearly straight in 3D can still bound a thin region of a curved face, whose
@@ -111,7 +116,12 @@ A planar face is triangulated from its boundary loops:
    polygon. Process holes in decreasing rightmost-x order.
 3. Ear-clip the resulting simple polygon into triangles. Skip ears whose diagonal
    crosses an edge or lies outside the polygon. On failure, return
-   `Degenerate("ear clipping failed")`.
+   `Degenerate("ear clipping failed")`. A loop that visits one vertex twice (a
+   figure eight, or a bridge's two ends) leaves, once the region between the visits
+   is clipped, a spike: a vertex whose two neighbours are that one vertex, or two
+   copies of it side by side. It bounds no area and is dropped without a triangle;
+   an ear there would repeat an edge that is already a triangle's side (G-8,
+   2026-12-18).
 4. Lift all vertices to 3D. Planar faces need no interior refinement.
 
 Before triangulating, the loops are checked: no zero-length edge, no loop crossing
