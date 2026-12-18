@@ -299,12 +299,12 @@ solid with inner shells), the length unit as `SI_UNIT(.MILLI.,.METRE.)` by defau
 | `Vertex`, `Edge`, `CoEdge`, `Loop`, `Face`, `Shell`, `Solid` | `VERTEX_POINT`, `EDGE_CURVE(v0, v1, curve, same_sense)`, `ORIENTED_EDGE`, `EDGE_LOOP` / `VERTEX_LOOP`, `ADVANCED_FACE` with `FACE_OUTER_BOUND` / `FACE_BOUND`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS` |
 | `Curve3::Line`, `SsiKind::Line` | `LINE` |
 | `Curve3::Arc`, a circular `SsiKind::Ellipse` | `CIRCLE` (the kernel's `axis`, `ref_dir`, same parameter) |
-| `SsiKind::Ellipse` | `ELLIPSE` (`a` along `ref_dir`, `b` along `normal x ref_dir`, same parameter) |
+| `SsiKind::Ellipse` | `ELLIPSE`, major semi-axis first: `a` along `ref_dir`, `b` along `normal x ref_dir` and the same parameter when `a >= b`; otherwise `b` along `normal x ref_dir`, `a` along `-ref_dir` and the parameter a quarter turn on (a reader keeps an ellipse's first semi-axis the major one: OCP turns the frame and the parameter otherwise) |
 | `Curve3::Quad` / `Cubic` | `B_SPLINE_CURVE_WITH_KNOTS`, degree 2 / 3, knots `(0, 1)` with full multiplicity |
-| `Curve3::Numeric` | `INTERSECTION_CURVE('', curve_3d, (surface_1, surface_2), .CURVE_3D.)`: `curve_3d` a cubic `B_SPLINE_CURVE_WITH_KNOTS` fitted at export time (below), the two surfaces those of the faces the edge joins; `EDGE_CURVE` with `same_sense` `.T.` |
+| `Curve3::Numeric` | `INTERSECTION_CURVE('', curve_3d, (pcurve_1, pcurve_2), .CURVE_3D.)`: `curve_3d` a cubic `B_SPLINE_CURVE_WITH_KNOTS` fitted at export time (below), the pcurves on the surfaces of the faces the edge joins; `EDGE_CURVE` with `same_sense` `.T.` |
 | `Plane` | `PLANE` (axis = `u_dir x v_dir`, reference = `u_dir`) |
 | `Extrusion`: line / arc profile | `PLANE` / `CYLINDRICAL_SURFACE` (a wall is that plane or cylinder) |
-| `Extrusion`: ellipse / Bezier profile | `SURFACE_OF_LINEAR_EXTRUSION` with the profile as `ELLIPSE` / B-spline and the wall's `dir` |
+| `Extrusion`: ellipse / Bezier profile | `SURFACE_OF_LINEAR_EXTRUSION` with the profile as `ELLIPSE` (major semi-axis first, as above) / B-spline and the wall's `dir` |
 | `Cylinder`, `Cone`, `Sphere`, `Torus` | `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (radius 0 at the apex placement, semi-angle = half angle), `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` |
 | face `Color` | `STYLED_ITEM` -> `PRESENTATION_STYLE_ASSIGNMENT` -> `SURFACE_STYLE_USAGE` -> `SURFACE_SIDE_STYLE` -> `SURFACE_STYLE_FILL_AREA` -> `FILL_AREA_STYLE_COLOUR` -> `COLOUR_RGB` |
 
@@ -342,8 +342,8 @@ names the two surfaces but still needs a 3D curve, so the exporter fits one for 
 only (`src/curvefit.rs`):
 
 - **Form.** Every edge on a `NumericCurve` is an `INTERSECTION_CURVE` with master
-  representation `.CURVE_3D.`. Its `associated_geometry` is the two surfaces of the faces
-  on either side of the edge, as surfaces (no pcurves). Its `curve_3d` is a clamped,
+  representation `.CURVE_3D.`. Its `associated_geometry` is the two `PCURVE`s on the
+  surfaces of the faces on either side of the edge (below, "Pcurves"). Its `curve_3d` is a clamped,
   non-rational cubic `B_SPLINE_CURVE_WITH_KNOTS` running from the edge's start vertex to its
   end vertex, with knots on `[0, 1]`. An edge whose two faces aren't on two distinct
   surfaces is a named error.
@@ -372,6 +372,73 @@ only (`src/curvefit.rs`):
   stays within `F` of both surfaces to its ends. The vertex MUST be within `U` of that
   projection, or the export is a named error. Every check of a *vertex* against a curve or
   surface (here, and in `tests/step_reader.py`) uses `U`; checks of the curve use `F`.
+
+#### Pcurves
+
+Every edge carries, besides its 3D curve, its curve in the parameters of each face it
+bounds (a pcurve), so a reader never has to rebuild one by projection (goal 2026-12-18,
+`notes/pcurves-probe.md`: OCP's projected pcurves on a sphere moved the lens's volume by
+2.8e-5, backlog G-5; with the written ones OCP's volume is exact to 1e-10).
+
+- **Form.** An exact edge's `EDGE_CURVE` names a `SURFACE_CURVE('', curve_3d, (pcurve_1,
+  pcurve_2), .CURVE_3D.)`: `curve_3d` is the curve of the table above, and each
+  `PCURVE('', surface, DEFINITIONAL_REPRESENTATION('', (curve_2d), context_2d))` lies on the
+  surface of one of the two faces the edge joins. An edge both of whose sides are one face
+  (a seam) is a `SEAM_CURVE` with the same arguments, the pcurve of the face's forward use
+  first. A numeric edge is an `INTERSECTION_CURVE` whose associated geometry is the two
+  faces' `PCURVE`s. `context_2d` is one `( GEOMETRIC_REPRESENTATION_CONTEXT(2)
+  PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') )` per file.
+  Faces on one kernel surface share one surface entity; a reader matches a pcurve to its
+  face by geometry, not by the order of the list (OCP does, measured). Degenerate edges
+  (poles, apexes) are not written, as before; an edge not used by exactly two coedges
+  keeps its bare curve.
+- **Parameters.** A pcurve is written in its surface's ISO 10303-42 parameters and in its
+  3D curve's parameter: the surface at `pcurve(t)` is the 3D curve at `t`. For a
+  `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` and `TOROIDAL_SURFACE` the
+  surface's parameters are the kernel's uv (the placement is the kernel's frame); for a
+  `PLANE` (a plane, or a line-profile wall), the coordinates in its placement's frame, an
+  affine map of the kernel's uv; for an arc wall written as a `CYLINDRICAL_SURFACE`,
+  `(±u, |dir| v)` (the sign that of the profile's turn about the extrusion direction); for
+  a `SURFACE_OF_LINEAR_EXTRUSION`, `(u + o, |dir| v)`, `o` the swept ellipse's quarter turn
+  when it is written major-first (above), else 0; for the B-spline surface, the rational
+  form's `(s, t)` (`NurbsSurface::param_of_angle_continuous`, a fixed nonlinear
+  reparameterization of the kernel's uv in which a turn of `u` adds 4 to `s`, so a face at
+  `u = 2 pi` has `s = 4`). A closed 3D curve (`CIRCLE`, `ELLIPSE`) is parameterized from the
+  lower end of its edge's range taken into `[0, 2 pi)`, the period a reader finds from the
+  vertices; a numeric edge's pcurves share its fitted B-spline's parameter, on `[0, 1]`.
+- **Exact pcurves.** Where the image is a line, a circle, an ellipse with its parameter
+  kept (perpendicular semi-axes turning counter-clockwise, the first the major one: STEP's
+  2D placement has `y` a quarter turn from `x`, and a reader turns a minor-first ellipse)
+  or a Bézier segment, it is written exactly: a 2D `LINE`, `CIRCLE`, `ELLIPSE` on an
+  `AXIS2_PLACEMENT_2D`, or a one-span `B_SPLINE_CURVE_WITH_KNOTS`. On a `PLANE` the image
+  is taken from the 3D curve (a line, a circle, an ellipse or a Bézier in the plane maps
+  exactly); on the other surfaces from the kernel's pcurve under the affine map (a line
+  along a ruling, a meridian or a rim; a Bézier profile curve on a cap). An exact pcurve
+  is checked at 33 points of its range: the surface on it within `U / 2` of the 3D curve,
+  and inside the surface's parameter range (a sphere's `v` in `[-pi/2, pi/2]`); otherwise
+  it is fitted.
+- **Fitted pcurves.** Every other pcurve (the image of a plane section on a cylinder, cone,
+  sphere or torus; a numeric edge's; every pcurve on the B-spline surface; an ellipse
+  traversed clockwise in the plane's frame) is a cubic B-spline fitted for the file only,
+  as numeric 3D curves are. It interpolates the exact pcurve at given parameters (knots by
+  averaging), starting from 9 equally spaced ones; every span is checked at 15 samples
+  inside it, and a span that misses gets the exact pcurve at its middle parameter. The
+  exact pcurve of an exact edge is the kernel's, mapped to the STEP parameters, and the
+  check is the surface on the B-spline within the fit tolerance `F` of the 3D curve at the
+  same parameter. A numeric edge's exact pcurve is its fitted 3D curve's projection onto
+  the face's surface, on the branch of the kernel's pcurve; the check is the surface on the
+  B-spline within `F` of the surface at that projection (the 3D curve is itself up to `F`
+  off the surface, so the fit can't be held to the 3D curve), and then, at every sample,
+  the surface on the B-spline within `U / 2` of the 3D curve, else a named error. More than
+  1000 control points is a named `Unsupported` error naming the edge and the surface,
+  never a looser fit. So every pcurve, exact or fitted, is within half the declared
+  uncertainty of its 3D curve; an exact edge's fitted pcurve within `F`.
+- **What readers recompute.** OCP builds its own pcurves on a `PLANE` (an exact projection)
+  and for an edge ending at a pole or apex where it adds its degenerate edge, whatever the
+  file says; it keeps every other written pcurve (measured 2026-12-18,
+  `tests/test_step_pcurves.py`).
+- The kernel stores no approximate curve: the fitted pcurves, like the fitted 3D curves,
+  exist only in the file.
 
 ### 6.3 Readers (for tests)
 

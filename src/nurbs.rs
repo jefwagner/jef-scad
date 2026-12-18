@@ -607,6 +607,24 @@ impl NurbsSurface {
         (s, t)
     }
 
+    /// `param_of_angle` without wrapping `u` (or the torus's `v`) into one period: a turn
+    /// of `u` adds 4 to `s`, so the map is continuous and increasing along a pcurve, and a
+    /// face on the far side of the seam (`u = 2 pi`) gets `s = 4`, not 0. STEP export
+    /// writes pcurves in this (s, t).
+    pub fn param_of_angle_continuous(&self, u: f64, v: f64) -> (f64, f64) {
+        let tau = std::f64::consts::TAU;
+        let s = quarter_param(u.rem_euclid(tau), 4) + 4.0 * (u / tau).floor();
+        let t = match self.source {
+            NurbsSource::Sphere => quarter_param(v + std::f64::consts::FRAC_PI_2, 2),
+            NurbsSource::Cone { v0, v1 } => (v - v0) / (v1 - v0),
+            NurbsSource::Torus { v_mid, .. } => {
+                let w = v - Self::torus_v_start(v_mid);
+                quarter_param(w.rem_euclid(tau), 4) + 4.0 * (w / tau).floor()
+            }
+        };
+        (s, t)
+    }
+
     /// The natural `(u, v)` of a rational-form parameter.
     pub fn angle_of_param(&self, s: f64, t: f64) -> (f64, f64) {
         let u = quarter_angle(s, 4);

@@ -308,7 +308,7 @@ class Geometry:
             res = ("conic", (loc, rd, y, float(a), float(b), axis))
         elif "B_SPLINE_CURVE_WITH_KNOTS" in e.types():
             res = ("bspline", self._bspline(e))
-        elif t == "INTERSECTION_CURVE":
+        elif t in ("INTERSECTION_CURVE", "SURFACE_CURVE", "SEAM_CURVE"):
             # evaluated as its 3D curve; `check` holds it to its two surfaces
             res = self.curve(e.args[1])
         else:
@@ -342,6 +342,13 @@ class Geometry:
 
     def sample_edge(self, edge_ref, n=24):
         """Points along an EDGE_CURVE from its start vertex to its end vertex."""
+        return self.sample_edge_t(edge_ref, n)[1]
+
+    def sample_edge_t(self, edge_ref, n=24):
+        """`sample_edge`, with each point's parameter on the edge's curve: (ts, points).
+
+        A closed conic's parameters start in [0, 2 pi), as the exporter's pcurves do
+        (`meshing-export.md` §6.4, "Pcurves")."""
         e = self.step.get(edge_ref)
         v0 = self.vertex(e.args[1])
         v1 = self.vertex(e.args[2])
@@ -353,9 +360,11 @@ class Geometry:
             vv = dot(v, v)
             t0 = dot(sub(v0, p), v) / vv
             t1 = dot(sub(v1, p), v) / vv
-            return [self.eval_curve(c, t0 + (t1 - t0) * k / n) for k in range(n + 1)] if same else [
-                self.eval_curve(c, t1 + (t0 - t1) * k / n) for k in range(n + 1)
-            ][::-1]
+            if same:
+                ts = [t0 + (t1 - t0) * k / n for k in range(n + 1)]
+            else:
+                ts = [t1 + (t0 - t1) * k / n for k in range(n + 1)][::-1]
+            return ts, [self.eval_curve(c, t) for t in ts]
         if kind == "conic":
             loc, rd, y, a, b, _ = data
 
@@ -370,8 +379,11 @@ class Geometry:
                 lo, hi = a1, a0
             while hi <= lo + 1e-12:
                 hi += 2 * math.pi
-            pts = [self.eval_curve(c, lo + (hi - lo) * k / n) for k in range(n + 1)]
-            return pts if same else pts[::-1]
+            shift = -2 * math.pi * math.floor(lo / (2 * math.pi))
+            lo, hi = lo + shift, hi + shift
+            ts = [lo + (hi - lo) * k / n for k in range(n + 1)]
+            pts = [self.eval_curve(c, t) for t in ts]
+            return (ts, pts) if same else (ts[::-1], pts[::-1])
         # b-spline: parameter of the vertices by nearest sample
         deg, pts, knots = data
         lo, hi = knots[0], knots[-1]
@@ -382,8 +394,10 @@ class Geometry:
         a, b = (i0, i1) if same else (i1, i0)
         if b <= a:
             a, b = (0, 400) if dist(v0, v1) < 1e-9 else (min(a, b), max(a, b))
-        sel = [poly[a + (b - a) * k // n] for k in range(n + 1)]
-        return sel if same else sel[::-1]
+        idx = [a + (b - a) * k // n for k in range(n + 1)]
+        sel = [poly[i] for i in idx]
+        sel_t = [ts[i] for i in idx]
+        return (sel_t, sel) if same else (sel_t[::-1], sel[::-1])
 
     def vertex(self, ref):
         e = self.step.get(ref)
@@ -459,6 +473,109 @@ class Geometry:
                 raise ValueError(f"#{ref.n}: {name}: {why}")
         hom = [[(p[0] * w, p[1] * w, p[2] * w, w) for p, w in zip(prow, wrow)] for prow, wrow in zip(pts, weights)]
         return dict(du=du, dv=dv, net=hom, uk=full[0], vk=full[1])
+
+    def eval_surface(self, s, u, v):
+        """The surface at its ISO 10303-42 parameters (u, v)."""
+        kind, d = s
+        if kind == "bspline_surface":
+            return self.eval_bspline_surface(d, u, v)
+        if kind == "extrusion":
+            return add(self.eval_curve(d["curve"], u), mul(d["dir"], v))
+        if kind == "plane":
+            return add(d["loc"], add(mul(d["rd"], u), mul(d["y"], v)))
+        radial = add(mul(d["rd"], math.cos(u)), mul(d["y"], math.sin(u)))
+        if kind == "cylinder":
+            return add(d["loc"], add(mul(radial, d["r"]), mul(d["axis"], v)))
+        if kind == "cone":
+            return add(d["loc"], add(mul(radial, d["r"] + v * math.tan(d["ang"])), mul(d["axis"], v)))
+        if kind == "sphere":
+            r = d["r"]
+            return add(d["loc"], add(mul(radial, r * math.cos(v)), mul(d["axis"], r * math.sin(v))))
+        if kind == "torus":
+            return add(
+                d["loc"],
+                add(mul(radial, d["R"] + d["r"] * math.cos(v)), mul(d["axis"], d["r"] * math.sin(v))),
+            )
+        raise ValueError(f"no parameters for a {kind}")
+
+    def _point2(self, ref):
+        e = self.step.get(ref)
+        c = e.args[1]
+        if e.type != "CARTESIAN_POINT" or len(c) != 2 or not all(isinstance(x, float) for x in c):
+            raise ValueError(f"#{ref.n}: not a 2D point of REALs")
+        return (c[0], c[1])
+
+    def _direction2(self, ref):
+        e = self.step.get(ref)
+        c = e.args[1]
+        if e.type != "DIRECTION" or len(c) != 2 or not all(isinstance(x, float) for x in c):
+            raise ValueError(f"#{ref.n}: not a 2D direction of REALs")
+        length = math.hypot(c[0], c[1])
+        return (c[0] / length, c[1] / length)
+
+    def pcurve(self, ref):
+        """A PCURVE: (its surface's ref, its 2D curve: ("line", p, v) | ("conic", c, x, y,
+        a, b) | ("bspline", deg, pts, knots)). A malformed one is a ValueError."""
+        key = ("pcurve", ref.n)
+        if key in self._cache:
+            return self._cache[key]
+        pc = self.step.get(ref)
+        if pc.type != "PCURVE":
+            raise ValueError(f"#{ref.n} is {pc.type}, not a PCURVE")
+        rep = self.step.get(pc.args[2])
+        if rep.type != "DEFINITIONAL_REPRESENTATION" or len(rep.args[1]) != 1:
+            raise ValueError(f"#{ref.n}: a pcurve needs one curve in a DEFINITIONAL_REPRESENTATION")
+        e = self.step.get(rep.args[1][0])
+        if e.type == "LINE":
+            vec = self.step.get(e.args[2])
+            d = self._direction2(vec.args[1])
+            c2 = ("line", self._point2(e.args[1]), (d[0] * vec.args[2], d[1] * vec.args[2]))
+        elif e.type in ("CIRCLE", "ELLIPSE"):
+            pl = self.step.get(e.args[1])
+            if pl.type != "AXIS2_PLACEMENT_2D":
+                raise ValueError(f"#{e.n}: a 2D conic needs an AXIS2_PLACEMENT_2D")
+            x = self._direction2(pl.args[2]) if pl.args[2] is not None else (1.0, 0.0)
+            a = float(e.args[2])
+            b = float(e.args[3]) if e.type == "ELLIPSE" else a
+            c2 = ("conic", self._point2(pl.args[1]), x, (-x[1], x[0]), a, b)
+        elif "B_SPLINE_CURVE_WITH_KNOTS" in e.types():
+            if len(e.parts) > 1:
+                raise ValueError(f"#{e.n}: a rational 2D B-spline is not one the exporter writes")
+            pts = [self._point2(r) for r in e.args[2]]
+            mult, knots = e.args[-3], e.args[-2]
+            full = []
+            for m, k in zip(mult, knots):
+                full += [float(k)] * m
+            why = _knot_problem(e.args[1], pts, full)
+            if why:
+                raise ValueError(f"#{e.n}: {why}")
+            c2 = ("bspline", e.args[1], [(x, y, 0.0) for x, y in pts], full)
+        else:
+            raise ValueError(f"#{e.n}: a pcurve's curve is {e.type}")
+        res = (pc.args[1], c2)
+        self._cache[key] = res
+        return res
+
+    @staticmethod
+    def eval_pcurve(c2, t):
+        kind = c2[0]
+        if kind == "line":
+            _, p, v = c2
+            return (p[0] + v[0] * t, p[1] + v[1] * t)
+        if kind == "conic":
+            _, c, x, y, a, b = c2
+            ca, sb = a * math.cos(t), b * math.sin(t)
+            return (c[0] + x[0] * ca + y[0] * sb, c[1] + x[1] * ca + y[1] * sb)
+        _, deg, pts, knots = c2
+        q = _de_boor(deg, pts, knots, t)
+        return (q[0], q[1])
+
+    def pcurves_of(self, curve_ref):
+        """The PCURVE refs an edge's curve carries (none for a bare curve)."""
+        e = self.step.get(curve_ref)
+        if e.type in ("SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"):
+            return [r for r in e.args[2] if self.step.get(r).type == "PCURVE"]
+        return []
 
     @staticmethod
     def eval_bspline_surface(d, s, t):
@@ -857,15 +974,45 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                     pts = []
                     for s, e_, eref, fw in seq:
                         try:
-                            pp = geo.sample_edge(eref)
+                            ts, pp = geo.sample_edge_t(eref)
                         except (ValueError, ZeroDivisionError) as err:
                             add_problem(f"#{eref.n}: {err}")
                             continue
                         if not fw:
-                            pp = pp[::-1]
+                            ts, pp = ts[::-1], pp[::-1]
                         pts += pp[:-1]
-                        # the vertices themselves must lie on the face's surface and on the curve
                         edge_ent = step.get(eref)
+                        # the edge's pcurves on this face's surface (a seam has two): the
+                        # surface on each is within half the declared uncertainty of the
+                        # curve at the same parameter (`meshing-export.md` §6.4, "Pcurves")
+                        gaps = None
+                        for pref in geo.pcurves_of(edge_ent.args[3]):
+                            try:
+                                sref, c2 = geo.pcurve(pref)
+                                if sref.n != face.args[2].n:
+                                    continue
+                                g = [dist(geo.eval_surface(surf, *geo.eval_pcurve(c2, t)), p) for t, p in zip(ts, pp)]
+                                if geo.curve(edge_ent.args[3])[0] == "conic" and max(g) > 0.0:
+                                    # a closed conic's range may start a period over: a
+                                    # vertex at the period's end is at 0 or 2 pi
+                                    for turn in (2 * math.pi, -2 * math.pi):
+                                        g2 = [
+                                            dist(geo.eval_surface(surf, *geo.eval_pcurve(c2, t + turn)), p)
+                                            for t, p in zip(ts, pp)
+                                        ]
+                                        if max(g2) < max(g):
+                                            g = g2
+                            except (ValueError, ZeroDivisionError, OverflowError) as err:
+                                add_problem(f"edge #{eref.n}: pcurve #{pref.n}: {err}")
+                                continue
+                            bar = 0.5 * (uncertainty if uncertainty is not None else vertex_tolerance(pp[0]))
+                            if max(g) > bar:
+                                add_problem(
+                                    f"face #{face.n}: edge #{eref.n}'s pcurve #{pref.n} is {max(g):.3g} off "
+                                    f"its curve, beyond half the uncertainty {bar:.3g}"
+                                )
+                            gaps = g if gaps is None else [min(x, y) for x, y in zip(gaps, g)]
+                        # the vertices themselves must lie on the face's surface and on the curve
                         for vr in (edge_ent.args[1], edge_ent.args[2]):
                             vp = geo.vertex(vr)
                             vd = geo.surface_distance(surf, vp)
@@ -876,10 +1023,15 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                             ends = (pp[0], pp[-1])
                             if min(dist(vp, q) for q in ends) > vertex_tolerance(vp):
                                 add_problem(f"edge #{eref.n}: vertex #{vr.n} is off the edge curve")
-                        for p in pp:
-                            d = geo.surface_distance(surf, p)
+                        for i, p in enumerate(pp):
                             all_points.append(p)
                             scale = max(1.0, norm(p)) * 1e-6
+                            bound = scale if surf[0] != "extrusion" else 1e-4 * max(1.0, norm(p))
+                            # the surface on a pcurve is a point of the surface: within the
+                            # bound of `p`, the projection would be too
+                            if gaps is not None and gaps[i] <= bound:
+                                continue
+                            d = geo.surface_distance(surf, p)
                             if d > scale and surf[0] != "extrusion":
                                 add_problem(
                                     f"face #{face.n}: edge #{eref.n} point {tuple(round(x, 6) for x in p)} "
@@ -956,7 +1108,13 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
         where = f"edge #{edge.n}: INTERSECTION_CURVE #{ic.n}"
         if ic.args[3] != "CURVE_3D":
             add_problem(f"{where}: master representation {ic.args[3]}, not CURVE_3D")
-        assoc = ic.args[2]
+        # the associated geometry: the two faces' pcurves, or their bare surfaces
+        assoc = [step.get(r).args[1] if step.get(r).type == "PCURVE" else r for r in ic.args[2]]
+        try:
+            pcs = [geo.pcurve(r)[1] if step.get(r).type == "PCURVE" else None for r in ic.args[2]]
+        except ValueError as err:
+            add_problem(f"{where}: {err}")
+            continue
         if len(assoc) != 2 or assoc[0].n == assoc[1].n:
             add_problem(f"{where}: needs two distinct associated surfaces, has {assoc}")
             continue
@@ -982,12 +1140,21 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
             continue
         spans = sorted(set(knots[deg : len(pts) + 1]))
         worst = 0.0
+        worst_pc = 0.0
         for a, b in zip(spans, spans[1:]):
             for k in range(17):
-                p = _de_boor(deg, pts, knots, a + (b - a) * k / 16)
-                worst = max(worst, max(geo.surface_distance(sf, p) for sf in surfs))
+                t = a + (b - a) * k / 16
+                p = _de_boor(deg, pts, knots, t)
+                for sf, c2 in zip(surfs, pcs):
+                    # the surface on the pcurve bounds the distance from above: the
+                    # projection only where that bound is not enough
+                    g = dist(geo.eval_surface(sf, *geo.eval_pcurve(c2, t)), p) if c2 is not None else math.inf
+                    worst_pc = max(worst_pc, g) if c2 is not None else worst_pc
+                    worst = max(worst, g if g <= fit_tolerance else geo.surface_distance(sf, p))
         if worst > fit_tolerance:
             add_problem(f"{where}: the B-spline is {worst:.3g} off a surface, beyond {fit_tolerance:.3g}")
+        if worst_pc > 0.5 * uncertainty:
+            add_problem(f"{where}: a pcurve is {worst_pc:.3g} off the curve, beyond half the uncertainty")
 
     if kernel_faces is not None:
         if len(step_faces) != len(kernel_faces):

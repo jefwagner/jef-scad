@@ -42,6 +42,7 @@ pub mod revolve;
 pub mod section2d;
 pub mod solver;
 pub mod step;
+pub mod step_pcurve;
 pub mod tolerance;
 pub mod transform;
 

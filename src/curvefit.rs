@@ -115,6 +115,9 @@ pub struct Fit {
     pub surface_deviation: f64,
     /// The largest distance of a sample to the exact curve.
     pub curve_deviation: f64,
+    /// The interpolated points' parameters on the spline, increasing over `[0, 1]`, and
+    /// on the exact curve (from `t0` to `t1`).
+    pub nodes: Vec<(f64, f64)>,
 }
 
 /// Why a curve could not be fitted within the target.
@@ -161,9 +164,12 @@ impl std::fmt::Display for FitError {
 /// averaging). Needs at least `DEGREE + 1` points. Returns the spline and the parameters
 /// of the points.
 pub fn interpolate(pts: &[Point3]) -> (BSpline, Vec<f64>) {
-    let p = DEGREE;
     let n = pts.len() - 1;
-    assert!(n >= p, "interpolation needs at least {} points", p + 1);
+    assert!(
+        n >= DEGREE,
+        "interpolation needs at least {} points",
+        DEGREE + 1
+    );
     // chord-length parameters
     let mut u = vec![0.0; n + 1];
     for k in 1..=n {
@@ -174,11 +180,22 @@ pub fn interpolate(pts: &[Point3]) -> (BSpline, Vec<f64>) {
         *v = if total > 0.0 { *v / total } else { 0.0 };
     }
     u[n] = 1.0;
+    (interpolate_at(&u, pts), u)
+}
+
+/// Interpolate `pts` at the increasing parameters `u` with a cubic B-spline whose knots
+/// are found by averaging (its domain is `[u[0], u[n]]`). Needs at least `DEGREE + 1`
+/// points.
+pub fn interpolate_at(u: &[f64], pts: &[Point3]) -> BSpline {
+    let p = DEGREE;
+    let n = pts.len() - 1;
+    assert!(n >= p, "interpolation needs at least {} points", p + 1);
+    assert_eq!(u.len(), pts.len());
     // knots by averaging
     let m = n + p + 1;
-    let mut knots = vec![0.0; m + 1];
+    let mut knots = vec![u[0]; m + 1];
     for k in knots.iter_mut().skip(m - p) {
-        *k = 1.0;
+        *k = u[n];
     }
     for j in 1..=(n - p) {
         knots[j + p] = u[j..j + p].iter().sum::<f64>() / p as f64;
@@ -193,7 +210,7 @@ pub fn interpolate(pts: &[Point3]) -> (BSpline, Vec<f64>) {
     // within `width` of the diagonal, so the loops stay in that band.
     let width = 2 * p + 2;
     let mut mat = vec![vec![0.0; n + 1]; n + 1];
-    for (row, &t) in mat.iter_mut().zip(&u) {
+    for (row, &t) in mat.iter_mut().zip(u) {
         let (first, vals) = spline.basis(t);
         for (k, v) in vals.into_iter().enumerate() {
             row[first + k] = v;
@@ -222,7 +239,7 @@ pub fn interpolate(pts: &[Point3]) -> (BSpline, Vec<f64>) {
         }
         spline.points[k] = acc * (1.0 / mat[k][k]);
     }
-    (spline, u)
+    spline
 }
 
 /// Fit the part of `curve` from parameter `t0` to `t1` (in that direction) to within
@@ -332,6 +349,7 @@ pub fn fit_numeric(
                 spline,
                 surface_deviation: worst_surface,
                 curve_deviation: worst_curve,
+                nodes: u.into_iter().zip(ts).collect(),
             });
         }
         if pts.len() + bad.len() > MAX_CONTROL_POINTS {

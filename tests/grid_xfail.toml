@@ -9,32 +9,6 @@
 
 [xfail]
 
-# ---- backlog G-5 (OCP's sphere-face volumes): 24 cells
-"rv-arc-on:rv-arc-on:a-b:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:a-b:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:b-a:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:b-a:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:intersection:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:intersection:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:union:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"rv-arc-on:rv-arc-on:union:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:a-b:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:a-b:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:b-a:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:b-a:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:intersection:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:intersection:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:union:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:rv-arc-on:union:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:a-b:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:a-b:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:b-a:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:b-a:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:intersection:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:intersection:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:union:overlap:none" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-"sphere:sphere:union:overlap:rotate" = "backlog G-5 (OCP's sphere-face volumes): S-SP-SP: wrong volume: off the closed form by 1.14e-05 of the operands"
-
 # ---- backlog G-6 (flush or stacked faces with curved outlines): 673 cells
 "box:ex-cubic:a-b:coincident:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-PL-EX, X-COPL-C: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "box:ex-cubic:a-b:coincident:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-PL-EX, X-COPL-C: RuntimeError: boolean: cut pcurve leaves its face uv domain"

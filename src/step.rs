@@ -10,15 +10,17 @@
 //! tolerance. Units are labelled, never converted.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::brep::{
-    Context, Curve3Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, SolidSetId, SurfaceId,
-    VertexId,
+    CoEdgeId, Context, Curve3Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, SolidSetId,
+    SurfaceId, VertexId,
 };
 use crate::curvefit::{BSpline, fit_numeric};
 use crate::error::{JefscadError, Result, invalid, unsupported};
 use crate::geom::{Curve3, Profile2, SsiKind, Surface};
 use crate::linalg::{Point2, Point3};
+use crate::step_pcurve::{Frame, Job, Pcurve, StepGeom, Swept, UvMap};
 
 /// The length unit the numbers are labelled with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +158,13 @@ struct Writer {
     curves: HashMap<usize, usize>,
     edges: HashMap<usize, usize>,
     surfaces: HashMap<usize, (usize, StepNormal)>,
-    /// The surfaces of the faces on each side of every edge.
-    edge_surfaces: HashMap<usize, Vec<SurfaceId>>,
+    /// Each written surface as the file evaluates it, and the map from the kernel's uv to
+    /// its parameters.
+    geoms: HashMap<usize, Rc<(StepGeom, UvMap)>>,
+    /// The faces and coedges that use every edge.
+    edge_uses: HashMap<usize, Vec<(FaceId, CoEdgeId)>>,
+    /// The 2D parametric context of the pcurves, once written.
+    context_2d: Option<usize>,
     /// The largest distance a fitted curve may have from its exact curve and surfaces.
     fit_target: f64,
     /// The declared uncertainty: the largest distance an edge's vertex may have from its
@@ -168,7 +175,9 @@ struct Writer {
 impl Writer {
     fn new(fit_target: f64, vertex_snap: f64) -> Self {
         Self {
-            edge_surfaces: HashMap::new(),
+            geoms: HashMap::new(),
+            edge_uses: HashMap::new(),
+            context_2d: None,
             fit_target,
             vertex_snap,
             lines: Vec::new(),
@@ -259,6 +268,7 @@ impl Writer {
         a: f64,
         b: f64,
     ) -> Result<usize> {
+        let (ref_dir, a, b, _) = major_first(normal, ref_dir, a, b);
         let pl = self.placement(center, normal, ref_dir)?;
         if (a - b).abs() <= 1e-12 * a.abs() {
             Ok(self.add(format!("CIRCLE('',#{pl},{})", step_real(a)?)))
@@ -350,8 +360,8 @@ impl Writer {
                 p1.z
             )
         };
-        let mut sides: Vec<SurfaceId> = self.edge_surfaces.get(&id.0).cloned().unwrap_or_default();
-        sides.dedup();
+        let uses = self.edge_uses.get(&id.0).cloned().unwrap_or_default();
+        let sides: Vec<SurfaceId> = uses.iter().map(|&(f, _)| ctx.face(f).surface).collect();
         if sides.len() != 2 || sides[0] == sides[1] {
             return unsupported(format!(
                 "{}: it doesn't lie between faces on two distinct surfaces",
@@ -371,10 +381,15 @@ impl Writer {
             Err(why) => return unsupported(format!("{}: {why}", describe())),
         };
         let spline = self.spline(&fit.spline)?;
-        let (sa, _) = self.surface(ctx, sides[0])?;
-        let (sb, _) = self.surface(ctx, sides[1])?;
+        let curve3 = ctx.curve3(edge.curve);
+        let mut pcurves = Vec::with_capacity(2);
+        for &(face, ce) in &uses {
+            let fitted = Some((&fit.spline, fit.nodes.as_slice()));
+            pcurves.push(self.pcurve(ctx, face, ce, curve3, 0.0, fitted, (0.0, 1.0), &describe)?);
+        }
         let curve = self.add(format!(
-            "INTERSECTION_CURVE('',#{spline},(#{sa},#{sb}),.CURVE_3D.)"
+            "INTERSECTION_CURVE('',#{spline},(#{},#{}),.CURVE_3D.)",
+            pcurves[0], pcurves[1]
         ));
         let v0 = self.vertex(ctx, edge.v0)?;
         let v1 = self.vertex(ctx, edge.v1)?;
@@ -391,7 +406,7 @@ impl Writer {
             self.edges.insert(id.0, ent);
             return Ok(ent);
         }
-        let curve = self.curve(ctx, edge.curve)?;
+        let curve = self.surface_curve(ctx, id)?;
         let v0 = self.vertex(ctx, edge.v0)?;
         let v1 = self.vertex(ctx, edge.v1)?;
         let ent = self.add(format!(
@@ -400,6 +415,212 @@ impl Writer {
         ));
         self.edges.insert(id.0, ent);
         Ok(ent)
+    }
+
+    /// An exact edge's curve: a `SURFACE_CURVE` of its 3D curve with a pcurve on each of its
+    /// two faces, or a `SEAM_CURVE` when both sides are one face. An edge not used by
+    /// exactly two coedges keeps its bare curve.
+    fn surface_curve(&mut self, ctx: &Context, id: EdgeId) -> Result<usize> {
+        let edge = *ctx.edge(id);
+        let curve = self.curve(ctx, edge.curve)?;
+        let mut uses = self.edge_uses.get(&id.0).cloned().unwrap_or_default();
+        if uses.len() != 2 {
+            return Ok(curve);
+        }
+        let curve3 = ctx.curve3(edge.curve);
+        // a closed 3D curve's parameter is written in the period OCP and other readers
+        // find from the vertices: the lower end in [0, 2 pi)
+        let (lo, hi) = (edge.t0.min(edge.t1), edge.t0.max(edge.t1));
+        let periodic = matches!(
+            curve3,
+            Curve3::Arc(_)
+                | Curve3::Ssi(crate::geom::SsiCurve3 {
+                    kind: SsiKind::Ellipse(_),
+                    ..
+                })
+        );
+        let shift = if periodic {
+            // the start taken into [0, 2 pi); a start a rounding below a whole turn is
+            // taken to 0, where a reader finds the vertex (atan2 gives 0, not 2 pi - 1e-16)
+            let tau = std::f64::consts::TAU;
+            let off = curve_offset(curve3);
+            let turns = ((lo + off) / tau).floor();
+            let turns = if lo + off - tau * turns > tau * (1.0 - 1e-12) {
+                turns + 1.0
+            } else {
+                turns
+            };
+            off - tau * turns
+        } else {
+            0.0
+        };
+        let seam = uses[0].0 == uses[1].0;
+        if seam && ctx.coedge(uses[0].1).orientation != Orientation::Forward {
+            uses.swap(0, 1);
+        }
+        let p0 = ctx.vertex(edge.v0).point;
+        let p1 = ctx.vertex(edge.v1).point;
+        let describe = || {
+            format!(
+                "STEP export of a {} edge from ({:.6}, {:.6}, {:.6}) to ({:.6}, {:.6}, {:.6})",
+                curve3.type_name(),
+                p0.x,
+                p0.y,
+                p0.z,
+                p1.x,
+                p1.y,
+                p1.z
+            )
+        };
+        let mut pcurves = Vec::with_capacity(2);
+        for &(face, ce) in &uses {
+            pcurves.push(self.pcurve(
+                ctx,
+                face,
+                ce,
+                curve3,
+                shift,
+                None,
+                (lo + shift, hi + shift),
+                &describe,
+            )?);
+        }
+        let kind = if seam { "SEAM_CURVE" } else { "SURFACE_CURVE" };
+        Ok(self.add(format!(
+            "{kind}('',#{curve},(#{},#{}),.CURVE_3D.)",
+            pcurves[0], pcurves[1]
+        )))
+    }
+
+    /// The `PCURVE` of a coedge on its face's STEP surface, in the parameter of the file's
+    /// 3D curve (`step_pcurve`).
+    #[allow(clippy::too_many_arguments)]
+    fn pcurve(
+        &mut self,
+        ctx: &Context,
+        face: FaceId,
+        coedge: CoEdgeId,
+        curve3: &Curve3,
+        shift: f64,
+        fitted: Option<(&BSpline, &[(f64, f64)])>,
+        range: (f64, f64),
+        describe: &dyn Fn() -> String,
+    ) -> Result<usize> {
+        let sid = ctx.face(face).surface;
+        let (surface_ent, _) = self.surface(ctx, sid)?;
+        let geom = Rc::clone(&self.geoms[&sid.0]);
+        let job = Job {
+            surface: ctx.surface(sid),
+            geom: &geom.0,
+            map: geom.1,
+            pcurve: ctx.curve2(ctx.coedge(coedge).pcurve),
+            curve: curve3,
+            shift,
+            fitted,
+            range,
+            exact_bar: 0.5 * self.vertex_snap,
+            fit_target: self.fit_target,
+        };
+        let pc = match job.solve() {
+            Ok(pc) => pc,
+            Err(why) => {
+                return unsupported(format!(
+                    "{}: its pcurve on the {}: {why}",
+                    describe(),
+                    ctx.surface(sid).type_name()
+                ));
+            }
+        };
+        let c = self.curve_2d(&pc)?;
+        let ctx2 = match self.context_2d {
+            Some(c) => c,
+            None => {
+                let c = self.add(
+                    "( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') )"
+                        .to_string(),
+                );
+                self.context_2d = Some(c);
+                c
+            }
+        };
+        let rep = self.add(format!("DEFINITIONAL_REPRESENTATION('',(#{c}),#{ctx2})"));
+        Ok(self.add(format!("PCURVE('',#{surface_ent},#{rep})")))
+    }
+
+    fn point_2d(&mut self, p: Point2) -> Result<usize> {
+        let c = format!("({},{})", step_real(p.u)?, step_real(p.v)?);
+        if let Some(&id) = self.points.get(&c) {
+            return Ok(id);
+        }
+        let id = self.add(format!("CARTESIAN_POINT('',{c})"));
+        self.points.insert(c, id);
+        Ok(id)
+    }
+
+    fn direction_2d(&mut self, d: Point2) -> Result<usize> {
+        let d = d
+            .normalize()
+            .ok_or_else(|| JefscadError::InvalidInput("STEP export of a zero direction".into()))?;
+        let c = format!("({},{})", step_real(d.u)?, step_real(d.v)?);
+        if let Some(&id) = self.directions.get(&c) {
+            return Ok(id);
+        }
+        let id = self.add(format!("DIRECTION('',{c})"));
+        self.directions.insert(c, id);
+        Ok(id)
+    }
+
+    fn curve_2d(&mut self, pc: &Pcurve) -> Result<usize> {
+        let b_spline = |w: &mut Self,
+                        degree: usize,
+                        pts: &[Point2],
+                        knots: &[f64],
+                        mults: &[usize]|
+         -> Result<usize> {
+            let ids: Vec<String> = pts
+                .iter()
+                .map(|&p| w.point_2d(p).map(|i| format!("#{i}")))
+                .collect::<Result<_>>()?;
+            let knots: Vec<String> = knots.iter().map(|&k| step_real(k)).collect::<Result<_>>()?;
+            let mults: Vec<String> = mults.iter().map(|m| m.to_string()).collect();
+            Ok(w.add(format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',{degree},({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
+                ids.join(","),
+                mults.join(","),
+                knots.join(",")
+            )))
+        };
+        match pc {
+            Pcurve::Line { p, d } => {
+                let pt = self.point_2d(*p)?;
+                let dir = self.direction_2d(*d)?;
+                let v = self.add(format!("VECTOR('',#{dir},{})", step_real(d.length())?));
+                Ok(self.add(format!("LINE('',#{pt},#{v})")))
+            }
+            Pcurve::Conic { center, x, a, b } => {
+                let pt = self.point_2d(*center)?;
+                let dir = self.direction_2d(*x)?;
+                let pl = self.add(format!("AXIS2_PLACEMENT_2D('',#{pt},#{dir})"));
+                if a == b {
+                    Ok(self.add(format!("CIRCLE('',#{pl},{})", step_real(*a)?)))
+                } else {
+                    Ok(self.add(format!(
+                        "ELLIPSE('',#{pl},{},{})",
+                        step_real(*a)?,
+                        step_real(*b)?
+                    )))
+                }
+            }
+            Pcurve::Bezier(pts) => {
+                let m = pts.len();
+                b_spline(self, m - 1, pts, &[0.0, 1.0], &[m, m])
+            }
+            Pcurve::Spline(s) => {
+                let pts: Vec<Point2> = s.points.iter().map(|p| Point2::new(p.x, p.y)).collect();
+                let (knots, mults) = s.knots_with_multiplicities();
+                b_spline(self, s.degree, &pts, &knots, &mults)
+            }
+        }
     }
 
     /// The 3D point and 3D profile curve of a profile coordinate in an extrusion's frame.
@@ -568,7 +789,133 @@ impl Writer {
             }
         };
         self.surfaces.insert(id.0, res);
+        self.geoms
+            .insert(id.0, Rc::new(step_geom(ctx.surface(id))?));
         Ok(res)
+    }
+}
+
+/// The STEP surface `Writer::surface` writes for a kernel surface, as the file evaluates
+/// it, and the map from the kernel's uv to its parameters (`step_pcurve`).
+fn step_geom(surface: &Surface) -> Result<(StepGeom, UvMap)> {
+    let frame = |loc: Point3, axis: Point3, ref_dir: Point3| {
+        Frame::new(loc, axis, ref_dir)
+            .ok_or_else(|| JefscadError::InvalidInput("STEP export of a zero direction".into()))
+    };
+    // the affine map of a kernel parameterization `p0 + du u + dv v` into a plane's frame
+    let planar = |f: Frame, du: Point3, dv: Point3| UvMap::Affine {
+        m: [[du.dot(f.x), dv.dot(f.x)], [du.dot(f.y), dv.dot(f.y)]],
+        c: Point2::new(0.0, 0.0),
+    };
+    Ok(match *surface {
+        Surface::Plane(p) => {
+            let f = frame(p.p0, p.u_dir.cross(p.v_dir), p.u_dir)?;
+            (StepGeom::Plane(f), planar(f, p.u_dir, p.v_dir))
+        }
+        Surface::Extrusion(e) => match e.profile {
+            Profile2::Line(l) => {
+                let a = e.point2(l.p0);
+                let b = e.point2(l.p1);
+                let f = frame(a, (b - a).cross(e.dir), b - a)?;
+                (StepGeom::Plane(f), planar(f, b - a, e.dir))
+            }
+            Profile2::Arc(a) => {
+                let f = frame(e.point2(a.center), e.dir, e.u_dir)?;
+                // the profile's angle turns with the cylinder's when the profile's frame
+                // is right-handed about the extrusion direction
+                let sigma = if e.v_dir.dot(f.y) >= 0.0 { 1.0 } else { -1.0 };
+                (
+                    StepGeom::Cylinder(f, a.radius),
+                    UvMap::Affine {
+                        m: [[sigma, 0.0], [0.0, e.dir.dot(f.z)]],
+                        c: Point2::new(0.0, 0.0),
+                    },
+                )
+            }
+            _ => {
+                let len = e.dir.length();
+                let d = e.dir.normalize().ok_or_else(|| {
+                    JefscadError::InvalidInput("STEP export of a zero direction".into())
+                })?;
+                // the swept curve as `Writer::profile_curve` writes it
+                let to3 = |p: Point2| e.point2(p);
+                let (swept, offset) = match e.profile {
+                    Profile2::Ellipse(el) => {
+                        let (s, c) = el.rot.sin_cos();
+                        let normal = e.u_dir.cross(e.v_dir);
+                        let (r, a, b, o) =
+                            major_first(normal, e.u_dir * c + e.v_dir * s, el.rx, el.ry);
+                        (Swept::Ellipse(frame(to3(el.center), normal, r)?, a, b), o)
+                    }
+                    Profile2::Quad(q) => {
+                        (Swept::Bezier(vec![to3(q.p0), to3(q.p1), to3(q.p2)]), 0.0)
+                    }
+                    Profile2::Cubic(c) => (
+                        Swept::Bezier(vec![to3(c.p0), to3(c.p1), to3(c.p2), to3(c.p3)]),
+                        0.0,
+                    ),
+                    Profile2::Line(_) | Profile2::Arc(_) => unreachable!("planes and cylinders"),
+                };
+                (
+                    StepGeom::Extrusion(swept, d),
+                    UvMap::Affine {
+                        m: [[1.0, 0.0], [0.0, len]],
+                        c: Point2::new(offset, 0.0),
+                    },
+                )
+            }
+        },
+        Surface::Cylinder(c) => (
+            StepGeom::Cylinder(frame(c.p0, c.axis, c.ref_dir)?, c.radius),
+            UvMap::IDENTITY,
+        ),
+        Surface::Cone(c) => (
+            StepGeom::Cone(frame(c.apex, c.axis, c.ref_dir)?, c.half_angle.tan()),
+            UvMap::IDENTITY,
+        ),
+        Surface::Sphere(s) => (
+            StepGeom::Sphere(frame(s.center, s.axis, s.ref_dir)?, s.radius),
+            UvMap::IDENTITY,
+        ),
+        Surface::Torus(t) => (
+            StepGeom::Torus(
+                frame(t.center, t.axis, t.ref_dir)?,
+                t.major_radius,
+                t.minor_radius,
+            ),
+            UvMap::IDENTITY,
+        ),
+        Surface::Nurbs(n) => (StepGeom::BSpline(n.rational_form()), UvMap::Nurbs(n)),
+    })
+}
+
+/// An ellipse `center + a cos t ref_dir + b sin t (normal x ref_dir)` with its major
+/// semi-axis first, as readers keep it (OCP turns an ellipse whose first semi-axis is the
+/// minor one a quarter turn, and its parameter with it): the reference direction and
+/// semi-axes to write, and the offset `o` such that the written ellipse at `t + o` is the
+/// given one at `t`. A circle, or an ellipse already major-first, is unchanged (`o = 0`).
+pub(crate) fn major_first(
+    normal: Point3,
+    ref_dir: Point3,
+    a: f64,
+    b: f64,
+) -> (Point3, f64, f64, f64) {
+    if b > a * (1.0 + 1e-12) {
+        // t' = t - pi/2: a cos t r + b sin t (n x r) = b cos t' (n x r) + a sin t' (-r)
+        (normal.cross(ref_dir), b, a, -std::f64::consts::FRAC_PI_2)
+    } else {
+        (ref_dir, a, b, 0.0)
+    }
+}
+
+/// The offset between the file's parameter of a 3D curve and the kernel's (`major_first`).
+fn curve_offset(curve: &Curve3) -> f64 {
+    match curve {
+        Curve3::Ssi(crate::geom::SsiCurve3 {
+            kind: SsiKind::Ellipse(e),
+            ..
+        }) => major_first(e.normal, e.ref_dir, e.a, e.b).3,
+        _ => 0.0,
     }
 }
 
@@ -739,7 +1086,7 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
                 for lid in std::iter::once(f.outer).chain(f.inners.iter().copied()) {
                     for &cid in &ctx.loop_(lid).coedges {
                         let e = ctx.coedge(cid).edge;
-                        w.edge_surfaces.entry(e.0).or_default().push(f.surface);
+                        w.edge_uses.entry(e.0).or_default().push((fid, cid));
                     }
                 }
             }
