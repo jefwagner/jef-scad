@@ -142,6 +142,28 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the gap-4 ellipsoid run (2026-12-18)
+
+From `agent/2026-12-18-gap4-ellipsoid` (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`).
+
+- [ ] **STEP edges on the B-spline surface carry no pcurve.** A reader
+      projects each edge onto the rational B-spline form itself. Near a pole
+      (a degenerate row of control points) that projection is badly
+      conditioned: with the poles off the ellipsoid's principal axes OCP's
+      pcurves strayed 8e-3 and its volume 5e-5 relative. The `sphere`
+      primitive is now built in its principal frame, which avoids it; a
+      revolve's sphere face (`rv-arc-on`) can't be, so a revolved ellipsoid
+      under a rotation then a scale keeps its poles where the revolve's axis
+      goes. Measured 2026-12-18: a revolved semicircle mapped by the rotation
+      then scale of `test_gap4_ellipsoid`, cut by the prism, reads back 5e-5 to
+      9e-5 off the same solid built from `sphere` (the box cut 9e-7; the axis
+      scale exact; the shear 3e-6). The grid scales along the axes only, so no
+      cell sees it. Writing `SURFACE_CURVE`s with a `PCURVE` in the B-spline's
+      (s, t) would fix it for every reader.
+- [ ] **A ruled wall with a curved side, meshed as a strip**: fixed in
+      `try_mesh_ruled` (a side with samples between its ends is not a ruling);
+      `try_mesh_strip` takes such sides as chains already. No other case found.
+
 ## From the gap-2 torus-plane run (2026-12-17)
 
 From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
@@ -332,6 +354,17 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       `ex-arc:rv-perp:intersection:coincident:*`, "open result: edge has 3
       coedges". They are a flush patch with a curved outline (dimension 2),
       not a non-manifold contact (`notes/r2-non-manifold-options.md`).
+      Since 2026-12-18 (run `agent/2026-12-18-gap4-ellipsoid`) it also holds
+      68 cells that were pinned on gap 4 (595 in all): scaled tubes and pucks
+      (`rv-par`, `rv-perp`, now elliptic extrusions of an annulus or disc)
+      coincident with or stacked on a cylinder, a curved extrusion or each
+      other, failing as their unscaled twins do (61 by `propose`). 7 were
+      re-pinned by hand from the R2/R3 reasons `propose` gave: 3
+      `coincident` cells whose twins are G-6, and
+      `rv-par:rv-par:*:equal-radii:scale`, two tubes stacked with their annulus
+      caps flush. Minimal case, unscaled: `extrude` of an annulus (radii 0.25,
+      0.5) united with itself moved up 0.3 fails "open result: edge has 1
+      coedges" (an unscaled revolved tube passes: its walls are cylinders).
 - [ ] **G-7. Coincident quadratic or cubic walls** (42 cells): a quadratic
       or cubic extrusion against itself (`ex-quad:ex-quad:union:same:none`)
       or stacked on itself, whose walls lie on one surface, gives the named
@@ -365,7 +398,8 @@ a regression test in `tests/test_grid_kernel_causes.py`.
          became inner loops running along one edge and back. They are dropped
          at reassembly (`test_a_prism_stood_on_a_cap_leaves_no_slit`).
       4. **Open — "mesh edge has more than two incident faces"** (2 clear:
-         `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, a sphere minus the
+         `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, and since gap 4 run 1
+         the scaled one too, 3 in all; a sphere or ellipsoid minus the
          pentagon prism). The prism's corner line (wall ∩ cap) pierces the
          sphere at two points; the straight b-rep edge between them is one mesh
          segment, of the cap and the wall. The sphere face has one piercing
