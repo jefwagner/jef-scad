@@ -336,7 +336,12 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | curved extrusion wall × curved extrusion wall, directions crossing | 3 | `Numeric` (gap 1) |
 | plane × ellipsoid (the NURBS surface, `geometry.md` §3.8) | 2 | `Ellipse`: the plane pulled back to the unit sphere's frame, the circle there mapped back (gap 4 run 1) |
 | ellipsoid × cylinder, sphere, ellipsoid or extrusion wall | 3 | `Numeric`, through the implicit equation; no per-pair code (gap 4 run 1) |
-| ellipsoid × cone or torus | — | `unsupported surface pair` (the elliptic cone and torus themselves wait on gap 4's run 2) |
+| ellipsoid × cone | 3 | `Numeric`, as above (gap 4 run 2) |
+| plane × elliptic cone | 2 | `Ellipse` where the conic is closed; two rulings (`Line`) through the apex; parabola, hyperbola `Numeric` (gap 4 run 2) |
+| elliptic cone × any curved surface | 3 | `Numeric`; two elliptic cones of one quadric are coincident (gap 4 run 2) |
+| plane × elliptic torus | 3 | `Numeric` (gap 4 run 2) |
+| one map's images of coaxial revolved surfaces (cylinder, cone, sphere, torus, circular or elliptic) | 2 | `Ellipse`s: the coaxial pair's circles mapped back, contacts included (`affine_coaxial_sections`, gap 4 run 2) |
+| elliptic torus × any other curved surface | — | `unsupported surface pair (elliptic torus and …)` |
 
 **Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a
 straight ruling, the ruling is a section edge like any other: clipped to both

@@ -199,7 +199,7 @@ The NURBS fallback (Tier 3; `notes/design-decisions.md`, "NURBS fallback: scope"
 affine map that is not a similarity (§5); there is no Python constructor, no author-supplied
 knot vector, no knot insertion, and no control-point or weight editing. Three sources:
 a sphere (the image is an **ellipsoid**, gap 4 run 1), a right circular cone (an
-**elliptic cone**) and a ring torus (an **elliptic torus**, run 2). Horn and spindle tori
+**elliptic cone**, run 2) and a ring torus (an **elliptic torus**, run 2). Horn and spindle tori
 are not revolved at all (`revolve.md`), so they have no image.
 
 ```rust
