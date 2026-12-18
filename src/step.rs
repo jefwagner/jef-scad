@@ -936,6 +936,32 @@ mod tests {
     }
 
     #[test]
+    fn an_ellipsoid_is_written_as_a_rational_b_spline_surface() {
+        use crate::brep::Context;
+        use crate::tolerance::Tolerance;
+        let mut ctx = Context::new(Tolerance::default());
+        let m = crate::linalg::Mat4::scaling(1.0, 1.3, 0.7);
+        let set = crate::compiler::build_sphere_exact(&mut ctx, 0.9, m).unwrap();
+        ctx.rebuild_indices();
+        let text = export_step(&ctx, set, &StepOptions::default()).unwrap();
+        // one surface entity, shared by the four quarter faces
+        assert_eq!(
+            text.matches("RATIONAL_B_SPLINE_SURFACE").count(),
+            1,
+            "{text}"
+        );
+        assert_eq!(text.matches("B_SPLINE_SURFACE_WITH_KNOTS((3,2,2,2,3),(3,2,3),(0.0,1.0,2.0,3.0,4.0),(0.0,1.0,2.0)").count(), 1);
+        assert!(!text.contains("SPHERICAL_SURFACE"));
+        assert_eq!(text.matches("ADVANCED_FACE").count(), 4);
+        // nine rows of five control points
+        let line = text
+            .lines()
+            .find(|l| l.contains("B_SPLINE_SURFACE(2,2,"))
+            .unwrap();
+        assert_eq!(line.matches('#').count(), 1 + 45, "{line}");
+    }
+
+    #[test]
     fn written_conics_and_lines_evaluate_like_the_kernel() {
         // a circle and an ellipse by the STEP formulas against Curve3::eval
         use crate::geom::{Arc3, Ellipse3};

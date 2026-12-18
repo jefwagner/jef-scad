@@ -146,6 +146,58 @@ impl Builder<'_> {
     }
 }
 
+/// The profile's `(r0, r1, z0, z1)` when it is a rectangle with sides along and across the
+/// axis (`r0 >= 0`): its revolve is a tube (`r0 > 0`) or a puck (`r0 == 0`).
+fn axis_rectangle(path: &PathData) -> Option<(f64, f64, f64, f64)> {
+    let c = &path.contours[0];
+    if c.segments.len() != 4 {
+        return None;
+    }
+    let mut ends = Vec::new();
+    for seg in &c.segments {
+        let Curve2::Line(l) = seg else { return None };
+        ends.push(l.p0);
+    }
+    let (r0, r1) = ends
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p.u), b.max(p.u))
+        });
+    let (z0, z1) = ends
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p.v), b.max(p.v))
+        });
+    let size = (r1 - r0).max(z1 - z0);
+    let at = |x: f64, y: f64| (x - y).abs() <= 1e-12 * size.max(r1.abs());
+    let corners = ends
+        .iter()
+        .all(|p| (at(p.u, r0) || at(p.u, r1)) && (at(p.v, z0) || at(p.v, z1)));
+    let r0 = if r0.abs() <= 1e-12 * r1.abs() {
+        0.0
+    } else {
+        r0
+    };
+    (corners && r0 >= 0.0 && r1 > r0 && z1 > z0).then_some((r0, r1, z0, z1))
+}
+
+/// A disc of radius `r1`, with a hole of radius `r0` when `r0 > 0`, centred on the axis.
+fn annulus_path(r0: f64, r1: f64) -> Result<PathData> {
+    let mut p = PathData::new();
+    // the outer circle counter-clockwise, the hole clockwise
+    for (r, sense) in [(r1, 1.0), (r0, -1.0)] {
+        if r <= 0.0 {
+            continue;
+        }
+        p = p
+            .start_contour(r, 0.0)?
+            .arc_to(0.0, 0.0, r, 0.0, sense * std::f64::consts::PI)?
+            .arc_to(0.0, 0.0, r, sense * std::f64::consts::PI, sense * TAU)?
+            .close()?;
+    }
+    p.finish()
+}
+
 /// Build a solid of revolution from a single closed profile in the (x, y) = (r, z)
 /// half-plane (`r >= 0`), turned `angle` radians about the local z axis.
 pub fn build_revolve(
@@ -166,16 +218,29 @@ pub fn build_revolve(
     if path.contours[0].signed_area() < 0.0 {
         path = path.reverse_contour(0)?;
     }
-    let (u, v, w, s) = uniform_frame(&xform).map_err(|e| match e {
-        crate::error::JefscadError::Unsupported(m) if m.contains("non-uniform") => {
-            crate::error::JefscadError::Unsupported(
-                "non-uniform scale of a revolved solid makes an ellipsoid or an elliptic \
-                 torus, which is not supported"
-                    .into(),
-            )
-        }
-        other => other,
-    })?;
+    if full
+        && crate::geom::AffineInfo::of(&xform).similarity.is_none()
+        && let Some((r0, r1, z0, z1)) = axis_rectangle(&path)
+    {
+        // A tube or a puck (a rectangle with sides along and across the axis) is the
+        // extrusion of an annulus or a disc: mapped, it takes the scaled cylinder's path,
+        // an affine extrusion with elliptic walls and plane caps (gap 4, decision 3).
+        let disc = annulus_path(r0, r1)?;
+        return crate::compiler::build_extrusion_affine(
+            ctx,
+            &disc,
+            z1 - z0,
+            xform * Mat4::translation(0.0, 0.0, z0),
+        );
+    }
+    if let Some(set) = crate::compiler::build_mapped(ctx, &xform, |ctx| {
+        build_revolve(ctx, &path, angle, Mat4::identity())
+    })? {
+        // each face by its surface's rule: a sphere an ellipsoid, a cylinder an elliptic
+        // wall, a plane a plane; a cone or torus face gives its named error (gap 4, run 2)
+        return Ok(set);
+    }
+    let (u, v, w, s) = uniform_frame(&xform)?;
     let origin = xform.transform_point(Point3::ZERO);
 
     // ---- profile segments (r, z), scaled

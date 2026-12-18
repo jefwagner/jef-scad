@@ -337,6 +337,106 @@ impl NurbsSurface {
     }
 }
 
+/// Eigenpairs of a symmetric 3x3 matrix by cyclic Jacobi rotations: the eigenvalues and
+/// unit eigenvectors (orthonormal), in no particular order.
+pub(crate) fn sym3_eigen(a: [[f64; 3]; 3]) -> [(f64, Point3); 3] {
+    let mut a = a;
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..64 {
+        let off = a[0][1].powi(2) + a[0][2].powi(2) + a[1][2].powi(2);
+        let diag = a[0][0].powi(2) + a[1][1].powi(2) + a[2][2].powi(2);
+        if off <= 1e-32 * diag || off == 0.0 {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q] == 0.0 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            // a <- Jᵀ a J, v <- v J for the rotation J in the (p, q) plane
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in v.iter_mut() {
+                let (vp, vq) = (row[p], row[q]);
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    let col = |j: usize| Point3::new(v[0][j], v[1][j], v[2][j]);
+    [(a[0][0], col(0)), (a[1][1], col(1)), (a[2][2], col(2))]
+}
+
+/// The linear part of a rotation `R` such that `lin · R` maps the unit axes onto the
+/// principal semi-axes of the ellipsoid `lin` makes of the unit sphere (`lin linᵀ = U Σ² Uᵀ`,
+/// `R = lin⁻¹ U Σ`): a sphere built in the frame `R` and then mapped by `lin` has its
+/// ellipsoid's poles at the ends of a principal axis. The principal axis nearest to the
+/// image of each unit axis is taken (z first), so an axis-aligned scale gives `R = I`.
+/// `None` when `lin` is singular.
+pub(crate) fn principal_rotation(lin: [Point3; 3]) -> Option<[Point3; 3]> {
+    let mut m = [[0.0; 3]; 3];
+    for a in lin {
+        let c = [a.x, a.y, a.z];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, e) in row.iter_mut().enumerate() {
+                *e += c[i] * c[j];
+            }
+        }
+    }
+    let pairs = sym3_eigen(m);
+    let mut used = [false; 3];
+    let mut cols = [Point3::ZERO; 3];
+    for k in [2usize, 0, 1] {
+        let target = lin[k];
+        let mut best: Option<(usize, f64)> = None;
+        for (i, &(_, u)) in pairs.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            let d = u.dot(target);
+            if best.is_none_or(|(_, b)| d.abs() > b.abs()) {
+                best = Some((i, d));
+            }
+        }
+        let (i, d) = best?;
+        used[i] = true;
+        let (lambda, u) = pairs[i];
+        if !(lambda > 0.0) {
+            return None;
+        }
+        cols[k] = u * (lambda.sqrt() * if d < 0.0 { -1.0 } else { 1.0 });
+    }
+    let det = |c: [Point3; 3]| c[0].dot(c[1].cross(c[2]));
+    if det(cols) * det(lin) < 0.0 {
+        cols[1] = -cols[1];
+    }
+    // R = lin⁻¹ · cols, by Cramer's rule: column j solves lin · x = cols[j]
+    let d = det(lin);
+    if !(d.abs() > 0.0) || !d.is_finite() {
+        return None;
+    }
+    let solve = |b: Point3| {
+        Point3::new(
+            b.dot(lin[1].cross(lin[2])) / d,
+            lin[0].dot(b.cross(lin[2])) / d,
+            lin[0].dot(lin[1].cross(b)) / d,
+        )
+    };
+    Some([solve(cols[0]), solve(cols[1]), solve(cols[2])])
+}
+
 /// Eigenvalues of a symmetric 3x3 matrix (the trigonometric closed form).
 fn sym3_eigenvalues(a: [[f64; 3]; 3]) -> [f64; 3] {
     let p1 = a[0][1].powi(2) + a[0][2].powi(2) + a[1][2].powi(2);
@@ -361,6 +461,41 @@ fn sym3_eigenvalues(a: [[f64; 3]; 3]) -> [f64; 3] {
 mod tests {
     use super::*;
     use crate::linalg::Mat4;
+
+    #[test]
+    fn the_principal_rotation_puts_the_poles_on_a_principal_axis() {
+        for (_, m) in maps() {
+            let lin = [
+                m.transform_vector(Point3::new(1.0, 0.0, 0.0)),
+                m.transform_vector(Point3::new(0.0, 1.0, 0.0)),
+                m.transform_vector(Point3::new(0.0, 0.0, 1.0)),
+            ];
+            let r = principal_rotation(lin).expect("regular map");
+            // R is a rotation
+            for i in 0..3 {
+                for j in 0..3 {
+                    let want = if i == j { 1.0 } else { 0.0 };
+                    assert!((r[i].dot(r[j]) - want).abs() < 1e-12, "{i} {j}");
+                }
+            }
+            assert!(r[0].dot(r[1].cross(r[2])) > 0.0);
+            // lin · R has orthogonal columns: the principal semi-axes
+            let cols = r.map(|c| lin[0] * c.x + lin[1] * c.y + lin[2] * c.z);
+            for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+                let scale = cols[i].length() * cols[j].length();
+                assert!(cols[i].dot(cols[j]).abs() < 1e-12 * scale, "{i} {j}");
+            }
+        }
+        // an axis-aligned scale keeps the sphere's frame
+        let r = principal_rotation([
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.3, 0.0),
+            Point3::new(0.0, 0.0, 0.7),
+        ])
+        .unwrap();
+        assert!((r[0] - Point3::new(1.0, 0.0, 0.0)).length() < 1e-15);
+        assert!((r[2] - Point3::new(0.0, 0.0, 1.0)).length() < 1e-15);
+    }
 
     /// An ellipsoid from a sphere of radius `r` at `c` under `m` (the source frame is the
     /// world frame).
@@ -562,6 +697,49 @@ mod tests {
                     "{name}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_mapped_sphere_surface_is_the_ellipsoid_in_the_same_uv() {
+        use crate::geom::{Sphere, Surface};
+        let tau = std::f64::consts::TAU;
+        for k in SCALES {
+            let sphere = Surface::Sphere(Sphere {
+                center: Point3::new(0.3, -0.2, 0.5) * k,
+                axis: Point3::new(0.0, 0.0, 1.0),
+                ref_dir: Point3::new(1.0, 0.0, 0.0),
+                radius: 0.9 * k,
+            });
+            for (name, m) in maps() {
+                let (image, remap) = sphere.transformed(&m).unwrap();
+                assert!(matches!(image, Surface::Nurbs(_)), "{name}");
+                for (u, v) in grid() {
+                    // S'(remap(u, v)) = M S(u, v)
+                    let (u2, v2) = (
+                        remap.a * u + remap.b * v + remap.e,
+                        remap.c * u + remap.d * v + remap.f,
+                    );
+                    let want = m.transform_point(sphere.eval(u, v));
+                    assert!(image.eval(u2, v2).distance(want) <= 1e-12 * k, "{name}");
+                    let uv = image.project_uv(want).unwrap();
+                    if v.cos() > 1e-6 {
+                        let d = (uv.u - u2).rem_euclid(tau);
+                        assert!(
+                            d.min(tau - d) <= 1e-9 && (uv.v - v2).abs() <= 1e-9,
+                            "{name}"
+                        );
+                    }
+                }
+                // a second map composes
+                let (twice, _) = image.transformed(&m).unwrap();
+                let Surface::Nurbs(t) = twice else { panic!() };
+                let p = m.transform_point(m.transform_point(sphere.eval(0.4, 0.3)));
+                assert!(t.implicit(p).abs() <= 1e-12, "{name}");
+            }
+            // a similarity keeps the sphere
+            let (same, _) = sphere.transformed(&Mat4::rotation_x(0.3)).unwrap();
+            assert!(matches!(same, Surface::Sphere(_)));
         }
     }
 

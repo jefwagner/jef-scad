@@ -334,7 +334,9 @@ convergence) report the degeneracy instead of falling back to a chord chain.
 | cylinder × cylinder, cone × cylinder, … | 3 | `Numeric` |
 | curved extrusion wall × cylinder (crossing), cone, sphere | 3 | `Numeric` (gap 1) |
 | curved extrusion wall × curved extrusion wall, directions crossing | 3 | `Numeric` (gap 1) |
-| NURBS × anything | 3 | `Numeric` |
+| plane × ellipsoid (the NURBS surface, `geometry.md` §3.8) | 2 | `Ellipse`: the plane pulled back to the unit sphere's frame, the circle there mapped back (gap 4 run 1) |
+| ellipsoid × cylinder, sphere, ellipsoid or extrusion wall | 3 | `Numeric`, through the implicit equation; no per-pair code (gap 4 run 1) |
+| ellipsoid × cone or torus | — | `unsupported surface pair` (the elliptic cone and torus themselves wait on gap 4's run 2) |
 
 **Tangent sections (R3, 2026-12-17).** Where two surfaces are tangent along a
 straight ruling, the ruling is a section edge like any other: clipped to both

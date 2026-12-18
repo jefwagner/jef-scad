@@ -84,7 +84,7 @@ pub fn build_extrusion(
 /// own axes, or any linear map of the profile plane combined with a scale along the
 /// extrusion direction). The profile is mapped by the 2x2 part (a circle becomes an
 /// ellipse), the height scales by the length of the image of `z`.
-fn build_extrusion_affine(
+pub(crate) fn build_extrusion_affine(
     ctx: &mut Context,
     path: &PathData,
     height: f64,
@@ -1005,11 +1005,27 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
     if !(radius > 0.0) {
         return invalid("sphere radius must be positive");
     }
-    let (u, _v, w, s) = uniform_frame(&xform).map_err(|_| {
-        crate::error::JefscadError::Unsupported(
-            "non-uniform scale of a sphere makes an ellipsoid, which is not supported".into(),
-        )
-    })?;
+    // Built in the frame that `xform` takes to the ellipsoid's principal axes: its
+    // poles are then the ends of a principal axis, where a reader's projection onto the
+    // B-spline form is well conditioned (spec/geometry.md 3.8).
+    let lin = [
+        xform.transform_vector(Point3::new(1.0, 0.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 1.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 0.0, 1.0)),
+    ];
+    let mut frame = Mat4::identity();
+    if let Some(r) = crate::nurbs::principal_rotation(lin) {
+        for (j, c) in r.iter().enumerate() {
+            frame.0[4 * j] = c.x;
+            frame.0[4 * j + 1] = c.y;
+            frame.0[4 * j + 2] = c.z;
+        }
+    }
+    if let Some(set) = build_mapped(ctx, &xform, |ctx| build_sphere_exact(ctx, radius, frame))? {
+        // an ellipsoid: the rational NURBS surface (spec/geometry.md 3.8)
+        return Ok(set);
+    }
+    let (u, _v, w, s) = uniform_frame(&xform)?;
     let r = radius * s;
     let center = xform.transform_point(Point3::ZERO);
     let prov = Provenance {
@@ -1191,6 +1207,28 @@ fn similar_frame(xform: &Mat4) -> Option<(Point3, Point3, Point3, f64, f64)> {
     ((la - lb).abs() <= 1e-9 * la).then_some((u, v, w, la, lc))
 }
 
+/// A primitive under an affine map that is not a similarity (a non-uniform scale, a shear):
+/// built at the identity, then its b-rep mapped (`Context::transform_set`), so each face
+/// takes its surface's rule of `spec/geometry.md` §5 (a sphere becomes an ellipsoid, a
+/// cylinder an elliptic wall; a cone or torus gives its named error). `None` for a
+/// similarity, which the builders take directly.
+pub(crate) fn build_mapped(
+    ctx: &mut Context,
+    xform: &Mat4,
+    build: impl FnOnce(&mut Context) -> Result<SolidSetId>,
+) -> Result<Option<SolidSetId>> {
+    let info = crate::geom::AffineInfo::of(xform);
+    if info.similarity.is_some() {
+        return Ok(None);
+    }
+    if !info.det.is_finite() || info.det == 0.0 {
+        return invalid("degenerate transform");
+    }
+    let set = build(ctx)?;
+    ctx.transform_set(set, xform)?;
+    Ok(Some(set))
+}
+
 pub(crate) fn uniform_frame(xform: &Mat4) -> Result<(Point3, Point3, Point3, f64)> {
     let (u, v, w, su, sv, sw) = orthogonal_frame(xform)?;
     let s = su;
@@ -1285,6 +1323,48 @@ mod tests {
         assert!(mesh.is_watertight(), "mesh not watertight");
         assert!(mesh.is_manifold(), "mesh not manifold");
         assert!(err < 0.01, "volume error {}% exceeds 1%", err * 100.0);
+    }
+
+    /// Decision 2's maps of gap 4 run 1: an axis-aligned scale, a rotation then a scale, a
+    /// shear; and a mirror.
+    fn ellipsoid_maps() -> Vec<(&'static str, Mat4)> {
+        let rot = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        let mut shear = Mat4::identity();
+        shear.0[4] = 0.4;
+        shear.0[9] = -0.3;
+        vec![
+            ("scale", Mat4::scaling(1.0, 1.3, 0.7)),
+            ("rotate-scale", Mat4::scaling(1.0, 1.3, 0.7) * rot),
+            ("shear", shear * Mat4::scaling(0.8, 1.1, 1.0)),
+            ("mirror-scale", Mat4::scaling(-1.0, 1.3, 0.7)),
+        ]
+    }
+
+    #[test]
+    fn an_ellipsoid_compiles_meshes_and_has_its_volume() {
+        for s in [1e-3, 1.0, 1e3] {
+            for (name, m) in ellipsoid_maps() {
+                let mut ctx = Context::new(Tolerance::default());
+                let xform = Mat4::translation(0.2 * s, -0.1 * s, 0.3 * s) * m;
+                let set = build_sphere_exact(&mut ctx, 0.9 * s, xform).unwrap();
+                ctx.rebuild_indices();
+                ctx.validate_set(set).unwrap();
+                let nurbs = ctx
+                    .faces_of_set(set)
+                    .iter()
+                    .filter(|&&f| matches!(ctx.surface(ctx.face(f).surface), Surface::Nurbs(_)))
+                    .count();
+                assert_eq!(nurbs, 4, "{name}: four quarter faces on the ellipsoid");
+                let params = crate::mesher::MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+                let mesh = crate::mesher::mesh_solid_set(&ctx, set, &params).unwrap();
+                assert!(mesh.is_watertight() && mesh.is_manifold(), "{name} {s}");
+                let det = crate::geom::AffineInfo::of(&m).det.abs();
+                let expected = 4.0 / 3.0 * std::f64::consts::PI * (0.9 * s).powi(3) * det;
+                let err = (mesh.volume() - expected).abs() / expected;
+                assert!(err < 0.01, "{name} {s}: volume error {err}");
+                assert!(mesh.volume() > 0.0, "{name}: outward");
+            }
+        }
     }
 
     fn check_two_coedges(ctx: &mut Context, set: SolidSetId) {

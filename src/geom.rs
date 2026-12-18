@@ -2216,6 +2216,30 @@ impl Surface {
                     },
                 ))
             }
+            Self::Sphere(sp) if info.similarity.is_none() => {
+                // Any other affine map makes an ellipsoid: the rational NURBS surface in
+                // the sphere's uv, so every pcurve carries over (the longitude reverses
+                // under a reflection, as below).
+                let perp = sp.axis.cross(sp.ref_dir);
+                let source = crate::nurbs::NurbsSurface::ellipsoid(
+                    sp.center,
+                    [
+                        sp.ref_dir * sp.radius,
+                        perp * sp.radius,
+                        sp.axis * sp.radius,
+                    ],
+                );
+                let (image, flip) = source.mapped(m.transform_point(sp.center), |v| info.vector(v));
+                debug_assert_eq!(flip, info.reflects());
+                Ok((
+                    Self::Nurbs(image),
+                    UvRemap {
+                        a: flip_u.0,
+                        e: flip_u.1,
+                        ..UvRemap::IDENTITY
+                    },
+                ))
+            }
             Self::Nurbs(n) => {
                 let (image, flip) = n.mapped(m.transform_point(n.center), |v| info.vector(v));
                 debug_assert_eq!(flip, info.reflects());
@@ -3370,8 +3394,8 @@ mod affine_tests {
         for (sname, s, _, _) in surfaces() {
             let r = s.transformed(&m);
             match sname {
-                // exact under this map
-                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" => {
+                // exact under this map (a sphere becomes an ellipsoid, gap 4)
+                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" | "sphere" => {
                     assert!(r.is_ok(), "{sname}")
                 }
                 other => {

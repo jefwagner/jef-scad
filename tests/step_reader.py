@@ -421,7 +421,98 @@ class Geometry:
             v = self.step.get(e.args[2])
             d = self.direction(v.args[1])
             return ("extrusion", dict(curve=curve, dir=d))
+        if "B_SPLINE_SURFACE_WITH_KNOTS" in e.types():
+            if ref.n not in self._cache:
+                self._cache[ref.n] = ("bspline_surface", self._bspline_surface(e, ref))
+            return self._cache[ref.n]
         raise ValueError(f"unsupported surface #{ref.n}: {t}")
+
+    def _bspline_surface(self, e, ref):
+        """A (rational) B-spline surface: its degrees, homogeneous control net and full knot
+        vectors, checked well formed (a malformed one is a ValueError, so a problem)."""
+        main = e.part("B_SPLINE_SURFACE")
+        kn = e.part("B_SPLINE_SURFACE_WITH_KNOTS")
+        if main is None or kn is None:
+            raise ValueError(f"#{ref.n}: a B-spline surface needs B_SPLINE_SURFACE")
+        du, dv, rows = main[0], main[1], main[2]
+        pts = [[self.point(r) for r in row] for row in rows]
+        if not pts or any(len(row) != len(pts[0]) for row in pts):
+            raise ValueError(f"#{ref.n}: the control net is not rectangular")
+        rat = e.part("RATIONAL_B_SPLINE_SURFACE")
+        if rat is not None:
+            weights = [[float(w) for w in row] for row in rat[0]]
+            if len(weights) != len(pts) or any(len(a) != len(b) for a, b in zip(weights, pts)):
+                raise ValueError(f"#{ref.n}: the weights do not match the control net")
+            if any(w <= 0.0 for row in weights for w in row):
+                raise ValueError(f"#{ref.n}: a weight is not positive")
+        else:
+            weights = [[1.0] * len(row) for row in pts]
+        full = []
+        for mult, knots in ((kn[0], kn[2]), (kn[1], kn[3])):
+            f = []
+            for m, k in zip(mult, knots):
+                f += [float(k)] * m
+            full.append(f)
+        for deg, n, knots, name in ((du, len(pts), full[0], "u"), (dv, len(pts[0]), full[1], "v")):
+            why = _knot_problem(deg, [None] * n, knots)
+            if why:
+                raise ValueError(f"#{ref.n}: {name}: {why}")
+        hom = [[(p[0] * w, p[1] * w, p[2] * w, w) for p, w in zip(prow, wrow)] for prow, wrow in zip(pts, weights)]
+        return dict(du=du, dv=dv, net=hom, uk=full[0], vk=full[1])
+
+    @staticmethod
+    def eval_bspline_surface(d, s, t):
+        rows = [_de_boor_n(d["dv"], row, d["vk"], t) for row in d["net"]]
+        h = _de_boor_n(d["du"], rows, d["uk"], s)
+        return (h[0] / h[3], h[1] / h[3], h[2] / h[3])
+
+    def _bspline_foot(self, d, p):
+        """The parameters and point of the surface nearest `p`: the nearest of a cached grid
+        of samples, then Gauss-Newton on the rational surface."""
+        du_, dv_ = d["du"], d["dv"]
+        s0, s1 = d["uk"][du_], d["uk"][len(d["net"])]
+        t0, t1 = d["vk"][dv_], d["vk"][len(d["net"][0])]
+        if "grid" not in d:
+            ns = 16 * (len(set(d["uk"])) - 1)
+            nt = 16 * (len(set(d["vk"])) - 1)
+            d["grid"] = [
+                (s, t, self.eval_bspline_surface(d, s, t))
+                for s in (s0 + (s1 - s0) * i / ns for i in range(ns + 1))
+                for t in (t0 + (t1 - t0) * j / nt for j in range(nt + 1))
+            ]
+        hs, ht = 1e-7 * (s1 - s0), 1e-7 * (t1 - t0)
+        ev = self.eval_bspline_surface
+
+        def newton(s, t):
+            out = None
+            for _ in range(40):
+                q = ev(d, s, t)
+                if out is None or dist(q, p) < out[0]:
+                    out = (dist(q, p), s, t, q)
+                sa, sb = max(s - hs, s0), min(s + hs, s1)
+                ta, tb = max(t - ht, t0), min(t + ht, t1)
+                ps = mul(sub(ev(d, sb, t), ev(d, sa, t)), 1.0 / (sb - sa))
+                pt = mul(sub(ev(d, s, tb), ev(d, s, ta)), 1.0 / (tb - ta))
+                r = sub(p, q)
+                a, b, c = dot(ps, ps), dot(ps, pt), dot(pt, pt)
+                det = a * c - b * b
+                if det <= 1e-24 * max(a * c, 1e-300):
+                    # a degenerate row (a pole): step off it, towards the inside
+                    t = min(max(t, t0 + 1e-4 * (t1 - t0)), t1 - 1e-4 * (t1 - t0))
+                    continue
+                ds = (c * dot(ps, r) - b * dot(pt, r)) / det
+                dt = (a * dot(pt, r) - b * dot(ps, r)) / det
+                s, t = min(max(s + ds, s0), s1), min(max(t + dt, t0), t1)
+                if abs(ds) <= 1e-15 * (s1 - s0) and abs(dt) <= 1e-15 * (t1 - t0):
+                    break
+            q = ev(d, s, t)
+            if dist(q, p) < out[0]:
+                out = (dist(q, p), s, t, q)
+            return out
+
+        # several seeds: the nearest sample can sit on a pole row or across the seam
+        seeds = sorted(d["grid"], key=lambda g: dist(g[2], p))[:4]
+        return min((newton(s, t) for s, t, _ in seeds), key=lambda o: o[0])
 
     def surface_distance(self, s, p):
         """Distance of `p` from the (unbounded) surface."""
@@ -443,6 +534,8 @@ class Geometry:
             h = dot(q, d["axis"])
             rad = norm(sub(q, mul(d["axis"], h)))
             return abs(math.hypot(rad - d["R"], h) - d["r"])
+        if kind == "bspline_surface":
+            return self._bspline_foot(d, p)[0]
         if kind == "extrusion":
             # remove the extrusion component: the point must lie on the swept curve's plane image
             ck, cd = d["curve"]
@@ -490,6 +583,21 @@ class Geometry:
         kind, d = s
         if kind == "plane":
             return d["n"]
+        if kind == "bspline_surface":
+            # the natural normal, d/ds x d/dt, at the foot point (a step inside the domain at a
+            # degenerate row, a pole, where d/ds vanishes)
+            _, s_, t_, _ = self._bspline_foot(d, p)
+            s0, s1 = d["uk"][d["du"]], d["uk"][len(d["net"])]
+            t0, t1 = d["vk"][d["dv"]], d["vk"][len(d["net"][0])]
+            hs, ht = 1e-6 * (s1 - s0), 1e-6 * (t1 - t0)
+            t_ = min(max(t_, t0 + 2 * ht), t1 - 2 * ht)
+            ev = self.eval_bspline_surface
+            ps = sub(ev(d, min(s_ + hs, s1), t_), ev(d, max(s_ - hs, s0), t_))
+            pt = sub(ev(d, s_, t_ + ht), ev(d, s_, t_ - ht))
+            n = cross(ps, pt)
+            if norm(n) == 0.0:
+                raise ValueError("a degenerate B-spline surface normal")
+            return unit(n)
         if kind in ("cylinder", "cone"):
             q = sub(p, d["loc"])
             h = dot(q, d["axis"])
@@ -548,6 +656,22 @@ def _knot_problem(deg, pts, knots):
     if knots[deg] >= knots[len(pts)]:
         return "the knot vector has no span"
     return None
+
+
+def _de_boor_n(deg, pts, knots, t):
+    """De Boor on points of any dimension (homogeneous coordinates)."""
+    n = len(pts) - 1
+    t = min(max(t, knots[deg]), knots[n + 1])
+    k = deg
+    while k < n and t >= knots[k + 1]:
+        k += 1
+    d = [pts[j + k - deg] for j in range(deg + 1)]
+    for r in range(1, deg + 1):
+        for j in range(deg, r - 1, -1):
+            den = knots[j + 1 + k - r] - knots[j + k - deg]
+            a = 0.0 if den == 0 else (t - knots[j + k - deg]) / den
+            d[j] = tuple(x * (1 - a) + y * a for x, y in zip(d[j - 1], d[j]))
+    return d[deg]
 
 
 def _de_boor(deg, pts, knots, t):
@@ -846,10 +970,16 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
             counts = {}
             for _, k, _ in step_faces:
                 counts[k] = counts.get(k, 0) + 1
-            for k in ("cylinder", "cone", "sphere", "torus"):
+            for k, kind in (
+                ("cylinder", "cylinder"),
+                ("cone", "cone"),
+                ("sphere", "sphere"),
+                ("torus", "torus"),
+                ("ellipsoid", "bspline_surface"),
+            ):
                 want = sum(1 for f in kernel_faces if f["surface"] == k)
-                if counts.get(k, 0) < want:
-                    add_problem(f"{counts.get(k, 0)} {k} faces in the file, the kernel has {want}")
+                if counts.get(kind, 0) < want:
+                    add_problem(f"{counts.get(kind, 0)} {kind} faces in the file, the kernel has {want} {k}")
     if kernel_solids is not None and len(solids) != kernel_solids:
         add_problem(f"{len(solids)} solids in the file, the kernel has {kernel_solids}")
     if kernel_bounds is not None and all_points:
