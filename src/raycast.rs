@@ -358,8 +358,8 @@ fn ray_sphere(
     }
 }
 
-/// Ray against an ellipsoid: in the source sphere's frame the ray is `q0 + t qd` (the same
-/// `t`) and the surface `|q| = 1`.
+/// Ray against an ellipsoid, elliptic cone or torus: in the source's local frame the ray
+/// is `q0 + t qd` (the same `t`) and the surface the local sphere, cone or torus.
 fn ray_ellipsoid(
     ctx: &Context,
     face_id: FaceId,
@@ -369,8 +369,49 @@ fn ray_ellipsoid(
     hits: &mut Vec<SurfaceHit>,
 ) {
     let q0 = e.local(origin);
-    let qd = e.local(origin + dir) - q0;
-    for t in crate::geom::roots_quadratic(qd.dot(qd), 2.0 * qd.dot(q0), q0.dot(q0) - 1.0) {
+    let qd = e.local_vector(dir);
+    let roots = match e.source {
+        crate::nurbs::NurbsSource::Sphere => {
+            crate::geom::roots_quadratic(qd.dot(qd), 2.0 * qd.dot(q0), q0.dot(q0) - 1.0)
+        }
+        // the local cone x^2 + y^2 = z^2, its nappe z >= 0
+        crate::nurbs::NurbsSource::Cone { .. } => crate::geom::roots_quadratic(
+            qd.x * qd.x + qd.y * qd.y - qd.z * qd.z,
+            2.0 * (q0.x * qd.x + q0.y * qd.y - q0.z * qd.z),
+            q0.x * q0.x + q0.y * q0.y - q0.z * q0.z,
+        )
+        .into_iter()
+        .filter(|&t| q0.z + t * qd.z >= 0.0)
+        .collect(),
+        // the local torus of major radius 1: `ray_torus`'s quartic
+        crate::nurbs::NurbsSource::Torus { minor, .. } => {
+            // in a unit local direction: the quartic's coefficients are then of order 1
+            // (`roots_quartic` is not scale-free), and `t = t' / |qd|`
+            let len = qd.length();
+            if !(len > 0.0) {
+                return;
+            }
+            let qd = qd / len;
+            let k = 1.0 - minor * minor;
+            let a = qd.dot(qd);
+            let b = 2.0 * qd.dot(q0);
+            let c = q0.dot(q0) + k;
+            let a2 = qd.x * qd.x + qd.y * qd.y;
+            let b2 = 2.0 * (q0.x * qd.x + q0.y * qd.y);
+            let c2 = q0.x * q0.x + q0.y * q0.y;
+            crate::geom::roots_quartic(
+                a * a,
+                2.0 * a * b,
+                b * b + 2.0 * a * c - 4.0 * a2,
+                2.0 * b * c - 4.0 * b2,
+                c * c - 4.0 * c2,
+            )
+            .into_iter()
+            .map(|t| t / len)
+            .collect()
+        }
+    };
+    for t in roots {
         if t <= 0.0 {
             continue;
         }

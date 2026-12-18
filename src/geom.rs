@@ -728,7 +728,7 @@ pub enum ProjectSurface {
     /// Bézier parameter, `v` the height. A point beyond the profile's ends
     /// projects past `[0, 1]` (the polynomial continued), not onto an end.
     BezierWall(BezierWall),
-    /// The image of a sphere (an ellipsoid), in the sphere's uv.
+    /// The image of a sphere, cone or torus, in the source's uv.
     Nurbs(crate::nurbs::NurbsSurface),
 }
 
@@ -936,10 +936,9 @@ impl SsiPcurve2 {
         };
         // At a sphere's pole `u` is undefined (projection returns 0): take the
         // direction the curve arrives or leaves along, i.e. `u` a hair inside.
-        if matches!(
-            self.surface,
-            ProjectSurface::Sphere(_) | ProjectSurface::Nurbs(_)
-        ) && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9
+        if (matches!(self.surface, ProjectSurface::Sphere(_))
+            || matches!(self.surface, ProjectSurface::Nurbs(n) if n.is_ellipsoid()))
+            && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9
         {
             let span = self.curve.t1 - self.curve.t0;
             let inward = if (t - self.curve.t0).abs() <= (t - self.curve.t1).abs() {
@@ -952,7 +951,9 @@ impl SsiPcurve2 {
             }
         }
         // A torus has two angles; keep both continuous along the curve.
-        if matches!(self.surface, ProjectSurface::Torus(_)) {
+        if matches!(self.surface, ProjectSurface::Torus(_))
+            || matches!(self.surface, ProjectSurface::Nurbs(n) if n.is_torus())
+        {
             let tm = 0.5 * (self.curve.t0 + self.curve.t1);
             if let Some(mid) = self.surface.project_uv(self.curve.eval(tm)) {
                 let tau = std::f64::consts::TAU;
@@ -1511,8 +1512,9 @@ pub enum Surface {
     Cone(Cone),
     Sphere(Sphere),
     Torus(Torus),
-    /// The constrained rational NURBS surface: the affine image of a sphere (an
-    /// ellipsoid), in the source sphere's uv (`crate::nurbs`, §5 "NURBS fallback").
+    /// The constrained rational NURBS surface: the affine image of a sphere, a cone or a
+    /// ring torus (an ellipsoid, an elliptic cone or torus), in the source's uv
+    /// (`crate::nurbs`, §5 "NURBS fallback").
     Nurbs(crate::nurbs::NurbsSurface),
 }
 
@@ -1542,10 +1544,7 @@ impl Surface {
                 (0.0, 2.0 * std::f64::consts::PI),
                 (0.0, 2.0 * std::f64::consts::PI),
             ),
-            Self::Nurbs(_) => (
-                (0.0, 2.0 * std::f64::consts::PI),
-                (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
-            ),
+            Self::Nurbs(n) => n.domain(),
         }
     }
 
@@ -1713,6 +1712,15 @@ impl Surface {
         self.du(u, v).cross(self.dv(u, v)).normalize()
     }
 
+    /// The apex of a cone, a circular or an elliptic one.
+    pub fn cone_apex(&self) -> Option<Point3> {
+        match self {
+            Self::Cone(c) => Some(c.apex),
+            Self::Nurbs(n) if n.is_cone() => Some(n.center),
+            _ => None,
+        }
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             Self::Plane(_) => "plane",
@@ -1721,7 +1729,7 @@ impl Surface {
             Self::Cone(_) => "cone",
             Self::Sphere(_) => "sphere",
             Self::Torus(_) => "torus",
-            Self::Nurbs(_) => "ellipsoid",
+            Self::Nurbs(n) => n.kind_name(),
         }
     }
 }
@@ -2196,10 +2204,40 @@ impl Surface {
                 ))
             }
             Self::Cone(c) => {
-                let f = AxisFrame::of(&info, c.axis, c.ref_dir, "cone")?;
-                if !f.circular() {
-                    return unsupported("non-uniform scale of a cone makes an elliptic cone");
-                }
+                let circular = AxisFrame::of(&info, c.axis, c.ref_dir, "cone")
+                    .ok()
+                    .filter(|f| f.circular());
+                let Some(f) = circular else {
+                    // Any other affine map makes an elliptic cone (gap 4 run 2): the
+                    // rational NURBS surface in the cone's uv, `v` unchanged, so every
+                    // pcurve carries over (the angle reverses under a reflection).
+                    let perp = c.axis.cross(c.ref_dir);
+                    let k = c.half_angle.tan();
+                    let range = v_range
+                        .filter(|r| r.0.is_finite() && r.1.is_finite() && r.1 > r.0)
+                        .ok_or_else(|| {
+                            JefscadError::Unsupported(
+                                "non-uniform scale of a cone (the range of its faces is unknown)"
+                                    .into(),
+                            )
+                        })?;
+                    let source = crate::nurbs::NurbsSurface::cone(
+                        c.apex,
+                        [c.ref_dir * k, perp * k, c.axis],
+                        range,
+                    );
+                    let (image, flip) =
+                        source.mapped(m.transform_point(c.apex), |v| info.vector(v));
+                    debug_assert_eq!(flip, info.reflects());
+                    return Ok((
+                        Self::Nurbs(image),
+                        UvRemap {
+                            a: flip_u.0,
+                            e: flip_u.1,
+                            ..UvRemap::IDENTITY
+                        },
+                    ));
+                };
                 let flip = if f.reversed { (-1.0, tau) } else { (1.0, 0.0) };
                 Ok((
                     Self::Cone(Cone {
@@ -2261,6 +2299,33 @@ impl Surface {
                         ref_dir: map_dir(&info, sp.ref_dir, s),
                         radius: sp.radius * s,
                     }),
+                    UvRemap {
+                        a: flip_u.0,
+                        e: flip_u.1,
+                        ..UvRemap::IDENTITY
+                    },
+                ))
+            }
+            Self::Torus(t) if info.similarity.is_none() => {
+                // Any other affine map makes an elliptic torus (gap 4 run 2): the rational
+                // NURBS surface in the torus's uv.
+                if !(t.minor_radius > 0.0 && t.minor_radius < t.major_radius) {
+                    return unsupported(
+                        "non-uniform scale of a horn or spindle torus is not supported",
+                    );
+                }
+                let perp = t.axis.cross(t.ref_dir);
+                let r = t.major_radius;
+                let source = crate::nurbs::NurbsSurface::torus(
+                    t.center,
+                    [t.ref_dir * r, perp * r, t.axis * r],
+                    t.minor_radius / r,
+                    t.v_mid,
+                );
+                let (image, flip) = source.mapped(m.transform_point(t.center), |v| info.vector(v));
+                debug_assert_eq!(flip, info.reflects());
+                Ok((
+                    Self::Nurbs(image),
                     UvRemap {
                         a: flip_u.0,
                         e: flip_u.1,
@@ -3394,9 +3459,16 @@ mod affine_tests {
         for (sname, s, _, _) in surfaces() {
             let r = s.transformed(&m);
             match sname {
-                // exact under this map (a sphere becomes an ellipsoid, gap 4)
-                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" | "sphere" => {
+                // exact under this map (a sphere becomes an ellipsoid, gap 4 run 1; a ring
+                // torus an elliptic torus, run 2)
+                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" | "sphere"
+                | "torus" => {
                     assert!(r.is_ok(), "{sname}")
+                }
+                // a cone needs the range of its faces (run 2), which a bare surface lacks
+                "cone" => {
+                    let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
+                    assert!(msg.contains("range of its faces"), "cone: {msg}");
                 }
                 other => {
                     let msg = r.err().map(|e| e.to_string()).unwrap_or_default();

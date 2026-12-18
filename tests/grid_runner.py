@@ -384,13 +384,6 @@ def cell_passes(cid, rec):
 GAP1 = "gap 1 (order item 7)"
 GAP2 = "gap 2 (order item 8)"
 GAP4 = "gap 4 (order items 9, 10)"
-# what a gap 4 cell left after run 1 (order item 9) waits on in run 2 (order item 10)
-GAP4_RUN2 = "gap 4 run 2 (order item 10)"
-GAP4_WAITS = {
-    "cone": "the elliptic cone",
-    "torus": "the elliptic torus",
-    "curved": "ellipsoid x a curved surface",
-}
 R2 = "R2 (order item 5)"
 R3 = "R3 (order item 6)"
 BACKLOG = {
@@ -443,28 +436,14 @@ def propose_reason(cid, rec, siblings=None):
     def r(item):
         return f"{item}: {cov}: {sm}"
 
-    def run2(what):
-        return f"{GAP4_RUN2}: {GAP4_WAITS[what]}: {cov}: {sm}"
-
     if "non-uniform scale" in msg:
-        if "cone" in msg:
-            return run2("cone")
-        if "torus" in msg:
-            return run2("torus")
         return r(GAP4)
-    ellipsoids = {"sphere", "rv-arc-on"}
-    flat = {"box", "ex-line"}
-    if t == "scale" and (
-        (a_name in ellipsoids and b_name not in flat) or (b_name in ellipsoids and a_name not in flat)
-    ):
-        # an ellipsoid against a curved surface: run 1 allows it where the marcher handles
-        # it through the implicit equation, with no per-pair code; otherwise run 2
-        return run2("curved")
+    # (gap 4's run 2, 2026-12-18, made the elliptic cone and torus: its reasons are gone)
 
     if rec.get("kind") == "mesh" and why.startswith("mesh:"):
         return r(BACKLOG["G-8"])  # exported and judged right, but doesn't mesh
     if "unsupported surface pair" in msg:
-        if "torus" in msg:
+        if "torus" in msg and "elliptic torus" not in msg:
             return r(GAP2)
         if s & G.CURVED_WALLS:
             return r(GAP1)

@@ -517,13 +517,14 @@ impl Writer {
                 )
             }
             Surface::Nurbs(n) => {
-                // The ellipsoid as its rational B-spline form (`crate::nurbs`): degree 2 x 2,
-                // 9 x 5 control points, the quarter-arc knots. Its parameters increase with
-                // the kernel's `u` and `v`, so its natural normal is the kernel's `du x dv`.
-                let (pts, w) = n.control_net();
-                let mut rows = Vec::with_capacity(pts.len());
-                let mut wrows = Vec::with_capacity(pts.len());
-                for (row, wrow) in pts.iter().zip(w.iter()) {
+                // The ellipsoid, elliptic cone or torus as its rational B-spline form
+                // (`crate::nurbs`): the quarter-arc circle in `u`, the meridian, ruling or
+                // minor circle in `v`. Its parameters increase with the kernel's `u` and
+                // `v`, so its natural normal is the kernel's `du x dv`.
+                let form = n.rational_form();
+                let mut rows = Vec::with_capacity(form.points.len());
+                let mut wrows = Vec::with_capacity(form.points.len());
+                for (row, wrow) in form.points.iter().zip(form.weights.iter()) {
                     let mut ids = Vec::with_capacity(row.len());
                     for p in row {
                         ids.push(format!("#{}", self.point(*p)?));
@@ -542,16 +543,16 @@ impl Writer {
                     }
                     out
                 };
-                let (um, vm) = (mults(&crate::nurbs::U_KNOTS), mults(&crate::nurbs::V_KNOTS));
+                let (um, vm) = (mults(&form.u_knots), mults(&form.v_knots));
                 let list = |m: &[(f64, usize)], f: &dyn Fn(&(f64, usize)) -> String| {
                     m.iter().map(f).collect::<Vec<_>>().join(",")
                 };
                 let real = |k: &(f64, usize)| format!("{:.1}", k.0);
                 let mult = |k: &(f64, usize)| k.1.to_string();
-                let d = crate::nurbs::DEGREE;
+                let (du, dv) = (form.u_degree, form.v_degree);
                 (
                     self.add(format!(
-                        "( BOUNDED_SURFACE() B_SPLINE_SURFACE({d},{d},({}),.UNSPECIFIED.,.F.,.F.,.F.) \
+                        "( BOUNDED_SURFACE() B_SPLINE_SURFACE({du},{dv},({}),.UNSPECIFIED.,.F.,.F.,.F.) \
                          B_SPLINE_SURFACE_WITH_KNOTS(({}),({}),({}),({}),.UNSPECIFIED.) \
                          GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(({})) \
                          REPRESENTATION_ITEM('') SURFACE() )",

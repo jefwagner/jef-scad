@@ -884,6 +884,17 @@ pub fn build_cone_exact(
     if !(radius > 0.0 && height > 0.0) {
         return invalid("cone radius and height must be positive");
     }
+    if similar_frame(&xform).is_none() {
+        // Any other affine map makes an elliptic cone (gap 4 run 2): built at the identity,
+        // turned about its axis so the base ellipse's principal axes are the images of its
+        // frame (spec/geometry.md 3.8), then mapped.
+        let turn = Mat4::rotation_z(crate::nurbs::principal_turn(linear_part(&xform)));
+        if let Some(set) = build_mapped(ctx, &xform, |ctx| {
+            build_cone_exact(ctx, radius, height, turn)
+        })? {
+            return Ok(set);
+        }
+    }
     let Some((u, v, w, sxy, sz)) = similar_frame(&xform) else {
         return unsupported(
             "non-uniform scale of a cone in its base plane makes an elliptic cone, which is \
@@ -1195,6 +1206,15 @@ pub fn build_sphere_exact(ctx: &mut Context, radius: f64, xform: Mat4) -> Result
         vec![north0, north1, south0, south1],
         0,
     ))
+}
+
+/// The images of the unit axes under a transform's linear part.
+pub(crate) fn linear_part(xform: &Mat4) -> [Point3; 3] {
+    [
+        xform.transform_vector(Point3::new(1.0, 0.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 1.0, 0.0)),
+        xform.transform_vector(Point3::new(0.0, 0.0, 1.0)),
+    ]
 }
 
 /// Orthonormal frame plus uniform scale of a rigid + uniform-scale transform.

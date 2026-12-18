@@ -74,9 +74,16 @@ impl Context {
             if surfaces.contains_key(&sid.0) {
                 continue;
             }
-            // a cylinder stretched into an elliptic one needs the height range its faces use
+            // a cylinder stretched into an elliptic one needs the height range its faces
+            // use, and so does a cone made elliptic (its rational form is bounded)
             let v_range = match self.surface(sid) {
                 crate::geom::Surface::Cylinder(_) => Some(self.v_range_on_surface(&faces, sid)),
+                crate::geom::Surface::Cone(_) => {
+                    // the pcurves are sampled: pad the range so the form holds every face
+                    let (lo, hi) = self.v_range_on_surface(&faces, sid);
+                    let pad = 0.02 * (hi - lo).abs();
+                    Some(((lo - pad).max(0.0), hi + pad))
+                }
                 _ => None,
             };
             let (new, remap) = self.surface(sid).transformed_in(m, v_range)?;

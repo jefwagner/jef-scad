@@ -192,18 +192,35 @@ pub struct Revolution {
 profile curve, `θ ∈ [0, angle_rad]`. `normal` from `du × dv` with the face sense.
 STEP: `surface_of_revolution`.
 
-### 3.8 Rational NURBS surface (the affine image of a sphere)
+### 3.8 Rational NURBS surface (the affine image of a sphere, a cone or a ring torus)
 
 The NURBS fallback (Tier 3; `notes/design-decisions.md`, "NURBS fallback: scope"), in
 `nurbs.rs`. Only the engine creates one, as the image of a circular surface under an
 affine map that is not a similarity (§5); there is no Python constructor, no author-supplied
-knot vector, no knot insertion, and no control-point or weight editing. This version is
-built for spheres: the image is an ellipsoid.
+knot vector, no knot insertion, and no control-point or weight editing. Three sources:
+a sphere (the image is an **ellipsoid**, gap 4 run 1), a right circular cone (an
+**elliptic cone**) and a ring torus (an **elliptic torus**, run 2). Horn and spindle tori
+are not revolved at all (`revolve.md`), so they have no image.
 
 ```rust
-pub enum NurbsSource { Sphere }
+pub enum NurbsSource { Sphere, Cone { v0: f64, v1: f64 }, Torus { minor: f64, v_mid: f64 } }
 pub struct NurbsSurface { pub source: NurbsSource, pub center: Point3, pub ax: [Point3; 3] }
 ```
+
+`center` is the sphere's or torus's centre or the cone's apex; `ax` the images of the
+source vectors that put it in a fixed local form `Q(u, v)`; `eval = center + L Q(u, v)`,
+`L = [ax0 ax1 ax2]`, in each source's natural uv:
+
+| source | `ax` (images of) | local form `Q(u, v)` | local implicit `f(q)` |
+|---|---|---|---|
+| sphere | `r·ref`, `r·perp`, `r·axis` | `(cos v cos u, cos v sin u, sin v)` | `|q|² − 1` |
+| cone, half angle `a` | `tan a·ref`, `tan a·perp`, `axis` | `(v cos u, v sin u, v)`, `v ∈ [v0, v1]` the axial distance from the apex | `(ρ − z) / √2` |
+| torus `R`, `r` | `R·ref`, `R·perp`, `R·axis` | `((1 + m cos v) cos u, (1 + m cos v) sin u, m sin v)`, `m = r/R < 1` | `|(ρ − 1, z)| − m` |
+
+(`ρ = √(q_x² + q_y²)`, `q = L⁻¹(p − center)`.) The world gradient is `L⁻ᵀ ∇f`; the
+distance the marcher and the point-in-solid test use is `f / |∇_p f|`. The rest of this
+section states the sphere's case; the cone and the torus follow it with the differences
+listed at the end.
 
 `ax` are the images of the source sphere's `r·ref_dir`, `r·perp`, `r·axis`: conjugate
 semi-diameters, kept right-handed (`det [ax0 ax1 ax2] > 0`; a reflection negates `ax1` and
@@ -255,10 +272,62 @@ STEP: the rational B-spline form, `B_SPLINE_SURFACE_WITH_KNOTS` with
   wall of any profile) is marched (§6.1) through the implicit equation, with no per-pair
   code. Two ellipsoids are one surface (coincident faces, `boolean-ops.md` §7) when their
   centres agree and their forms `L Lᵀ` agree to `1e-9` of the size squared. An ellipsoid
-  against a cone or a torus waits on gap 4's run 2 (the elliptic cone and torus).
+  against a cone or an elliptic cone is marched the same way; against a torus or an
+  elliptic torus it is exact when the pair is affinely coaxial and an error otherwise
+  (below).
 - **Meshing** takes the sphere's rules: the poles are uv singularities, chords across the
   surface between rims are avoided, `u` is periodic, and the pole step uses the smallest
   radius of curvature.
+
+**The elliptic cone.** `v` is the source's axial distance from the apex (the cone's
+`v` measured from the apex), `u` periodic; the apex is the one singular point, handled
+as the circular cone's (R3). `NurbsSource::Cone` carries the faces' range `v0..v1` (the
+cone's own, padded 2%, from `Context::transform_set`), which the rational form needs: 9 × 2
+control points, degree 2 × 1, knots `u` as the sphere's and `v: 0,0,1,1` over
+`[v0, v1]` (a ruling is linear in `v`). Point inversion is exact on the nappe `z ≥ 0`;
+behind the apex or on the axis it has no answer. Building: the cone primitive under a map
+that is not a similarity is built turned about its axis by `nurbs::principal_turn` (so
+`L(ref) ⊥ L(perp)`; the semi-axes of every section are principal) and then mapped.
+
+- **Elliptic cone × plane** works in the local frame: the plane pulled back by `L⁻¹` cuts
+  the circular cone `ρ = z` in a circle (a plane across the axis), an exact ellipse
+  mapped back (`boolean::plane_cone_ellipse`); in two rulings (a plane through the apex),
+  exact lines (`plane_elliptic_cone_apex_lines`); otherwise in a parabola or a
+  hyperbola, marched.
+- **Elliptic cone × a curved surface** (a cylinder, a cone, a sphere, an ellipsoid,
+  another elliptic cone, an extrusion wall) is marched through the implicit equation, the
+  apex handled as R3 handles a circular cone's apex on the other surface.
+
+**The elliptic torus.** `u` and `v` are both periodic; the source torus's branch of `v`
+(`v_mid`, centred on the face) is kept, so pcurves carry over. No singular point.
+`NurbsSource::Torus { minor }` is the local minor radius `m = r / R`. The rational form:
+9 × 9 control points, degree 2 × 2, the unit circle in `u` times the minor circle in `v`
+(starting at `v_mid − π`), weights the products. Point inversion takes the source torus's
+angles of `L⁻¹(p − center)`. The half extent per axis `i` is
+`√(ax0_i² + ax1_i²) + m |(ax0_i, ax1_i, ax2_i)|`. The ray test (`raycast`) solves the
+quartic in the local frame with the ray's direction normalized there.
+
+- **Elliptic torus × plane** is marched, with the cases the map keeps exact: a plane across
+  the local axis or through it cuts the circular torus in circles (`plane_torus_circles`
+  in the local frame), mapped back as ellipses.
+- **Affinely coaxial pairs** (§5, decision 4 of the run's goal): an elliptic torus against
+  the same map's image of a surface revolved about the same axis (a cylinder, a cone, a
+  sphere, a torus; circular or elliptic, as the map makes it) is the image of a coaxial
+  pair: `boolean::affine_coaxial_sections` pulls both back by the `L⁻¹` of one of the
+  pair's NURBS surfaces (a torus's or an ellipsoid's before a cone's, whose frame also
+  stretches the section against the axis), takes
+  `coaxial_revolved_circles`' circles (tangent contacts included) and maps them back as
+  ellipses. The same rule serves every affinely coaxial revolved pair (an elliptic cone
+  with an ellipsoid, two elliptic cones, …).
+- **Any other curved surface** against an elliptic torus is an "unsupported surface pair"
+  error.
+- **Meshing**: `v` is periodic as on a torus; the mesher splits an edge at its uv midpoint
+  (always on the face: there is no singularity), and an edge from the outer to the inner
+  equator, whose ends are exactly `π` apart in `v`, keeps its branch. Its rims and meridians
+  are similar ellipses (images of coaxial circles) and share a sample count, as
+  coaxial arcs do, so a face is a structured patch. The elliptic cone's apex is
+  a uv singularity where the section's world radius per radian `|du|` is below
+  the deflection's length scale (its `v` is not a world length).
 
 ## 4. Pcurves
 
@@ -310,10 +379,10 @@ of `Surface::transformed` leaves room for it.
 | Plane, line, bezier, extrusion | transform control points/basis | same (still analytic) |
 | Arc | remains arc, radius scaled | an arc under a linear map of the profile plane is an **elliptical arc** (`Curve2::Ellipse`, below); a conformal map keeps a circle |
 | Cylinder | axis/ref/radius transformed, height scaled | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
-| Cone | axis/ref/half-angle/apex | the same scale in x and y keeps an exact cone; otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
+| Cone | axis/ref/half-angle/apex | the same scale in x and y keeps an exact cone; otherwise an **elliptic cone**: the rational NURBS surface (§3.8) in the cone's uv, for any affine map; the face range must be known (a cone of a b-rep always has it) |
 | Sphere | center/radius transformed | an **ellipsoid**: the rational NURBS surface (§3.8) in the sphere's uv, for any affine map (an axis-aligned scale, a rotation then a scale, a shear) |
-| Ellipsoid (§3.8) | center and `ax` mapped | the same (any affine map; a reflection negates `ax1` and reverses `u`) |
-| Torus | center/axis/radii transformed | **unsupported**, named in the error (NURBS fallback, Tier 3) |
+| Ellipsoid, elliptic cone, elliptic torus (§3.8) | center and `ax` mapped | the same (any affine map; a reflection negates `ax1` and reverses `u`) |
+| Torus | center/axis/radii transformed | a ring torus: an **elliptic torus** (§3.8) in the torus's uv, for any affine map. Horn and spindle tori are not built (`revolve.md`) |
 | Revolved solid | its faces are the cylinder/cone/sphere/torus/plane rows | the rows of its faces, the b-rep mapped (`Context::transform_set`); a full revolve of a rectangle with sides along and across the axis (a tube or puck) is built as the extrusion of an annulus or disc, as a scaled cylinder is, so its walls are elliptic extrusions and its caps planes; an oblique map gives the extrusion's "oblique" error |
 
 A reflection (`det < 0`) is a similarity when it is an isometry, so every analytic row

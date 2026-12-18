@@ -233,11 +233,21 @@ pub fn build_revolve(
             xform * Mat4::translation(0.0, 0.0, z0),
         );
     }
-    if let Some(set) = crate::compiler::build_mapped(ctx, &xform, |ctx| {
-        build_revolve(ctx, &path, angle, Mat4::identity())
-    })? {
+    // A full revolve is the same solid turned about its axis: turned so its cone's or
+    // torus's section ellipse has its principal axes as the images of its frame
+    // (spec/geometry.md 3.8). A partial one keeps its frame.
+    let turn = if full {
+        Mat4::rotation_z(crate::nurbs::principal_turn(crate::compiler::linear_part(
+            &xform,
+        )))
+    } else {
+        Mat4::identity()
+    };
+    if let Some(set) =
+        crate::compiler::build_mapped(ctx, &xform, |ctx| build_revolve(ctx, &path, angle, turn))?
+    {
         // each face by its surface's rule: a sphere an ellipsoid, a cylinder an elliptic
-        // wall, a plane a plane; a cone or torus face gives its named error (gap 4, run 2)
+        // wall, a plane a plane, a cone or ring torus an elliptic one (gap 4)
         return Ok(set);
     }
     let (u, v, w, s) = uniform_frame(&xform)?;

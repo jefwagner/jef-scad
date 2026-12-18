@@ -147,7 +147,12 @@ pub(crate) fn compute_face_corner_normals(
     // limiting normal depends on the angular sector, so use the direction
     // between the two base normals of this triangle rather than the facet
     // normal. Keep the result per corner; the fan deliberately varies.
-    if let crate::geom::Surface::Cone(cone) = surface {
+    let apex = match surface {
+        crate::geom::Surface::Cone(cone) => Some(cone.apex),
+        crate::geom::Surface::Nurbs(n) if n.is_cone() => Some(n.center),
+        _ => None,
+    };
+    if let Some(apex) = apex {
         let scale = corners[0]
             .0
             .distance(corners[1].0)
@@ -157,7 +162,7 @@ pub(crate) fn compute_face_corner_normals(
         let mut apex_corner = None;
         let mut apex_count = 0;
         for (i, (position, _)) in corners.iter().enumerate() {
-            if position.distance(cone.apex) <= tol {
+            if position.distance(apex) <= tol {
                 apex_corner = Some(i);
                 apex_count += 1;
             }
@@ -302,6 +307,43 @@ impl<'a> MeshBuilder<'a> {
             }
             best[i] = n;
         }
+        // The same for ellipses (gap 4 run 2): the rims and meridians of an elliptic torus's
+        // face are one map's images of coaxial circles, similar ellipses in parallel planes
+        // over the same span of their parameter, which the bisection samples unequally; the
+        // structured patch failed on them and the face fell back to a refined Delaunay mesh
+        // nine times larger. Only the count is shared, each edge keeps its own range.
+        let ellipse_key = |i: usize| -> Option<(Point3, Point3, f64, f64)> {
+            let (_, curve_id, t0, t1, ..) = edges[i];
+            match ctx.curve3(curve_id) {
+                crate::geom::Curve3::Ssi(crate::geom::SsiCurve3 {
+                    kind: crate::geom::SsiKind::Ellipse(e),
+                    ..
+                }) if e.b > 0.0 => Some((e.normal, e.ref_dir, e.a / e.b, (t1 - t0).abs())),
+                _ => None,
+            }
+        };
+        let ekeys: Vec<Option<(Point3, Point3, f64, f64)>> =
+            (0..edges.len()).map(ellipse_key).collect();
+        let ellipses: Vec<usize> = (0..edges.len()).filter(|&i| ekeys[i].is_some()).collect();
+        for &i in &ellipses {
+            let Some((ni, ri, ki, si)) = ekeys[i] else {
+                continue;
+            };
+            let mut n = sampled[i].len();
+            for &j in &ellipses {
+                let Some((nj, rj, kj, sj)) = ekeys[j] else {
+                    continue;
+                };
+                if ni.cross(nj).length() <= 1e-9
+                    && ri.cross(rj).length() <= 1e-9
+                    && (ki - kj).abs() <= 1e-9 * ki
+                    && (si - sj).abs() <= 1e-9
+                {
+                    n = n.max(sampled[j].len());
+                }
+            }
+            best[i] = best[i].max(n);
+        }
         for (i, ts) in sampled.iter_mut().enumerate() {
             let n = best[i];
             if n > ts.len() {
@@ -388,10 +430,8 @@ impl<'a> MeshBuilder<'a> {
                     let dcel = &self.dcel;
                     // A chord across a sphere between two rims is the one place
                     // another face can pick the same pair of vertices.
-                    let avoid_chords = matches!(
-                        surface,
-                        crate::geom::Surface::Sphere(_) | crate::geom::Surface::Nurbs(_)
-                    );
+                    let avoid_chords = matches!(surface, crate::geom::Surface::Sphere(_))
+                        || matches!(surface, crate::geom::Surface::Nurbs(n) if n.is_ellipsoid());
                     triangulate_with_holes(
                         &all_loops,
                         &mut self.used_diagonals,
@@ -525,6 +565,19 @@ impl<'a> MeshBuilder<'a> {
                     // torus face at 1e3 was legalized into slivers that refinement
                     // never finished (gap 2, 2026-12-17).
                     crate::geom::Surface::Torus(t) => t.major_radius / t.minor_radius,
+                    // the elliptic cone and torus: their local cone's mean radius and
+                    // local torus's R / r (the map's own stretch is left to refinement)
+                    crate::geom::Surface::Nurbs(n) => match n.source {
+                        crate::nurbs::NurbsSource::Cone { .. } => {
+                            let (sum, k) = all_loops
+                                .iter()
+                                .flatten()
+                                .fold((0.0, 0usize), |(s, k), p| (s + p.0.v.abs(), k + 1));
+                            sum / k.max(1) as f64
+                        }
+                        crate::nurbs::NurbsSource::Torus { minor, .. } => 1.0 / minor,
+                        crate::nurbs::NurbsSource::Sphere => 1.0,
+                    },
                     _ => 1.0,
                 };
                 let uv_u_scale = if uv_u_scale > 0.0 { uv_u_scale } else { 1.0 };
@@ -1113,10 +1166,18 @@ fn uv_is_parameter_singularity(
     length_scale: f64,
 ) -> bool {
     match surface {
-        crate::geom::Surface::Sphere(_) | crate::geom::Surface::Nurbs(_) => {
-            uv.v.cos().abs() <= 0.15
+        crate::geom::Surface::Sphere(_) => uv.v.cos().abs() <= 0.15,
+        crate::geom::Surface::Nurbs(n) if n.is_ellipsoid() => uv.v.cos().abs() <= 0.15,
+        crate::geom::Surface::Nurbs(n) if n.is_torus() => false,
+        // The elliptic cone's `v` is its source's axial distance, so `dv` is a world
+        // length and the ratio below would be dimensionless: compare `du`, the section's
+        // world radius per radian, with the length scale itself (it treated the whole
+        // cone as its apex at scale 1e3 and refined to the pass cap, gap 4 run 2).
+        crate::geom::Surface::Nurbs(n) if n.is_cone() => {
+            surface.du(uv.u, uv.v).length() <= 0.15 * length_scale
         }
-        crate::geom::Surface::Cone(_) => {
+        // a cone's apex (its `dv` has unit length)
+        crate::geom::Surface::Cone(_) | crate::geom::Surface::Nurbs(_) => {
             let du = surface.du(uv.u, uv.v).length();
             let dv = surface.dv(uv.u, uv.v).length();
             du <= 0.15 * dv.max(1e-12) * length_scale
@@ -1571,14 +1632,19 @@ fn edge_split_metrics(
     }
     // A torus's `v` (the tube angle) is periodic too: a face that reaches the inner
     // equator (v = pi) has midpoints that project onto the -pi branch (gap 2).
-    let torus = matches!(surface, crate::geom::Surface::Torus(_));
+    let elliptic_torus = matches!(surface, crate::geom::Surface::Nurbs(n) if n.is_torus());
+    let torus = matches!(surface, crate::geom::Surface::Torus(_)) || elliptic_torus;
+    // An edge from the outer equator to the inner one has ends exactly pi apart, up to
+    // rounding: on the elliptic torus a rounding past pi must not wrap it onto the
+    // other half of the tube (gap 4 run 2; the circular torus projects its midpoints).
+    let half = std::f64::consts::PI * if elliptic_torus { 1.0 + 1e-9 } else { 1.0 };
     let wrap_v = |mut v: f64| {
         // Strictly beyond pi, as for `u`: an edge from the outer equator (v = 0) to
         // the inner one (v = pi) keeps its ends.
-        while torus && v - uv0.v > std::f64::consts::PI {
+        while torus && v - uv0.v > half {
             v -= std::f64::consts::TAU;
         }
-        while torus && v - uv0.v < -std::f64::consts::PI {
+        while torus && v - uv0.v < -half {
             v += std::f64::consts::TAU;
         }
         v
@@ -1632,6 +1698,14 @@ fn edge_split_metrics(
             mid_uv = uv_mid;
         }
     }
+    if let crate::geom::Surface::Nurbs(n) = surface
+        && n.is_torus()
+    {
+        // An elliptic torus has no singular point, so the uv midpoint is always on the
+        // surface and on the face's branch; projecting a chord across its stretched tube
+        // could land on the far side of the tube, off the face (gap 4 run 2).
+        mid_uv = uv_mid;
+    }
     let surface_mid = surface.eval(mid_uv.u, mid_uv.v);
     let deviation = surface_mid.distance(chord_mid);
 
@@ -1677,8 +1751,11 @@ fn edge_split_data(
         let target = match surface {
             crate::geom::Surface::Sphere(s) => (8.0 * s.radius * params.linear_deflection).sqrt(),
             // the smallest radius of curvature anywhere on the ellipsoid
+            // (the elliptic cone's on its section at the larger `v`)
             crate::geom::Surface::Nurbs(n) => {
-                (8.0 * n.min_curvature_radius() * params.linear_deflection).sqrt()
+                let v = uv0.v.abs().max(uv1.v.abs());
+                let radius = n.min_curvature_radius_at(v).max(1e-12);
+                (8.0 * radius * params.linear_deflection).sqrt()
             }
             crate::geom::Surface::Cone(c) => {
                 let v = uv0.v.max(uv1.v).max(1e-12);

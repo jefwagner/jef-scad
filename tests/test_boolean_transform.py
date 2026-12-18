@@ -386,16 +386,18 @@ def test_the_boolean_removed_the_surface_that_cannot_be_scaled():
     part = box_inside_a_ball(ident)
     stretched = part.scale(2.0, 3.0, 1.0)
     assert stretched.mesh().volume() == pytest.approx(6.0 * part.mesh().volume(), rel=1e-6)
-    # (a sphere alone scales to an ellipsoid since gap 4 run 1; a cone stays an error)
-    with pytest.raises(ValueError, match="cone"):
-        js.cone(1.0, 2.0).scale(2.0, 3.0, 1.0).mesh()
+    # (a sphere alone scales to an ellipsoid since gap 4 run 1, a cone to an elliptic cone
+    # since run 2; a cylinder under a map that shears it stays an error)
+    with pytest.raises(ValueError, match="oblique"):
+        js.cylinder(1.0, 2.0).rotate_x(0.3).scale(1.0, 2.0, 1.0).mesh()
 
 
 def test_an_unsupported_stretch_names_the_surface_that_is_left():
-    # (a sphere face is an ellipsoid since gap 4 run 1; a cone face stays an error. The
-    # box keeps clear of the cone's axis: a cut along the axis to the apex is not this test)
-    with pytest.raises(ValueError, match="cone"):
-        js.difference(js.cone(1.0, 2.0), box(ident, 0.3, 2, 0.3, 2, 0, 2)).scale(2.0, 1.0, 1.0).mesh()
+    # (a sphere face is an ellipsoid since gap 4 run 1, a cone face an elliptic cone since
+    # run 2; a cylinder face under a map that shears it stays an error)
+    with pytest.raises(ValueError, match="cylinder"):
+        cut = js.difference(js.cylinder(1.0, 2.0), box(ident, 0.3, 2, 0.3, 2, 0, 2))
+        cut.rotate_x(0.3).scale(1.0, 2.0, 1.0).mesh()
 
 
 # ----------------------------------------------------- scale sweep, patterns, end to end

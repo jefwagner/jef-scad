@@ -508,14 +508,10 @@ fn boolean_core(
                     plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
                 }
             } else if let (Some(pl), Surface::Nurbs(e)) = (planar_surface(&surf_a), &surf_b) {
-                // gap 4: the section of an ellipsoid by a plane is an exact ellipse
-                if let Some(ellipse) = plane_ellipsoid_ellipse(&pl, e) {
-                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
-                }
+                // gap 4: a plane against an ellipsoid, an elliptic cone or torus
+                plane_nurbs_cuts(&mut ctx, fa, fb, &pl, e, &surf_a, &surf_b, snap, &mut cuts)?;
             } else if let (Surface::Nurbs(e), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
-                if let Some(ellipse) = plane_ellipsoid_ellipse(&pl, e) {
-                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
-                }
+                plane_nurbs_cuts(&mut ctx, fb, fa, &pl, e, &surf_b, &surf_a, snap, &mut cuts)?;
             } else if let (Some((_, _, da)), Some((_, _, db))) =
                 (conic_wall_of(&surf_a), conic_wall_of(&surf_b))
                 && da.cross(db).length() <= 1e-9
@@ -542,6 +538,13 @@ fn boolean_core(
                 for circle in circles {
                     sphere_sphere_cuts(&mut ctx, fa, fb, &circle, snap, &mut cuts)?;
                 }
+            } else if let Some(ellipses) = affine_coaxial_sections(&surf_a, &surf_b, snap) {
+                // Gap 4 run 2: the images of coaxial revolved surfaces under one affine
+                // map meet in the images of the coaxial pair's circles (spec §3.2,
+                // "Affinely coaxial pairs").
+                for ellipse in ellipses {
+                    sphere_sphere_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
+                }
             } else if matches!(
                 surf_a,
                 Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
@@ -555,12 +558,19 @@ fn boolean_core(
                 // (spec §3.2, "Curved extrusion walls"). Parallel walls were taken
                 // above; the marcher measures the wall in its cross-section.
                 numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
-            } else if ellipsoid_curved_pair(&surf_a, &surf_b) {
-                // Gap 4 run 1: an ellipsoid against a curved surface, marched through its
-                // implicit equation (no per-pair code; spec §3.2, "The ellipsoid").
+            } else if nurbs_curved_pair(&surf_a, &surf_b) {
+                // Gap 4: an ellipsoid or elliptic cone against a curved surface, marched
+                // through its implicit equation (no per-pair code; spec §3.2, "The
+                // ellipsoid", "The elliptic cone and torus").
                 numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else {
-                return unsupported("boolean: unsupported surface pair");
+                // Named, so that the error says which pair (an elliptic torus against a
+                // curved surface that is not affinely coaxial with it, say).
+                return unsupported(format!(
+                    "boolean: unsupported surface pair ({} and {})",
+                    surf_a.type_name(),
+                    surf_b.type_name()
+                ));
             }
         }
     }
@@ -2074,6 +2084,14 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             }
             Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
         }
+        Surface::Nurbs(n) if n.is_cone() => {
+            // as for a circular cone: none behind the apex or on the axis
+            let q = n.local(p);
+            if q.z <= 0.0 || q.x.hypot(q.y) < 1e-300 {
+                return None;
+            }
+            n.project_uv(p)
+        }
         Surface::Torus(_) | Surface::Nurbs(_) => surface.project_uv(p),
     }
 }
@@ -2675,16 +2693,21 @@ fn marched_wall(surface: &Surface) -> bool {
 /// A curved extrusion wall against a cylinder, cone or sphere, or two curved walls
 /// whose directions cross: traced by the numeric march (`numeric_ssi_cuts`).
 /// Extrusion × torus stays a named error.
-/// An ellipsoid against a cylinder, a sphere, another ellipsoid or a curved extrusion wall
-/// (an elliptic one included): the pairs gap 4 run 1 marches. A cone or a torus is run 2.
-fn ellipsoid_curved_pair(a: &Surface, b: &Surface) -> bool {
+/// An ellipsoid or an elliptic cone against a cylinder, a cone, a sphere, another
+/// ellipsoid or elliptic cone, or a curved extrusion wall (an elliptic one included): the
+/// pairs gap 4 marches through the implicit equation. An elliptic torus is marched only
+/// against a plane; against a curved surface it has the affinely coaxial rule
+/// (`affine_coaxial_sections`) or a named error.
+fn nurbs_curved_pair(a: &Surface, b: &Surface) -> bool {
+    let marched = |s: &Surface| matches!(s, Surface::Nurbs(n) if !n.is_torus());
     let curved = |s: &Surface| {
         matches!(
             s,
-            Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Nurbs(_)
-        ) || marched_wall(s)
+            Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        ) || marched(s)
+            || marched_wall(s)
     };
-    (matches!(a, Surface::Nurbs(_)) && curved(b)) || (matches!(b, Surface::Nurbs(_)) && curved(a))
+    (marched(a) && curved(b)) || (marched(b) && curved(a))
 }
 
 fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
@@ -3042,6 +3065,9 @@ fn sphere_sphere_cuts(
         if let Surface::Sphere(sph) = surf {
             breaks.extend(sphere_boundary_params(circle, sph));
         }
+        if let Surface::Nurbs(n) = surf {
+            breaks.extend(nurbs_boundary_params(circle, n));
+        }
     }
     let ivs = clip_ellipse_to_faces_with(ctx, fa, fb, circle, &tol, &breaks);
     if ivs.is_empty() {
@@ -3247,6 +3273,198 @@ fn sphere_boundary_params(ellipse: &Ellipse3, sphere: &crate::geom::Sphere) -> V
         out.push(phi - delta);
     }
     out
+}
+
+/// `sphere_boundary_params` for a NURBS surface: where the ellipse crosses the images of
+/// the source's equator plane (`q.z = 0`) and its seam plane (`q.y = 0`, `u` = 0 or pi),
+/// the planes its faces are split along.
+fn nurbs_boundary_params(ellipse: &Ellipse3, s: &crate::nurbs::NurbsSurface) -> Vec<f64> {
+    let e1 = ellipse.ref_dir;
+    let e2 = ellipse.normal.cross(ellipse.ref_dir);
+    let mut out = Vec::new();
+    for g in [Point3::new(0.0, 0.0, 1.0), Point3::new(0.0, 1.0, 0.0)] {
+        let Some(n) = s.world_covector(g).normalize() else {
+            continue;
+        };
+        let a = ellipse.a * n.dot(e1);
+        let b = ellipse.b * n.dot(e2);
+        let d = n.dot(s.center - ellipse.center);
+        let r = a.hypot(b);
+        if r <= 1e-14 * ellipse.a.max(ellipse.b) || d.abs() > r {
+            continue;
+        }
+        let phi = b.atan2(a);
+        let delta = (d / r).clamp(-1.0, 1.0).acos();
+        out.push(phi + delta);
+        out.push(phi - delta);
+    }
+    out
+}
+
+/// A revolved surface (or a cylinder's or elliptic cylinder's wall) as the affine image of
+/// a circular one: a sphere, cone or torus as a NURBS frame, a cylinder by its section's
+/// centre, two conjugate semi-diameters and its direction.
+enum AffineRevolved {
+    Quadric(crate::nurbs::NurbsSurface),
+    Wall {
+        center: Point3,
+        e1: Point3,
+        e2: Point3,
+        dir: Point3,
+    },
+}
+
+impl AffineRevolved {
+    fn of(s: &Surface) -> Option<Self> {
+        use crate::nurbs::NurbsSurface;
+        Some(match s {
+            Surface::Nurbs(n) => Self::Quadric(*n),
+            Surface::Sphere(sp) => {
+                let perp = sp.axis.cross(sp.ref_dir);
+                Self::Quadric(NurbsSurface::ellipsoid(
+                    sp.center,
+                    [
+                        sp.ref_dir * sp.radius,
+                        perp * sp.radius,
+                        sp.axis * sp.radius,
+                    ],
+                ))
+            }
+            Surface::Cone(c) => {
+                let (perp, k) = (c.axis.cross(c.ref_dir), c.half_angle.tan());
+                Self::Quadric(NurbsSurface::cone(
+                    c.apex,
+                    [c.ref_dir * k, perp * k, c.axis],
+                    (0.0, 1.0),
+                ))
+            }
+            Surface::Torus(t) => {
+                let (perp, r) = (t.axis.cross(t.ref_dir), t.major_radius);
+                Self::Quadric(NurbsSurface::torus(
+                    t.center,
+                    [t.ref_dir * r, perp * r, t.axis * r],
+                    t.minor_radius / r,
+                    t.v_mid,
+                ))
+            }
+            Surface::Cylinder(c) => Self::Wall {
+                center: c.p0,
+                e1: c.ref_dir * c.radius,
+                e2: c.axis.cross(c.ref_dir) * c.radius,
+                dir: c.axis,
+            },
+            Surface::Extrusion(e) => {
+                let (center, [(a, ra), (b, rb)]) = wall_conic(e)?;
+                Self::Wall {
+                    center,
+                    e1: a * ra,
+                    e2: b * rb,
+                    dir: e.dir,
+                }
+            }
+            Surface::Plane(_) => return None,
+        })
+    }
+
+    /// The image under `x -> frame.local(x)`, as a circular surface when it is one.
+    fn circular_in(&self, frame: &crate::nurbs::NurbsSurface) -> Option<Surface> {
+        use crate::nurbs::NurbsSource;
+        let eq = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
+        let perp = |a: Point3, b: Point3| a.dot(b).abs() <= 1e-9 * a.length() * b.length();
+        match self {
+            Self::Quadric(n) => {
+                let c = frame.local(n.center);
+                let [a0, a1, a2] = n.ax.map(|a| frame.local_vector(a));
+                let (l0, l1, l2) = (a0.length(), a1.length(), a2.length());
+                if !(perp(a0, a1) && perp(a0, a2) && perp(a1, a2) && eq(l0, l1)) {
+                    return None;
+                }
+                let (axis, ref_dir) = (a2 / l2, a0 / l0);
+                Some(match n.source {
+                    NurbsSource::Sphere if eq(l0, l2) => Surface::Sphere(crate::geom::Sphere {
+                        center: c,
+                        axis,
+                        ref_dir,
+                        radius: l0,
+                    }),
+                    NurbsSource::Cone { .. } => Surface::Cone(crate::geom::Cone {
+                        apex: c,
+                        axis,
+                        ref_dir,
+                        half_angle: (l0 / l2).atan(),
+                    }),
+                    NurbsSource::Torus { minor, v_mid } if eq(l0, l2) => {
+                        Surface::Torus(crate::geom::Torus {
+                            center: c,
+                            axis,
+                            ref_dir,
+                            major_radius: l0,
+                            minor_radius: minor * l0,
+                            v_mid,
+                        })
+                    }
+                    _ => return None,
+                })
+            }
+            Self::Wall {
+                center,
+                e1,
+                e2,
+                dir,
+            } => {
+                let d = frame.local_vector(*dir).normalize()?;
+                // the section across the direction: the semi-diameters' components there
+                let p1 = frame.local_vector(*e1);
+                let p2 = frame.local_vector(*e2);
+                let (p1, p2) = (p1 - d * p1.dot(d), p2 - d * p2.dot(d));
+                if !(perp(p1, p2) && eq(p1.length(), p2.length())) {
+                    return None;
+                }
+                Some(Surface::Cylinder(crate::geom::Cylinder {
+                    p0: frame.local(*center),
+                    axis: d,
+                    ref_dir: p1.normalize()?,
+                    radius: p1.length(),
+                }))
+            }
+        }
+    }
+}
+
+/// Gap 4 run 2, decision 4: two faces whose surfaces are the images of coaxial revolved
+/// surfaces (cylinder, cone, sphere, torus) under one affine map meet in the images of
+/// the circles the coaxial pair meets in (`coaxial_revolved_circles`), exact ellipses.
+/// The test is on the two surfaces: in the local frame of the first NURBS surface of the
+/// pair, both must be circular and coaxial. `None` when the pair is not such a pair (no
+/// NURBS surface, or not affinely coaxial); `Some(empty)` when they don't cross.
+fn affine_coaxial_sections(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<Ellipse3>> {
+    let (ra, rb) = (AffineRevolved::of(a)?, AffineRevolved::of(b)?);
+    // The frame to pull both back by: a sphere's or a torus's is the map's image of an
+    // orthonormal frame, uniformly scaled; a cone's also stretches the section against the
+    // axis by tan(a), so a sphere or torus pulled back by it is not circular (an elliptic
+    // cone against an elliptic torus failed so). Each NURBS surface's frame is tried, a
+    // cone's last.
+    let mut frames: Vec<crate::nurbs::NurbsSurface> = [a, b]
+        .into_iter()
+        .filter_map(|s| match s {
+            Surface::Nurbs(n) => Some(*n),
+            _ => None,
+        })
+        .collect();
+    frames.sort_by_key(|n| n.is_cone());
+    frames.into_iter().find_map(|frame| {
+        let la = ra.circular_in(&frame)?;
+        let lb = rb.circular_in(&frame)?;
+        // lengths in the local frame are world lengths over the frame's stretch
+        let stretch = frame.semi_axes()[0].max(f64::MIN_POSITIVE);
+        let circles = coaxial_revolved_circles(&la, &lb, snap / stretch)?;
+        Some(
+            circles
+                .iter()
+                .filter_map(|c| affine_ellipse(&frame, c))
+                .collect(),
+        )
+    })
 }
 
 /// `clip_ellipse_to_faces` with exact boundary parameters: a crossing found on
@@ -3598,7 +3816,9 @@ fn sphere_poles(surface: &Surface) -> Option<([Point3; 2], f64)> {
             [s.center + s.axis * s.radius, s.center - s.axis * s.radius],
             s.radius,
         )),
-        Surface::Nurbs(n) => Some(([n.center + n.ax[2], n.center - n.ax[2]], n.scale())),
+        Surface::Nurbs(n) if n.is_ellipsoid() => {
+            Some(([n.center + n.ax[2], n.center - n.ax[2]], n.scale()))
+        }
         _ => None,
     }
 }
@@ -3987,7 +4207,9 @@ fn coaxial_revolved_circles(a: &Surface, b: &Surface, snap: f64) -> Option<Vec<E
 fn cull_bbox(ctx: &Context, f: FaceId) -> crate::linalg::Aabb {
     let mut bx = ctx.face_bbox(f);
     let surface = *ctx.surface(ctx.face(f).surface);
-    if !matches!(surface, Surface::Torus(_)) {
+    if !(matches!(surface, Surface::Torus(_))
+        || matches!(surface, Surface::Nurbs(n) if n.is_torus()))
+    {
         return bx;
     }
     let (u0, u1, v0, v1) = face_uv_range(ctx, f);
@@ -4134,6 +4356,221 @@ fn plane_ellipsoid_ellipse(plane: &Plane, e: &crate::nurbs::NurbsSurface) -> Opt
         a: la,
         b: lb,
     })
+}
+
+/// A plane against a NURBS surface (gap 4): the plane's face `fp`, the surface's `fn_`.
+///
+/// - An ellipsoid: the section is an exact ellipse.
+/// - An elliptic cone: as for a circular cone (in the local frame, where the cone is
+///   circular): a closed section is an exact ellipse, a plane through the apex cuts
+///   generator lines, and a parabola or hyperbola is marched.
+/// - An elliptic torus: a plane whose local image cuts the local torus in circles (one
+///   across the axis, one through it) gives their images, exact ellipses; any other plane
+///   is marched, as gap 2 marches a torus against a tilted plane.
+#[allow(clippy::too_many_arguments)]
+fn plane_nurbs_cuts(
+    ctx: &mut Context,
+    fp: FaceId,
+    fn_: FaceId,
+    plane: &Plane,
+    e: &crate::nurbs::NurbsSurface,
+    surf_p: &Surface,
+    surf_n: &Surface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    use crate::nurbs::NurbsSource;
+    match e.source {
+        NurbsSource::Sphere => {
+            if let Some(ellipse) = plane_ellipsoid_ellipse(plane, e) {
+                plane_ellipse_clipped_cuts(ctx, fp, fn_, &ellipse, snap, cuts)?;
+            }
+        }
+        NurbsSource::Cone { .. } => {
+            let Some(local) = local_plane(plane, e) else {
+                return Ok(());
+            };
+            let cone = local_cone();
+            if let Some(ellipse) =
+                plane_cone_ellipse(&local, &cone).and_then(|el| ellipse_to_world(e, &el, plane))
+            {
+                plane_ellipse_clipped_cuts(ctx, fp, fn_, &ellipse, snap, cuts)?;
+            } else if plane_elliptic_cone_apex_lines(ctx, fp, fn_, plane, e, snap, cuts)? {
+                // handled as generator lines
+            } else {
+                numeric_ssi_cuts(ctx, fp, fn_, surf_p, surf_n, snap, cuts)?;
+            }
+        }
+        NurbsSource::Torus { minor, v_mid } => {
+            let circles = local_plane(plane, e)
+                .and_then(|local| plane_torus_circles(&local, &local_torus(minor, v_mid)));
+            match circles {
+                Some(circles) => {
+                    for c in circles {
+                        if let Some(ellipse) = ellipse_to_world(e, &c, plane) {
+                            plane_ellipse_clipped_cuts(ctx, fp, fn_, &ellipse, snap, cuts)?;
+                        }
+                    }
+                }
+                // marched; the torus face is sampled for seeds (it is bounded)
+                None => numeric_ssi_cuts(ctx, fn_, fp, surf_n, surf_p, snap, cuts)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The local circular cone of an elliptic one: apex at the origin, axis `z`, half angle
+/// `pi/4` (`crate::nurbs`).
+fn local_cone() -> crate::geom::Cone {
+    crate::geom::Cone {
+        apex: Point3::ZERO,
+        axis: Point3::new(0.0, 0.0, 1.0),
+        ref_dir: Point3::new(1.0, 0.0, 0.0),
+        half_angle: std::f64::consts::FRAC_PI_4,
+    }
+}
+
+/// The local ring torus of an elliptic one: centre the origin, axis `z`, major radius 1.
+fn local_torus(minor: f64, v_mid: f64) -> crate::geom::Torus {
+    crate::geom::Torus {
+        center: Point3::ZERO,
+        axis: Point3::new(0.0, 0.0, 1.0),
+        ref_dir: Point3::new(1.0, 0.0, 0.0),
+        major_radius: 1.0,
+        minor_radius: minor,
+        v_mid,
+    }
+}
+
+/// A plane's image in a NURBS surface's local frame (`L^-1 (p - centre)`), with an
+/// orthonormal frame: the plane `n . p = n . p0` is `(L^T n) . q = n . (p0 - centre)`.
+fn local_plane(plane: &Plane, e: &crate::nurbs::NurbsSurface) -> Option<Plane> {
+    let n = plane.normal();
+    let m = Point3::new(n.dot(e.ax[0]), n.dot(e.ax[1]), n.dot(e.ax[2]));
+    let len = m.length();
+    if !(len > 0.0) {
+        return None;
+    }
+    let nn = m / len;
+    let d = n.dot(plane.p0 - e.center) / len;
+    let seed = if nn.x.abs() < 0.9 {
+        Point3::new(1.0, 0.0, 0.0)
+    } else {
+        Point3::new(0.0, 1.0, 0.0)
+    };
+    let u = nn.cross(seed).normalize()?;
+    let v = nn.cross(u);
+    Some(Plane {
+        p0: nn * d,
+        u_dir: u,
+        v_dir: v,
+    })
+}
+
+/// The image of a local ellipse (or circle) under a NURBS surface's frame: an exact
+/// ellipse with conjugate semi-diameters `L a ref`, `L b perp`, brought to its principal
+/// axes. With `plane`, the curve is put in that world plane exactly (the plane the local
+/// one is the image of); otherwise its own plane is the image of the local one's.
+fn ellipse_to_world(
+    e: &crate::nurbs::NurbsSurface,
+    el: &Ellipse3,
+    plane: &Plane,
+) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let world = affine_ellipse(e, el)?;
+    let ref_dir = (world.ref_dir - n * world.ref_dir.dot(n)).normalize()?;
+    Some(Ellipse3 {
+        center: world.center - n * (world.center - plane.p0).dot(n),
+        normal: n,
+        ref_dir,
+        a: world.a,
+        b: world.b,
+    })
+}
+
+/// The image of a local ellipse under a NURBS surface's frame, in its own plane.
+fn affine_ellipse(e: &crate::nurbs::NurbsSurface, el: &Ellipse3) -> Option<Ellipse3> {
+    let perp = el.normal.cross(el.ref_dir);
+    let center = e.world(el.center);
+    let (a, b, _) = crate::geom::principal_axes3(
+        e.world_vector(el.ref_dir * el.a),
+        e.world_vector(perp * el.b),
+    );
+    let normal = a.cross(b).normalize()?;
+    Some(Ellipse3 {
+        center,
+        normal,
+        ref_dir: a.normalize()?,
+        a: a.length(),
+        b: b.length(),
+    })
+}
+
+/// A plane through an elliptic cone's apex cuts it in zero, one or two generator lines
+/// (`plane_cone_apex_lines`, in the local frame where the cone is circular). Returns
+/// `true` when the plane passes through the apex.
+fn plane_elliptic_cone_apex_lines(
+    ctx: &mut Context,
+    fp: FaceId,
+    fc: FaceId,
+    plane: &Plane,
+    e: &crate::nurbs::NurbsSurface,
+    snap: f64,
+    cuts: &mut Vec<CutSeg>,
+) -> Result<bool> {
+    let n = plane.normal();
+    let apex = e.center;
+    let scene = ctx
+        .face_bbox(fp)
+        .union(&ctx.face_bbox(fc))
+        .diagonal()
+        .max(crate::tolerance::MIN_SCALE);
+    if n.dot(apex - plane.p0).abs() > 1e-9 * scene {
+        return Ok(false);
+    }
+    // the local generator w(u) = (cos u, sin u, 1); the local plane m . q = 0
+    let m = Point3::new(n.dot(e.ax[0]), n.dot(e.ax[1]), n.dot(e.ax[2]));
+    let amp = m.x.hypot(m.y);
+    if amp <= 1e-14 * m.length() {
+        return Ok(true);
+    }
+    let c = -m.z / amp;
+    if c.abs() >= 1.0 - 1e-12 {
+        // tangent plane (one line) or no real section: contact only
+        return Ok(true);
+    }
+    let phi = m.y.atan2(m.x);
+    let delta = c.acos();
+    let tol = ctx.tolerance;
+    let (u_lo, u_hi, _, _) = face_uv_range(ctx, fc);
+    let tau = std::f64::consts::TAU;
+    let slack = 1e-7;
+    for u in [phi + delta, phi - delta] {
+        let branch = (-2..=2)
+            .map(|k| u + tau * k as f64)
+            .find(|&v| v >= u_lo - slack && v <= u_hi + slack);
+        let Some(u) = branch else { continue };
+        let w = e.world_vector(Point3::new(u.cos(), u.sin(), 1.0));
+        let Some(dir) = w.normalize() else {
+            continue;
+        };
+        // v (the local z) grows by 1 / |w| per unit length along the generator
+        let dv = 1.0 / w.length();
+        let ivs = clip_line_to_faces(ctx, fp, fc, apex, dir, scene, &tol);
+        for (ta, tb) in ivs {
+            let ta = if ta <= 0.1 * scene { 0.0 } else { ta };
+            let tb = tb.max(0.0);
+            let p0 = apex + dir * ta;
+            let p1 = apex + dir * tb;
+            if p0.distance(p1) <= snap * 1e-3 {
+                continue;
+            }
+            let uv = (Point2::new(u, ta * dv), Point2::new(u, tb * dv));
+            add_cut_segment_uv(ctx, fp, fc, p0, p1, Some(uv), snap, &tol, cuts)?;
+        }
+    }
+    Ok(true)
 }
 
 /// A unit direction in the plane of normal `n`, for the section of a surface of
@@ -4346,10 +4783,32 @@ fn find_numeric_seeds(
     // where a boundary edge of either face crosses the other surface, step a march
     // step along the section into the pair, and seed there.
     let step = 0.004 * length;
-    let crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
+    let mut crossings: Vec<Point3> = boundary_crossings(ctx, fa, surf_b)
         .into_iter()
         .chain(boundary_crossings(ctx, fb, surf_a))
         .collect();
+    // A boundary edge already split where it meets the other surface (a curved face's
+    // edge against a plane) has its crossing at a vertex, where the signed distance is
+    // exactly zero or a rounding either side of it: the sign-change scan finds it only
+    // by luck. A piece of the section in a corner of the pair then lost its seed at one
+    // scale and not another (gap 4 run 2, an elliptic torus cut by a tilted plane at
+    // scale 10). Start from such vertices too; duplicates are dropped below.
+    for (own, other) in [(fa, surf_b), (fb, surf_a)] {
+        let face = ctx.face(own);
+        for l in std::iter::once(face.outer).chain(face.inners.iter().copied()) {
+            for &c in &ctx.loop_(l).coedges {
+                let e = ctx.edge(ctx.coedge(c).edge);
+                for vid in [e.v0, e.v1] {
+                    let p = ctx.vertex(vid).point;
+                    if signed_distance_to(other, p).is_some_and(|d| d.abs() <= snap)
+                        && !crossings.iter().any(|q| q.distance(p) <= snap)
+                    {
+                        crossings.push(p);
+                    }
+                }
+            }
+        }
+    }
     for v in crossings {
         let (Some(na), Some(nb)) = (
             crate::numeric::normal_at(surf_a, v),
@@ -5775,7 +6234,7 @@ fn split_face_candidates(
             let uv = curve2.eval(t);
             // A cone's apex is a single point whose uv chart row is collapsed:
             // a cut ending there is on the face by construction.
-            if matches!(ctx.surface(ctx.face(face_id).surface), Surface::Cone(_))
+            if ctx.surface(ctx.face(face_id).surface).cone_apex().is_some()
                 && uv.v.abs() <= 1e-9 * ctx.face_bbox(face_id).diagonal()
             {
                 continue;
@@ -5813,10 +6272,8 @@ fn split_face_candidates(
 
     // A sphere's pole is one vertex but a whole row of uv (and a boundary corner
     // of each u-half face at both of its ends). Nodes are per (vertex, uv) there.
-    let is_sphere = matches!(
-        ctx.surface(face.surface),
-        Surface::Sphere(_) | Surface::Nurbs(_)
-    );
+    let is_sphere = matches!(ctx.surface(face.surface), Surface::Sphere(_))
+        || matches!(ctx.surface(face.surface), Surface::Nurbs(n) if n.is_ellipsoid());
     let pole_key = |uv: Point2| -> i64 {
         if is_sphere && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9 {
             (uv.u * 1e6).round() as i64
@@ -6466,6 +6923,9 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
                 && (x.half_angle - y.half_angle).abs() <= 1e-9
         }
         (Surface::Extrusion(x), Surface::Extrusion(y)) => same_conic_wall(x, y, snap),
+        (Surface::Nurbs(x), Surface::Nurbs(y)) if !(x.is_ellipsoid() && y.is_ellipsoid()) => {
+            same_affine_revolved(x, y, snap)
+        }
         (Surface::Nurbs(x), Surface::Nurbs(y)) => {
             // one ellipsoid: the same centre and the same quadric form L Lᵀ (the
             // frames may differ by a rotation of the unit sphere)
@@ -6488,6 +6948,34 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
         }
         _ => false,
     }
+}
+
+/// Two elliptic cones or tori that are one surface: the same centre, and frames that
+/// differ by a rotation about the local axis (`L_x^-1 L_y` orthogonal and fixing the
+/// axis; a torus's may turn it over), with the same local minor radius.
+fn same_affine_revolved(
+    x: &crate::nurbs::NurbsSurface,
+    y: &crate::nurbs::NurbsSurface,
+    snap: f64,
+) -> bool {
+    use crate::nurbs::NurbsSource;
+    let either_way = match (x.source, y.source) {
+        (NurbsSource::Cone { .. }, NurbsSource::Cone { .. }) => false,
+        (NurbsSource::Torus { minor: a, .. }, NurbsSource::Torus { minor: b, .. })
+            if (a - b).abs() <= 1e-9 * a.max(b) =>
+        {
+            true
+        }
+        _ => return false,
+    };
+    if x.center.distance(y.center) > 10.0 * snap {
+        return false;
+    }
+    let m = y.ax.map(|a| x.local_vector(a));
+    let orthonormal = (0..3)
+        .all(|i| (0..3).all(|j| (m[i].dot(m[j]) - if i == j { 1.0 } else { 0.0 }).abs() <= 1e-9));
+    let axis = Point3::new(0.0, 0.0, 1.0);
+    orthonormal && (m[2].distance(axis) <= 1e-9 || (either_way && m[2].distance(-axis) <= 1e-9))
 }
 
 /// Two extrusion walls with circular or elliptical profiles that are the same
@@ -6592,8 +7080,8 @@ fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) 
     for &p in pts {
         let Some(uv) = project_to_surface(surf, p) else {
             // A cone's apex has no uv; it is on every face's boundary there.
-            if let Surface::Cone(c) = surf
-                && p.distance(c.apex)
+            if let Some(apex) = surf.cone_apex()
+                && p.distance(apex)
                     <= 1e-9
                         * ctx
                             .face_bbox(other)
@@ -7356,7 +7844,7 @@ fn surface_label(ctx: &Context, f: FaceId) -> String {
         Surface::Cone(_) => "cone".to_string(),
         Surface::Sphere(_) => "sphere".to_string(),
         Surface::Torus(_) => "torus".to_string(),
-        Surface::Nurbs(_) => "ellipsoid".to_string(),
+        Surface::Nurbs(n) => n.kind_name().to_string(),
     }
 }
 
