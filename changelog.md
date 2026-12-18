@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-18 — The grid meshes its cells (partial)
+
+Goal: `goal-2026-12-18-grid-mesh-check.md` ("jefscad's grid meshes its
+cells"), an unsupervised run on `agent/2026-12-18-grid-mesh-check`
+(`notes/unsupervised-2026-12-18-grid-mesh-check.md`). Roadmap order item 8a.
+
+- **The geometry grid now checks what users print:** every non-empty result
+  must also mesh watertight, manifold and outward, not only export to STEP
+  with the right volume. The mesh's volume against the oracle is recorded
+  (median 8e-4 of the operand on clear cells). The full grid takes 506 s.
+- **37 cells exported but didn't mesh; 35 are fixed** by three root causes: a
+  planar face pinched at a point (a disc inscribed in the square it stands on)
+  is split into a figure eight; slit loops left by a prism standing on a cap
+  it overhangs are dropped; S-shaped cubic edges are no longer sampled as
+  their chords.
+- **Two clear cells don't mesh yet** (a sphere minus a prism whose corner line
+  pierces it), pinned on backlog G-8 with three failed attempts recorded.
+- Grid 6415 → 6413 of 8388 with the stricter criterion (clear overlaps 73.7%,
+  98.2% without gap 4; other placements 58.2%). `pytest` 3199 passed; 15
+  regression tests in `tests/test_grid_mesh_check.py`. The test-time bars are
+  now 15 minutes.
+
 ## 2026-12-17 — Gap 2: a torus against a tilted plane (done)
 
 Goal: `goal-2026-12-17-gap2-torus-plane.md` ("jefscad's gap 2, a torus against
