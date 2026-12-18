@@ -1112,9 +1112,11 @@ fn face_half_edge_ids(mesh: &Mesh, face: MeshFaceId) -> [HalfEdgeId; 3] {
 fn u_period(surface: &crate::geom::Surface) -> Option<f64> {
     use crate::geom::Surface;
     match surface {
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
-            Some(std::f64::consts::TAU)
-        }
+        Surface::Cylinder(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Nurbs(_)
+        | Surface::Torus(_) => Some(std::f64::consts::TAU),
         _ => None,
     }
 }

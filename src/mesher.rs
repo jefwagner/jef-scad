@@ -131,6 +131,8 @@ pub(crate) fn compute_face_corner_normals(
             .or_else(|| match surface {
                 // A sphere pole has no `du`; its normal is still radial.
                 crate::geom::Surface::Sphere(s) => (*position - s.center).normalize(),
+                // An ellipsoid's too: its implicit equation's gradient.
+                crate::geom::Surface::Nurbs(n) => n.normal_at(*position),
                 _ => None,
             })
             .map(|n| match brep_face.sense {
@@ -386,7 +388,10 @@ impl<'a> MeshBuilder<'a> {
                     let dcel = &self.dcel;
                     // A chord across a sphere between two rims is the one place
                     // another face can pick the same pair of vertices.
-                    let avoid_chords = matches!(surface, crate::geom::Surface::Sphere(_));
+                    let avoid_chords = matches!(
+                        surface,
+                        crate::geom::Surface::Sphere(_) | crate::geom::Surface::Nurbs(_)
+                    );
                     triangulate_with_holes(
                         &all_loops,
                         &mut self.used_diagonals,
@@ -487,6 +492,7 @@ impl<'a> MeshBuilder<'a> {
                     crate::geom::Surface::Cylinder(_)
                         | crate::geom::Surface::Cone(_)
                         | crate::geom::Surface::Sphere(_)
+                        | crate::geom::Surface::Nurbs(_)
                         | crate::geom::Surface::Torus(_)
                 ))
         {
@@ -639,6 +645,7 @@ impl<'a> MeshBuilder<'a> {
             crate::geom::Surface::Cylinder(_)
                 | crate::geom::Surface::Cone(_)
                 | crate::geom::Surface::Sphere(_)
+                | crate::geom::Surface::Nurbs(_)
                 | crate::geom::Surface::Torus(_)
         ) {
             return Ok(None);
@@ -909,6 +916,10 @@ impl<'a> MeshBuilder<'a> {
                 bottom = Some(pts);
             } else if (v0 - h).abs() <= eps && (v1 - h).abs() <= eps {
                 top = Some(pts);
+            } else if pts.len() != 2 {
+                // a side with samples between its ends is a curve, not a ruling
+                // (a marched section ending on both rims): the strip would skip them
+                return Ok(None);
             }
         }
         let (Some(b), Some(t)) = (bottom, top) else {
@@ -1102,7 +1113,9 @@ fn uv_is_parameter_singularity(
     length_scale: f64,
 ) -> bool {
     match surface {
-        crate::geom::Surface::Sphere(_) => uv.v.cos().abs() <= 0.15,
+        crate::geom::Surface::Sphere(_) | crate::geom::Surface::Nurbs(_) => {
+            uv.v.cos().abs() <= 0.15
+        }
         crate::geom::Surface::Cone(_) => {
             let du = surface.du(uv.u, uv.v).length();
             let dv = surface.dv(uv.u, uv.v).length();
@@ -1663,6 +1676,10 @@ fn edge_split_data(
         // derived from the deflection instead of the recursive UV variance.
         let target = match surface {
             crate::geom::Surface::Sphere(s) => (8.0 * s.radius * params.linear_deflection).sqrt(),
+            // the smallest radius of curvature anywhere on the ellipsoid
+            crate::geom::Surface::Nurbs(n) => {
+                (8.0 * n.min_curvature_radius() * params.linear_deflection).sqrt()
+            }
             crate::geom::Surface::Cone(c) => {
                 let v = uv0.v.max(uv1.v).max(1e-12);
                 let local_radius = (v * c.half_angle.tan()).abs().max(1e-12);

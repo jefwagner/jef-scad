@@ -728,6 +728,8 @@ pub enum ProjectSurface {
     /// Bézier parameter, `v` the height. A point beyond the profile's ends
     /// projects past `[0, 1]` (the polynomial continued), not onto an end.
     BezierWall(BezierWall),
+    /// The image of a sphere (an ellipsoid), in the sphere's uv.
+    Nurbs(crate::nurbs::NurbsSurface),
 }
 
 /// Flat description of a quadratic or cubic Bézier extrusion wall.
@@ -799,6 +801,7 @@ impl ProjectSurface {
             Surface::Cone(c) => Some(Self::Cone(*c)),
             Surface::Sphere(s) => Some(Self::Sphere(*s)),
             Surface::Torus(t) => Some(Self::Torus(*t)),
+            Surface::Nurbs(n) => Some(Self::Nurbs(*n)),
             Surface::Extrusion(e) => match e.profile {
                 Profile2::Line(l) => Some(Self::LineWall(LineWall {
                     origin: e.origin,
@@ -914,6 +917,7 @@ impl ProjectSurface {
                 Some(Point2::new(u.rem_euclid(std::f64::consts::TAU), v))
             }
             Self::Torus(t) => Surface::Torus(*t).project_uv(p),
+            Self::Nurbs(n) => n.project_uv(p),
         }
     }
 }
@@ -932,8 +936,10 @@ impl SsiPcurve2 {
         };
         // At a sphere's pole `u` is undefined (projection returns 0): take the
         // direction the curve arrives or leaves along, i.e. `u` a hair inside.
-        if matches!(self.surface, ProjectSurface::Sphere(_))
-            && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9
+        if matches!(
+            self.surface,
+            ProjectSurface::Sphere(_) | ProjectSurface::Nurbs(_)
+        ) && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9
         {
             let span = self.curve.t1 - self.curve.t0;
             let inward = if (t - self.curve.t0).abs() <= (t - self.curve.t1).abs() {
@@ -963,6 +969,7 @@ impl SsiPcurve2 {
             ProjectSurface::Cylinder(_)
                 | ProjectSurface::Cone(_)
                 | ProjectSurface::Sphere(_)
+                | ProjectSurface::Nurbs(_)
                 | ProjectSurface::ArcWall(_)
                 | ProjectSurface::EllipseWall(_)
         ) {
@@ -1504,6 +1511,9 @@ pub enum Surface {
     Cone(Cone),
     Sphere(Sphere),
     Torus(Torus),
+    /// The constrained rational NURBS surface: the affine image of a sphere (an
+    /// ellipsoid), in the source sphere's uv (`crate::nurbs`, §5 "NURBS fallback").
+    Nurbs(crate::nurbs::NurbsSurface),
 }
 
 impl Surface {
@@ -1531,6 +1541,10 @@ impl Surface {
             Self::Torus(_) => (
                 (0.0, 2.0 * std::f64::consts::PI),
                 (0.0, 2.0 * std::f64::consts::PI),
+            ),
+            Self::Nurbs(_) => (
+                (0.0, 2.0 * std::f64::consts::PI),
+                (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
             ),
         }
     }
@@ -1563,6 +1577,7 @@ impl Surface {
                     + perp * (rho * u.sin())
                     + t.axis * (t.minor_radius * v.sin())
             }
+            Self::Nurbs(n) => n.eval(u, v),
         }
     }
 
@@ -1591,6 +1606,7 @@ impl Surface {
                 let rho = t.major_radius + t.minor_radius * v.cos();
                 -t.ref_dir * (rho * u.sin()) + perp * (rho * u.cos())
             }
+            Self::Nurbs(n) => n.du(u, v),
         }
     }
 
@@ -1615,6 +1631,7 @@ impl Surface {
                 let radial = t.ref_dir * _u.cos() + perp * _u.sin();
                 -radial * (t.minor_radius * v.sin()) + t.axis * (t.minor_radius * v.cos())
             }
+            Self::Nurbs(n) => n.dv(_u, v),
         }
     }
 
@@ -1688,6 +1705,7 @@ impl Surface {
                 let v = v + tau * ((t.v_mid - v) / tau).round();
                 Some(Point2::new(u.rem_euclid(tau), v))
             }
+            Self::Nurbs(n) => n.project_uv(p),
         }
     }
 
@@ -1703,6 +1721,7 @@ impl Surface {
             Self::Cone(_) => "cone",
             Self::Sphere(_) => "sphere",
             Self::Torus(_) => "torus",
+            Self::Nurbs(_) => "ellipsoid",
         }
     }
 }
@@ -2193,6 +2212,42 @@ impl Surface {
                         a: flip.0,
                         e: flip.1,
                         d: f.na,
+                        ..UvRemap::IDENTITY
+                    },
+                ))
+            }
+            Self::Sphere(sp) if info.similarity.is_none() => {
+                // Any other affine map makes an ellipsoid: the rational NURBS surface in
+                // the sphere's uv, so every pcurve carries over (the longitude reverses
+                // under a reflection, as below).
+                let perp = sp.axis.cross(sp.ref_dir);
+                let source = crate::nurbs::NurbsSurface::ellipsoid(
+                    sp.center,
+                    [
+                        sp.ref_dir * sp.radius,
+                        perp * sp.radius,
+                        sp.axis * sp.radius,
+                    ],
+                );
+                let (image, flip) = source.mapped(m.transform_point(sp.center), |v| info.vector(v));
+                debug_assert_eq!(flip, info.reflects());
+                Ok((
+                    Self::Nurbs(image),
+                    UvRemap {
+                        a: flip_u.0,
+                        e: flip_u.1,
+                        ..UvRemap::IDENTITY
+                    },
+                ))
+            }
+            Self::Nurbs(n) => {
+                let (image, flip) = n.mapped(m.transform_point(n.center), |v| info.vector(v));
+                debug_assert_eq!(flip, info.reflects());
+                Ok((
+                    Self::Nurbs(image),
+                    UvRemap {
+                        a: flip_u.0,
+                        e: flip_u.1,
                         ..UvRemap::IDENTITY
                     },
                 ))
@@ -3339,8 +3394,8 @@ mod affine_tests {
         for (sname, s, _, _) in surfaces() {
             let r = s.transformed(&m);
             match sname {
-                // exact under this map
-                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" => {
+                // exact under this map (a sphere becomes an ellipsoid, gap 4)
+                "plane" | "extrusion-line" | "extrusion-arc" | "extrusion-ellipse" | "sphere" => {
                     assert!(r.is_ok(), "{sname}")
                 }
                 other => {

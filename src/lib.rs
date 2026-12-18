@@ -29,6 +29,7 @@ pub mod linalg;
 pub mod mesh;
 pub mod mesher;
 pub mod numeric;
+pub mod nurbs;
 pub mod patch;
 pub mod path;
 pub mod pip2d;

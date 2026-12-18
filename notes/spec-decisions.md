@@ -414,3 +414,44 @@ Keep this file current if the spec changes before the run.
     cubic's midpoint lies on its chord.
   The fourth cause (2 clear cells, a hole bridged along another edge's
   segment) is open; backlog G-8 records the three attempts.
+- **The rational NURBS surface kind, for spheres (2026-12-18, gap-4 run 1,
+  step 1).** `geometry.md` §3.8 and §5: `Surface::Nurbs`, the affine image of
+  a sphere, stored by its affine frame (a centre and three conjugate
+  semi-diameters) and evaluated in the source sphere's uv. Its rational
+  B-spline form (degree 2 × 2, 9 × 5 control points, fixed quarter-arc knots)
+  is derived from the frame, for STEP and for control-point bounds, and is a
+  fixed reparameterization of that uv. Why the sphere's uv rather than the
+  B-spline's parameters: every pcurve, face layout (quarter faces, pole edges,
+  seams) and uv rule of the sphere carries over unchanged, an exact circle
+  pcurve stays exact, and the two forms are tested to evaluate the same
+  points. The design decision's constraints hold: only the engine makes one,
+  no knots, weights or control points can be edited, no Python constructor.
+- **The ellipsoid end to end; tubes and pucks as mapped extrusions (2026-12-18,
+  gap-4 run 1, steps 2–3).** `geometry.md` §3.8 and §5, `boolean-ops.md` §3.2.
+  - *Built, then mapped.* A primitive under a map that is not a similarity is
+    built at a similarity and its b-rep mapped (`compiler::build_mapped`,
+    `Context::transform_set`): each face takes its surface's row of §5. No
+    per-primitive code for the ellipsoid.
+  - *A sphere is built in its ellipsoid's principal frame*
+    (`nurbs::principal_rotation`), so the poles are the ends of a principal
+    axis. Why: with the poles off the principal axes (a rotation then a scale),
+    OCP's projection of edges passing near a pole onto the B-spline form gave
+    pcurves 8e-3 off their edges and read volumes 5e-5 off; in the principal
+    frame they read like the axis-aligned scale (about 1e-6). The kernel was
+    right either way (its mesh volumes agreed); this is for readers.
+  - *A tube or a puck* (a full revolve of a rectangle along and across the
+    axis) under such a map is built as the extrusion of an annulus or disc, as
+    a scaled cylinder is (`revolve::axis_rectangle`). Why: the mapped revolve
+    gave a whole-ellipse wall per cylinder, which `same_conic_wall` and the
+    footprint tests met only partly (coincident walls of two tubes failed while
+    two scaled cylinders passed); one construction for both keeps them alike. An
+    oblique map gives the extrusion's "oblique" error, as for a cylinder.
+  - *An extrusion of a whole ellipse has a periodic `u`* in the boolean's
+    tolerance and footprint tests (`boolean::periodic_u`): a point on its seam
+    projects to either end of `[t0, t0 + 2π]`.
+  - *Ellipsoid × plane* is exact; *ellipsoid × curved* is marched through the
+    implicit equation with no per-pair code; two ellipsoids with one centre and
+    one form `L Lᵀ` are one surface (coincident).
+  - *Meshing:* a wall face whose side is a marched section (samples between its
+    ends) is not a ruled strip (`mesher::try_mesh_ruled` dropped the samples:
+    an open mesh for a scaled puck crossed by a quadratic wall).

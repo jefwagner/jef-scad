@@ -48,9 +48,9 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-18, after the run `agent/2026-12-18-grid-mesh-check`): `cargo test`
-254 passed / 2 ignored; `pytest` 3199 passed, 32 skipped, 47 xfailed, 0 failed
-(~10 min); `pytest -m grid` 6413 passed, 1975 xfailed (~8.5 min, with the mesh
+Baseline (2026-12-18, after the run `agent/2026-12-18-gap4-ellipsoid`): `cargo test`
+266 passed / 2 ignored; `pytest` 3312 passed, 23 skipped, 27 xfailed, 0 failed
+(~9.5 min); `pytest -m grid` 7016 passed, 1372 xfailed (~10 min, with the mesh
 check). Both bars are 15 minutes (jef, 2026-12-18).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
@@ -137,9 +137,9 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-18, with the mesh check): clear overlaps in the matrix 1442 of 1956
-  pass (1442 of 1468 without the gap cells), other placements 58.2%; every failure is
-  pinned with what it waits on. The bars below are the beta's,
+  Today (2026-12-18, after gap 4 run 1): clear overlaps in the matrix 1713 of 1956
+  pass (1713 of 1740 without the gap cells), other placements 67.7% (78.8% without
+  the gap cells); every failure is pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -188,8 +188,10 @@ each names the order item that does it.
   NURBS surface kind, exact for these: evaluation, derivatives, point
   inversion, control-point bounds, meshing, STEP export as a rational B-spline
   surface; no knot manipulation (faces split in uv). It keeps the source
-  surface's implicit equation. Run 1: the surface kind and the ellipsoid.
-  Run 2: the elliptic cone, curved × curved pairs, then the torus. STEP import
+  surface's implicit equation. Run 1 (done 2026-12-18): the surface kind and the
+  ellipsoid, with scaled tubes and pucks as elliptic extrusions and the ellipsoid
+  against every curved surface but the cone and torus. Run 2: the elliptic cone,
+  its curved × curved pairs, then the torus. STEP import
   isn't in the beta. Deferred only on a real blocker: per-pair special cases
   that keep multiplying, no exact STEP form, or run 1 stalling before the
   ellipsoid works end to end.
@@ -249,12 +251,16 @@ release, above); items marked **[beta]** are needed for it.
    mesh (6 clear, 31 other), 35 pass after three root-cause fixes (a planar
    loop touching itself, slits, S-shaped cubic edges); 2 clear cells,
    `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, stay on backlog G-8.
-9. **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
-   ellipsoid.**
+9. **Done, 2026-12-18** (run `agent/2026-12-18-gap4-ellipsoid`; Completed) —
+   **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
+   ellipsoid.** Grid: of the 1380 cells pinned on gap 4, 603 pass, 68 are
+   re-pinned on G-6 and 1 on G-8 (`ex-line:rv-arc-on:b-a:cross:scale`, as its
+   unscaled twin: the only clear cell of the required set that fails); 708 wait
+   on run 2.
 10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
-    the torus.**
-    Grid (items 9 and 10): 1384 cells pinned on gap 4, 492 of them clear
-    overlaps.
+    the torus.** Grid: 708 cells pinned "gap 4 run 2", 216 of them clear
+    overlaps: 522 wait on the elliptic cone (a cone face: `cone`, `rv-angled`),
+    186 on the elliptic torus (`torus`, `rv-arc-off`).
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
     test, no publishing; LICENSE.
@@ -342,9 +348,9 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 - **Open — general `Revolution` surface** for Bézier / elliptical profiles
   (named errors today) (state 4). Out of the beta (gap 3).
-- **Open, not started — constrained rational NURBS fallback** (the only mention
-  in `src/` is a comment); it would also give ellipsoids, elliptic cones and
-  horn/spindle tori (named errors today) (state 4). In the beta, limited:
+- **In part — constrained rational NURBS fallback** (2026-12-18, gap 4 run 1:
+  `Surface::Nurbs` for the ellipsoid, `src/nurbs.rs`); elliptic cones and tori
+  are run 2, horn/spindle tori after the beta (named errors today) (state 4). In the beta, limited:
   the surface kind for non-uniform scale of a sphere, cone, torus or line/arc
   revolve (gap 4, order items 9, 10); the rest after it.
 - **Decided** (R6, 2026-12-15): the NURBS fallback, limited to gap 4, comes
@@ -371,6 +377,19 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-18-gap4-ellipsoid` (2026-12-18), with evidence
+(`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`, `tests/test_gap4_ellipsoid.py`):
+
+- **Gap 4 run 1, the rational NURBS surface kind and the ellipsoid (order
+  item 9):** `Surface::Nurbs`, the affine image of a sphere in the sphere's uv,
+  with its implicit equation, a fixed rational B-spline form (STEP's
+  `B_SPLINE_SURFACE_WITH_KNOTS` + `RATIONAL_B_SPLINE_SURFACE`) and control-point
+  bounds. A sphere under any affine map is an ellipsoid, built in its principal
+  frame; ellipsoid × plane is an exact ellipse, ellipsoid × curved is marched;
+  scaled tubes and pucks are elliptic extrusions. Grid 6413 → 7016, no
+  regression; the required set's clear overlaps pass 151 of 152 (the last is
+  G-8's open cause).
 
 Landed in the run `agent/2026-12-18-grid-mesh-check` (2026-12-18), with evidence
 (`notes/unsupervised-2026-12-18-grid-mesh-check.md`, `tests/test_grid_mesh_check.py`):

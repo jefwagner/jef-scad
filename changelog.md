@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-18 — Gap 4 run 1: the NURBS surface kind and the ellipsoid (partial)
+
+Goal: `goal-2026-12-18-gap4-ellipsoid.md` ("jefscad's gap 4, run 1: the NURBS
+surface kind and the ellipsoid"), an unsupervised run on
+`agent/2026-12-18-gap4-ellipsoid`
+(`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`). Roadmap order item 9.
+
+- **A sphere under any affine map is now an exact ellipsoid:** the kernel's
+  first NURBS surface kind, a constrained rational B-spline that only the
+  engine makes, evaluated in the sphere's angles and written to STEP as a
+  rational B-spline surface that OpenCascade reads back with the exact volume.
+- **Booleans with ellipsoids:** against a plane the section is an exact
+  ellipse; against cylinders, spheres, ellipsoids and extrusion walls it is
+  traced through the ellipsoid's implicit equation. Scaled tubes and pucks
+  are elliptic extrusions.
+- **Grid 6413 → 7016 of 8388**, no regression: clear overlaps 87.6% (98.4%
+  without the gap), other placements 67.7%. Of the 1380 gap-4 cells, 603
+  pass, 69 wait on backlog G-6/G-8, and 708 on run 2 (the elliptic cone and
+  torus). Partial by one cell: one clear cell of the required set fails as its
+  unscaled twin does (G-8's open cause, out of scope).
+- `pytest` 3312 passed; 84 tests in `tests/test_gap4_ellipsoid.py`.
+
 ## 2026-12-18 — The grid meshes its cells (partial)
 
 Goal: `goal-2026-12-18-grid-mesh-check.md` ("jefscad's grid meshes its

@@ -192,6 +192,74 @@ pub struct Revolution {
 profile curve, `θ ∈ [0, angle_rad]`. `normal` from `du × dv` with the face sense.
 STEP: `surface_of_revolution`.
 
+### 3.8 Rational NURBS surface (the affine image of a sphere)
+
+The NURBS fallback (Tier 3; `notes/design-decisions.md`, "NURBS fallback: scope"), in
+`nurbs.rs`. Only the engine creates one, as the image of a circular surface under an
+affine map that is not a similarity (§5); there is no Python constructor, no author-supplied
+knot vector, no knot insertion, and no control-point or weight editing. This version is
+built for spheres: the image is an ellipsoid.
+
+```rust
+pub enum NurbsSource { Sphere }
+pub struct NurbsSurface { pub source: NurbsSource, pub center: Point3, pub ax: [Point3; 3] }
+```
+
+`ax` are the images of the source sphere's `r·ref_dir`, `r·perp`, `r·axis`: conjugate
+semi-diameters, kept right-handed (`det [ax0 ax1 ax2] > 0`; a reflection negates `ax1` and
+reverses `u`, as a sphere's longitude does). With `L = [ax0 ax1 ax2]`:
+
+- **Natural uv** is the source sphere's: `u` the longitude, periodic `[0, 2π)`, `v` the
+  latitude `[-π/2, π/2]`, poles degenerate.
+  `eval(u,v) = center + cos v (cos u·ax0 + sin u·ax1) + sin v·ax2`; `du`, `dv` and the
+  second derivatives are those of the sphere mapped by `L`. So a pcurve on the sphere is
+  the same pcurve on its image, and the sphere's face layout (quarter faces, degenerate
+  pole edges, seam meridians) carries over unchanged.
+- **Implicit equation** (the source's, mapped): `f(p) = |L⁻¹(p - center)|² - 1`, zero on
+  the surface, negative inside, dimensionless; `∇f = 2 L⁻ᵀ L⁻¹ (p - center)`. The normal
+  is `∇f` normalized (defined at the poles); the distance used by the marcher and the
+  point-in-solid test is the first-order `f / |∇f|`.
+- **Point inversion** maps the point back by `L⁻¹` and takes the sphere's angles: exact for
+  a point of the surface; a point off it goes to the radial projection in the source
+  frame. `u = 0` at a pole.
+- **The rational B-spline form** is fixed: degree 2 in both directions, 9 × 5 control
+  points `center + L·P_ij`, where `P_ij` is the unit circle's four rational quarter arcs
+  (corners of the square, weight `cos π/4`) times the meridian's two, with weights the
+  products; knots `u: 0,0,0,1,1,2,2,3,3,4,4,4`, `v: 0,0,0,1,1,2,2,2`. On a quarter arc the
+  B-spline parameter `s` and the angle `φ` from the arc's start are related by
+  `s = √2 τ / (1 + (√2 − 1) τ)`, `τ = tan(φ/2)`; the two forms evaluate the same points
+  (`nurbs::tests`, to 1e-12 of the size). The control net's box holds the surface (all
+  weights positive); the exact box has half extents `sqrt(Σ_k ax_k,i²)` per axis.
+- **Sizes:** the semi-axes are the singular values of `L`; the smallest radius of curvature
+  is `b_min² / b_max` (the mesher's deflection step uses it).
+
+STEP: the rational B-spline form, `B_SPLINE_SURFACE_WITH_KNOTS` with
+`RATIONAL_B_SPLINE_SURFACE` (the complex entity); its parameters increase with `u` and
+`v`, so its natural normal is the kernel's `du × dv` (outward).
+
+- **Building one.** A `sphere` under a map that is not a similarity is built in the frame
+  `R = lin⁻¹ U Σ` (`lin linᵀ = U Σ² Uᵀ`; `nurbs::principal_rotation`), a rotation, and its
+  b-rep then mapped by the transform (`compiler::build_mapped`, `Context::transform_set`):
+  `ax` are then the principal semi-axes and the poles the ends of one, the principal axis
+  nearest the image of the sphere's axis (an axis-aligned scale keeps the sphere's frame).
+  With poles elsewhere, a reader's projection of an edge passing near a pole onto the
+  B-spline form is badly conditioned: OCP's pcurves strayed 8e-3 from their edges, and its
+  volume 5e-5 relative. A revolve whose face is a sphere (`rv-arc-on`) is mapped in the
+  revolve's own frame.
+- **Ellipsoid × plane** is an exact ellipse (`boolean::plane_ellipsoid_ellipse`): the plane
+  pulled back by `L⁻¹` cuts the unit sphere in a circle of radius `√(1 − δ²)`, and two
+  perpendicular radii of it mapped by `L` are conjugate semi-diameters of the section; the
+  principal axes follow (`principal_axes3`). Clipped to both faces as for a sphere, with
+  the ends snapped onto a pole the section passes through.
+- **Ellipsoid × a curved surface** (a cylinder, a sphere, another ellipsoid, an extrusion
+  wall of any profile) is marched (§6.1) through the implicit equation, with no per-pair
+  code. Two ellipsoids are one surface (coincident faces, `boolean-ops.md` §7) when their
+  centres agree and their forms `L Lᵀ` agree to `1e-9` of the size squared. An ellipsoid
+  against a cone or a torus waits on gap 4's run 2 (the elliptic cone and torus).
+- **Meshing** takes the sphere's rules: the poles are uv singularities, chords across the
+  surface between rims are avoided, `u` is periodic, and the pole step uses the smallest
+  radius of curvature.
+
 ## 4. Pcurves
 
 A pcurve is the 2D image of an edge in its face’s surface domain. Parameterization
@@ -243,9 +311,10 @@ of `Surface::transformed` leaves room for it.
 | Arc | remains arc, radius scaled | an arc under a linear map of the profile plane is an **elliptical arc** (`Curve2::Ellipse`, below); a conformal map keeps a circle |
 | Cylinder | axis/ref/radius transformed, height scaled | the same scale in x and y (a rotation times `diag(s, s, sz)`) keeps an exact cylinder (radius `s r`, height `sz h`); otherwise `Extrusion` of an ellipse |
 | Cone | axis/ref/half-angle/apex | the same scale in x and y keeps an exact cone; otherwise **unsupported**: an elliptic cone needs a new surface (NURBS fallback, Tier 3) |
-| Sphere | center/radius transformed | **unsupported** (an ellipsoid; NURBS fallback, Tier 3), named in the error |
+| Sphere | center/radius transformed | an **ellipsoid**: the rational NURBS surface (§3.8) in the sphere's uv, for any affine map (an axis-aligned scale, a rotation then a scale, a shear) |
+| Ellipsoid (§3.8) | center and `ax` mapped | the same (any affine map; a reflection negates `ax1` and reverses `u`) |
 | Torus | center/axis/radii transformed | **unsupported**, named in the error (NURBS fallback, Tier 3) |
-| Revolved solid | its faces are the cylinder/cone/sphere/torus/plane rows | the rows of its faces |
+| Revolved solid | its faces are the cylinder/cone/sphere/torus/plane rows | the rows of its faces, the b-rep mapped (`Context::transform_set`); a full revolve of a rectangle with sides along and across the axis (a tube or puck) is built as the extrusion of an annulus or disc, as a scaled cylinder is, so its walls are elliptic extrusions and its caps planes; an oblique map gives the extrusion's "oblique" error |
 
 A reflection (`det < 0`) is a similarity when it is an isometry, so every analytic row
 holds with the sense flipped and every loop reversed; an extrusion's frame becomes

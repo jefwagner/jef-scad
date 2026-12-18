@@ -180,6 +180,7 @@ pub fn feature_scale(a: &Surface, b: &Surface, p: Point3) -> f64 {
         Surface::Cone(c) => (p - c.apex).length(),
         Surface::Sphere(sp) => sp.radius.abs(),
         Surface::Torus(t) => t.major_radius + t.minor_radius,
+        Surface::Nurbs(n) => n.scale(),
     };
     p.length()
         .max(size(a))
@@ -892,6 +893,8 @@ fn closest_and_normal(surface: &Surface, p: Point3) -> Option<(Point3, f64)> {
             let n = off.normalize()?;
             Some((n, off.length() - t.minor_radius))
         }
+        // The ellipsoid: its implicit equation's gradient and first-order distance.
+        Surface::Nurbs(e) => Some((e.normal_at(p)?, e.approx_distance(p))),
         Surface::Extrusion(e) => {
             // A straight-profile extrusion is a plane (the tool walls and cube
             // sides).

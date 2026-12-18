@@ -82,7 +82,16 @@ covers S-CY-CY-X, S-SP-CY-X, S-CO-CY-X, S-CY-CY-S).
 
 ## Missing surface types (rows/columns to add later)
 
-General `Revolution`, ellipsoid, elliptic cone, NURBS fallback. See 02.
+General `Revolution`, elliptic cone, NURBS fallback beyond the ellipsoid. See 02.
+
+## Ellipsoid rows (gap 4 run 1, 2026-12-18)
+
+| id | pair | section | status | tests |
+|---|---|---|---|---|
+| S-PL-EL | plane × ellipsoid | exact ellipse (`plane_ellipsoid_ellipse`) | ✅ | `test_gap4_ellipsoid` (box cap, 3 maps × 3 ops × 3 scales); `boolean::tests`; grid `box:sphere`, `box:rv-arc-on` under scale, all pass |
+| S-EX-EL | extrusion (line, arc, ellipse, quad, cubic) × ellipsoid | line walls: ellipse; curved walls: marched | ✅ | `test_gap4_ellipsoid` (prism, 3 maps); grid `sphere`/`rv-arc-on` × `ex-*` under scale, all pass |
+| S-CY-EL, S-SP-EL, S-EL-EL | cylinder, sphere, ellipsoid × ellipsoid | marched through the implicit equation; equal ellipsoids are coincident | ✅ | grid, all 282 cells of the "allowed" set pass |
+| S-CO-EL, S-TO-EL | cone, torus × ellipsoid | — | ❌ named error (gap 4 run 2) | grid, pinned "gap 4 run 2" |
 
 
 ## Torus rows (2026-11-26)

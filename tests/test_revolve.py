@@ -211,8 +211,10 @@ MUST_ERROR = {
         lambda: js.revolve(circle(1.0)),
         "torus",
     ),
+    # a puck (a revolved rectangle) scales to an elliptic one since gap 4 run 1; a
+    # revolved frustum's cone face stays the error
     "non-uniform-scale": (
-        lambda: js.revolve(poly((0, 0), (1, 0), (1, 2), (0, 2))).scale(2, 1, 1),
+        lambda: js.revolve(poly((0, 0), (1, 0), (0.5, 2), (0, 2))).scale(2, 1, 1),
         "non-uniform",
     ),
 }

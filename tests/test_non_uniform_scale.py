@@ -109,7 +109,14 @@ CASES = {
 
 # name -> expected error text fragment (a clear Unsupported message that names the missing piece)
 MUST_ERROR = {
-    "sphere-scaled": (lambda: js.sphere(1.0).scale(2, 1, 1), "sphere"),
+    # a sphere scales to an ellipsoid since gap 4 run 1 (2026-12-18); a revolved cone
+    # (a frustum) stays the named error until run 2
+    "sphere-scaled": (
+        lambda: js.revolve(
+            js.Path2D().start_contour(0.0, 0.0).line_to(1.0, 0.0).line_to(0.5, 1.0).line_to(0.0, 1.0).close().finish()
+        ).scale(2, 1, 1),
+        "cone",
+    ),
     "cone-scaled": (lambda: js.cone(1.0, 2.0).scale(2, 1, 1), "cone"),
     "oblique-scale-of-a-tilted-cylinder": (
         # S * R with the scale not along the rotation axis: an oblique prism

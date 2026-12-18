@@ -507,6 +507,15 @@ fn boolean_core(
                 if let Some(ellipse) = plane_sphere_ellipse(&pl, sph) {
                     plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
                 }
+            } else if let (Some(pl), Surface::Nurbs(e)) = (planar_surface(&surf_a), &surf_b) {
+                // gap 4: the section of an ellipsoid by a plane is an exact ellipse
+                if let Some(ellipse) = plane_ellipsoid_ellipse(&pl, e) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fa, fb, &ellipse, snap, &mut cuts)?;
+                }
+            } else if let (Surface::Nurbs(e), Some(pl)) = (&surf_a, planar_surface(&surf_b)) {
+                if let Some(ellipse) = plane_ellipsoid_ellipse(&pl, e) {
+                    plane_ellipse_clipped_cuts(&mut ctx, fb, fa, &ellipse, snap, &mut cuts)?;
+                }
             } else if let (Some((_, _, da)), Some((_, _, db))) =
                 (conic_wall_of(&surf_a), conic_wall_of(&surf_b))
                 && da.cross(db).length() <= 1e-9
@@ -545,6 +554,10 @@ fn boolean_core(
                 // Gap 1: a curved extrusion wall against a cylinder, cone or sphere
                 // (spec §3.2, "Curved extrusion walls"). Parallel walls were taken
                 // above; the marcher measures the wall in its cross-section.
+                numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
+            } else if ellipsoid_curved_pair(&surf_a, &surf_b) {
+                // Gap 4 run 1: an ellipsoid against a curved surface, marched through its
+                // implicit equation (no per-pair code; spec §3.2, "The ellipsoid").
                 numeric_ssi_cuts(&mut ctx, fa, fb, &surf_a, &surf_b, snap, &mut cuts)?;
             } else {
                 return unsupported("boolean: unsupported surface pair");
@@ -2061,7 +2074,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             }
             Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
         }
-        Surface::Torus(_) => surface.project_uv(p),
+        Surface::Torus(_) | Surface::Nurbs(_) => surface.project_uv(p),
     }
 }
 
@@ -2662,6 +2675,18 @@ fn marched_wall(surface: &Surface) -> bool {
 /// A curved extrusion wall against a cylinder, cone or sphere, or two curved walls
 /// whose directions cross: traced by the numeric march (`numeric_ssi_cuts`).
 /// Extrusion × torus stays a named error.
+/// An ellipsoid against a cylinder, a sphere, another ellipsoid or a curved extrusion wall
+/// (an elliptic one included): the pairs gap 4 run 1 marches. A cone or a torus is run 2.
+fn ellipsoid_curved_pair(a: &Surface, b: &Surface) -> bool {
+    let curved = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Nurbs(_)
+        ) || marched_wall(s)
+    };
+    (matches!(a, Surface::Nurbs(_)) && curved(b)) || (matches!(b, Surface::Nurbs(_)) && curved(a))
+}
+
 fn curved_wall_pair(a: &Surface, b: &Surface) -> bool {
     let quadric = |s: &Surface| {
         matches!(
@@ -3266,10 +3291,7 @@ fn clip_ellipse_to_faces_with(
             // into [0, 2*pi): a point just under 2*pi is also just beside u = 0.
             // Test the periodic images so the tolerance band is symmetric
             // around a seam boundary.
-            let images: &[f64] = if matches!(
-                surface,
-                Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
-            ) {
+            let images: &[f64] = if periodic_u(surface) {
                 &[0.0, -tau, tau]
             } else {
                 &[0.0]
@@ -3508,9 +3530,9 @@ fn plane_ellipse_clipped_cuts(
             refine_to_boundary(ctx, ellipse, t0, [fp, fc]),
             refine_to_boundary(ctx, ellipse, t1, [fp, fc]),
         );
-        if let Surface::Sphere(sph) = &surf_curved {
-            t0 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t0);
-            t1 = snap_to_sphere_pole(ctx, fc, sph, ellipse, t1);
+        if let Some((poles, size)) = sphere_poles(&surf_curved) {
+            t0 = snap_to_sphere_pole(ctx, fc, poles, size, ellipse, t0);
+            t1 = snap_to_sphere_pole(ctx, fc, poles, size, ellipse, t1);
         }
         let curve = SsiCurve3 {
             kind: SsiKind::Ellipse(*ellipse),
@@ -3535,17 +3557,17 @@ fn plane_ellipse_clipped_cuts(
 fn snap_to_sphere_pole(
     ctx: &Context,
     face: FaceId,
-    sphere: &crate::geom::Sphere,
+    poles: [Point3; 2],
+    size: f64,
     ellipse: &Ellipse3,
     t: f64,
 ) -> f64 {
     let tau = std::f64::consts::TAU;
     let second = ellipse.normal.cross(ellipse.ref_dir);
-    for sign in [1.0, -1.0] {
-        let pole = sphere.center + sphere.axis * (sphere.radius * sign);
+    for pole in poles {
         let q = pole - ellipse.center;
         let t_pole = (q.dot(second) / ellipse.b).atan2(q.dot(ellipse.ref_dir) / ellipse.a);
-        if ellipse.eval(t_pole).distance(pole) > 1e-9 * sphere.radius {
+        if ellipse.eval(t_pole).distance(pole) > 1e-9 * size {
             continue;
         }
         let tp = t_pole + tau * ((t - t_pole) / tau).round();
@@ -3560,13 +3582,25 @@ fn snap_to_sphere_pole(
                 let e = ctx.edge(ctx.coedge(c).edge);
                 [e.v0, e.v1]
                     .iter()
-                    .any(|&v| ctx.vertex(v).point.distance(pole) <= 1e-6 * sphere.radius)
+                    .any(|&v| ctx.vertex(v).point.distance(pole) <= 1e-6 * size)
             });
         if has_vertex {
             return tp;
         }
     }
     t
+}
+
+/// The poles of a sphere or an ellipsoid and its size (the radius, the longest semi-axis).
+fn sphere_poles(surface: &Surface) -> Option<([Point3; 2], f64)> {
+    match surface {
+        Surface::Sphere(s) => Some((
+            [s.center + s.axis * s.radius, s.center - s.axis * s.radius],
+            s.radius,
+        )),
+        Surface::Nurbs(n) => Some(([n.center + n.ax[2], n.center - n.ax[2]], n.scale())),
+        _ => None,
+    }
 }
 
 /// Edges of the face `f` that lie on the conic `ellipse` (the rim of a cap that the
@@ -4059,6 +4093,49 @@ fn plane_sphere_ellipse(plane: &Plane, sphere: &crate::geom::Sphere) -> Option<E
     })
 }
 
+/// The section of an ellipsoid by a plane: an exact ellipse, or `None` when the plane
+/// misses it or touches it at a point. In the source sphere's frame the plane is
+/// `m . q = h` (`m = L^T n`), its section the circle of radius `rho = sqrt(1 - delta^2)`
+/// about `delta m/|m|`; mapped by `L`, two perpendicular radii of that circle are
+/// conjugate semi-diameters of the ellipse, brought to its principal axes.
+fn plane_ellipsoid_ellipse(plane: &Plane, e: &crate::nurbs::NurbsSurface) -> Option<Ellipse3> {
+    let n = plane.normal();
+    let m = Point3::new(n.dot(e.ax[0]), n.dot(e.ax[1]), n.dot(e.ax[2]));
+    let mlen = m.length();
+    if !(mlen > 0.0) {
+        return None;
+    }
+    let mhat = m / mlen;
+    let delta = n.dot(plane.p0 - e.center) / mlen;
+    if delta.abs() >= 1.0 - 1e-12 {
+        return None;
+    }
+    let rho = (1.0 - delta * delta).max(0.0).sqrt();
+    // two perpendicular unit vectors in the circle's plane
+    let seed = if mhat.x.abs() < 0.9 {
+        Point3::new(1.0, 0.0, 0.0)
+    } else {
+        Point3::new(0.0, 1.0, 0.0)
+    };
+    let e1 = mhat.cross(seed).normalize()?;
+    let e2 = mhat.cross(e1);
+    let center = e.world(mhat * delta);
+    let (a, b, _) =
+        crate::geom::principal_axes3(e.world_vector(e1) * rho, e.world_vector(e2) * rho);
+    let (la, lb) = (a.length(), b.length());
+    let ref_dir = a.normalize()?;
+    // the plane's own normal, so the curve lies in the plane exactly; `normal x ref` is
+    // then `+-b`, the same point set
+    let ref_dir = (ref_dir - n * ref_dir.dot(n)).normalize()?;
+    Some(Ellipse3 {
+        center: center - n * (center - plane.p0).dot(n),
+        normal: n,
+        ref_dir,
+        a: la,
+        b: lb,
+    })
+}
+
 /// A unit direction in the plane of normal `n`, for the section of a surface of
 /// revolution with `axis` and `ref_dir` (perpendicular unit vectors): `n x axis`,
 /// or `n x ref_dir` when the plane is (nearly) perpendicular to the axis.
@@ -4430,7 +4507,11 @@ fn numeric_u_shift(ctx: &Context, face: FaceId) -> f64 {
     // ~1.6 units fail ("pcurve is inconsistent", error exactly 6.283).
     if !matches!(
         ctx.surface(ctx.face(face).surface),
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
+        Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Nurbs(_)
+            | Surface::Torus(_)
     ) {
         return 0.0;
     }
@@ -5732,7 +5813,10 @@ fn split_face_candidates(
 
     // A sphere's pole is one vertex but a whole row of uv (and a boundary corner
     // of each u-half face at both of its ends). Nodes are per (vertex, uv) there.
-    let is_sphere = matches!(ctx.surface(face.surface), Surface::Sphere(_));
+    let is_sphere = matches!(
+        ctx.surface(face.surface),
+        Surface::Sphere(_) | Surface::Nurbs(_)
+    );
     let pole_key = |uv: Point2| -> i64 {
         if is_sphere && (uv.v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-9 {
             (uv.u * 1e6).round() as i64
@@ -6382,6 +6466,26 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
                 && (x.half_angle - y.half_angle).abs() <= 1e-9
         }
         (Surface::Extrusion(x), Surface::Extrusion(y)) => same_conic_wall(x, y, snap),
+        (Surface::Nurbs(x), Surface::Nurbs(y)) => {
+            // one ellipsoid: the same centre and the same quadric form L Lᵀ (the
+            // frames may differ by a rotation of the unit sphere)
+            let form = |n: &crate::nurbs::NurbsSurface| {
+                let mut m = [[0.0; 3]; 3];
+                for a in n.ax {
+                    let v = [a.x, a.y, a.z];
+                    for (i, row) in m.iter_mut().enumerate() {
+                        for (j, e) in row.iter_mut().enumerate() {
+                            *e += v[i] * v[j];
+                        }
+                    }
+                }
+                m
+            };
+            let (fx, fy) = (form(x), form(y));
+            let r2 = x.scale() * x.scale();
+            x.center.distance(y.center) <= 10.0 * snap
+                && (0..3).all(|i| (0..3).all(|j| (fx[i][j] - fy[i][j]).abs() <= 1e-9 * r2))
+        }
         _ => false,
     }
 }
@@ -6455,15 +6559,32 @@ fn boundary_points_3d(ctx: &Context, f: FaceId) -> Vec<Point3> {
         .collect()
 }
 
+/// Whether a surface's `u` is periodic with period 2π: an angular surface, or an
+/// extrusion of a whole ellipse (a mapped cylinder, whose `u` is the eccentric anomaly
+/// over `[t0, t0 + 2π]`), where a point on the seam projects to either end.
+fn periodic_u(surface: &Surface) -> bool {
+    match surface {
+        Surface::Cylinder(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Nurbs(_)
+        | Surface::Torus(_) => true,
+        Surface::Extrusion(e) => match e.profile {
+            crate::geom::Profile2::Ellipse(el) => {
+                ((el.t1 - el.t0).abs() - std::f64::consts::TAU).abs() <= 1e-9
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Containment of `pts` (on the same surface as `other`) in the face `other`:
 /// `(none outside, any strictly inside)`. An angular `u` is only defined modulo
 /// 2π, so its periodic images are tried and the best verdict is taken.
 fn points_vs_face(ctx: &Context, pts: &[Point3], other: FaceId) -> (bool, bool) {
     let surf = ctx.surface(ctx.face(other).surface);
-    let angular = matches!(
-        surf,
-        Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
-    );
+    let angular = periodic_u(surf);
     let tau = std::f64::consts::TAU;
     let shifts: &[f64] = if angular { &[0.0, -tau, tau] } else { &[0.0] };
     let mut none_outside = true;
@@ -7235,6 +7356,7 @@ fn surface_label(ctx: &Context, f: FaceId) -> String {
         Surface::Cone(_) => "cone".to_string(),
         Surface::Sphere(_) => "sphere".to_string(),
         Surface::Torus(_) => "torus".to_string(),
+        Surface::Nurbs(_) => "ellipsoid".to_string(),
     }
 }
 
@@ -8835,9 +8957,95 @@ mod tests {
                             let p2 = w.profile.eval(uv.u);
                             w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
                         }
+                        ProjectSurface::Nurbs(n) => n.eval(uv.u, uv.v),
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_plane_section_of_an_ellipsoid_lies_on_both() {
+        let rot = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        for s in [1e-3, 1.0, 1e3] {
+            for m in [
+                Mat4::scaling(1.0, 1.3, 0.7),
+                Mat4::scaling(1.0, 1.3, 0.7) * rot,
+            ] {
+                let sphere = Surface::Sphere(crate::geom::Sphere {
+                    center: Point3::new(0.1, -0.2, 0.05) * s,
+                    axis: Point3::new(0.0, 0.0, 1.0),
+                    ref_dir: Point3::new(1.0, 0.0, 0.0),
+                    radius: 0.9 * s,
+                });
+                let Surface::Nurbs(e) = sphere.transformed(&m).unwrap().0 else {
+                    panic!()
+                };
+                let n = Point3::new(1.0, 1.0, 0.0).normalize().unwrap();
+                let plane = Plane {
+                    p0: n * (0.15 * s),
+                    u_dir: Point3::new(0.0, 0.0, 1.0),
+                    v_dir: Point3::new(0.0, 0.0, 1.0).cross(n),
+                };
+                let ell = plane_ellipsoid_ellipse(&plane, &e).unwrap();
+                for k in 0..64 {
+                    let p = ell.eval(std::f64::consts::TAU * k as f64 / 64.0);
+                    assert!(e.implicit(p).abs() <= 1e-12, "{}", e.implicit(p));
+                    assert!((p - plane.p0).dot(n).abs() <= 1e-12 * s);
+                }
+            }
+        }
+    }
+
+    /// Gap 4 run 1, decision 7: an ellipsoid minus an unscaled box that takes everything
+    /// above `z = z0`, under each map of a sphere, at 3 scales. The remainder is the unit
+    /// sphere minus the cap beyond the pulled-back plane, times `|det|`.
+    #[test]
+    fn an_ellipsoid_minus_an_unscaled_box_is_a_capped_ellipsoid() {
+        use crate::compiler::{build_cuboid, build_sphere_exact};
+        let rot = Mat4::rotation_axis(Point3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        let mut shear = Mat4::identity();
+        shear.0[4] = 0.4;
+        shear.0[9] = -0.3;
+        let maps = [
+            ("scale", Mat4::scaling(1.0, 1.3, 0.7)),
+            ("rotate-scale", Mat4::scaling(1.0, 1.3, 0.7) * rot),
+            ("shear", shear * Mat4::scaling(0.8, 1.1, 1.0)),
+        ];
+        for s in [1e-3, 1.0, 1e3] {
+            for (name, m) in maps {
+                let r = 0.9 * s;
+                let z0 = 0.17 * s;
+                let mut ctx = Context::new(Tolerance::default());
+                let a = build_sphere_exact(&mut ctx, r, m).unwrap();
+                let b = build_cuboid(
+                    &mut ctx,
+                    4.0 * s,
+                    4.0 * s,
+                    2.0 * s,
+                    Mat4::translation(-2.0 * s, -2.0 * s, z0),
+                )
+                .unwrap();
+                let (mut ctx, set) = boolean(ctx, a, b, BoolOp::Difference).unwrap();
+                ctx.rebuild_indices();
+                ctx.validate_set(set).unwrap();
+                assert_eq!(ctx.solid_set(set).solids.len(), 1, "{name} {s}");
+                let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+                let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+                assert!(mesh.is_watertight() && mesh.is_manifold(), "{name} {s}");
+                // the plane z = z0 in the unit sphere's frame: (L^T e_z) . q = z0, L = r M
+                let lt = Point3::new(m.axis_x().z, m.axis_y().z, m.axis_z().z) * r;
+                let delta = z0 / lt.length();
+                let cap = std::f64::consts::PI * (1.0 - delta).powi(2) * (2.0 + delta) / 3.0;
+                let det = crate::geom::AffineInfo::of(&m).det.abs() * r.powi(3);
+                let expected = det * (4.0 / 3.0 * std::f64::consts::PI - cap);
+                let err = (mesh.volume() - expected).abs() / expected;
+                assert!(
+                    err < 0.01,
+                    "{name} {s}: {} vs {expected} ({err})",
+                    mesh.volume()
+                );
             }
         }
     }

@@ -27,7 +27,7 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 | cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ✅ (state 6); booleans of mirrored primitives sharing faces fail (`backlog.md`) |
 | extrusion / glyph | ✅ | ✅ | ✅ profile mapped by the 2x2 part (ellipse walls) `test_non_uniform_scale` | ❌ named "oblique" | ✅ (state 6) |
 | cylinder | ✅ | ✅ | ✅ elliptic extrusion (xy-uniform stays a cylinder) | ❌ | ✅ (state 6) |
-| cone, sphere | ✅ | ✅ | ❌ named errors ("cone", "sphere"); xy-uniform cone ✅ | ❌ | ❌ |
+| cone, sphere | ✅ | ✅ | sphere ✅ an ellipsoid, any affine map (gap 4 run 1, 2026-12-18, `test_gap4_ellipsoid`); cone ❌ named "cone" (run 2); xy-uniform cone ✅ | sphere ✅; cone ❌ | ❌ |
 | pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
 Closed 2026-11-26 (`tests/test_non_uniform_scale.py`): extrusions and cylinders
@@ -35,10 +35,16 @@ scale non-uniformly through elliptical-arc profile segments; sphere (ellipsoid),
 cone (elliptic cone) and oblique maps give named errors; reflections work (state 6). An elliptic cone
 or ellipsoid still needs a new surface kind or NURBS.
 
+2026-12-18 (gap 4 run 1, `tests/test_gap4_ellipsoid.py`): the ellipsoid is the
+rational NURBS surface (`spec/geometry.md` §3.8), for an axis-aligned scale, a
+rotation then a scale, a shear and a mirror, alone and against an unscaled box
+and prism (3 ops, 3 scales, OCP read-back, mesh, closed-form volume). The
+elliptic cone and torus wait on run 2.
+
 
 ## Revolve (probe 2026-11-26)
 
-`js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error.
+`js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error. Since 2026-12-18 (gap 4 run 1) the b-rep is mapped face by face: a sphere face is an ellipsoid, a tube or puck (a revolved rectangle along and across the axis) is built as the extrusion of an annulus or disc (elliptic walls, plane caps; ✅ vs a box at 3 scales); a cone or torus face (`rv-angled`, `rv-arc-off`) stays a named error (run 2).
 
 
 ## Transforms of boolean and select results (2026-11-26, `agent/boolean-transform`)
@@ -51,7 +57,7 @@ part built in place, solid and face counts.
 | map | planar parts | cylinder / extrusion / revolve parts | sphere left in the result | rotate then non-uniform |
 |---|---|---|---|---|
 | translate, rotate, uniform scale, mirror | ✅ mapping a result (state 6: *building* coincident unions in a rotated or mirrored frame fails, and a sphere minus a box panics: `backlog.md`) | ✅ | ✅ | n/a |
-| axis-aligned non-uniform scale | ✅ | ✅ (cylinder to elliptic wall, arcs to ellipses) | ❌ named "sphere" | n/a |
+| axis-aligned non-uniform scale | ✅ | ✅ (cylinder to elliptic wall, arcs to ellipses) | ✅ an ellipsoid (2026-12-18; was ❌ named "sphere") | n/a |
 | rotation followed by a non-uniform scale | ✅ (planes: any affine) | ✅ for an in-plane rotation (`test_rotate_then_stretch_a_boolean_result`); ❌ named "oblique" for a tilt then an off-axis scale (state 6) | ❌ named | ❌ |
 | curved-curved intersection curve on an elliptic wall (Steinmetz stretched) | | ❌ named | | |
 

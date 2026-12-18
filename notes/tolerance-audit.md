@@ -245,3 +245,14 @@ No global tolerance changed.
 | `boolean.rs` `insert_touch_vertices` (one loop touching itself) | the existing `LOOP_TOUCH_REL` (1e-9 of the face's size); the pair's edges share no vertex | unchanged, relative |
 | `boolean.rs` `drop_slit_loops` | an inner loop whose every edge it runs once each way | exact (topological, no tolerance) |
 | `mesher.rs` `ear_clip` spikes | a vertex whose neighbours are one mesh vertex, or two copies of one side by side | exact (mesh ids, no tolerance) |
+
+## Gap-4 run 1 (2026-12-18): the rational NURBS surface
+
+| Constant | Where | Kind | Why |
+|---|---|---|---|
+| `1e-12 · |q|` (pole test) | `NurbsSurface::project_uv` | dimensionless (relative to the source-frame radius) | the sphere's own pole test, in the source frame: `u = 0` when the point is within 1e-12 of the axis relative to its distance from the centre |
+| `1e-30 · q²` | `nurbs::sym3_eigenvalues` | dimensionless (relative to the matrix's trace) | a diagonal Gram matrix (an axis-aligned frame) takes the diagonal directly |
+| `1e-32 · Σ a_ii²` | `nurbs::sym3_eigen` (Jacobi) | dimensionless (off-diagonal mass relative to the diagonal's) | stop when the off-diagonal part is below rounding; at most 64 sweeps |
+| `1e-9` | `boolean::periodic_u` | dimensionless (radians) | an extrusion's ellipse profile spans a whole turn when `|t1 − t0| − 2π` is within 1e-9 |
+| `1e-12 · max(size, r1)` | `revolve::axis_rectangle` | relative to the profile's size | a profile vertex is a corner of its bounding rectangle; `r0` within 1e-12 of `r1` of the axis is on it |
+| `1e-9 · r²` (`r` = `NurbsSurface::scale`) | `boolean::same_quadric`, ellipsoid × ellipsoid | relative to the size squared | the forms `L Lᵀ` agree entrywise; the centres within `10 · snap`, as for spheres |
