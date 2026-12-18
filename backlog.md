@@ -146,12 +146,12 @@ are valid with exact volumes). What's here are the run's other findings.
 
 From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
 
-- [ ] **The grid doesn't mesh its cells.** It reads each STEP file back
-      through OCP and checks the volume, but never calls `mesh()`. Meshing
-      the 88 gap-2 cells found 4 that failed ("mesh edge has more than two
-      incident faces", fixed in this run). A mesh check per cell (watertight,
-      manifold) would add time to the 5-minute grid; maybe on the clear
-      overlaps only.
+- [x] **The grid doesn't mesh its cells.** Closed 2026-12-18 (run
+      `agent/2026-12-18-grid-mesh-check`): every non-empty cell is meshed,
+      in every class; a failure is pinned on G-8. The full grid takes 506 s
+      with it (447 s without). Was: it read each STEP file back through OCP
+      and checked the volume, but never called `mesh()`; meshing the 88 gap-2
+      cells found 4 that failed.
 - [ ] **A face meshed by the patch grid, a ruled wall or a strip can't avoid
       a chord another face took first.** Only ear clipping looks at
       `used_diagonals`; the order of faces decides. Every face's edges are
@@ -337,6 +337,48 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       or stacked on itself, whose walls lie on one surface, gives the named
       error "coincident walls with curved profiles are not implemented". Arc
       walls work.
+- [ ] **G-8. Doesn't mesh** (37 cells at step 1 of
+      `goal-2026-12-18-grid-mesh-check`, 2026-12-18: 6 clear, 31 other, 0 out;
+      2 clear left). The grid's mesh check (`notes/grid-2026-12.md`, "How a
+      cell is judged"): the result exports, OCP reads it back with the right
+      volume, but `mesh()` with the defaults fails or isn't watertight,
+      manifold and outward. Causes, by the mesher's message at step 1:
+      1. **Fixed — "face loop # is self-intersecting", a pinch** (22 other).
+         A planar face's loop touches itself inside two of its edges, which
+         weren't split there. Minimal case: a cylinder of radius 0.5 stood on a
+         unit box (`box:cylinder:union:touch:none`); its bottom circle is
+         inscribed in the box's top square. Both edges are now split through
+         one vertex (a figure eight), and the ear clipper drops the spike that
+         leaves (`test_grid_mesh_check::test_a_circle_inscribed_in_a_coplanar_square`).
+         Cells: `box` with `cylinder`, `cone`, `rv-par`, `rv-perp`, `rv-angled`
+         at `touch`.
+      2. **Fixed — "face loop # is self-intersecting", an S-shaped cubic
+         sampled as its chord** (4 clear:
+         `ex-cubic:rv-arc-on:{union,a-b}:cross:{none,rotate}`). The sampler
+         judged flatness by the midpoint alone, which an inflected cubic has on
+         its chord; a section circle inside the true outline crossed the chord
+         (`test_an_s_shaped_cubic_side_is_sampled`).
+      3. **Fixed — "face loop has fewer than three samples", a slit** (9
+         other: `cylinder:ex-arc:a-b:touch`, `ex-arc` with `rv-par`, `rv-perp`,
+         `rv-angled` at `b-a:touch`). A stadium prism stood on a cap: the
+         sections along its flat walls' bottom edges ended inside the cap and
+         became inner loops running along one edge and back. They are dropped
+         at reassembly (`test_a_prism_stood_on_a_cap_leaves_no_slit`).
+      4. **Open — "mesh edge has more than two incident faces"** (2 clear:
+         `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, a sphere minus the
+         pentagon prism). The prism's corner line (wall ∩ cap) pierces the
+         sphere at two points; the straight b-rep edge between them is one mesh
+         segment, of the cap and the wall. The sphere face has one piercing
+         point on its outer loop and the other on a hole, and bridges the hole
+         along that same segment (the nearest visible outer vertex). Tried in
+         the run (stall rule, three attempts, reverted): recording every
+         boundary segment as used before any face is meshed (no effect: the
+         bridge, not ear clipping, takes it); also banning boundary segments
+         from ear-clip diagonals and splitting a curved edge that shares both
+         ends with another (no effect); banning them from bridges too (the
+         bridge moves, then ear clipping stalls in the narrow neck between the
+         hole and the outer loop). A fix likely needs the neck split by a
+         vertex, or the hole bridged across the neck at a third point.
 
 ## Test gaps
 

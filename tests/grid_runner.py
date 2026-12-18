@@ -10,7 +10,11 @@ reads it back with OCP, then judges the whole group's volumes together (decision
 - where the placement has a closed form for vol(A n B), each op's estimate is held to it;
   otherwise an op passes when its estimate agrees with another op's;
 - the bar is 1e-6 of the larger operand's volume, 1e-5 when the op's file has an
-  ``INTERSECTION_CURVE`` (as in the intersection-curve goal).
+  ``INTERSECTION_CURVE`` (as in the intersection-curve goal);
+- every non-empty result is also meshed with ``mesh()``'s defaults, and must be
+  watertight, manifold and outward (a positive signed volume): a cell whose volume
+  passes but whose mesh doesn't is a ``mesh`` failure, with the mesher's message. The
+  mesh's volume against the oracle is recorded (``mesh_off``), not judged.
 
 Workers run in subprocesses. A crash (a segfault, an abort) or a timeout kills only the
 worker: its group's cells are recorded as ``crash`` or ``timeout``, and a fresh worker takes
@@ -52,6 +56,8 @@ GROUP_TIMEOUT = 300.0
 #         "unexpected" any other exception
 #         "bad-step"   the STEP file OCP can't read, finds invalid, or reads with another
 #                      solid count than the kernel's
+#         "mesh"       read back by OCP, but mesh() fails or gives a mesh that isn't
+#                      watertight, manifold and outward (judged after the volume)
 #         "crash"      the worker process died in this group
 #         "timeout"    the group took longer than GROUP_TIMEOUT seconds
 
@@ -87,7 +93,33 @@ def _evaluate_op(node_fn, path):
         return {"kind": "bad-step", "msg": "OCP finds the shape invalid", "solids": solids}
     if ocp_solids != solids:
         return {"kind": "bad-step", "msg": f"OCP reads {ocp_solids} solids, the kernel has {solids}", "solids": solids}
-    return {"kind": "ok", "volume": volume, "solids": solids, "ic": has_ic}
+    rec = {"kind": "ok", "volume": volume, "solids": solids, "ic": has_ic}
+    mesh_error, mesh_volume = _mesh_check(node)
+    if mesh_volume is not None:
+        rec["mesh_volume"] = mesh_volume
+    if mesh_error:
+        rec["kind"] = "mesh"
+        rec["msg"] = mesh_error
+    return rec
+
+
+def _mesh_check(node):
+    """Mesh a non-empty result with the defaults: (the failure or "", its volume)."""
+    try:
+        mesh = node.mesh()
+    except BaseException as err:  # noqa: BLE001 - a panic is a BaseException in pyo3
+        if isinstance(err, KeyboardInterrupt):
+            raise
+        msg = str(err).strip() or type(err).__name__
+        return f"mesh() failed: {type(err).__name__}: {msg}"[:500], None
+    signed = mesh.signed_volume()
+    if not mesh.is_watertight():
+        return "the mesh is not watertight", signed
+    if not mesh.is_manifold():
+        return "the mesh is not manifold", signed
+    if not signed > 0.0:
+        return f"the mesh is inward (signed volume {signed:.6g})", signed
+    return "", signed
 
 
 def evaluate_group(gid, workdir):
@@ -126,6 +158,11 @@ def evaluate_group(gid, workdir):
     return judge_group(gid, raw, va, vb, cf)
 
 
+def _expected(op, cf, va, vb):
+    """The op's own volume from vol(A n B)'s closed form."""
+    return {"intersection": cf, "union": va + vb - cf, "a-b": va - cf, "b-a": vb - cf}[op]
+
+
 def _estimate(op, volume, va, vb):
     return {"intersection": volume, "union": va + vb - volume, "a-b": va - volume, "b-a": vb - volume}[op]
 
@@ -139,7 +176,7 @@ def judge_group(gid, raw, va, vb, cf):
     est = {}
     bar = {}
     for op, r in raw.items():
-        if r["kind"] in ("ok", "empty"):
+        if r["kind"] in ("ok", "empty", "mesh"):
             est[op] = _estimate(op, r["volume"], va, vb)
             bar[op] = (1e-5 if r.get("ic") else 1e-6) * scale
     cells = {}
@@ -150,7 +187,13 @@ def judge_group(gid, raw, va, vb, cf):
             rec["volume"] = r["volume"]
         if r.get("ic"):
             rec["ic"] = True
-        if r["kind"] not in ("ok", "empty"):
+        if "mesh_volume" in r:
+            rec["mesh_volume"] = r["mesh_volume"]
+            # the mesh's volume off the op's expected volume (the closed form, else
+            # OCP's), as a fraction of the larger operand: recorded, not judged
+            ref = _expected(op, cf, va, vb) if cf is not None else r["volume"]
+            rec["mesh_off"] = abs(r["mesh_volume"] - ref) / scale
+        if r["kind"] not in ("ok", "empty", "mesh"):
             rec["why"] = f"{r['kind']}: {r.get('msg', '')}"
         else:
             e = est[op]
@@ -173,6 +216,9 @@ def judge_group(gid, raw, va, vb, cf):
                     )
                 else:
                     rec["why"] = "unverified: no other op of the group succeeded and there is no closed form"
+            if r["kind"] == "mesh" and rec["pass"]:
+                rec["pass"] = False
+                rec["why"] = f"mesh: {r['msg']}"
         cells[cid] = rec
     return cells
 
@@ -348,6 +394,7 @@ BACKLOG = {
     "G-5": "backlog G-5 (OCP's sphere-face volumes)",
     "G-6": "backlog G-6 (flush or stacked faces with curved outlines)",
     "G-7": "backlog G-7 (coincident quadratic or cubic walls)",
+    "G-8": "backlog G-8 (doesn't mesh)",
 }
 PLACEMENT_IDS = {
     "same": "X-IDEM",
@@ -388,6 +435,9 @@ def propose_reason(cid, rec, siblings=None):
 
     def r(item):
         return f"{item}: {cov}: {sm}"
+
+    if rec.get("kind") == "mesh" and why.startswith("mesh:"):
+        return r(BACKLOG["G-8"])  # exported and judged right, but doesn't mesh
 
     if "non-uniform scale" in msg:
         return r(GAP4)
@@ -592,6 +642,27 @@ def report(out=sys.stdout):
         w(f"| {t} | {tn[t]} | {tx[t]} |\n")
 
 
+def mesh_report(results, out=sys.stdout):
+    """The mesh check of a run (decisions 1 and 2): mesh failures by class, and the
+    mesh's volume off the oracle, as a fraction of the larger operand, by class."""
+    import grid_cells as G
+
+    w = out.write
+    fails = Counter(G.cell_class(c) for c, r in results.items() if r["kind"] == "mesh")
+    w("\n| mesh failures | clear | other | out |\n|---|---|---|---|\n")
+    w(f"| cells | {fails['clear']} | {fails['other']} | {fails['out']} |\n")
+    w("\nmesh volume off the oracle (fraction of the larger operand), cells with a mesh:\n\n")
+    w("| class | meshes | median | 95th percentile | max | worst cell |\n|---|---|---|---|---|---|\n")
+    for k in ("clear", "other", "out"):
+        offs = sorted((r["mesh_off"], c) for c, r in results.items() if "mesh_off" in r and G.cell_class(c) == k)
+        if not offs:
+            continue
+        vals = [o for o, _ in offs]
+        med = vals[len(vals) // 2]
+        p95 = vals[min(len(vals) - 1, int(0.95 * len(vals)))]
+        w(f"| {k} | {len(vals)} | {med:.2g} | {p95:.2g} | {vals[-1]:.2g} | `{offs[-1][1]}` |\n")
+
+
 def main(argv=None):
     sys.path.insert(0, str(HERE))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -608,7 +679,8 @@ def main(argv=None):
     pp.add_argument("results")
     pn = sub.add_parser("pin")
     pn.add_argument("results")
-    sub.add_parser("report")
+    rp = sub.add_parser("report")
+    rp.add_argument("results", nargs="?", help="a run's results: add the mesh-volume summary")
     args = ap.parse_args(argv)
     if args.cmd == "worker":
         worker_main()
@@ -621,6 +693,9 @@ def main(argv=None):
         return
     if args.cmd == "report":
         report()
+        if args.results:
+            with open(args.results) as f:
+                mesh_report(json.load(f))
         return
     import grid_cells as G
 

@@ -234,3 +234,14 @@ a size:
 | `mesher.rs` `sample_curve` (numeric edges) | at least 4 segments | a count (dimensionless) |
 | `mesher.rs` `ear_clip_avoiding_used` | up to 64 starting vertices | a count (dimensionless) |
 | `boolean.rs` `add_numeric_closed_cut` | a closed curve whose ends snap to one vertex is contact | the vertex snap (unchanged); it was an error |
+
+### Grid mesh check run (2026-12-18, `agent/2026-12-18-grid-mesh-check`)
+
+No global tolerance changed.
+
+| Where | Threshold | Derived from |
+|---|---|---|
+| `mesher.rs` `sample_curve` | the chord deviation also measured at the quarter points, as a distance to the chord | `linear_deflection` (unchanged); quarter points are fractions of the parameter span (dimensionless) |
+| `boolean.rs` `insert_touch_vertices` (one loop touching itself) | the existing `LOOP_TOUCH_REL` (1e-9 of the face's size); the pair's edges share no vertex | unchanged, relative |
+| `boolean.rs` `drop_slit_loops` | an inner loop whose every edge it runs once each way | exact (topological, no tolerance) |
+| `mesher.rs` `ear_clip` spikes | a vertex whose neighbours are one mesh vertex, or two copies of one side by side | exact (mesh ids, no tolerance) |

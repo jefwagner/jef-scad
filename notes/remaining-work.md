@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-17, after the run `agent/2026-12-17-gap2-torus-plane`
+Last updated: 2026-12-18, after the run `agent/2026-12-18-grid-mesh-check`
+(order item 8a, partial: the grid meshes every cell; 35 of the 37 cells that
+didn't mesh fixed, 2 clear cells left on backlog G-8:
+`notes/unsupervised-2026-12-18-grid-mesh-check.md`); before that, 2026-12-17,
+after the run `agent/2026-12-17-gap2-torus-plane`
 (order item 8, gap 2 done: a plane neither perpendicular to a torus's axis nor
 containing it is marched; all 88 gap-2 grid cells pass, decision 4's special
 planes pass at three scales:
@@ -44,10 +48,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-17, after the run `agent/2026-12-17-gap2-torus-plane`): `cargo test`
-253 passed / 2 ignored; `pytest` 3184 passed, 32 skipped, 47 xfailed, 0 failed
-(~9 min; `test_boolean_errors`' two operand-context tests run again, on an
-extrusion × torus input); `pytest -m grid` 6415 passed, 1973 xfailed (~7 min).
+Baseline (2026-12-18, after the run `agent/2026-12-18-grid-mesh-check`): `cargo test`
+254 passed / 2 ignored; `pytest` 3199 passed, 32 skipped, 47 xfailed, 0 failed
+(~10 min); `pytest -m grid` 6413 passed, 1975 xfailed (~8.5 min, with the mesh
+check). Both bars are 15 minutes (jef, 2026-12-18).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -133,8 +137,8 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-17, after gap 2): clear overlaps in the matrix 1444 of 1956
-  pass (1444 of 1468 without the gap cells), other placements 58.2%; every failure is
+  Today (2026-12-18, with the mesh check): clear overlaps in the matrix 1442 of 1956
+  pass (1442 of 1468 without the gap cells), other placements 58.2%; every failure is
   pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
@@ -147,7 +151,10 @@ Requirements:
     or tangent, coincident faces, equal radii, contained.
   - Transforms: an off-axis rotation, a non-uniform scale.
   - Pass: compiles; a valid closed solid or a clean empty result; STEP read
-    back through OCP with the volume within tolerance.
+    back through OCP with the volume within tolerance; and (since 2026-12-18,
+    order item 8a) `mesh()` with the defaults gives a watertight, manifold,
+    outward mesh of a non-empty result. The mesh's volume against the oracle
+    is recorded, not judged.
   - Bar: 100% of clear overlaps inside the supported matrix; decision 4 for
     other placements; every failure a readable error, never a crash or a
     broken STEP.
@@ -237,6 +244,11 @@ release, above); items marked **[beta]** are needed for it.
    pinned on gap 2 pass (64 clear overlaps, 24 touch), none re-pinned; decision
    4's special planes (bitangent, tangent along a parallel, tangent at an
    outer- or inner-equator point, tangent at a tilted point) pass at 3 scales.
+8a. **Partial, 2026-12-18** (run `agent/2026-12-18-grid-mesh-check`; Completed)
+   — **the grid meshes its cells.** Of the 37 cells that exported but didn't
+   mesh (6 clear, 31 other), 35 pass after three root-cause fixes (a planar
+   loop touching itself, slits, S-shaped cubic edges); 2 clear cells,
+   `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, stay on backlog G-8.
 9. **[beta: gap 4, run 1]** **The rational NURBS surface kind and the
    ellipsoid.**
 10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
@@ -359,6 +371,19 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-18-grid-mesh-check` (2026-12-18), with evidence
+(`notes/unsupervised-2026-12-18-grid-mesh-check.md`, `tests/test_grid_mesh_check.py`):
+
+- **The grid meshes its cells (order item 8a, partial):** every non-empty
+  result must also mesh watertight, manifold and outward; a failure is the
+  kind `mesh`, pinned on backlog G-8; the mesh's volume against the oracle is
+  recorded and summarized by `report`. 37 cells newly failed; 35 pass again
+  after three fixes: a planar face's loop that touches itself is split into a
+  figure eight (and the ear clipper drops the spike it leaves), slit loops are
+  dropped at reassembly, and edge sampling measures an S-shaped cubic at its
+  quarter points. 2 clear cells stay on G-8. Grid 6415 → 6378 (pinned) → 6413;
+  no regression; 15 regression tests at 3 scales.
 
 Landed in the run `agent/2026-12-17-gap2-torus-plane` (2026-12-17), with evidence
 (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`, `tests/test_gap2_torus_plane.py`):

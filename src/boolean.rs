@@ -7590,10 +7590,17 @@ fn closest_approach(ctx: &Context, a: EdgeId, b: EdgeId) -> (f64, f64, f64) {
 
 /// Splits edge `e` at parameter `ts`, with a new vertex there, in every loop of
 /// `faces` that uses it.
-fn split_edge_at(ctx: &mut Context, faces: &[FaceId], e: EdgeId, ts: f64) {
+fn split_edge_at(ctx: &mut Context, faces: &[FaceId], e: EdgeId, ts: f64) -> VertexId {
     let edge = *ctx.edge(e);
     let point = ctx.curve3(edge.curve).eval(ts);
     let v = ctx.add_vertex(point);
+    split_edge_at_vertex(ctx, faces, e, ts, v);
+    v
+}
+
+/// Split `e` at `ts` through the vertex `v` (which may be another edge's).
+fn split_edge_at_vertex(ctx: &mut Context, faces: &[FaceId], e: EdgeId, ts: f64, v: VertexId) {
+    let edge = *ctx.edge(e);
     let e2 = ctx.add_edge(edge.curve, v, edge.v1, ts, edge.t1, edge.class);
     {
         let em = ctx.edge_mut(e);
@@ -7637,7 +7644,12 @@ fn split_edge_at(ctx: &mut Context, faces: &[FaceId], e: EdgeId, ts: f64) {
 
 /// Kind 4 of §7.5: where two loops of one face touch at a point inside an edge
 /// of each, both edges are split there, each with its own vertex (distinct
-/// objects at one position), so the loops meet at coincident vertices.
+/// objects at one position), so the loops meet at coincident vertices. Where one
+/// loop touches itself, at two of its edges that share no vertex (a circle
+/// inscribed in a square, coplanar: the square minus the disc is pinched at the
+/// tangent points; G-8, 2026-12-18), both edges are split through one new vertex:
+/// the loop becomes a figure eight that visits it twice, each lobe's corner
+/// bounded by one half of each edge, which meshes (kind 2).
 fn insert_touch_vertices(ctx: &mut Context, faces: &[FaceId], tol: &Tolerance) {
     for &f in faces {
         let scale = ctx.face_bbox(f).diagonal();
@@ -7647,9 +7659,6 @@ fn insert_touch_vertices(ctx: &mut Context, faces: &[FaceId], tol: &Tolerance) {
             let loops: Vec<LoopId> = std::iter::once(face.outer)
                 .chain(face.inners.iter().copied())
                 .collect();
-            if loops.len() < 2 {
-                break;
-            }
             let edges_of = |ctx: &Context, lid: LoopId| -> Vec<EdgeId> {
                 ctx.loop_(lid)
                     .coedges
@@ -7676,10 +7685,21 @@ fn insert_touch_vertices(ctx: &mut Context, faces: &[FaceId], tol: &Tolerance) {
                 })
                 .collect();
             let mut found = None;
+            // One loop touching itself is a pinch only on a plane: on a periodic
+            // surface a loop meets itself through its seam's two visits and its
+            // poles, which the uv chart separates.
+            let planar = matches!(ctx.surface(face.surface), Surface::Plane(_));
+            let share_vertex = |ctx: &Context, a: EdgeId, b: EdgeId| {
+                let (ea, eb) = (ctx.edge(a), ctx.edge(b));
+                ea.v0 == eb.v0 || ea.v0 == eb.v1 || ea.v1 == eb.v0 || ea.v1 == eb.v1
+            };
             'search: for i in 0..loops.len() {
-                for j in (i + 1)..loops.len() {
-                    for &(a, ba) in &boxes[i] {
-                        for &(b, bb) in &boxes[j] {
+                for j in i..loops.len() {
+                    for (ia, &(a, ba)) in boxes[i].iter().enumerate() {
+                        for (ib, &(b, bb)) in boxes[j].iter().enumerate() {
+                            if i == j && (!planar || ib <= ia || share_vertex(ctx, a, b)) {
+                                continue;
+                            }
                             if a == b || ba.intersection(&bb).is_empty() {
                                 continue;
                             }
@@ -7693,16 +7713,64 @@ fn insert_touch_vertices(ctx: &mut Context, faces: &[FaceId], tol: &Tolerance) {
                                 (t - t0).abs() > 1e-6 * w && (t - t1).abs() > 1e-6 * w
                             };
                             if inside(ta, ea.t0, ea.t1) && inside(tb, eb.t0, eb.t1) {
-                                found = Some((a, ta, b, tb));
+                                found = Some((i == j, a, ta, b, tb));
                                 break 'search;
                             }
                         }
                     }
                 }
             }
-            let Some((a, ta, b, tb)) = found else { break };
-            split_edge_at(ctx, faces, a, ta);
-            split_edge_at(ctx, faces, b, tb);
+            let Some((same_loop, a, ta, b, tb)) = found else {
+                break;
+            };
+            let v = split_edge_at(ctx, faces, a, ta);
+            if same_loop {
+                split_edge_at_vertex(ctx, faces, b, tb, v);
+            } else {
+                split_edge_at(ctx, faces, b, tb);
+            }
+        }
+    }
+}
+
+/// An inner loop that runs along each of its edges once each way encloses
+/// nothing: a slit, left where a section along an existing edge ends inside a
+/// face (a prism's flat wall standing on a cap, its bottom edge inside the cap's
+/// outline; G-8, 2026-12-18). It isn't a boundary, and the mesher can't
+/// triangulate it. Dropped, unless another kept face uses one of its edges.
+fn drop_slit_loops(ctx: &mut Context, faces: &[FaceId]) {
+    let mut users: BTreeMap<EdgeId, BTreeSet<FaceId>> = BTreeMap::new();
+    for &f in faces {
+        let face = ctx.face(f);
+        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+            for &cid in &ctx.loop_(*lid).coedges {
+                users.entry(ctx.coedge(cid).edge).or_default().insert(f);
+            }
+        }
+    }
+    for &f in faces {
+        let inners = ctx.face(f).inners.clone();
+        let keep: Vec<LoopId> = inners
+            .iter()
+            .copied()
+            .filter(|&lid| {
+                let mut uses: BTreeMap<EdgeId, (usize, usize)> = BTreeMap::new();
+                for &cid in &ctx.loop_(lid).coedges {
+                    let c = ctx.coedge(cid);
+                    let u = uses.entry(c.edge).or_default();
+                    if c.orientation == Orientation::Forward {
+                        u.0 += 1;
+                    } else {
+                        u.1 += 1;
+                    }
+                }
+                let slit = uses.values().all(|&(fw, bw)| fw == 1 && bw == 1)
+                    && uses.keys().all(|e| users[e].len() == 1);
+                !slit
+            })
+            .collect();
+        if keep.len() != inners.len() {
+            ctx.face_mut(f).inners = keep;
         }
     }
 }
@@ -7716,6 +7784,7 @@ fn reassemble(
         let set = ctx.add_solid_set(Vec::new(), 0);
         return Ok((ctx, set));
     }
+    drop_slit_loops(&mut ctx, &faces);
     insert_touch_vertices(&mut ctx, &faces, tol);
     split_non_manifold_edges(&mut ctx, &faces)?;
 
@@ -8919,6 +8988,47 @@ mod tests {
             "{volume_k} vs {volume}"
         );
         assert_eq!(triangles_k, triangles);
+    }
+
+    /// G-8 (2026-12-18): a cylinder of radius 0.5 stood on a unit box's top face.
+    /// Its bottom circle is inscribed in the square, so the union's top face is
+    /// the square minus the disc, a loop that touches itself at the tangent points.
+    #[test]
+    fn a_circle_inscribed_in_a_coplanar_square_meshes() {
+        for s in [1e-3, 1.0, 1e3] {
+            for op in [BoolOp::Union, BoolOp::Difference] {
+                let scale = Mat4::scaling(s, s, s);
+                let mut ctx = Context::new(Tolerance::default());
+                let a = build_cuboid(
+                    &mut ctx,
+                    1.0,
+                    1.0,
+                    1.0,
+                    scale * Mat4::translation(-0.5, -0.5, -0.5),
+                )
+                .unwrap();
+                let b = crate::compiler::build_cylinder_exact(
+                    &mut ctx,
+                    0.5,
+                    1.0,
+                    scale * Mat4::translation(0.0, 0.0, 0.5),
+                )
+                .unwrap();
+                let (mut ctx, set) = boolean(ctx, a, b, op).unwrap();
+                ctx.rebuild_indices();
+                ctx.validate_set(set).unwrap();
+                let params = MeshParams::defaults_for(&ctx.solid_set_bbox(set));
+                let mesh = mesh_solid_set(&ctx, set, &params).unwrap();
+                assert!(mesh.is_watertight() && mesh.is_manifold(), "{op:?} at {s}");
+                let expected = if op == BoolOp::Union {
+                    1.0 + std::f64::consts::PI / 4.0
+                } else {
+                    1.0
+                };
+                let v = mesh.signed_volume() / s.powi(3);
+                assert!((v - expected).abs() < 0.01 * expected, "{op:?} at {s}: {v}");
+            }
+        }
     }
 
     #[test]

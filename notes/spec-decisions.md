@@ -396,3 +396,21 @@ Keep this file current if the spec changes before the run.
   diagonals were never recorded, and the torus face's ear clip took one.
   Every triangle edge is now recorded (`meshing-export.md` §4.3 step 1);
   `test_gap2_torus_plane::test_gap2_grid_cell_meshes` meshes 32 such cells.
+- **The grid meshes its cells; three G-8 causes fixed (2026-12-18,
+  grid-mesh-check run, steps 1–2).** Every non-empty grid result is meshed
+  and must be watertight, manifold and outward (`notes/grid-2026-12.md`). Of
+  the 37 cells that didn't mesh, 35 are fixed by root cause:
+  - *A loop that touches itself* (`boolean-ops.md` §7.5): on a planar face,
+    two edges of one loop that touch inside both are split through one vertex,
+    a figure eight. Not on curved faces: there a loop meets itself through its
+    seam's two visits and its poles (tried first; 50 grid cells and 22 tests of
+    `test_curved_curved` regressed, all cones and spheres).
+  - *Slits* (§7.5): an inner loop that runs along each of its edges once each
+    way is dropped at reassembly, unless another kept face uses its edges.
+  - *Spikes in ear clipping* (`meshing-export.md` §4.1): a vertex between two
+    visits of one vertex at one uv point is dropped without a triangle. The uv
+    point matters: a seam's samples share their ids on both sides.
+  - *Quarter points in edge sampling* (`meshing-export.md` §3): an S-shaped
+    cubic's midpoint lies on its chord.
+  The fourth cause (2 clear cells, a hole bridged along another edge's
+  segment) is open; backlog G-8 records the three attempts.

@@ -1999,3 +1999,7 @@
 "ex-quad:ex-quad:union:touch:none" = "backlog G-7 (coincident quadratic or cubic walls): S-EX-EX, X-KISS: ValueError: boolean: coincident walls with curved profiles are not implemented"
 "ex-quad:ex-quad:union:touch:rotate" = "backlog G-7 (coincident quadratic or cubic walls): S-EX-EX, X-KISS: ValueError: boolean: coincident walls with curved profiles are not implemented"
 "ex-quad:ex-quad:union:touch:scale" = "backlog G-7 (coincident quadratic or cubic walls): S-EX-EX, X-KISS: ValueError: boolean: coincident walls with curved profiles are not implemented"
+
+# ---- backlog G-8 (doesn't mesh): 2 cells
+"ex-line:rv-arc-on:b-a:cross:none" = "backlog G-8 (doesn't mesh): S-PL-SP: mesh failed: RuntimeError: mesh edge has more than two incident faces (from to"
+"ex-line:rv-arc-on:b-a:cross:rotate" = "backlog G-8 (doesn't mesh): S-PL-SP: mesh failed: RuntimeError: mesh edge has more than two incident faces (from to"
