@@ -337,6 +337,29 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       or stacked on itself, whose walls lie on one surface, gives the named
       error "coincident walls with curved profiles are not implemented". Arc
       walls work.
+- [ ] **G-8. Doesn't mesh** (37 cells at step 1 of
+      `goal-2026-12-18-grid-mesh-check`, 2026-12-18: 6 clear, 31 other, 0 out).
+      The grid's mesh check (`notes/grid-2026-12.md`, "How a cell is judged"):
+      the result exports, OCP reads it back with the right volume, but
+      `mesh()` with the defaults fails or isn't watertight, manifold and
+      outward. Causes, by the mesher's message:
+      1. **"face loop # is self-intersecting"** (26: 4 clear, 22 other). A
+         loop of a planar face touches itself at a point inside two of its
+         edges, which aren't split there. Minimal case: a unit box with a
+         cylinder of radius 0.5 stood on it (`box:cylinder:union:touch:none`):
+         the cylinder's bottom circle is inscribed in the box's top square, and
+         the square minus the disc is pinched at the tangent points (the two on
+         the circle's own vertices are split; the two inside its arcs aren't).
+         Cells: `box` with `cylinder`, `cone`, `rv-par`, `rv-perp`,
+         `rv-angled` at `touch` (union and a-b, none and rotate, cylinder also
+         scale; 22), and `ex-cubic:rv-arc-on:{union,a-b}:cross:{none,rotate}`
+         (4 clear).
+      2. **"face loop has fewer than three samples"** (9 other). Minimal case:
+         `cylinder:ex-arc:a-b:touch:none`. Cells: `cylinder:ex-arc:a-b:touch`
+         (none, rotate, scale) and `ex-arc` with `rv-par`, `rv-perp`,
+         `rv-angled` at `b-a:touch` (none, rotate).
+      3. **"mesh edge has more than two incident faces"** (2 clear). Minimal
+         case: `ex-line:rv-arc-on:b-a:cross:none` (and `rotate`).
 
 ## Test gaps
 
