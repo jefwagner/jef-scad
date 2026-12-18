@@ -146,12 +146,12 @@ are valid with exact volumes). What's here are the run's other findings.
 
 From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
 
-- [ ] **The grid doesn't mesh its cells.** It reads each STEP file back
-      through OCP and checks the volume, but never calls `mesh()`. Meshing
-      the 88 gap-2 cells found 4 that failed ("mesh edge has more than two
-      incident faces", fixed in this run). A mesh check per cell (watertight,
-      manifold) would add time to the 5-minute grid; maybe on the clear
-      overlaps only.
+- [x] **The grid doesn't mesh its cells.** Closed 2026-12-18 (run
+      `agent/2026-12-18-grid-mesh-check`): every non-empty cell is meshed,
+      in every class; a failure is pinned on G-8. The full grid takes 506 s
+      with it (447 s without). Was: it read each STEP file back through OCP
+      and checked the volume, but never called `mesh()`; meshing the 88 gap-2
+      cells found 4 that failed.
 - [ ] **A face meshed by the patch grid, a ruled wall or a strip can't avoid
       a chord another face took first.** Only ear clipping looks at
       `used_diagonals`; the order of faces decides. Every face's edges are

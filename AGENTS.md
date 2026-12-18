@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-17, after gap 2):** the code is the
+**Status (2026-12-18, after the grid mesh check):** the code is the
 agent-built rewrite formerly called jefscad2, absorbed as the primary line on
 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 35k lines of Rust; `cargo test` 253 passed / 2 ignored,
-`pytest` 3184 passed, 32 skipped, 47 xfailed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
+`archive/v1`. About 35k lines of Rust; `cargo test` 254 passed / 2 ignored,
+`pytest` 3199 passed, 32 skipped, 47 xfailed, 0 failed. Planar, curved and coincident booleans, revolve and torus,
 non-uniform scale of boxes and cylinders, STEP export, booleans between
 parallel ruled walls, curved extrusion walls against cylinders, cones,
 spheres and each other, and a torus against any plane work (`notes/state-2026-12.md`). **The dice MVP is
@@ -46,12 +46,13 @@ corpus back as a valid solid of exact volume; curved × curved edges export as
 uncertainty. **The geometry grid measures the kernel** (`tests/test_grid.py`,
 `notes/grid-2026-12.md`): 16 shapes × 4 ops × 7 placements × 3 transforms,
 8388 cells, each read back through OCP and checked by closed forms and
-inclusion–exclusion. No crash or broken file; out-of-matrix cells all give a
-named error. Clear overlaps inside the beta's supported matrix pass 1444 of
-1956 (73.8%; 98.4% without gap 4's cells): 488 failures wait on gap 4, and 24
-are OCP's sphere volumes (G-5). The kernel bugs G-1 to G-4 are fixed and R2's,
-R3's and gaps 1 and 2's cells pass (2026-12-17: 6415 of 8388). Other placements
-pass 58.2%. Every failing cell is a strict xfail in
+inclusion–exclusion, and since 2026-12-18 meshed: every non-empty result must
+mesh watertight, manifold and outward. No crash or broken file; out-of-matrix
+cells all give a named error. Clear overlaps inside the beta's supported matrix
+pass 1442 of 1956 (73.7%; 98.2% without gap 4's cells): 488 failures wait on
+gap 4, 24 are OCP's sphere volumes (G-5), and 2 don't mesh (G-8). The kernel
+bugs G-1 to G-4 are fixed and R2's, R3's and gaps 1 and 2's cells pass
+(2026-12-18: 6413 of 8388). Other placements pass 58.2%. Every failing cell is a strict xfail in
 `tests/grid_xfail.toml` naming what it waits on. R4's coincident cases pass
 (`tests/test_coincident_r4.py`). Next (`notes/remaining-work.md`, "Beta
 release"): a beta on PyPI, gated on R1–R8b; R1–R6 and gap 5 are done,
@@ -67,7 +68,11 @@ Gap 2 (2026-12-17): a plane tilted against a torus is marched, the special
 planes (bitangent, tangent along a parallel or at a point) included; a torus
 against a non-coaxial quadric stays a named error
 (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
-Next: gap 4, docs (R7), CI wheels (R8a) and the release.
+The grid mesh check (2026-12-18, order item 8a, partial): 37 cells exported but
+didn't mesh; 35 are fixed (a planar loop pinched at a point, slit loops, S-shaped
+cubic edges), 2 clear cells are left on G-8
+(`notes/unsupervised-2026-12-18-grid-mesh-check.md`).
+Next: G-8's last cause, gap 4, docs (R7), CI wheels (R8a) and the release.
 
 ## System layout
 
@@ -99,8 +104,8 @@ cargo test                   # Rust unit + integration tests
 cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
-pytest -v                    # Python acceptance tests (~6 min), with the grid's sample
-pytest -m grid               # the full geometry grid, 8388 cells (~5 min)
+pytest -v                    # Python acceptance tests (~10 min; bar 15 min), with the grid's sample
+pytest -m grid               # the full geometry grid, 8388 cells, meshed (~8.5 min; bar 15 min)
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```
 
