@@ -2,8 +2,8 @@
 
 Goal: `notes/goal-2026-12-18-step-pcurves.md` (approved by jef 2026-12-18).
 Branch `agent/2026-12-18-step-pcurves`, from `dev` at 82f5b56. Agent: Claude
-Code (Opus 5.5), no spend tracking. First commit 21:49 UTC, closed about 22:50:
-well inside the 10 hours, 5 of the 30 commits.
+Code (Opus 5.5), no spend tracking. First commit 21:49 UTC, closed about 22:45:
+well inside the 10 hours, 7 of the 30 commits.
 
 **Status: done.** Every STEP edge now carries a pcurve on each of its faces, and
 OCP uses them. All 24 G-5 cells pass and no line of `tests/grid_xfail.toml` names
@@ -143,7 +143,7 @@ results, kept outside the tree in `worktree/pcurves-run/`).
   - `sample_edge_t` returns each sample's parameter, with closed conics starting in [0, 2π);
   - new checks: a pcurve within U/2 of its curve, per face and on numeric edges;
   - skips the projection where the pcurve already proves the bound.
-- **`gh pr create`:** see the end of this file.
+- **`gh pr create`:** worked, through the wrapper, on the first try: https://github.com/jefwagner/jefscad/pull/30 (into `dev`; never merged by the run).
 - **Kernel findings, in `backlog.md` ("From the STEP pcurves run"):**
   - a closed path of one full-turn segment, cut through its centre, fails the boolean (a one-arc torus: "open result"; a one-segment ellipse extrusion: "cut pcurve leaves its face uv domain");
   - `Node.faces()` fails on an extruded full circle;
@@ -158,7 +158,8 @@ in every case, since the reader is fast.
 
 ## Scratch
 
-`worktree/pcurves-run/` holds the base and after JUnit files, the per-cell
-results, `compare.py` and the probe's files. `worktree/pcurves-base/` is a
-detached checkout of the base, used for the base's cargo count. Both are deleted
-at the close.
+`worktree/pcurves-run/` (the base and after JUnit files, the per-cell results,
+`compare.py`, the probe's files) and `worktree/pcurves-base/` (a detached
+checkout of the base, for the base's cargo count) were deleted at the close.
+The run's own worktree, `worktree/agent-2026-12-18-step-pcurves`, stays for
+review.
