@@ -68,7 +68,8 @@ other-placement cells) and G-7 (42) to place.
 
 ## System layout
 
-- `agentkit.toml` — this container's setup. `.devcontainer/` is generated from
+- `agentkit.toml` — this container's setup, with the extras `python-notebook`,
+  `rust` and `gh`. `.devcontainer/` is generated from
   it by `agentkit render` and is never edited by hand. The container starts
   with `agentkit up` and is entered with `agentkit shell` (`-- claude` or
   `-- pi` to start an agent). Git pushes through
@@ -143,8 +144,12 @@ jef says so.
   token in a URL.
 - `dev` is the primary branch; `main` holds releases. Both are protected
   (no force-push), and that binds jef too.
-- Work goes on `agent/<desc>` branches and reaches `dev` by PR. Never
-  commit to `dev` directly.
+- Work goes on `agent/<desc>` branches and reaches `dev` by a PR. Never
+  commit to `dev` directly. An unsupervised run opens its own PR with `gh`
+  (`gh pr create`, into `dev`), through agent-kit's wrapper, which supplies
+  the repo's PAT for each call (the PAT needs *Pull requests: read and
+  write*); jef reviews and merges it. Agents never merge (the wrapper refuses
+  `gh pr merge`) and never run `gh auth`.
 - Commit style: a short summary line, then a body saying what and why.
 - **jef's host clone.** On the host, jef does his own git and test work in a
   separate clone, `~/src/jefscad`, never in this working tree

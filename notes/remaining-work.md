@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-18, after the run `agent/2026-12-18-grid-mesh-check`
+Last updated: 2026-12-18, after the run `agent/2026-12-18-step-pcurves`
+(order item 10a, G-5 done: every STEP edge carries its pcurves, OCP uses them,
+and all 24 G-5 cells pass; the grid's clear overlaps 1953 of 1956:
+`notes/unsupervised-2026-12-18-step-pcurves.md`); before that the same day,
+after the run `agent/2026-12-18-grid-mesh-check`
 (order item 8a, partial: the grid meshes every cell; 35 of the 37 cells that
 didn't mesh fixed, 2 clear cells left on backlog G-8:
 `notes/unsupervised-2026-12-18-grid-mesh-check.md`); before that, 2026-12-17,
@@ -48,10 +52,10 @@ after `agent/2026-12-14-print-ready-dice` (mesh quality for printing and a real 
 `agent/2026-12-13-multi-digit-labels` (`notes/dice-2026-12-multi-digit.md`). Rewritten that morning from the evaluation
 `notes/state-2026-12.md` (brief `brief-2026-12-12-rename-and-evaluate`). Each
 status below cites the report item that holds its evidence, as "(state N)".  
-Baseline (2026-12-18, after the run `agent/2026-12-18-gap4-ellipsoid`): `cargo test`
-266 passed / 2 ignored; `pytest` 3312 passed, 23 skipped, 27 xfailed, 0 failed
-(~9.5 min); `pytest -m grid` 7016 passed, 1372 xfailed (~10 min, with the mesh
-check). Both bars are 15 minutes (jef, 2026-12-18).
+Baseline (2026-12-18, after the run `agent/2026-12-18-step-pcurves`): `cargo test`
+277 passed / 2 ignored; `pytest` 3532 passed, 23 skipped, 12 xfailed, 0 failed
+(11 min 26 s); `pytest -m grid` 7670 passed, 718 xfailed (12 min 42 s, with the
+mesh check). Both bars are 15 minutes (jef, 2026-12-18).
 
 See `notes/coverage/` for the coverage matrices (what exists, what is tested,
 what is missing) and `backlog.md` for the bugs found by the evaluation, each
@@ -89,7 +93,8 @@ Decided in control (recorded, not reopened):
 3. **A supported matrix, not "everything works":** clear overlaps inside it
    pass 100%; pairs outside it give a named error and are listed in the docs.
 4. **Other placements:** a pinned `xfail(strict=True)` list; ≥95% is reported
-   from it, not a percentage alone.
+   from it, and gates the release (control, jef, 2026-12-18), not a
+   percentage alone.
 5. **STEP check in CI with OCP** (`cadquery-ocp-novtk`, decision 9): read
    back, volume within tolerance. FreeCAD stays jef's manual check on the host.
 6. **Volume oracle:** inclusion–exclusion (vol A∪B + vol A∩B = vol A + vol B;
@@ -137,10 +142,10 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-18, after gap 4 run 2): clear overlaps in the matrix 1929 of 1956
-  pass (98.6%; the 27 left are G-5's OCP sphere volumes and G-8), other
-  placements 79.6% (no gap cells are left); every failure is pinned with what it
-  waits on. The bars below are the beta's,
+  Today (2026-12-18, after the STEP pcurves run): clear overlaps in the matrix
+  1953 of 1956 pass (99.8%; the 3 left are G-8's), other placements 2783 of
+  3498 (79.6%; no gap cells are left), all cells 7670 of 8388 (91.4%); every
+  failure is pinned with what it waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -266,18 +271,34 @@ release, above); items marked **[beta]** are needed for it.
     clear overlaps); 78 are re-pinned on G-6 (73 whose unscaled twins are G-6,
     5 coincident walls of two mapped revolves). Grid 7016 → 7646, no
     regression.
+10a. **Done, 2026-12-18** (run `agent/2026-12-18-step-pcurves`; Completed) —
+    **[beta: G-5]** **STEP pcurves.** Every edge is written with a pcurve on
+    each of its faces (`spec/meshing-export.md` §6.4, "Pcurves"), exact where
+    the image is a line or conic, else fitted for the file; OCP uses them. All
+    24 G-5 cells pass and left `tests/grid_xfail.toml`; run 1's revolved
+    ellipsoid under rotate-then-scale reads back 3.5e-11 off; grid 7646 → 7670,
+    no regression. The in-repo reader checks every pcurve and uses them in place
+    of projecting (a torus section 128 s → 3 s).
+
+Order after 10a, set in control (2026-12-18):
+
+10b. **[beta: G-8]** **G-8's mesher causes:** its last cause, meshing crossing
+    cylinders of different radii, two-face slivers, a torus cut near a tangent
+    plane (3 clear cells).
+10c. **[beta: G-6]** **G-6, to the ≥95% gate on other placements** (decision 4).
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
-    test, no publishing; LICENSE.
+    test, no publishing; LICENSE; a fast/full split of the tests for CI.
 13. **[beta: R8b]** **The release.**
 
 Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
 grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
 release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
-regenerated 2026-12-17 after gap 1): clear overlaps in the matrix pass 1380 of
-1956, and 1380 of 1404 without the gap cells; the other 24 are G-5. The beta's
-100% bar for clear overlaps needs G-5 and gaps 2 and 4.
+regenerated 2026-12-18 after the STEP pcurves run): clear overlaps in the
+matrix pass 1953 of 1956; the 3 left are G-8's. The beta's 100% bar for clear
+overlaps needs G-8 (10b); the ≥95% gate on other placements needs G-6 (10c,
+79.6% today).
 
 After the beta, not ordered:
 
@@ -366,6 +387,16 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   the beta (gap 3).
 
 ### STEP (track 6)
+
+Landed in the run `agent/2026-12-18-step-pcurves` (2026-12-18), with evidence
+(`notes/unsupervised-2026-12-18-step-pcurves.md`, `tests/test_step_pcurves.py`):
+
+- **Pcurves (order item 10a, G-5):** every edge is a `SURFACE_CURVE` with one
+  `PCURVE` per face, a `SEAM_CURVE`, or an `INTERSECTION_CURVE` naming the two
+  faces' `PCURVE`s; exact lines and conics where the image is one, cubic
+  B-splines fitted for the file elsewhere (every pcurve on the B-spline
+  surface). OCP keeps the written pcurves (except on planes and at poles, where
+  it builds its own), and G-5's lens reads 1e-10 off.
 
 Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
 (`notes/unsupervised-2026-12-18-gap4-cone-torus.md`, `tests/test_gap4_cone_torus.py`):
