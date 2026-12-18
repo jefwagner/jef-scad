@@ -245,3 +245,10 @@ No global tolerance changed.
 | `boolean.rs` `insert_touch_vertices` (one loop touching itself) | the existing `LOOP_TOUCH_REL` (1e-9 of the face's size); the pair's edges share no vertex | unchanged, relative |
 | `boolean.rs` `drop_slit_loops` | an inner loop whose every edge it runs once each way | exact (topological, no tolerance) |
 | `mesher.rs` `ear_clip` spikes | a vertex whose neighbours are one mesh vertex, or two copies of one side by side | exact (mesh ids, no tolerance) |
+
+## Gap-4 run 1 (2026-12-18): the rational NURBS surface
+
+| Constant | Where | Kind | Why |
+|---|---|---|---|
+| `1e-12 · |q|` (pole test) | `NurbsSurface::project_uv` | dimensionless (relative to the source-frame radius) | the sphere's own pole test, in the source frame: `u = 0` when the point is within 1e-12 of the axis relative to its distance from the centre |
+| `1e-30 · q²` | `nurbs::sym3_eigenvalues` | dimensionless (relative to the matrix's trace) | a diagonal Gram matrix (an axis-aligned frame) takes the diagonal directly |

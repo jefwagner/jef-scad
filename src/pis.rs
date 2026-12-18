@@ -196,6 +196,7 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
         crate::geom::Surface::Torus(t) => crate::geom::Surface::Torus(*t)
             .project_uv(p)
             .unwrap_or(Point2::new(0.0, 0.0)),
+        crate::geom::Surface::Nurbs(n) => n.project_uv(p).unwrap_or(Point2::new(0.0, 0.0)),
     }
 }
 
@@ -225,6 +226,7 @@ fn distance_to_face_surface(ctx: &Context, f: FaceId, p: Point3) -> Option<f64> 
             let rho = (local - t.axis * h).length();
             Some((((rho - t.major_radius).powi(2) + h * h).sqrt() - t.minor_radius).abs())
         }
+        crate::geom::Surface::Nurbs(n) => Some(n.approx_distance(p).abs()),
         crate::geom::Surface::Extrusion(_) => None,
     }
 }

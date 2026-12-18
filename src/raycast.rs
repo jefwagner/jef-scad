@@ -95,6 +95,9 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
         Surface::Torus(t) => {
             ray_torus(ctx, face_id, t, origin, dir, &mut hits);
         }
+        Surface::Nurbs(n) => {
+            ray_ellipsoid(ctx, face_id, n, origin, dir, &mut hits);
+        }
     }
     hits.sort_by(|a, b| {
         a.ray_t
@@ -345,6 +348,36 @@ fn ray_sphere(
         };
         let u = u.rem_euclid(2.0 * std::f64::consts::PI);
         let uv = Point2::new(u, v);
+        if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
+            hits.push(SurfaceHit {
+                ray_t: t,
+                point: p,
+                uv,
+            });
+        }
+    }
+}
+
+/// Ray against an ellipsoid: in the source sphere's frame the ray is `q0 + t qd` (the same
+/// `t`) and the surface `|q| = 1`.
+fn ray_ellipsoid(
+    ctx: &Context,
+    face_id: FaceId,
+    e: &crate::nurbs::NurbsSurface,
+    origin: Point3,
+    dir: Point3,
+    hits: &mut Vec<SurfaceHit>,
+) {
+    let q0 = e.local(origin);
+    let qd = e.local(origin + dir) - q0;
+    for t in crate::geom::roots_quadratic(qd.dot(qd), 2.0 * qd.dot(q0), q0.dot(q0) - 1.0) {
+        if t <= 0.0 {
+            continue;
+        }
+        let p = origin + dir * t;
+        let Some(uv) = e.project_uv(p) else {
+            continue;
+        };
         if face_contains_uv(ctx, face_id, uv, &ctx.tolerance) {
             hits.push(SurfaceHit {
                 ray_t: t,

@@ -1324,7 +1324,7 @@ mod tests {
                 Surface::Cylinder(_) => cylinders += 1,
                 Surface::Cone(_) => cones += 1,
                 Surface::Sphere(_) => spheres += 1,
-                Surface::Extrusion(_) | Surface::Torus(_) => {}
+                Surface::Extrusion(_) | Surface::Torus(_) | Surface::Nurbs(_) => {}
             }
         }
         (planes, cylinders, cones, spheres)

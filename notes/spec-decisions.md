@@ -414,3 +414,15 @@ Keep this file current if the spec changes before the run.
     cubic's midpoint lies on its chord.
   The fourth cause (2 clear cells, a hole bridged along another edge's
   segment) is open; backlog G-8 records the three attempts.
+- **The rational NURBS surface kind, for spheres (2026-12-18, gap-4 run 1,
+  step 1).** `geometry.md` §3.8 and §5: `Surface::Nurbs`, the affine image of
+  a sphere, stored by its affine frame (a centre and three conjugate
+  semi-diameters) and evaluated in the source sphere's uv. Its rational
+  B-spline form (degree 2 × 2, 9 × 5 control points, fixed quarter-arc knots)
+  is derived from the frame, for STEP and for control-point bounds, and is a
+  fixed reparameterization of that uv. Why the sphere's uv rather than the
+  B-spline's parameters: every pcurve, face layout (quarter faces, pole edges,
+  seams) and uv rule of the sphere carries over unchanged, an exact circle
+  pcurve stays exact, and the two forms are tested to evaluate the same
+  points. The design decision's constraints hold: only the engine makes one,
+  no knots, weights or control points can be edited, no Python constructor.

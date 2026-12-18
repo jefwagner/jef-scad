@@ -516,6 +516,55 @@ impl Writer {
                     },
                 )
             }
+            Surface::Nurbs(n) => {
+                // The ellipsoid as its rational B-spline form (`crate::nurbs`): degree 2 x 2,
+                // 9 x 5 control points, the quarter-arc knots. Its parameters increase with
+                // the kernel's `u` and `v`, so its natural normal is the kernel's `du x dv`.
+                let (pts, w) = n.control_net();
+                let mut rows = Vec::with_capacity(pts.len());
+                let mut wrows = Vec::with_capacity(pts.len());
+                for (row, wrow) in pts.iter().zip(w.iter()) {
+                    let mut ids = Vec::with_capacity(row.len());
+                    for p in row {
+                        ids.push(format!("#{}", self.point(*p)?));
+                    }
+                    rows.push(format!("({})", ids.join(",")));
+                    let ws: Result<Vec<String>> = wrow.iter().map(|x| step_real(*x)).collect();
+                    wrows.push(format!("({})", ws?.join(",")));
+                }
+                let mults = |knots: &[f64]| {
+                    let mut out: Vec<(f64, usize)> = Vec::new();
+                    for &k in knots {
+                        match out.last_mut() {
+                            Some((v, m)) if *v == k => *m += 1,
+                            _ => out.push((k, 1)),
+                        }
+                    }
+                    out
+                };
+                let (um, vm) = (mults(&crate::nurbs::U_KNOTS), mults(&crate::nurbs::V_KNOTS));
+                let list = |m: &[(f64, usize)], f: &dyn Fn(&(f64, usize)) -> String| {
+                    m.iter().map(f).collect::<Vec<_>>().join(",")
+                };
+                let real = |k: &(f64, usize)| format!("{:.1}", k.0);
+                let mult = |k: &(f64, usize)| k.1.to_string();
+                let d = crate::nurbs::DEGREE;
+                (
+                    self.add(format!(
+                        "( BOUNDED_SURFACE() B_SPLINE_SURFACE({d},{d},({}),.UNSPECIFIED.,.F.,.F.,.F.) \
+                         B_SPLINE_SURFACE_WITH_KNOTS(({}),({}),({}),({}),.UNSPECIFIED.) \
+                         GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(({})) \
+                         REPRESENTATION_ITEM('') SURFACE() )",
+                        rows.join(","),
+                        list(&um, &mult),
+                        list(&vm, &mult),
+                        list(&um, &real),
+                        list(&vm, &real),
+                        wrows.join(","),
+                    )),
+                    StepNormal::Kernel,
+                )
+            }
         };
         self.surfaces.insert(id.0, res);
         Ok(res)

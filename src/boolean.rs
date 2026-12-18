@@ -2061,7 +2061,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
             }
             Some(Point2::new(angle_uv(local, s.axis, s.ref_dir)?, v))
         }
-        Surface::Torus(_) => surface.project_uv(p),
+        Surface::Torus(_) | Surface::Nurbs(_) => surface.project_uv(p),
     }
 }
 
@@ -7235,6 +7235,7 @@ fn surface_label(ctx: &Context, f: FaceId) -> String {
         Surface::Cone(_) => "cone".to_string(),
         Surface::Sphere(_) => "sphere".to_string(),
         Surface::Torus(_) => "torus".to_string(),
+        Surface::Nurbs(_) => "ellipsoid".to_string(),
     }
 }
 
@@ -8835,6 +8836,7 @@ mod tests {
                             let p2 = w.profile.eval(uv.u);
                             w.origin + w.u_dir * p2.u + w.v_dir * p2.v + w.dir * uv.v
                         }
+                        ProjectSurface::Nurbs(n) => n.eval(uv.u, uv.v),
                     };
                     assert!(q.distance(p) < 1e-8, "pcurve round-trip failed");
                 }
