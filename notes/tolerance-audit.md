@@ -256,3 +256,18 @@ No global tolerance changed.
 | `1e-9` | `boolean::periodic_u` | dimensionless (radians) | an extrusion's ellipse profile spans a whole turn when `|t1 − t0| − 2π` is within 1e-9 |
 | `1e-12 · max(size, r1)` | `revolve::axis_rectangle` | relative to the profile's size | a profile vertex is a corner of its bounding rectangle; `r0` within 1e-12 of `r1` of the axis is on it |
 | `1e-9 · r²` (`r` = `NurbsSurface::scale`) | `boolean::same_quadric`, ellipsoid × ellipsoid | relative to the size squared | the forms `L Lᵀ` agree entrywise; the centres within `10 · snap`, as for spheres |
+
+## STEP pcurves (2026-12-18, run `agent/2026-12-18-step-pcurves`)
+
+No global tolerance changes. A fitted pcurve is held to the existing fit tolerance `F`
+(half of 1e-9 of the diagonal) and every pcurve to half the declared uncertainty `U / 2`
+(`U` the vertex snap); more than `curvefit::MAX_CONTROL_POINTS` (1000) is a named error.
+New constants:
+
+| Constant | Where | Kind | Why |
+|---|---|---|---|
+| 9 points, 33 samples | `step_pcurve::INITIAL_POINTS`, `EXACT_SAMPLES` | counts | the fit starts as the 3D fit does; an exact pcurve is checked at 33 points of its range (the fit's spans at `curvefit::SAMPLES_PER_SPAN`, 16) |
+| `1e-12 · a·b`, `1e-12 · a` | `step_pcurve::conic` | dimensionless (relative to the semi-axes) | conjugate semi-diameters are perpendicular, and a conic is a circle, to rounding |
+| `1 + 1e-12` | `step::major_first`, `step_pcurve::conic` | dimensionless | an ellipse whose second semi-axis is longer than its first by more than rounding is written major-first (a quarter turn) |
+| `1e-9 · max(range, 1)` | `StepGeom::in_domain` | dimensionless (parameter units: radians, knots) | a pcurve point is inside a non-periodic parameter range (a sphere's latitude, a B-spline's knots) |
+| `2π (1 − 1e-12)` | `step::Writer::surface_curve` | dimensionless (radians) | a closed curve's range starting a rounding below a whole turn starts at 0, where a reader finds the vertex |

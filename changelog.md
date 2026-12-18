@@ -3,6 +3,27 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-18 — STEP pcurves (G-5)
+
+Goal: `goal-2026-12-18-step-pcurves.md` ("jefscad's STEP pcurves (G-5)"), an
+unsupervised run on `agent/2026-12-18-step-pcurves`
+(`notes/unsupervised-2026-12-18-step-pcurves.md`). Roadmap order item 10a.
+
+- **Every STEP edge carries its curve in each face's parameters** (a pcurve),
+  so readers no longer rebuild them by projection: exact lines and conics where
+  the image is one, B-splines fitted for the file elsewhere (every pcurve on the
+  NURBS surface). OpenCascade uses the written pcurves.
+- **G-5 is gone:** the 24 grid cells where OpenCascade read two overlapping
+  spheres' volumes 2.8e-5 off now pass (1e-10 off); a revolved ellipsoid under
+  rotate-then-scale reads 3.5e-11 off (was 5e-5 to 9e-5).
+- **Grid 7646 → 7670 of 8388**, no regression: clear overlaps 99.8% (the 3
+  left are G-8's), other placements 79.6%.
+- The in-repo STEP reader checks every pcurve against its 3D curve and uses
+  them in place of projecting: a torus section 128 s → 3 s.
+- `pytest` 3532 passed (11 min 26 s), 54 tests in `tests/test_step_pcurves.py`;
+  `pytest -m grid` 12 min 42 s. The run opens its own PR with `gh` (the new
+  `gh` extra).
+
 ## 2026-12-18 — Gap 4 run 2: the elliptic cone and the elliptic torus
 
 Goal: `goal-2026-12-18-gap4-cone-torus.md` ("jefscad's gap 4, run 2: the

@@ -525,3 +525,27 @@ Keep this file current if the spec changes before the run.
     circular cone's ratio `du / dv` was dimensionless for it, so at scale 1e3
     the whole face counted as the apex and refinement hit its pass cap
     (54,740 triangles, 21 s; 12,714 at every scale now).
+- **STEP pcurves (2026-12-18, goal step-pcurves, step 2).** Decided in control (goal
+  2026-12-18 STEP pcurves, decisions 1–2): every edge is written with a pcurve on each face
+  it bounds (`SURFACE_CURVE` / `SEAM_CURVE` with two `PCURVE`s, a numeric edge's
+  `INTERSECTION_CURVE` naming its two `PCURVE`s), exact where the image is a line, circle,
+  ellipse or Bézier, else a cubic B-spline fitted for the file. Supersedes "No pcurves" in
+  the intersection-curve decision above: the probe (`notes/pcurves-probe.md`) found OCP's
+  projected pcurves near a sphere's pole moved G-5's lens volume by 2.8e-5, and with written
+  ones it read 1e-10. Chosen here:
+  - *Parameters* are the STEP surfaces' (ISO 10303-42), not the kernel's: equal for the
+    cylinder, cone, sphere and torus; affine for planes and walls; the rational form's
+    `(s, t)` for the B-spline surfaces, made continuous across the seam.
+  - *A closed 3D curve's parameter* starts in `[0, 2 pi)` (what OCP finds from the
+    vertices), so a conic pcurve turns its semi-diameters and a line moves back by the
+    same shift. A sphere meridian written at `v + 2 pi` passed the 3D check by periodicity
+    and OCP rebuilt it: exact pcurves are also checked to lie in the surface's range.
+  - *Ellipses are written major-first*, 3D and 2D: OCP turns a minor-first `ELLIPSE` a
+    quarter turn, frame and parameter, and then rebuilt the pcurves of an elliptic wall.
+  - *A numeric edge's pcurve* is fitted to the surface at its 3D B-spline's projection, then
+    checked against the 3D curve at `U / 2`: held to the 3D curve at `F` it never converged
+    (a sphere's pcurves still deviated 1.3e-9 to 4.3e-9 at 1000 points in 28 overlap
+    cells: the floor is the B-spline's own distance from the surface).
+  - *Fit target* `F` for an exact edge's fitted pcurve: OCP keeps a written pcurve only when
+    accurate (coarse fits of 9 to 40 samples were partly rebuilt, `notes/pcurves-probe.md`).
+  Spec: `meshing-export.md` §6.4, "Pcurves".

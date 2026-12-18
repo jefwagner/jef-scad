@@ -24,6 +24,24 @@ and 1e3. The reader checks:
 - agreement with the kernel: solid count, face count, per-kind counts of curved faces, bounding box (2% of the
   diagonal), and the exact planar volume by the divergence theorem for single planar solids.
 
+## Pcurves (2026-12-18)
+
+Since the run `agent/2026-12-18-step-pcurves`, every edge is written with a pcurve on each
+face it bounds (`spec/meshing-export.md` §6.4, "Pcurves"). `tests/step_reader.py` reads them:
+for every edge on every face, the surface evaluated on each of the edge's pcurves on that
+face must lie within half the declared uncertainty of the 3D curve at the same parameter (a
+numeric edge's at 17 samples per span of its B-spline). Where the surface on a pcurve is
+already within the point-on-surface bound, the reader takes it as the proof and doesn't
+project the point; elsewhere it projects as before, so the check is never weaker. That made
+the reader fast on the B-spline surfaces: an elliptic torus alone 3.8 s -> 1.1 s, cut by a
+tilted plane 128 s -> 3.1 s. `tests/test_step_pcurves.py` also checks that the reader reports
+a pcurve moved by 0.01 (an exact one, a fitted one, a numeric edge's), and that OCP holds
+the written pcurves (except on planes and at poles, where OCP builds its own).
+
+OCP has been in the container since 2026-12-15 (`cadquery-ocp-novtk`), so the section below
+on what was not checked is partly superseded: OCP reads the whole corpus and every grid cell
+back (`notes/grid-2026-12.md`).
+
 ## Not checked here
 
 - **No CAD kernel read these files.** `cadquery-ocp` installed in a throwaway virtualenv but could not

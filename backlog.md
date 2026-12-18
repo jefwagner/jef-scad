@@ -120,7 +120,12 @@ are valid with exact volumes). What's here are the run's other findings.
       (from (−1, 0, −0.6) to (1, 0, −0.6))". That is the bore's seam line.
       `test_step_intersection_curves.py` passes no mesh bounds to the reader
       for this reason.
-- [ ] **G-5. OCP moves sphere-face volumes** when a face's boundary isn't
+- [x] **G-5. OCP moves sphere-face volumes.** Fixed 2026-12-18 (run
+      `agent/2026-12-18-step-pcurves`): the file now carries every edge's
+      pcurves (`spec/meshing-export.md` §6.4, "Pcurves"), OCP uses them, and its
+      volume of the lens reads 1e-10 off; all 24 cells pass and left
+      `tests/grid_xfail.toml`. Test: `tests/test_step_pcurves.py::test_g5_lens`.
+      Was: OCP moved sphere-face volumes when a face's boundary isn't
       an iso-line of the sphere, even with exact geometry. The
       intersection-curve run measured 5.7e-7 (a lens under its closed form
       5π/12). The geometry grid finds 2.8e-5 of the lens (1.1e-5 of the
@@ -142,6 +147,33 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the STEP pcurves run (2026-12-18)
+
+From `agent/2026-12-18-step-pcurves` (`notes/unsupervised-2026-12-18-step-pcurves.md`).
+Found while building `tests/test_step_pcurves.py`'s parts; each was replaced
+there by a part that works, so none is pinned.
+
+- [ ] **A closed path of one full-turn segment, cut through its centre, fails
+      the boolean.** A torus revolved from one full-circle arc, less a half space
+      through its centre (or any centre): "open result: edge 26 has 1
+      coedges". An extruded closed ellipse path of one `ellipse_arc_to` from 0
+      to 2π, less a tilted half space through its centre: "boolean: cut pcurve
+      leaves its face uv domain". The same shapes built from two half-turn
+      segments pass. Minimal case: `js.difference(torus, half_space)` with the
+      torus `Path2D().start_contour(0.85, 0).arc_to(0.6, 0, 0.25, 0, 2π)` revolved
+      and the half space above the plane through the origin with normal
+      (0.3, 0.2, 1).
+- [ ] **`Node.faces()` can't describe an extruded full circle's wall**:
+      "cannot compute center for face 2" (a seamed extrusion wall, one
+      full-circle `arc_to`). The solid compiles and exports; only the
+      description fails.
+- [ ] **Fitted pcurves add export time on elliptic extrusion walls.** A tube
+      under the grid's scale (an elliptic `SURFACE_OF_LINEAR_EXTRUSION`) crossing
+      another: export 1.4 s -> 4.0 s (`rv-par:rv-par:cross:scale`, union; the
+      group 20 s -> 27 s). The fit projects onto the wall at every sample;
+      memoizing the projection took it from 26 s to 4 s, and where the rest
+      goes isn't measured.
+
 ## From the gap-4 cone and torus run (2026-12-18)
 
 From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-cone-torus.md`).
@@ -154,7 +186,9 @@ From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-con
       OCP's volume 1.4e-10 and 2.3e-10 relative off the closed form. The cone's
       apex row is on the local axis by construction (`principal_turn`), so the
       ellipsoid's pole problem (above, run 1's entry) doesn't arise. `PCURVE`s
-      stay the next STEP item.
+      stay the next STEP item. (2026-12-18: written since run
+      `agent/2026-12-18-step-pcurves`; OCP keeps the written ones and reads the
+      elliptic cone and torus cut by a plane 5e-10 and 1.4e-9 off.)
 - [ ] **A torus cut by a plane near one of its tangent planes**
       (found 2026-12-18, gap 4 run 2). A plane whose offset is within
       about a fifth of the minor radius of a tangent plane of the tube (the
@@ -173,18 +207,28 @@ From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-con
       plane: 16,564 triangles in 0.66 s; the elliptic cone under the shear map
       minus a box: 25,946 in 2.2 s (126 triangles, 0.01 s, when the cut is a
       row). Valid, watertight meshes; only the cost.
-- [ ] **The in-repo STEP reader is slow on marched edges over the torus's
+- [x] **The in-repo STEP reader is slow on marched edges over the torus's
       B-spline form** (2026-12-18): it projects each edge sample onto the 9 × 9
       rational form in Python, 4 s for a torus alone and 137 s for a torus cut
       by a tilted plane. `tests/test_gap4_cone_torus.py` checks the forms with
       the reader in one test per map and relies on OCP elsewhere. A vectorized
       projection (or the edges' pcurves) would let every case use it.
+      Fixed 2026-12-18 (run `agent/2026-12-18-step-pcurves`): the reader checks
+      each edge against its pcurves and projects only where the surface on the
+      pcurve isn't within the bound already; the elliptic torus alone 3.8 s ->
+      1.1 s, cut by the tilted plane 128 s -> 3.1 s, the elliptic cone cut by a
+      plane 20 s -> 0.5 s. `test_gap4_cone_torus.py` still runs the reader in
+      one test per map; it could now run it in every case.
 
 ## From the gap-4 ellipsoid run (2026-12-18)
 
 From `agent/2026-12-18-gap4-ellipsoid` (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`).
 
-- [ ] **STEP edges on the B-spline surface carry no pcurve.** A reader
+- [x] **STEP edges on the B-spline surface carry no pcurve.** Fixed
+      2026-12-18 (run `agent/2026-12-18-step-pcurves`): every edge on it carries
+      a pcurve fitted in the rational form's (s, t); the measured case below
+      reads back 3.5e-11 off (`test_step_pcurves.py::test_a_part_on_the_bspline_surface`).
+      Was: a reader
       projects each edge onto the rational B-spline form itself. Near a pole
       (a degenerate row of control points) that projection is badly
       conditioned: with the poles off the ellipsoid's principal axes OCP's
