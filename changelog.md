@@ -3,6 +3,27 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-18 — Gap 4 run 2: the elliptic cone and the elliptic torus
+
+Goal: `goal-2026-12-18-gap4-cone-torus.md` ("jefscad's gap 4, run 2: the
+elliptic cone and the elliptic torus"), an unsupervised run on
+`agent/2026-12-18-gap4-cone-torus`
+(`notes/unsupervised-2026-12-18-gap4-cone-torus.md`). Roadmap order item 10.
+
+- **A cone or ring torus under any affine map is now exact:** an elliptic cone
+  or elliptic torus, two more sources of the constrained NURBS surface kind,
+  through booleans, meshing and STEP (OpenCascade reads them back with the
+  exact volume). So are a revolve's cone and torus faces.
+- **One rule for affinely coaxial pairs:** surfaces that are one map's images
+  of coaxial cylinders, cones, spheres or tori meet in exact ellipses,
+  contacts included. An elliptic torus against any other curved surface is a
+  named error.
+- **Grid 7016 → 7646 of 8388**, no regression: clear overlaps 98.6% (the 27
+  left are G-5 and G-8), other placements 79.6%; no cell waits on a gap. Of the
+  708 run-2 cells, 630 pass and 78 are re-pinned on backlog G-6.
+- `pytest` 3478 passed (10 min 58 s), 149 tests in
+  `tests/test_gap4_cone_torus.py`; `pytest -m grid` 12 min 12 s.
+
 ## 2026-12-18 — Gap 4 run 1: the NURBS surface kind and the ellipsoid (partial)
 
 Goal: `goal-2026-12-18-gap4-ellipsoid.md` ("jefscad's gap 4, run 1: the NURBS

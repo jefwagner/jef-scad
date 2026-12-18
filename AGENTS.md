@@ -28,45 +28,43 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-18, after gap 4 run 1, the ellipsoid):** the code is the
-agent-built rewrite formerly called jefscad2, absorbed as the primary line on
-2026-12-12 and renamed `jefscad`; the hand-written v1 is at the tag
-`archive/v1`. About 38k lines of Rust; `cargo test` 266 passed / 2 ignored,
-`pytest` 3312 passed, 23 skipped, 27 xfailed, 0 failed. Planar, curved and
+**Status (2026-12-18, after gap 4 run 2, the elliptic cone and torus):** the
+code is the agent-built rewrite formerly called jefscad2, absorbed as the
+primary line on 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the
+tag `archive/v1`. About 40k lines of Rust; `cargo test` 273 passed / 2 ignored,
+`pytest` 3478 passed, 23 skipped, 12 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
-other, a torus against any plane, and non-uniform scale of boxes, cylinders,
-extrusions, spheres (an ellipsoid, the one NURBS surface kind) and line
-revolves work (`notes/state-2026-12.md`). **The dice MVP is print-ready:** every
-die of the standard set, d4–d20 and d100, regular and oblique, engraves single-
-and multi-digit labels into a correct solid, a real d4 carries a number per
-vertex, and `dice.print_mesh` refines the mesh for printing
+other, a torus against any plane, and non-uniform scale of every primitive the
+grid uses work (`notes/state-2026-12.md`): a sphere, cone or ring torus under
+any affine map is an ellipsoid, elliptic cone or elliptic torus, the
+constrained rational NURBS surface kind (`spec/geometry.md` §3.8); one map's
+images of coaxial revolved surfaces meet in exact ellipses; an elliptic torus
+against any other curved surface is a named error. **The dice MVP is
+print-ready:** every die of the standard set, d4–d20 and d100, regular and
+oblique, engraves single- and multi-digit labels into a correct solid, a real d4
+carries a number per vertex, and `dice.print_mesh` refines the mesh for printing
 (`notes/dice-2026-12-print-ready.md`). Angles are radians at every public
 boundary. OCP, the OpenCascade kernel, reads every part of the STEP corpus back
 as a valid solid of exact volume; curved × curved edges export as
-`INTERSECTION_CURVE`s, the ellipsoid as a rational B-spline surface; each file
-declares the kernel's real vertex snap as its uncertainty. **The geometry grid
-measures the kernel** (`tests/test_grid.py`, `notes/grid-2026-12.md`): 16
+`INTERSECTION_CURVE`s, the NURBS surfaces as rational B-spline surfaces; each
+file declares the kernel's real vertex snap as its uncertainty. **The geometry
+grid measures the kernel** (`tests/test_grid.py`, `notes/grid-2026-12.md`): 16
 shapes × 4 ops × 7 placements × 3 transforms, 8388 cells, each read back
 through OCP, checked by closed forms and inclusion–exclusion, and meshed
 watertight, manifold and outward. No crash or broken file; out-of-matrix cells
-all give a named error. 7016 of 8388 cells pass. Clear overlaps inside the
-beta's supported matrix pass 1713 of 1956 (87.6%; 98.4% without gap 4's
-cells): 216 failures wait on gap 4's run 2 (the elliptic cone and torus), 24
-are OCP's sphere volumes (G-5), and 3 don't mesh (G-8). Other placements pass
-67.7% (78.8% without the gap). Every failing cell is a strict xfail in
-`tests/grid_xfail.toml` naming what it waits on. Next
-(`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
-R1–R6, gaps 1, 2 and 5, the grid's G-1 to G-4 and gap 4's run 1 are done. Gap
-4 run 1 (2026-12-18): `Surface::Nurbs`, the affine image of a sphere in the
-sphere's uv, with its implicit equation and a fixed rational B-spline form; an
-ellipsoid against a plane is an exact ellipse and against any other curved
-surface but a cone or torus is marched; scaled tubes and pucks are elliptic
-extrusions (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`). Earlier runs:
-R2 (non-manifold contact split), R3 (tangent contacts), gaps 1 and 2 (curved
-walls, torus × tilted plane), the grid mesh check (35 of 37 cells fixed); see
-`changelog.md`. Next: gap 4 run 2 (the elliptic cone, then the torus), G-8's
-last cause, docs (R7), CI wheels (R8a) and the release.
+all give a named error. 7646 of 8388 cells pass. Clear overlaps inside the
+beta's supported matrix pass 1929 of 1956 (98.6%): 24 are OCP's sphere volumes
+(G-5) and 3 don't mesh (G-8). Other placements pass 79.6%; no cell waits on a
+gap. Every failing cell is a strict xfail in `tests/grid_xfail.toml` naming
+what it waits on (G-5 to G-8 in `backlog.md`). Next (`notes/remaining-work.md`,
+"Beta release"): a beta on PyPI, gated on R1–R8b; R1–R6, gaps 1, 2, 4 and 5 and
+the grid's G-1 to G-4 are done. Gap 4 run 2 (2026-12-18): the elliptic cone and
+torus and the affinely coaxial rule
+(`notes/unsupervised-2026-12-18-gap4-cone-torus.md`); run 1 the ellipsoid.
+Earlier runs: R2, R3, gaps 1 and 2, the grid mesh check; see `changelog.md`.
+Next: G-8's last cause, docs (R7), CI wheels (R8a) and the release; G-6 (673
+other-placement cells) and G-7 (42) to place.
 
 ## System layout
 
@@ -98,8 +96,8 @@ cargo test                   # Rust unit + integration tests
 cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
-pytest -v                    # Python acceptance tests (~10 min; bar 15 min), with the grid's sample
-pytest -m grid               # the full geometry grid, 8388 cells, meshed (~8.5 min; bar 15 min)
+pytest -v                    # Python acceptance tests (~11 min; bar 15 min), with the grid's sample
+pytest -m grid               # the full geometry grid, 8388 cells, meshed (~12 min; bar 15 min)
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```
 
