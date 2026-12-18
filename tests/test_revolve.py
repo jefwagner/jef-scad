@@ -211,10 +211,15 @@ MUST_ERROR = {
         lambda: js.revolve(circle(1.0)),
         "torus",
     ),
-    # a puck (a revolved rectangle) scales to an elliptic one since gap 4 run 1; a
-    # revolved frustum's cone face stays the error
+    # a puck (a revolved rectangle) scales to an elliptic one since gap 4 run 1, a
+    # revolved frustum to an elliptic cone since run 2; a revolved ring cut by a box (its
+    # cylinder faces are left) under a map that shears its axis stays the error
     "non-uniform-scale": (
-        lambda: js.revolve(poly((0, 0), (1, 0), (0.5, 2), (0, 2))).scale(2, 1, 1),
+        lambda: js.difference(
+            js.revolve(poly((0.5, 0), (1, 0), (1, 2), (0.5, 2))), js.cuboid(2, 2, 3).translate(0.2, 0.2, -0.5)
+        )
+        .rotate_x(0.3)
+        .scale(1, 2, 1),
         "non-uniform",
     ),
 }

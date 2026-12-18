@@ -512,7 +512,26 @@ class Geometry:
 
         # several seeds: the nearest sample can sit on a pole row or across the seam
         seeds = sorted(d["grid"], key=lambda g: dist(g[2], p))[:4]
-        return min((newton(s, t) for s, t, _ in seeds), key=lambda o: o[0])
+        best = min((newton(s, t) for s, t, _ in seeds), key=lambda o: o[0])
+        if best[0] > 1e-9 * max(1.0, norm(p)):
+            # Near a degenerate row (an elliptic cone's apex, gap 4 run 2) every sample of
+            # the row's neighbourhood is near, whatever its `s`: the nearest few can all
+            # have the wrong `s`. Seed from the nearest sample of each `s` column too.
+            rows = {}
+            for s, t, q in d["grid"]:
+                rows.setdefault(t, []).append(q)
+            # a degenerate row (the apex itself) is equally near in every column
+            flat = {t for t, qs in rows.items() if max(dist(q, qs[0]) for q in qs) <= 1e-12 * max(1.0, norm(qs[0]))}
+            columns = {}
+            for s, t, q in d["grid"]:
+                if t in flat:
+                    continue
+                dq = dist(q, p)
+                if s not in columns or dq < columns[s][0]:
+                    columns[s] = (dq, t)
+            more = sorted((dq, s, t) for s, (dq, t) in columns.items())[:8]
+            best = min([best] + [newton(s, t) for _, s, t in more], key=lambda o: o[0])
+        return best
 
     def surface_distance(self, s, p):
         """Distance of `p` from the (unbounded) surface."""
@@ -871,6 +890,13 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
                                 add_problem(f"face #{face.n}: edge #{eref.n} off the extrusion by {d:.3g}")
                                 break
                     loops_pts.append((bound.type if hasattr(bound, "type") else "", pts, step.get(bref).type))
+                if surf[0] == "bspline_surface":
+                    # the kernel writes only its fixed rational forms (gap 4): the
+                    # ellipsoid's, the elliptic cone's and the elliptic torus's
+                    d = surf[1]
+                    form = (d["du"], d["dv"], len(d["net"]), len(d["net"][0]))
+                    if form not in BSPLINE_FORMS:
+                        add_problem(f"face #{face.n}: a B-spline surface of degrees and net {form}, not a kernel form")
                 step_faces.append((face.n, surf[0], same))
                 if surf[0] != "plane":
                     planar_only = False
@@ -971,13 +997,14 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
             for _, k, _ in step_faces:
                 counts[k] = counts.get(k, 0) + 1
             for k, kind in (
-                ("cylinder", "cylinder"),
-                ("cone", "cone"),
-                ("sphere", "sphere"),
-                ("torus", "torus"),
-                ("ellipsoid", "bspline_surface"),
+                (("cylinder",), "cylinder"),
+                (("cone",), "cone"),
+                (("sphere",), "sphere"),
+                (("torus",), "torus"),
+                (tuple(BSPLINE_FORMS.values()), "bspline_surface"),
             ):
-                want = sum(1 for f in kernel_faces if f["surface"] == k)
+                want = sum(1 for f in kernel_faces if f["surface"] in k)
+                k = " or ".join(k)
                 if counts.get(kind, 0) < want:
                     add_problem(f"{counts.get(kind, 0)} {kind} faces in the file, the kernel has {want} {k}")
     if kernel_solids is not None and len(solids) != kernel_solids:
@@ -995,6 +1022,15 @@ def check(step, units="mm", kernel_faces=None, kernel_solids=None, kernel_bounds
         if abs(total_volume - kernel_volume) > 1e-6 * max(abs(kernel_volume), 1e-300):
             add_problem(f"planar volume {total_volume} differs from the kernel's {kernel_volume}")
     return problems
+
+
+# The rational B-spline forms the kernel writes (`nurbs::NurbsSurface::rational_form`):
+# (u degree, v degree, rows, columns) -> the kernel's surface kind.
+BSPLINE_FORMS = {
+    (2, 2, 9, 5): "ellipsoid",
+    (2, 1, 9, 2): "elliptic cone",
+    (2, 2, 9, 9): "elliptic torus",
+}
 
 
 def check_text(text, **kw):

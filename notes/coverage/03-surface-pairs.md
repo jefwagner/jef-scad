@@ -82,7 +82,7 @@ covers S-CY-CY-X, S-SP-CY-X, S-CO-CY-X, S-CY-CY-S).
 
 ## Missing surface types (rows/columns to add later)
 
-General `Revolution`, elliptic cone, NURBS fallback beyond the ellipsoid. See 02.
+General `Revolution`; NURBS beyond the ellipsoid, the elliptic cone and the elliptic torus. See 02.
 
 ## Ellipsoid rows (gap 4 run 1, 2026-12-18)
 
@@ -91,7 +91,19 @@ General `Revolution`, elliptic cone, NURBS fallback beyond the ellipsoid. See 02
 | S-PL-EL | plane × ellipsoid | exact ellipse (`plane_ellipsoid_ellipse`) | ✅ | `test_gap4_ellipsoid` (box cap, 3 maps × 3 ops × 3 scales); `boolean::tests`; grid `box:sphere`, `box:rv-arc-on` under scale, all pass |
 | S-EX-EL | extrusion (line, arc, ellipse, quad, cubic) × ellipsoid | line walls: ellipse; curved walls: marched | ✅ | `test_gap4_ellipsoid` (prism, 3 maps); grid `sphere`/`rv-arc-on` × `ex-*` under scale, all pass |
 | S-CY-EL, S-SP-EL, S-EL-EL | cylinder, sphere, ellipsoid × ellipsoid | marched through the implicit equation; equal ellipsoids are coincident | ✅ | grid, all 282 cells of the "allowed" set pass |
-| S-CO-EL, S-TO-EL | cone, torus × ellipsoid | — | ❌ named error (gap 4 run 2) | grid, pinned "gap 4 run 2" |
+| S-CO-EL | cone × ellipsoid | marched (or coaxial, below) | ✅ since run 2 | grid `sphere:cone`, `cone:rv-arc-on` under scale |
+| S-TO-EL | torus × ellipsoid | coaxial only (below) | ✅ coaxial; else ❌ "unsupported surface pair" (out) | grid |
+
+## Elliptic cone and torus rows (gap 4 run 2, 2026-12-18)
+
+| id | pair | section | status | tests |
+|---|---|---|---|---|
+| S-PL-ECO | plane × elliptic cone | exact ellipse where closed, two rulings through the apex; parabola, hyperbola marched | ✅ | `test_gap4_cone_torus` (box, apex/parabola/hyperbola planes, 3 maps × 3 scales); grid `box:cone`, `box:rv-angled` under scale |
+| S-EX-ECO | extrusion × elliptic cone | marched | ✅ | `test_gap4_cone_torus` (prism); grid `cone`/`rv-angled` × `ex-*` under scale |
+| S-CU-ECO | cylinder, sphere, cone, ellipsoid, elliptic cone × elliptic cone | marched; equal elliptic cones coincident (`same_affine_revolved`) | ✅ | grid, all clear cells pass |
+| S-AFF-COAX | one map's images of coaxial revolved surfaces (cylinder, cone, sphere, torus) | exact ellipses (`affine_coaxial_sections`), contacts included | ✅ | `test_gap4_cone_torus` (torus with cylinder, cone, sphere, torus, touch); grid `equal-radii`, `touch` under scale |
+| S-PL-ETO | plane × elliptic torus | marched (exact ellipses where the coaxial rule applies) | ✅ (a plane near a tangent plane fails, as for the circular torus: backlog) | `test_gap4_cone_torus` (box, three planes); grid `box:torus`, `box:rv-arc-off` under scale |
+| S-CU-ETO | elliptic torus × a curved surface not affinely coaxial | — | ❌ "unsupported surface pair (elliptic torus and …)" (out of scope) | `test_gap4_cone_torus`, `test_non_uniform_scale` |
 
 
 ## Torus rows (2026-11-26)

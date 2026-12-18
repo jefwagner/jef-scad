@@ -142,6 +142,44 @@ are valid with exact volumes). What's here are the run's other findings.
       transfer messages, face counts equal the kernel's, and tolerances at
       OCP's floor, not as a read without healing.
 
+## From the gap-4 cone and torus run (2026-12-18)
+
+From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-cone-torus.md`).
+
+- [ ] **Decision 6 (OCP's pcurves on the cone and torus): no cell needed an
+      entry.** OCP reads every elliptic cone and torus of the grid and of
+      `tests/test_gap4_cone_torus.py` back as a valid solid within the tests'
+      tolerance. Measured 2026-12-18, the cone (radius 0.5, height 1.2) and the
+      torus (0.6, 0.25) alone under the scale, rotate-then-scale and shear maps:
+      OCP's volume 1.4e-10 and 2.3e-10 relative off the closed form. The cone's
+      apex row is on the local axis by construction (`principal_turn`), so the
+      ellipsoid's pole problem (above, run 1's entry) doesn't arise. `PCURVE`s
+      stay the next STEP item.
+- [ ] **A torus cut by a plane near one of its tangent planes**
+      (found 2026-12-18, gap 4 run 2). A plane whose offset is within
+      about a fifth of the minor radius of a tangent plane of the tube (the
+      section has a narrow neck) fails "coedge pcurve is inconsistent with
+      its 3D curve" at the marched section's end, for the circular torus too.
+      Minimal case: the torus (0.6, 0.25) at (0.1, -0.2, 0.05) intersected with
+      the half space below the plane with normal (0.3, 0.2, 1) at offset 0.05
+      from its centre (tangent planes at ±0.060); offsets 0 and 0.1 pass. An
+      affine map keeps tangency, so the elliptic torus fails the same planes.
+      Not in the grid (its planes cut the torus elsewhere).
+- [ ] **Slow meshes of a cone cut off its axis** (found 2026-12-18, gap 4
+      run 2). A cone whose face is trimmed by a curve that is not a row of
+      constant `v` (a tilted plane, an elliptic cone cut by a plane that the
+      map tilts in its frame) is meshed by Delaunay and refined; refinement
+      near the apex reaches its pass cap. A circular cone cut by a tilted
+      plane: 16,564 triangles in 0.66 s; the elliptic cone under the shear map
+      minus a box: 25,946 in 2.2 s (126 triangles, 0.01 s, when the cut is a
+      row). Valid, watertight meshes; only the cost.
+- [ ] **The in-repo STEP reader is slow on marched edges over the torus's
+      B-spline form** (2026-12-18): it projects each edge sample onto the 9 × 9
+      rational form in Python, 4 s for a torus alone and 137 s for a torus cut
+      by a tilted plane. `tests/test_gap4_cone_torus.py` checks the forms with
+      the reader in one test per map and relies on OCP elsewhere. A vectorized
+      projection (or the edges' pcurves) would let every case use it.
+
 ## From the gap-4 ellipsoid run (2026-12-18)
 
 From `agent/2026-12-18-gap4-ellipsoid` (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`).
@@ -336,8 +374,8 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (`cone:rv-angled:intersection:cross:none|rotate`, 2 cells): "it
       doesn't lie between faces on two distinct surfaces". The boolean
       compiles; the export can't name the curve's two surfaces.
-- [ ] **G-6. Flush or stacked faces with curved outlines** (454 cells
-      since 2026-12-16; 458 when found. The counts by message are of the 458), in
+- [ ] **G-6. Flush or stacked faces with curved outlines** (673 cells
+      since 2026-12-18, 454 since 2026-12-16; 458 when found. The counts by message are of the 458), in
       the coincident and touch placements): "cut pcurve leaves its face uv
       domain" (356), "open result: edge has 1 coedges" (90), and a few
       "classification sample lies on the other solid's boundary",
@@ -365,6 +403,17 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       caps flush. Minimal case, unscaled: `extrude` of an annulus (radii 0.25,
       0.5) united with itself moved up 0.3 fails "open result: edge has 1
       coedges" (an unscaled revolved tube passes: its walls are cylinders).
+      Since 2026-12-18 (run `agent/2026-12-18-gap4-cone-torus`) it also holds
+      78 cells that were pinned on gap 4 run 2 (673 in all): 73 `coincident`
+      and `touch` cells with an elliptic cone (`cone`, `rv-angled`) whose
+      unscaled and rotated twins are G-6 too, and 5 `equal-radii:scale`
+      cells (`rv-angled:rv-angled:*`, `rv-arc-off:rv-arc-off:union`) whose
+      mapped revolves' cylinder walls coincide. Minimal case for those: a
+      revolve of the stepped profile (0.15, -0.5), (0.5, -0.5), (0.5, 0),
+      (0.3, 0), (0.3, 0.5), (0.15, 0.5) scaled (1, 1.3, 0.7), united with
+      itself moved up 0.3 before the scale: "open result: edge has 1 coedges"
+      (unscaled it passes). The plane cuts across those walls come out as
+      sampled SSI pieces rather than one ellipse.
 - [ ] **G-7. Coincident quadratic or cubic walls** (42 cells): a quadratic
       or cubic extrusion against itself (`ex-quad:ex-quad:union:same:none`)
       or stacked on itself, whose walls lie on one surface, gives the named

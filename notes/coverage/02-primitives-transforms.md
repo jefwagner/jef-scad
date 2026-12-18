@@ -27,7 +27,8 @@ reflection. Python exposes `translate`, `rotate*`, `scale(sx,sy,sz)`.
 | cuboid | ✅ `test_boolean_planar::test_cube_minus_rotated_box` | ✅ `test_primitives::test_rotation_and_uniform_scale` | ✅ (axis-aligned frame; stays a cuboid) | ❌ "sheared cuboid transform" | ✅ (state 6); booleans of mirrored primitives sharing faces fail (`backlog.md`) |
 | extrusion / glyph | ✅ | ✅ | ✅ profile mapped by the 2x2 part (ellipse walls) `test_non_uniform_scale` | ❌ named "oblique" | ✅ (state 6) |
 | cylinder | ✅ | ✅ | ✅ elliptic extrusion (xy-uniform stays a cylinder) | ❌ | ✅ (state 6) |
-| cone, sphere | ✅ | ✅ | sphere ✅ an ellipsoid, any affine map (gap 4 run 1, 2026-12-18, `test_gap4_ellipsoid`); cone ❌ named "cone" (run 2); xy-uniform cone ✅ | sphere ✅; cone ❌ | ❌ |
+| cone, sphere | ✅ | ✅ | sphere ✅ an ellipsoid, any affine map (gap 4 run 1, 2026-12-18, `test_gap4_ellipsoid`); cone ✅ an elliptic cone, any affine map (gap 4 run 2, 2026-12-18, `test_gap4_cone_torus`); xy-uniform cone stays a cone | ✅ both | ❌ |
+| torus (ring) | ✅ | ✅ | ✅ an elliptic torus, any affine map (gap 4 run 2, 2026-12-18, `test_gap4_cone_torus`); horn and spindle ❌ named | ✅ | ❌ |
 | pyramid / hull | ✅ `test_hull::test_hull_respects_node_transforms` | ✅ | ✅ (hull is re-hulled from transformed points) `test_probes::hull-nonuniform-scale` | ✅ `hull-rotate-then-scale` | ✅ `hull-reflected` |
 
 Closed 2026-11-26 (`tests/test_non_uniform_scale.py`): extrusions and cylinders
@@ -39,12 +40,20 @@ or ellipsoid still needs a new surface kind or NURBS.
 rational NURBS surface (`spec/geometry.md` §3.8), for an axis-aligned scale, a
 rotation then a scale, a shear and a mirror, alone and against an unscaled box
 and prism (3 ops, 3 scales, OCP read-back, mesh, closed-form volume). The
-elliptic cone and torus wait on run 2.
+elliptic cone and torus waited on run 2.
+
+2026-12-18 (gap 4 run 2, `tests/test_gap4_cone_torus.py`): the elliptic cone and
+the elliptic torus are two more sources of the same surface kind, under the
+scale, rotate-then-scale and shear maps at three scales: alone, the cone against
+an unscaled box and prism and cut by an apex, parabola and hyperbola plane, the
+torus against an unscaled box and cut by three planes, and affinely coaxial pairs
+(the torus with a cylinder, a cone, a sphere, a torus and a contact), each with
+solid count, OCP read-back, `mesh()` and a closed-form volume.
 
 
 ## Revolve (probe 2026-11-26)
 
-`js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error. Since 2026-12-18 (gap 4 run 1) the b-rep is mapped face by face: a sphere face is an ellipsoid, a tube or puck (a revolved rectangle along and across the axis) is built as the extrusion of an annulus or disc (elliptic walls, plane caps; ✅ vs a box at 3 scales); a cone or torus face (`rv-angled`, `rv-arc-off`) stays a named error (run 2).
+`js.revolve` done 2026-11-26 for lines and circular arcs; non-uniform scale of a revolved solid is a named error. Since 2026-12-18 (gap 4 run 1) the b-rep is mapped face by face: a sphere face is an ellipsoid, a tube or puck (a revolved rectangle along and across the axis) is built as the extrusion of an annulus or disc (elliptic walls, plane caps; ✅ vs a box at 3 scales); a cone or torus face (`rv-angled`, `rv-arc-off`) is an elliptic cone or torus since run 2 (2026-12-18); quadratic and cubic revolves stay a named error (gap 3).
 
 
 ## Transforms of boolean and select results (2026-11-26, `agent/boolean-transform`)

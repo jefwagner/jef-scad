@@ -69,6 +69,15 @@ CASES = {
     "cylinder-1-3-1": (lambda: js.cylinder(1.0, 2.0).scale(1, 3, 1), PI * 3.0 * 2.0, 1),
     "cylinder-1-1-2": (lambda: js.cylinder(1.0, 2.0).scale(1, 1, 2), PI * 4.0, 1),
     "cylinder-2-3-4": (lambda: js.cylinder(1.0, 2.0).scale(2, 3, 4), PI * 2.0 * 24.0, 1),
+    # ---- cones: an elliptic cone since gap 4 run 2 (2026-12-18)
+    "cone-scaled": (lambda: js.cone(1.0, 2.0).scale(2, 1, 1), 2.0 * PI * 2.0 / 3.0, 1),
+    "frustum-scaled": (
+        lambda: js.revolve(
+            js.Path2D().start_contour(0.0, 0.0).line_to(1.0, 0.0).line_to(0.5, 1.0).line_to(0.0, 1.0).close().finish()
+        ).scale(2, 1, 1),
+        2.0 * PI * 1.75 / 3.0,
+        1,
+    ),
     # ---- composed with rotations
     "cylinder-rotated-z-then-scaled": (
         lambda: js.cylinder(1.0, 2.0).rotate_z(0.5).scale(2, 1, 1),
@@ -109,15 +118,31 @@ CASES = {
 
 # name -> expected error text fragment (a clear Unsupported message that names the missing piece)
 MUST_ERROR = {
-    # a sphere scales to an ellipsoid since gap 4 run 1 (2026-12-18); a revolved cone
-    # (a frustum) stays the named error until run 2
-    "sphere-scaled": (
-        lambda: js.revolve(
-            js.Path2D().start_contour(0.0, 0.0).line_to(1.0, 0.0).line_to(0.5, 1.0).line_to(0.0, 1.0).close().finish()
-        ).scale(2, 1, 1),
-        "cone",
+    # a sphere scales to an ellipsoid since gap 4 run 1, a cone (or a revolved frustum)
+    # to an elliptic cone and a ring torus to an elliptic torus since run 2
+    # (2026-12-18; their cases are in CASES): what stays an error is a shear of a cylinder
+    # or an extrusion, and an elliptic torus against a curved surface that is not affinely
+    # coaxial with it
+    "cut-cylinder-sheared": (
+        lambda: js.difference(js.cylinder(1.0, 2.0), js.cuboid(1.7, 1.7, 2.0).translate(0.3, 0.3, 0.0))
+        .rotate_x(0.3)
+        .scale(1, 2, 1),
+        "cylinder",
     ),
-    "cone-scaled": (lambda: js.cone(1.0, 2.0).scale(2, 1, 1), "cone"),
+    "elliptic-torus-across-a-cylinder": (
+        lambda: js.union(
+            js.revolve(
+                js.Path2D()
+                .start_contour(0.85, 0.0)
+                .arc_to(0.6, 0.0, 0.25, 0.0, PI)
+                .arc_to(0.6, 0.0, 0.25, PI, 2 * PI)
+                .close()
+                .finish()
+            ).scale(1, 1.3, 0.7),
+            js.cylinder(0.2, 3.0).translate(0, 0, -1.5).rotate_x(PI / 2).translate(0.6, 0, 0),
+        ),
+        "unsupported surface pair (elliptic torus and cylinder)",
+    ),
     "oblique-scale-of-a-tilted-cylinder": (
         # S * R with the scale not along the rotation axis: an oblique prism
         lambda: js.cylinder(1.0, 2.0).rotate_x(0.3).scale(1, 2, 1),

@@ -455,3 +455,73 @@ Keep this file current if the spec changes before the run.
   - *Meshing:* a wall face whose side is a marched section (samples between its
     ends) is not a ruled strip (`mesher::try_mesh_ruled` dropped the samples:
     an open mesh for a scaled puck crossed by a quadratic wall).
+- **The elliptic cone (2026-12-18, gap-4 run 2, step 1).** `geometry.md` §3.8
+  and §5. A second source of `Surface::Nurbs`: the affine image of a right
+  circular cone, stored by its apex and the images of `tan(a)·ref`,
+  `tan(a)·perp` and `axis`, in the cone's uv (`v` the axial distance from the
+  apex). Locally it is the cone `ρ = z`, with the implicit `(ρ − z)/√2`.
+  - *The face range is part of the surface* (`NurbsSource::Cone { v0, v1 }`):
+    a cone's rational form is a ruling of degree 1 between two circles, so it
+    needs the ends. `Context::transform_set` passes the faces' range, padded
+    2%. A cone mapped with no known range is an error.
+  - *Built turned about its axis* (`nurbs::principal_turn`), so the images of
+    `ref` and `perp` are orthogonal. Why: every section across the axis is then
+    an ellipse in principal form, as the sphere's principal frame does for
+    readers. It is the same frame for a full revolve under a non-similar map.
+  - *Cone × plane* is exact where the conic is closed (an ellipse) or the plane
+    passes through the apex (two rulings); a parabola or a hyperbola is
+    marched. *Cone × curved* is marched, with the apex handled as R3 does.
+  - *Two elliptic cones are one surface* when their apices agree and their
+    affine frames describe the same quadric (`boolean::same_affine_revolved`).
+- **Affinely coaxial revolved pairs (2026-12-18, gap-4 run 2, step 2).**
+  `geometry.md` §3.8. Two surfaces that are one affine map's images of
+  surfaces revolved about one axis (a cylinder, a cone, a sphere, a torus,
+  circular or elliptic) meet in that map's images of the coaxial pair's
+  circles: `boolean::affine_coaxial_sections` pulls both back into the local
+  frame of one of the pair's NURBS surfaces, checks that each is circular and on
+  the local z axis there (`AffineRevolved::circular_in`), takes
+  `coaxial_revolved_circles` (tangent contacts included) and maps the circles
+  back as ellipses. Why one rule for every pair rather than per pair: the
+  coaxial rule already handles every circular pair, contacts included, and an
+  affine map keeps incidence and tangency, so the image is exact with no new
+  case. It runs right after the circular rule in the dispatch, before the
+  marcher, which cannot follow a tangent contact. *The frame is a sphere's or a
+  torus's when the pair has one*: a cone's local frame also stretches the
+  section against the axis by `tan a`, so a torus or a sphere pulled back by
+  it is not circular (the elliptic cone against an elliptic torus failed so,
+  20 grid cells).
+- **The elliptic torus (2026-12-18, gap-4 run 2, step 3).** `geometry.md` §3.8
+  and §5. A third source of `Surface::Nurbs`: the affine image of a ring torus,
+  stored by its centre and the images of `R·ref`, `R·perp`, `R·axis`, in the
+  torus's uv (the branch `v_mid` kept); locally a torus of major radius 1 and
+  minor `m = r/R`, implicit `|(ρ − 1, z)| − m`. The rational form is 9 × 9,
+  degree 2 × 2.
+  - *Horn and spindle tori stay out*: the revolve rejects them unmapped too.
+  - *Torus × plane* is marched, except a plane across the local axis or through
+    it (circles in the local frame, ellipses mapped back).
+  - *Against a curved surface* only an affinely coaxial pair (step 2) is
+    supported; any other is "unsupported surface pair", now naming the two
+    kinds.
+  - *Ray test*: the quartic is solved with the ray's direction normalized in the
+    local frame (unnormalized, its coefficients spanned the scale's powers and
+    the inside test failed at 1e-3 and 1e3).
+  - *Meshing*: an edge is split at its uv midpoint (there is no singular point,
+    and projecting a chord across a stretched tube could land on its far side);
+    the `v` wrap keeps an edge whose ends are `π` apart, to rounding, on its
+    branch (it was wrapped onto the other half of the tube, and the mesh came
+    out 32% short at some scales only).
+  - *Seeds at vertices*: the marcher's boundary seeds also start from a face's
+    vertices that lie on the other surface. A boundary edge already split at a
+    plane has its crossing at a vertex, where the signed distance is zero or a
+    rounding either side of it, and the sign-change scan found it only by luck:
+    a short piece of section in a corner lost its seed at scale 10 and not at 1.
+  - *Similar ellipses share a sample count* in the mesher, as coaxial arcs
+    do: an elliptic torus face's rims and meridians are images of coaxial
+    circles, which the bisection sampled unequally, so the structured patch
+    failed and the face fell back to a refined Delaunay mesh (36k triangles,
+    5 s, for a torus alone; 4.6k and 0.01 s with the patch).
+  - *The elliptic cone's apex test is a world length* (`du` against the
+    deflection's length scale): its `v` is the source's axial distance, and the
+    circular cone's ratio `du / dv` was dimensionless for it, so at scale 1e3
+    the whole face counted as the apex and refinement hit its pass cap
+    (54,740 triangles, 21 s; 12,714 at every scale now).

@@ -180,7 +180,7 @@ pub fn feature_scale(a: &Surface, b: &Surface, p: Point3) -> f64 {
         Surface::Cone(c) => (p - c.apex).length(),
         Surface::Sphere(sp) => sp.radius.abs(),
         Surface::Torus(t) => t.major_radius + t.minor_radius,
-        Surface::Nurbs(n) => n.scale(),
+        Surface::Nurbs(n) => n.scale_at(p),
     };
     p.length()
         .max(size(a))
@@ -805,10 +805,15 @@ fn apex_on_other(a: &Surface, b: &Surface, scale: f64) -> Option<Point3> {
     let on = |s: &Surface, p: Point3| {
         signed_distance(s, p).is_some_and(|d| d.abs() <= APEX_ON_SURFACE_REL * scale)
     };
-    match (a, b) {
-        (Surface::Cone(c), other) | (other, Surface::Cone(c)) if on(other, c.apex) => Some(c.apex),
-        _ => None,
+    // a circular cone's or an elliptic one's (gap 4 run 2)
+    for (x, other) in [(a, b), (b, a)] {
+        if let Some(apex) = x.cone_apex()
+            && on(other, apex)
+        {
+            return Some(apex);
+        }
     }
+    None
 }
 
 /// Relative distance within which a cone's apex counts as lying on the other surface.

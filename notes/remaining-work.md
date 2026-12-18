@@ -137,9 +137,10 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-18, after gap 4 run 1): clear overlaps in the matrix 1713 of 1956
-  pass (1713 of 1740 without the gap cells), other placements 67.7% (78.8% without
-  the gap cells); every failure is pinned with what it waits on. The bars below are the beta's,
+  Today (2026-12-18, after gap 4 run 2): clear overlaps in the matrix 1929 of 1956
+  pass (98.6%; the 27 left are G-5's OCP sphere volumes and G-8), other
+  placements 79.6% (no gap cells are left); every failure is pinned with what it
+  waits on. The bars below are the beta's,
   not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -190,8 +191,10 @@ each names the order item that does it.
   surface; no knot manipulation (faces split in uv). It keeps the source
   surface's implicit equation. Run 1 (done 2026-12-18): the surface kind and the
   ellipsoid, with scaled tubes and pucks as elliptic extrusions and the ellipsoid
-  against every curved surface but the cone and torus. Run 2: the elliptic cone,
-  its curved × curved pairs, then the torus. STEP import
+  against every curved surface but the cone and torus. Run 2 (done 2026-12-18):
+  the elliptic cone and its curved × curved pairs, the affinely coaxial rule for
+  every revolved pair, and the elliptic torus (against a plane, and against an
+  affinely coaxial partner; any other curved partner is a named error). STEP import
   isn't in the beta. Deferred only on a real blocker: per-pair special cases
   that keep multiplying, no exact STEP form, or run 1 stalling before the
   ellipsoid works end to end.
@@ -257,10 +260,12 @@ release, above); items marked **[beta]** are needed for it.
    re-pinned on G-6 and 1 on G-8 (`ex-line:rv-arc-on:b-a:cross:scale`, as its
    unscaled twin: the only clear cell of the required set that fails); 708 wait
    on run 2.
-10. **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
-    the torus.** Grid: 708 cells pinned "gap 4 run 2", 216 of them clear
-    overlaps: 522 wait on the elliptic cone (a cone face: `cone`, `rv-angled`),
-    186 on the elliptic torus (`torus`, `rv-arc-off`).
+10. **Done, 2026-12-18** (run `agent/2026-12-18-gap4-cone-torus`; Completed) —
+    **[beta: gap 4, run 2]** **The elliptic cone, curved × curved pairs, then
+    the torus.** Grid: of the 708 cells pinned "gap 4 run 2", 630 pass (all 216
+    clear overlaps); 78 are re-pinned on G-6 (73 whose unscaled twins are G-6,
+    5 coincident walls of two mapped revolves). Grid 7016 → 7646, no
+    regression.
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
     test, no publishing; LICENSE.
@@ -329,8 +334,10 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   work, and walls whose directions cross are marched (gap 1, 2026-12-17).
 - **Partial — curved × curved (numeric):** everyday positions pass at three
   scales; a section tangent to a sphere's seam and a tool beside the apex
-  pass since 2026-12-16, a tool through the apex since 2026-12-17. Left:
-  the pairs gap 4 names.
+  pass since 2026-12-16, a tool through the apex since 2026-12-17; the
+  elliptic cone and ellipsoid against every curved surface since gap 4
+  (2026-12-18). Left: an elliptic torus against a curved surface that isn't
+  affinely coaxial with it (a named error).
 - **Done — non-manifold results: split (§7.5; order item 5):** sweep
   wedges touching along the axis and every R2 grid cell pass (2026-12-16);
   internally tangent cylinders (kind 4) pass, mesh included, since
@@ -348,9 +355,10 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
 
 - **Open — general `Revolution` surface** for Bézier / elliptical profiles
   (named errors today) (state 4). Out of the beta (gap 3).
-- **In part — constrained rational NURBS fallback** (2026-12-18, gap 4 run 1:
-  `Surface::Nurbs` for the ellipsoid, `src/nurbs.rs`); elliptic cones and tori
-  are run 2, horn/spindle tori after the beta (named errors today) (state 4). In the beta, limited:
+- **Done for the beta — constrained rational NURBS fallback** (2026-12-18, gap 4
+  runs 1 and 2: `Surface::Nurbs` for the ellipsoid, the elliptic cone and the
+  elliptic torus, `src/nurbs.rs`); horn/spindle tori after the beta (named errors
+  today) (state 4). In the beta, limited:
   the surface kind for non-uniform scale of a sphere, cone, torus or line/arc
   revolve (gap 4, order items 9, 10); the rest after it.
 - **Decided** (R6, 2026-12-15): the NURBS fallback, limited to gap 4, comes
@@ -358,6 +366,19 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   the beta (gap 3).
 
 ### STEP (track 6)
+
+Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
+(`notes/unsupervised-2026-12-18-gap4-cone-torus.md`, `tests/test_gap4_cone_torus.py`):
+
+- **Gap 4 run 2, the elliptic cone and the elliptic torus (order item 10):**
+  two more sources of `Surface::Nurbs`, each in its source's uv with its
+  implicit equation and a fixed rational B-spline form (the cone's 9 × 2,
+  degree 1 along a ruling; the torus's 9 × 9). Elliptic cone × plane is an exact
+  ellipse or a pair of rulings where the conic allows, else marched; × curved is
+  marched. The affinely coaxial rule makes every pair of one map's images of
+  coaxial revolved surfaces exact, contacts included. Elliptic torus × plane is
+  marched. Grid 7016 → 7646, no regression; every clear overlap of the run
+  passes.
 
 - **Open — `INTERSECTION_CURVE` export** for intersection edges with no
   closed form, and an OCP read-back of the STEP corpus (gap 5, order item 2).
