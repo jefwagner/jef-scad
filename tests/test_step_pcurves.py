@@ -382,8 +382,8 @@ def test_a_part_per_surface_kind(name, s, tmp_path):
 
 SEAMED = {
     # a torus revolved from one full circle: one face, closed by two seams, one in u and
-    # one in v. (An extruded full circle has a seamed wall too, but the kernel's
-    # `Node.faces()` can't describe that wall: "cannot compute center".)
+    # one in v. (An extruded full circle has a seamed wall too; `Node.faces()` describes
+    # it since 2026-12-18, but this table holds only the torus.)
     "torus": (lambda: _torus(MAJOR, MINOR), 2.0 * PI**2 * MAJOR * MINOR**2),
 }
 
