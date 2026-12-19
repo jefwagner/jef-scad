@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-18, after the STEP pcurves run, G-5):** the
+**Status (2026-12-18, after the mesher-causes run, G-8):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the
-tag `archive/v1`. About 41k lines of Rust; `cargo test` 277 passed / 2 ignored,
-`pytest` 3532 passed, 23 skipped, 12 xfailed, 0 failed. Planar, curved and
+tag `archive/v1`. About 41k lines of Rust; `cargo test` 281 passed / 2 ignored,
+`pytest` 3586 passed, 23 skipped, 12 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -54,18 +54,19 @@ grid measures the kernel** (`tests/test_grid.py`, `notes/grid-2026-12.md`): 16
 shapes × 4 ops × 7 placements × 3 transforms, 8388 cells, each read back
 through OCP, checked by closed forms and inclusion–exclusion, and meshed
 watertight, manifold and outward. No crash or broken file; out-of-matrix cells
-all give a named error. 7670 of 8388 cells pass. Clear overlaps inside the
-beta's supported matrix pass 1953 of 1956 (99.8%): the 3 left don't mesh (G-8).
-Other placements pass 79.6% (the beta gates on ≥95%); no cell waits on a gap.
-Every failing cell is a strict xfail in `tests/grid_xfail.toml` naming what it
-waits on (G-6 to G-8 in `backlog.md`). Next (`notes/remaining-work.md`,
-"Beta release"): a beta on PyPI, gated on R1–R8b; R1–R6, gaps 1, 2, 4 and 5 and
-the grid's G-1 to G-5 are done. The STEP pcurves run (2026-12-18) closed G-5
-(`notes/unsupervised-2026-12-18-step-pcurves.md`); earlier runs: gap 4 (the
-ellipsoid, elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check;
-see `changelog.md`. Next: 10b, G-8's mesher causes; 10c, G-6 (673
-other-placement cells) to the ≥95% gate; then docs (R7), CI wheels with a
-fast/full test split (R8a) and the release (R8b); G-7 (42) to place.
+all give a named error. 7673 of 8388 cells pass. **Clear overlaps inside the
+beta's supported matrix all pass, 1956 of 1956** (the beta's 100% bar). Other
+placements pass 79.6% (the beta gates on ≥95%); no cell waits on a gap. Every
+failing cell is a strict xfail in `tests/grid_xfail.toml` naming what it waits
+on (G-6 and G-7 in `backlog.md`). Next (`notes/remaining-work.md`, "Beta
+release"): a beta on PyPI, gated on R1–R8b; R1–R6, gaps 1, 2, 4 and 5 and the
+grid's G-1 to G-5 and G-8 are done. The mesher-causes run (2026-12-18) closed
+G-8 (a face's triangulation no longer takes another face's mesh segment) and
+five mesher and boolean causes (`notes/unsupervised-2026-12-18-mesher-causes.md`);
+earlier runs: STEP pcurves (G-5), gap 4 (the ellipsoid, elliptic cone and
+torus), R2, R3, gaps 1 and 2, the grid mesh check; see `changelog.md`. Next:
+10c, G-6 (673 other-placement cells) to the ≥95% gate; then docs (R7), CI wheels
+with a fast/full test split (R8a) and the release (R8b); G-7 (42) to place.
 
 ## System layout
 

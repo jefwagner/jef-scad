@@ -30,6 +30,8 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | D-APEX | cut through the cone apex | ✅ plane (S-PL-CO-A); a cylinder through the apex since 2026-12-17 (S-CO-CY-Z) | S-PL-CO-A, S-CO-CY-Z |
 | D-SEAM-CC | curved–curved cut across a seam | ✅ (state 6); a section tangent to a seam stays ❌ (S-SP-CY-X) | S-CY-CY-X |
 | D-CAP | cut crossing a cap rim | ✅ | `cyl-steep-crosses-caps`, `cyl-cap-corner` |
+| D-SEAM-1 | a cut across a face that wraps its own seam (a wall or torus band swept from one closed full-turn segment) | ✅ since 2026-12-18: a boolean's operand is built with the segment as two half turns; a primitive alone keeps its seamed face (its STEP seams) | `test_mesher_causes`::test_a_one_segment_closed_path_cut_through_its_centre (torus, ellipse; ×3 scales) |
+| D-POLE-MESH | mesh at a sphere's pole under a large scale | ✅ since 2026-12-18: the mesher's same-point test is in 3D units (`sphere:ex-cubic:a-b:cross:rotate` at 1e3) | `test_mesher_causes`::test_a_pole_pcurve_is_judged_in_3d |
 
 ## Result topology
 
@@ -40,6 +42,8 @@ Cross-cutting situations. Each row lists where it applies and its evidence.
 | T-INNER | interior void (closed pocket) | ✅ | `*-interior-pocket` |
 | T-NOOP | disjoint subtractor | ✅ ✅scale | `test_scale_robust::test_difference_with_disjoint_subtractor_is_noop` |
 | T-PARTIAL | partial / isolating reassembly (non-closed results) | ⬜ non-goal so far | — |
+| T-NECK | a face with a hole whose bridge would run along another face's mesh segment (two piercing points of a straight edge, one on the outer loop and one on a hole) | ✅ meshed since 2026-12-18: the bridge goes through a Steiner vertex (G-8's last cells) | `test_mesher_causes`::test_a_bridge_along_another_faces_segment_is_split, grid `ex-line:rv-arc-on:b-a:cross:*`, `cargo test` mesher `a_bridge_along_*` |
+| T-BAND | `Node.faces()` of a face whose outer loop encloses no area (a wall swept from one closed segment) | ✅ since 2026-12-18: described at the surface's uv centroid | `test_mesher_causes`::test_faces_describes_a_wall_swept_from_one_closed_segment |
 
 ## Scale and tolerance (spec §11.1)
 

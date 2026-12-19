@@ -645,6 +645,11 @@ fn loop_normal(points: &[Point3]) -> Option<Point3> {
     if points.len() < 3 {
         return None;
     }
+    newell_area(points).normalize()
+}
+
+/// Twice the vector area of a (possibly sampled) polygon loop (Newell).
+fn newell_area(points: &[Point3]) -> Point3 {
     let mut normal = Point3::ZERO;
     for i in 0..points.len() {
         let a = points[i];
@@ -653,7 +658,7 @@ fn loop_normal(points: &[Point3]) -> Option<Point3> {
         normal.y += (a.z - b.z) * (a.x + b.x);
         normal.z += (a.x - b.x) * (a.y + b.y);
     }
-    normal.normalize()
+    normal
 }
 
 /// Area centroid of the outer loop, projected into the face plane.
@@ -689,6 +694,61 @@ fn face_center(loops: &[Vec<Point3>], normal: Point3, diag: f64) -> Option<Point
     Some(origin + u * (cx / (3.0 * area2)) + v * (cy / (3.0 * area2)))
 }
 
+/// A face's centre and outward normal from its parameters: the surface at the
+/// area centroid in uv of the outer loop's pcurves (their mean, if that area is
+/// zero too).
+fn face_center_uv(ctx: &Context, face_id: crate::brep::FaceId) -> Option<(Point3, Point3)> {
+    let face = ctx.face(face_id);
+    let mut uvs: Vec<crate::linalg::Point2> = Vec::new();
+    for &cid in &ctx.loop_(face.outer).coedges {
+        let coedge = ctx.coedge(cid);
+        let edge = ctx.edge(coedge.edge);
+        let pcurve = ctx.curve2(coedge.pcurve);
+        let (t0, t1) = match coedge.orientation {
+            crate::brep::Orientation::Forward => (edge.t0, edge.t1),
+            crate::brep::Orientation::Reverse => (edge.t1, edge.t0),
+        };
+        for k in 0..16 {
+            uvs.push(pcurve.eval(t0 + (t1 - t0) * k as f64 / 16.0));
+        }
+    }
+    if uvs.is_empty() {
+        return None;
+    }
+    let (mut area2, mut cu, mut cv) = (0.0, 0.0, 0.0);
+    let o = uvs[0];
+    for i in 0..uvs.len() {
+        let (a, b) = (uvs[i] - o, uvs[(i + 1) % uvs.len()] - o);
+        let cross = a.u * b.v - b.u * a.v;
+        area2 += cross;
+        cu += (a.u + b.u) * cross;
+        cv += (a.v + b.v) * cross;
+    }
+    let (mut lo, mut hi) = (uvs[0], uvs[0]);
+    for p in &uvs {
+        lo = crate::linalg::Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+        hi = crate::linalg::Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+    }
+    let extent = (hi.u - lo.u) * (hi.v - lo.v);
+    let uv = if area2.abs() > 1e-12 * extent && extent > 0.0 {
+        crate::linalg::Point2::new(o.u + cu / (3.0 * area2), o.v + cv / (3.0 * area2))
+    } else {
+        let n = uvs.len() as f64;
+        crate::linalg::Point2::new(
+            uvs.iter().map(|p| p.u).sum::<f64>() / n,
+            uvs.iter().map(|p| p.v).sum::<f64>() / n,
+        )
+    };
+    let surface = ctx.surface(face.surface);
+    let center = surface.eval(uv.u, uv.v);
+    let mut normal = surface.normal(uv.u, uv.v)?;
+    if matches!(face.sense, crate::brep::FaceSense::AntiAligned) {
+        normal = -normal;
+    }
+    (center.x.is_finite() && center.y.is_finite() && center.z.is_finite())
+        .then_some((center, normal))
+}
+
 fn face_outward_normal(
     ctx: &Context,
     face_id: crate::brep::FaceId,
@@ -714,12 +774,13 @@ struct CompiledNode {
     set: crate::brep::SolidSetId,
 }
 
-/// Cache key: node handle plus the exact bits of the accumulated transform.
+/// Cache key: node handle, the exact bits of the accumulated transform, and whether the
+/// node is compiled as a boolean's operand (`compile_node_uncached`).
 ///
 /// Nodes are immutable and the arena is append-only, so the compiled result of
 /// `(id, xform)` never changes. Only successes are cached; a failed compile is
 /// recomputed (deterministically) and reports the same error each time.
-type CompileKey = (usize, [u64; 16]);
+type CompileKey = (usize, [u64; 16], bool);
 
 /// Upper bound on cached compiled nodes. Each entry owns a full `Context`, so
 /// the cache is bounded; the oldest entry is evicted first.
@@ -747,8 +808,8 @@ fn mat4_mul(a: &Mat4, b: &Mat4) -> Mat4 {
     Mat4(out)
 }
 
-fn compile_node(id: usize, xform: Mat4) -> Result<Arc<CompiledNode>> {
-    let key: CompileKey = (id, xform.0.map(f64::to_bits));
+fn compile_node(id: usize, xform: Mat4, operand: bool) -> Result<Arc<CompiledNode>> {
+    let key: CompileKey = (id, xform.0.map(f64::to_bits), operand);
     if let Some(hit) = compile_cache()
         .lock()
         .expect("compile cache poisoned")
@@ -759,7 +820,7 @@ fn compile_node(id: usize, xform: Mat4) -> Result<Arc<CompiledNode>> {
     }
     // Compile without holding either lock (compile_node_uncached takes the
     // arena lock briefly and recurses into this function).
-    let compiled = Arc::new(compile_node_uncached(id, xform)?);
+    let compiled = Arc::new(compile_node_uncached(id, xform, operand)?);
     let mut cache = compile_cache().lock().expect("compile cache poisoned");
     if cache.map.insert(key, Arc::clone(&compiled)).is_none() {
         cache.order.push_back(key);
@@ -772,7 +833,13 @@ fn compile_node(id: usize, xform: Mat4) -> Result<Arc<CompiledNode>> {
     Ok(compiled)
 }
 
-fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
+/// `operand`: the node is compiled for a boolean. A path segment that turns a whole
+/// circle or ellipse makes a face that wraps its own seam (a tube's wall, a band of a
+/// torus), which a primitive keeps (its STEP file has the seam), but the booleans
+/// assume no face does: a cut across the seam has no pcurve on one branch. An operand
+/// is built with each such segment as two half turns, the kernel's own circles
+/// (item (e) of the mesher-causes run, 2026-12-18).
+fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<CompiledNode> {
     let entry = {
         let a = arena().lock().expect("authoring arena poisoned");
         a.nodes
@@ -787,7 +854,7 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
         // reflect), as a b-rep transform: `R (R xform) = xform`.
         let mirror = Mat4::scaling(-1.0, 1.0, 1.0);
         let pre = mat4_mul(&mirror, &xform);
-        let base = compile_node(id, pre)?;
+        let base = compile_node(id, pre, operand)?;
         let mut model = base.model.clone();
         model.transform_set(base.set, &mirror)?;
         model.validate_set(base.set)?;
@@ -809,7 +876,7 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
                             .cloned()
                             .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
                     };
-                    build_extrusion(&mut ctx, &data, height, xform)?
+                    build_extrusion(&mut ctx, &operand_path(data, operand), height, xform)?
                 }
                 Primitive::Pyramid { path, height } => {
                     let data = {
@@ -819,7 +886,7 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
                             .cloned()
                             .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
                     };
-                    build_pyramid(&mut ctx, &data, height, xform)?
+                    build_pyramid(&mut ctx, &operand_path(data, operand), height, xform)?
                 }
                 Primitive::Revolve { path, angle } => {
                     let data = {
@@ -829,7 +896,12 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
                             .cloned()
                             .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
                     };
-                    crate::revolve::build_revolve(&mut ctx, &data, angle, xform)?
+                    crate::revolve::build_revolve(
+                        &mut ctx,
+                        &operand_path(data, operand),
+                        angle,
+                        xform,
+                    )?
                 }
                 Primitive::Cylinder { radius, height } => {
                     build_cylinder_exact(&mut ctx, radius, height, xform)?
@@ -848,7 +920,7 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             // A boolean or a selection is compiled in its own frame (one compiled result,
             // shared by every placement) and its b-rep is mapped by the transform: booleans
             // commute with affine maps, and a selection picks in the child's frame.
-            let base = compile_node(id, Mat4::identity())?;
+            let base = compile_node(id, Mat4::identity(), operand)?;
             let mut model = base.model.clone();
             model.transform_set(base.set, &xform)?;
             model.validate_set(base.set)?;
@@ -858,7 +930,7 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             })
         }
         NodeData::Select { child, kind } => {
-            let compiled = compile_node(child, Mat4::identity())?;
+            let compiled = compile_node(child, Mat4::identity(), operand)?;
             let mut ctx = compiled.model.clone();
             let solids = ctx.solid_set(compiled.set).solids.clone();
             let tol = ctx.tolerance;
@@ -925,13 +997,13 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
             let inner = op.to_matrix().ok_or_else(|| {
                 JefscadError::InvalidInput("rotation axis must be non-zero".into())
             })?;
-            compile_node(child, xform * inner).map(|shared| (*shared).clone())
+            compile_node(child, xform * inner, operand).map(|shared| (*shared).clone())
         }
         NodeData::Boolean { op, children } => {
             let mut ctx = Context::new(Tolerance::default());
             let mut sets = Vec::with_capacity(children.len());
             for child in children {
-                let compiled = compile_node(child, Mat4::identity())?;
+                let compiled = compile_node(child, Mat4::identity(), true)?;
                 let map = ctx.import_context(&compiled.model);
                 sets.push(map.solid_set(compiled.set));
             }
@@ -954,8 +1026,17 @@ fn compile_node_uncached(id: usize, xform: Mat4) -> Result<CompiledNode> {
     Ok(compiled)
 }
 
+/// A path as a boolean's operand is built: each full-turn segment as two half turns.
+fn operand_path(data: PathData, operand: bool) -> PathData {
+    if operand {
+        data.with_full_turns_split()
+    } else {
+        data
+    }
+}
+
 fn compile(id: usize) -> Result<Arc<CompiledNode>> {
-    compile_node(id, Mat4::identity())
+    compile_node(id, Mat4::identity(), false)
 }
 
 // ---------------------------------------------------------------------------
@@ -1427,18 +1508,28 @@ impl PyNode {
                         )));
                     }
                     let diag = compiled.model.face_bbox(face_id).diagonal().max(1e-12);
-                    let loop_normal = loop_normal(&loops[0]).ok_or_else(|| {
-                        PyRuntimeError::new_err(format!(
-                            "cannot compute a normal for face {face_index}"
-                        ))
-                    })?;
-                    let center = face_center(&loops, loop_normal, diag).ok_or_else(|| {
-                        PyRuntimeError::new_err(format!(
-                            "cannot compute center for face {face_index}"
-                        ))
-                    })?;
-                    let normal = face_outward_normal(&compiled.model, face_id, center)
-                        .unwrap_or(loop_normal);
+                    // a loop enclosing less than 1e-9 of the face's diagonal squared
+                    // (a seamed band, below) has no plane to project into
+                    let planar = (newell_area(&loops[0]).length() > 1e-9 * diag * diag)
+                        .then(|| loop_normal(&loops[0]))
+                        .flatten()
+                        .and_then(|n| face_center(&loops, n, diag).map(|c| (c, n)));
+                    let (center, normal) = match planar {
+                        Some((center, loop_normal)) => (
+                            center,
+                            face_outward_normal(&compiled.model, face_id, center)
+                                .unwrap_or(loop_normal),
+                        ),
+                        // A face whose outer loop encloses no area in 3D (a seamed
+                        // band: a tube wall or a torus from a one-segment closed
+                        // path runs each rim and seam once each way) is described
+                        // from its own parameters.
+                        None => face_center_uv(&compiled.model, face_id).ok_or_else(|| {
+                            PyRuntimeError::new_err(format!(
+                                "cannot compute center for face {face_index}"
+                            ))
+                        })?,
+                    };
 
                     let face = compiled.model.face(face_id);
                     let surface = compiled.model.surface(face.surface);

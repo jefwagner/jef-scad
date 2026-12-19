@@ -3,6 +3,25 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-18 — G-8 and the mesher's causes
+
+Goal: `goal-2026-12-18-mesher-causes.md` ("jefscad's G-8 and the mesher's causes
+(order item 10b)"), an unsupervised run on `agent/2026-12-18-mesher-causes`
+(`notes/unsupervised-2026-12-18-mesher-causes.md`). Roadmap order item 10b.
+
+- **G-8 is closed: every clear overlap in the grid passes, 1956 of 1956** (the
+  beta's 100% bar). Its last cells and the crossing cylinders of different radii
+  had one cause: a face's mesh took a segment that belongs to two other faces' edge.
+  The mesher now knows every edge's segments first and routes a hole's bridge
+  around them through a new vertex; no constrained triangulation was needed.
+- Four more fixes: a sphere's pole meshes at large scales (a units mix-up in a
+  check); a torus cut by a plane just past a tangent plane marches through the
+  section's narrow neck; a shape made from one full-circle or full-ellipse path
+  segment can be cut by a boolean; `Node.faces()` describes such a shape's wall.
+- **Grid 7670 → 7673 of 8388**, no regression in either suite; other placements
+  79.6%. `pytest` 3586 passed (12 min 15 s), 54 new tests in
+  `tests/test_mesher_causes.py`; `pytest -m grid` 12 min 37 s.
+
 ## 2026-12-18 — STEP pcurves (G-5)
 
 Goal: `goal-2026-12-18-step-pcurves.md` ("jefscad's STEP pcurves (G-5)"), an

@@ -1,7 +1,11 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-18, after the run `agent/2026-12-18-step-pcurves`
+Last updated: 2026-12-18, after the run `agent/2026-12-18-mesher-causes`
+(order item 10b, done: G-8's last cause and five mesher and boolean causes fixed;
+the grid's clear overlaps pass 1956 of 1956, 100%:
+`notes/unsupervised-2026-12-18-mesher-causes.md`); before that the same day,
+after the run `agent/2026-12-18-step-pcurves`
 (order item 10a, G-5 done: every STEP edge carries its pcurves, OCP uses them,
 and all 24 G-5 cells pass; the grid's clear overlaps 1953 of 1956:
 `notes/unsupervised-2026-12-18-step-pcurves.md`); before that the same day,
@@ -142,11 +146,11 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-18, after the STEP pcurves run): clear overlaps in the matrix
-  1953 of 1956 pass (99.8%; the 3 left are G-8's), other placements 2783 of
-  3498 (79.6%; no gap cells are left), all cells 7670 of 8388 (91.4%); every
-  failure is pinned with what it waits on. The bars below are the beta's,
-  not yet met.
+  Today (2026-12-18, after the mesher-causes run): clear overlaps in the matrix
+  1956 of 1956 pass (100%, the beta's bar), other placements 2783 of 3498
+  (79.6%; no gap cells are left), all cells 7673 of 8388 (91.5%); every
+  failure is pinned with what it waits on (G-6 673, G-7 42). The other bars
+  below are the beta's, not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
     cubic).
@@ -282,9 +286,16 @@ release, above); items marked **[beta]** are needed for it.
 
 Order after 10a, set in control (2026-12-18):
 
-10b. **[beta: G-8]** **G-8's mesher causes:** its last cause, meshing crossing
-    cylinders of different radii, two-face slivers, a torus cut near a tangent
-    plane (3 clear cells).
+10b. **Done, 2026-12-18** (run `agent/2026-12-18-mesher-causes`; Completed) —
+    **[beta: G-8]** **G-8's mesher causes.** One cause behind G-8's last cells
+    and the crossing cylinders: a face's triangulation used a straight mesh
+    segment that a b-rep edge of two other faces owns (a hole's bridge now goes
+    through a Steiner vertex; those segments are never diagonals; no CDT
+    needed). Also: a pole's pcurve point judged in 3D units, the marcher through
+    a near-tangent plane's narrow neck, a boolean's one-segment closed path built
+    as half turns, `Node.faces()` of a wall swept from one closed segment. Grid
+    7670 → 7673, clear overlaps 1956 of 1956 (100%), no regression; 54 tests
+    at 3 scales (`tests/test_mesher_causes.py`).
 10c. **[beta: G-6]** **G-6, to the ≥95% gate on other placements** (decision 4).
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
@@ -295,10 +306,9 @@ Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
 grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
 release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
-regenerated 2026-12-18 after the STEP pcurves run): clear overlaps in the
-matrix pass 1953 of 1956; the 3 left are G-8's. The beta's 100% bar for clear
-overlaps needs G-8 (10b); the ≥95% gate on other placements needs G-6 (10c,
-79.6% today).
+regenerated 2026-12-18 after the mesher-causes run): clear overlaps in the
+matrix pass 1956 of 1956, the beta's 100% bar (10b); the ≥95% gate on other
+placements needs G-6 (10c, 79.6% today).
 
 After the beta, not ordered:
 
@@ -387,6 +397,21 @@ swallows bugs; the "open result" message is tested in Rust (state 1d). Fixed
   the beta (gap 3).
 
 ### STEP (track 6)
+
+Landed in the run `agent/2026-12-18-mesher-causes` (2026-12-18), with evidence
+(`notes/unsupervised-2026-12-18-mesher-causes.md`, `tests/test_mesher_causes.py`):
+
+- **G-8 closed (order item 10b):** the 3 clear cells mesh, so all 1956 clear
+  overlaps pass. The mesher knows every edge's sample segments before meshing
+  any face; a face never takes one as an ear-clip diagonal, and a hole's bridge
+  along one goes through a Steiner vertex at its uv midpoint
+  (`spec/meshing-export.md` §4.1). Five more causes: the mesher's pole test in
+  3D units (a sphere at 1e3); the marcher steps through a positive minimum of
+  the normals' cross product (a torus cut near a tangent plane, circular and
+  elliptic); a boolean's operand builds a full-turn segment as two half turns
+  (`spec/boolean-ops.md` §2; a primitive alone keeps its seamed face);
+  `Node.faces()` describes a wall swept from one closed segment. Grid 7670 →
+  7673; no regression.
 
 Landed in the run `agent/2026-12-18-step-pcurves` (2026-12-18), with evidence
 (`notes/unsupervised-2026-12-18-step-pcurves.md`, `tests/test_step_pcurves.py`):

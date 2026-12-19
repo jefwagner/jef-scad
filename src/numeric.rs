@@ -735,6 +735,17 @@ where
             {
                 break (candidate, candidate_cross);
             }
+            // The cross product grew over the step. At a singular crossing it
+            // fell to zero in between (the step jumped it): halve. Near a
+            // tangent plane it has a positive minimum instead, a sharp but
+            // regular turn of the section (a narrow neck): step through it.
+            // Halving there ended the branch as `Singular` short of the neck
+            // and joined two ends off the surfaces (backlog, 2026-12-18).
+            if min_cross_over_step(&surface_a, &surface_b, p, dir * trial_step, eps, tol)
+                .is_some_and(|m| m > singular_stop)
+            {
+                break (candidate, candidate_cross);
+            }
             trial_step *= 0.5;
             if trial_step <= min_step {
                 return Ok(BranchTrace {
@@ -818,6 +829,49 @@ fn apex_on_other(a: &Surface, b: &Surface, scale: f64) -> Option<Point3> {
 
 /// Relative distance within which a cone's apex counts as lying on the other surface.
 const APEX_ON_SURFACE_REL: f64 = 1e-9;
+
+/// The least `|n_a x n_b|` (unit normals) on the section between `p` and the
+/// corrected `p + step`, by a golden-section search over points of the step
+/// corrected onto both surfaces. `None` if a correction fails (a singular point
+/// is in reach).
+fn min_cross_over_step(
+    surface_a: &Surface,
+    surface_b: &Surface,
+    p: Point3,
+    step: Point3,
+    eps: f64,
+    tol: &Tolerance,
+) -> Option<f64> {
+    let cross_at = |lambda: f64| -> Option<f64> {
+        let mut q = p + step * lambda;
+        correct(surface_a, surface_b, &mut q, eps, tol).ok()?;
+        let (na, _) = closest_and_normal(surface_a, q)?;
+        let (nb, _) = closest_and_normal(surface_b, q)?;
+        Some(na.cross(nb).length())
+    };
+    let g = 0.5 * (5.0_f64.sqrt() - 1.0);
+    let (mut a, mut b) = (0.0_f64, 1.0_f64);
+    let mut c = b - g * (b - a);
+    let mut d = a + g * (b - a);
+    let (mut fc, mut fd) = (cross_at(c)?, cross_at(d)?);
+    // 0.618^48 < 1e-10 of the step
+    for _ in 0..48 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - g * (b - a);
+            fc = cross_at(c)?;
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + g * (b - a);
+            fd = cross_at(d)?;
+        }
+    }
+    Some(fc.min(fd))
+}
 
 fn correct(
     surface_a: &Surface,

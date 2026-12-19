@@ -113,7 +113,8 @@ are valid with exact volumes). What's here are the run's other findings.
       Was: `js.difference(js.sphere(1.0), js.cylinder(radius=0.4, height=h)
       .rotate_y(pi/2).translate(-h/2, 0.3, 0))` gave "boolean: cut pcurve
       leaves its face uv domain" for `h` = 100 and 1e4; `h` = 4 and 1e6 worked.
-- [ ] **Meshing crossing cylinders of different radii fails.**
+- [x] **Meshing crossing cylinders of different radii fails.** Fixed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): a half of the big cylinder, meshed before the bore, took a chord between its seams that is the bore's seam line; every edge's sample segments now count as used diagonals before any face is meshed. The reader gets mesh bounds again.
+      Was:
       `js.difference(cyl_z(1.0), cyl_x(0.6))` (radius 1 along z and 0.6 along
       x, both length 4 centred on the origin) compiles and exports to STEP, but
       `.mesh()` raises "mesh edge (145, 144) has more than two incident faces
@@ -153,8 +154,8 @@ From `agent/2026-12-18-step-pcurves` (`notes/unsupervised-2026-12-18-step-pcurve
 Found while building `tests/test_step_pcurves.py`'s parts; each was replaced
 there by a part that works, so none is pinned.
 
-- [ ] **A closed path of one full-turn segment, cut through its centre, fails
-      the boolean.** A torus revolved from one full-circle arc, less a half space
+- [x] **A closed path of one full-turn segment, cut through its centre, fails
+      the boolean.** Fixed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): such a segment makes a face that wraps its own seam, which the boolean can't cut across; a boolean's operand is built with it as two half turns (a primitive alone keeps its seamed face, as its STEP file needs). Was: A torus revolved from one full-circle arc, less a half space
       through its centre (or any centre): "open result: edge 26 has 1
       coedges". An extruded closed ellipse path of one `ellipse_arc_to` from 0
       to 2π, less a tilted half space through its centre: "boolean: cut pcurve
@@ -163,7 +164,7 @@ there by a part that works, so none is pinned.
       torus `Path2D().start_contour(0.85, 0).arc_to(0.6, 0, 0.25, 0, 2π)` revolved
       and the half space above the plane through the origin with normal
       (0.3, 0.2, 1).
-- [ ] **`Node.faces()` can't describe an extruded full circle's wall**:
+- [x] **`Node.faces()` can't describe an extruded full circle's wall** (fixed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): a face whose outer loop encloses no area in 3D is described from the surface at its uv centroid). Was:
       "cannot compute center for face 2" (a seamed extrusion wall, one
       full-circle `arc_to`). The solid compiles and exports; only the
       description fails.
@@ -189,7 +190,7 @@ From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-con
       stay the next STEP item. (2026-12-18: written since run
       `agent/2026-12-18-step-pcurves`; OCP keeps the written ones and reads the
       elliptic cone and torus cut by a plane 5e-10 and 1.4e-9 off.)
-- [ ] **A torus cut by a plane near one of its tangent planes**
+- [x] **A torus cut by a plane near one of its tangent planes** (fixed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): the marcher halved its step wherever the normals' cross product grew while approaching a low one, so it stopped as Singular at the neck's positive minimum; it now steps through a minimum above `singular_stop`. The offset sweep through the band passes at three scales, circular and elliptic)
       (found 2026-12-18, gap 4 run 2). A plane whose offset is within
       about a fifth of the minor radius of a tangent plane of the tube (the
       section has a narrow neck) fails "coedge pcurve is inconsistent with
@@ -271,7 +272,7 @@ From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-to
 From `agent/2026-12-17-gap1-extrusion`
 (`notes/unsupervised-2026-12-17-gap1-extrusion.md`).
 
-- [ ] **Two-face slivers don't mesh.** A wavy (cubic) extrusion minus a
+- [x] **Two-face slivers don't mesh.** Closed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): the sliver case passed at the run's base (an earlier run's mesher fixes), at three scales and y from 0.08 to 0.12; `sphere:ex-cubic:a-b:cross:rotate` failed only at a 1e3 scale, at a pole, where the mesher's same-point test compared a 3D distance with a uv-sized tolerance (now the face's 3D size). Was: A wavy (cubic) extrusion minus a
       half-size stadium crossing it 0.008 below the wavy wall's bump (tool
       centred at y = 0.1 in `test_gap1_extrusion.py`'s `crossing`) leaves a
       sliver solid of two faces, an arc-wall piece and a wavy-wall piece,
@@ -463,7 +464,7 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       or stacked on itself, whose walls lie on one surface, gives the named
       error "coincident walls with curved profiles are not implemented". Arc
       walls work.
-- [ ] **G-8. Doesn't mesh** (37 cells at step 1 of
+- [x] **G-8. Doesn't mesh** — closed 2026-12-18 (run `agent/2026-12-18-mesher-causes`, `notes/unsupervised-2026-12-18-mesher-causes.md`): all four causes fixed, no cell is pinned on it (37 cells at step 1 of
       `goal-2026-12-18-grid-mesh-check`, 2026-12-18: 6 clear, 31 other, 0 out;
       2 clear left). The grid's mesh check (`notes/grid-2026-12.md`, "How a
       cell is judged"): the result exports, OCP reads it back with the right
@@ -490,7 +491,7 @@ a regression test in `tests/test_grid_kernel_causes.py`.
          sections along its flat walls' bottom edges ended inside the cap and
          became inner loops running along one edge and back. They are dropped
          at reassembly (`test_a_prism_stood_on_a_cap_leaves_no_slit`).
-      4. **Open — "mesh edge has more than two incident faces"** (2 clear:
+      4. **Fixed 2026-12-18 — "mesh edge has more than two incident faces"**: a bridge along a segment another face owns now goes through a Steiner vertex at its uv midpoint (the neck split by a vertex), and other faces' boundary segments are never diagonals (`test_mesher_causes.py`). Was: (2 clear:
          `ex-line:rv-arc-on:b-a:cross:{none,rotate}`, and since gap 4 run 1
          the scaled one too, 3 in all; a sphere or ellipsoid minus the
          pentagon prism). The prism's corner line (wall ∩ cap) pierces the

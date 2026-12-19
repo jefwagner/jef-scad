@@ -113,9 +113,17 @@ A planar face is triangulated from its boundary loops:
 2. If there are holes, bridge each hole to the outer loop with a non-crossing
    cut: choose the hole’s rightmost vertex, cast a ray to the outer loop, pick the
    closest visible vertex, and duplicate the bridge endpoints to make one simple
-   polygon. Process holes in decreasing rightmost-x order.
+   polygon. Process holes in decreasing rightmost-x order. A bridge that would run
+   along a mesh segment another face owns (a b-rep edge's sample segment, or a
+   diagonal of a face meshed before) goes through a Steiner vertex at its uv
+   midpoint instead, a point of the surface there: the segment would otherwise
+   take a third triangle. Two piercing points of a straight edge, one on the outer
+   loop and one on a hole, made that bridge (G-8, 2026-12-18).
 3. Ear-clip the resulting simple polygon into triangles. Skip ears whose diagonal
-   crosses an edge or lies outside the polygon. On failure, return
+   crosses an edge or lies outside the polygon, and avoid a diagonal that is a
+   b-rep edge's sample segment (another face's side: a chord across a cylinder
+   half between two vertices of its seams can be a bore's seam line) or another
+   face's diagonal, whichever face is meshed first. On failure, return
    `Degenerate("ear clipping failed")`. A loop that visits one vertex twice (a
    figure eight, or a bridge's two ends) leaves, once the region between the visits
    is clipped, a spike: a vertex whose two neighbours are that one vertex, or two

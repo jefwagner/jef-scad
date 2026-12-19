@@ -216,6 +216,9 @@ struct MeshBuilder<'a> {
     /// Interior diagonals already used by a previous face. Reusing one would
     /// make the same mesh edge belong to two different faces' interiors.
     used_diagonals: std::collections::HashSet<(u32, u32)>,
+    /// Every edge's sample segments, `(min id, max id)`: mesh edges a b-rep edge
+    /// owns. A face's bridge or diagonal must not run along one that isn't its own.
+    boundary_segments: std::collections::HashSet<(u32, u32)>,
     /// UVs for vertices created by the standard curved-patch grid.
     curved_patch_uvs: HashMap<u32, Point2>,
     #[cfg(test)]
@@ -230,6 +233,7 @@ impl<'a> MeshBuilder<'a> {
             vertex_ids: HashMap::new(),
             edge_samples: HashMap::new(),
             used_diagonals: std::collections::HashSet::new(),
+            boundary_segments: std::collections::HashSet::new(),
             curved_patch_uvs: HashMap::new(),
             #[cfg(test)]
             diagnostics: Vec::new(),
@@ -373,6 +377,8 @@ impl<'a> MeshBuilder<'a> {
                 let (a, b) = (pair[0].1, pair[1].1);
                 if a != b {
                     self.dcel.mark_boundary_edge(a, b, class, Some(eid));
+                    self.boundary_segments
+                        .insert(if a < b { (a, b) } else { (b, a) });
                 }
             }
             self.edge_samples.insert(eid, samples);
@@ -426,7 +432,7 @@ impl<'a> MeshBuilder<'a> {
             Some(t) => t,
             None => {
                 normalize_face_domain(ctx, face_id, surface, &mut all_loops)?;
-                {
+                let (tris, steiners) = {
                     let dcel = &self.dcel;
                     // A chord across a sphere between two rims is the one place
                     // another face can pick the same pair of vertices.
@@ -435,10 +441,37 @@ impl<'a> MeshBuilder<'a> {
                     triangulate_with_holes(
                         &all_loops,
                         &mut self.used_diagonals,
+                        &self.boundary_segments,
                         &|id| dcel.vertex_position(id),
+                        &|uv| surface.eval(uv.u, uv.v),
                         avoid_chords,
                     )?
+                };
+                // the Steiner vertices of split bridges, made real: a point of the
+                // surface at its uv, which refinement and normals use as any other
+                let ids: Vec<u32> = steiners
+                    .iter()
+                    .map(|&uv| {
+                        let id = self.push_vertex(surface.eval(uv.u, uv.v));
+                        self.curved_patch_uvs.insert(id, uv);
+                        id
+                    })
+                    .collect();
+                let real = |id: u32| match steiner_index(id) {
+                    Some(k) => ids[k],
+                    None => id,
+                };
+                let tris: Vec<[u32; 3]> = tris
+                    .iter()
+                    .map(|t| [real(t[0]), real(t[1]), real(t[2])])
+                    .collect();
+                // ear clipping recorded its diagonals with the placeholders; the
+                // triangles below record the real ones
+                if !ids.is_empty() {
+                    self.used_diagonals
+                        .retain(|&(a, b)| steiner_index(a).is_none() && steiner_index(b).is_none());
                 }
+                tris
             }
         };
         if std::env::var("JEF_DEBUG_MESH").is_ok() {
@@ -1407,6 +1440,14 @@ fn validate_face_pcurves(
 ) -> Result<()> {
     let face = ctx.face(face_id);
     let tol = 1e-7 * scale.max(crate::tolerance::MIN_SCALE);
+    // The same-point test compares 3D points, so its tolerance is the face's 3D
+    // size, not its uv's: at a sphere's pole under a 1e3 scale the projection's
+    // 1.5e-8 rad of v is 7.5e-6 in 3D, which a uv-sized 6e-7 rejected.
+    let tol_3d = 1e-7
+        * ctx
+            .face_bbox(face_id)
+            .diagonal()
+            .max(crate::tolerance::MIN_SCALE);
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
         for &cid in &ctx.loop_(*lid).coedges {
             let coedge = ctx.coedge(cid);
@@ -1436,7 +1477,7 @@ fn validate_face_pcurves(
                 let same_point = surface
                     .eval(uv.u, uv.v)
                     .distance(surface.eval(projected.u, projected.v))
-                    <= tol;
+                    <= tol_3d;
                 if uv_error > tol && !same_point {
                     return topology(format!(
                         "face {face_id:?} pcurve disagrees with its 3D edge: {uv:?} vs {projected:?}"
@@ -1861,14 +1902,35 @@ enum BridgeMode {
     OuterOnly,
 }
 
+/// Placeholder mesh ids for Steiner vertices made while triangulating one face,
+/// counting down from `u32::MAX`; the caller makes them real vertices.
+const STEINER_BASE: u32 = u32::MAX;
+const MAX_STEINERS: u32 = 1 << 20;
+
+fn steiner_id(k: usize) -> u32 {
+    STEINER_BASE - k as u32
+}
+
+fn steiner_index(id: u32) -> Option<usize> {
+    (id > STEINER_BASE - MAX_STEINERS).then(|| (STEINER_BASE - id) as usize)
+}
+
+/// Triangulate a face's loops (the outer first) by bridging each hole into the
+/// outer polygon and ear clipping. Returns the triangles and the uv of each
+/// Steiner vertex they use (ids from `steiner_id`): a bridge that would run along
+/// a mesh segment another face owns (a b-rep edge's sample segment, or another
+/// face's diagonal) goes through a new vertex at its uv midpoint instead, so the
+/// segment never gains a third triangle (G-8, the hole's neck; 2026-12-18).
 fn triangulate_with_holes(
     loops: &[Vec<(Point2, u32)>],
     used_diagonals: &mut std::collections::HashSet<(u32, u32)>,
+    boundary_segments: &std::collections::HashSet<(u32, u32)>,
     position: &dyn Fn(u32) -> Point3,
+    surface_point: &dyn Fn(Point2) -> Point3,
     avoid_chords: bool,
-) -> Result<Vec<[u32; 3]>> {
+) -> Result<(Vec<[u32; 3]>, Vec<Point2>)> {
     if loops.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let outer_ids: std::collections::HashSet<u32> = loops[0].iter().map(|p| p.1).collect();
     let holes = loops[1..].to_vec();
@@ -1894,9 +1956,18 @@ fn triangulate_with_holes(
             BridgeMode::OuterOnly,
         ] {
             let mut poly = loops[0].clone();
+            let mut steiners: Vec<Point2> = Vec::new();
             let mut ok = true;
             for hole in &ordered {
-                match bridge_hole(&poly, hole, &outer_ids, mode, used_diagonals) {
+                match bridge_hole(
+                    &poly,
+                    hole,
+                    &outer_ids,
+                    mode,
+                    used_diagonals,
+                    boundary_segments,
+                    &mut steiners,
+                ) {
                     Ok(next) => poly = next,
                     Err(_) => {
                         ok = false;
@@ -1907,11 +1978,36 @@ fn triangulate_with_holes(
             if !ok {
                 continue;
             }
+            let steiner_uvs = steiners.clone();
+            let position_with = |id: u32| match steiner_index(id) {
+                Some(k) => surface_point(steiner_uvs[k]),
+                None => position(id),
+            };
+            // A diagonal along a b-rep edge's sample segment would give that
+            // segment a third triangle whichever face is meshed first (a chord
+            // across a cylinder half between two seam vertices is the bore's
+            // seam line: item (b), 2026-12-18), so it is avoided as a used one.
+            // The polygon's own sides are never diagonals.
             let mut attempt_used = used_diagonals.clone();
-            match ear_clip_avoiding_used(&poly, &mut attempt_used, position, avoid_chords) {
+            let own: std::collections::HashSet<(u32, u32)> = (0..poly.len())
+                .map(|i| {
+                    let (a, b) = (poly[i].1, poly[(i + 1) % poly.len()].1);
+                    if a < b { (a, b) } else { (b, a) }
+                })
+                .collect();
+            let borrowed: Vec<(u32, u32)> = boundary_segments
+                .iter()
+                .filter(|pair| !own.contains(pair) && !used_diagonals.contains(pair))
+                .copied()
+                .collect();
+            attempt_used.extend(borrowed.iter().copied());
+            match ear_clip_avoiding_used(&poly, &mut attempt_used, &position_with, avoid_chords) {
                 Ok(tris) => {
+                    for pair in &borrowed {
+                        attempt_used.remove(pair);
+                    }
                     *used_diagonals = attempt_used;
-                    return Ok(tris);
+                    return Ok((tris, steiners));
                 }
                 Err(e) => {
                     if std::env::var("JEF_DEBUG").is_ok() {
@@ -1956,6 +2052,8 @@ fn bridge_hole(
     outer_ids: &std::collections::HashSet<u32>,
     mode: BridgeMode,
     used_diagonals: &std::collections::HashSet<(u32, u32)>,
+    boundary_segments: &std::collections::HashSet<(u32, u32)>,
+    steiners: &mut Vec<Point2>,
 ) -> Result<Vec<(Point2, u32)>> {
     if hole.len() < 3 {
         return degenerate("hole has fewer than three vertices");
@@ -2020,10 +2118,24 @@ fn bridge_hole(
         None => return degenerate("no visible bridge from hole to outer loop"),
     };
     let rotated: Vec<(Point2, u32)> = hole[h..].iter().chain(hole[..h].iter()).copied().collect();
-    let mut out = Vec::with_capacity(poly.len() + rotated.len() + 2);
+    // A bridge along a segment another face owns (the hole's neck spanned by a
+    // b-rep edge of two other faces: G-8) goes through a Steiner vertex at its
+    // middle; the face then never has that segment as a triangle edge.
+    let kid = poly[k].1;
+    let pair = if hid < kid { (hid, kid) } else { (kid, hid) };
+    let split = (boundary_segments.contains(&pair) || used_diagonals.contains(&pair))
+        && steiners.len() < MAX_STEINERS as usize;
+    let mid = split.then(|| {
+        let uv = Point2::new(0.5 * (hp.u + poly[k].0.u), 0.5 * (hp.v + poly[k].0.v));
+        steiners.push(uv);
+        (uv, steiner_id(steiners.len() - 1))
+    });
+    let mut out = Vec::with_capacity(poly.len() + rotated.len() + 4);
     out.extend_from_slice(&poly[..=k]);
+    out.extend(mid);
     out.extend_from_slice(&rotated);
     out.push(hole[h]);
+    out.extend(mid);
     out.push(poly[k]);
     out.extend_from_slice(&poly[k + 1..]);
     Ok(out)
@@ -2848,6 +2960,135 @@ mod tests {
         ];
         let err = validate_domain_loops(&[bow_tie], FaceId(0), true).unwrap_err();
         assert!(format!("{err:?}").contains("self-intersecting"));
+    }
+
+    /// A square with a triangular hole whose bridge runs from the hole's corner 6 to
+    /// the outer vertex 8, and the same with segments owned by other faces.
+    type NeckResult = (
+        Vec<[u32; 3]>,
+        Vec<Point2>,
+        std::collections::HashSet<(u32, u32)>,
+    );
+
+    fn neck_case(owned: &[(u32, u32)]) -> NeckResult {
+        let outer = vec![
+            (Point2::new(0.0, 0.0), 0u32),
+            (Point2::new(4.0, 0.0), 1),
+            (Point2::new(4.0, 2.0), 8),
+            (Point2::new(4.0, 4.0), 2),
+            (Point2::new(0.0, 4.0), 3),
+        ];
+        // clockwise
+        let hole = vec![
+            (Point2::new(2.0, 1.0), 4u32),
+            (Point2::new(2.0, 3.0), 5),
+            (Point2::new(3.0, 2.0), 6),
+        ];
+        let uv: std::collections::HashMap<u32, Point2> = outer
+            .iter()
+            .chain(hole.iter())
+            .map(|&(p, id)| (id, p))
+            .collect();
+        let position = |id: u32| {
+            let p = uv[&id];
+            Point3::new(p.u, p.v, 0.0)
+        };
+        let surface_point = |p: Point2| Point3::new(p.u, p.v, 0.0);
+        let boundary: std::collections::HashSet<(u32, u32)> = owned.iter().copied().collect();
+        let mut used = std::collections::HashSet::new();
+        let (tris, steiners) = triangulate_with_holes(
+            &[outer, hole],
+            &mut used,
+            &boundary,
+            &position,
+            &surface_point,
+            false,
+        )
+        .unwrap();
+        (tris, steiners, used)
+    }
+
+    fn has_edge(tris: &[[u32; 3]], a: u32, b: u32) -> bool {
+        tris.iter().any(|t| t.contains(&a) && t.contains(&b))
+    }
+
+    #[test]
+    fn a_free_bridge_needs_no_steiner_vertex() {
+        let (tris, steiners, _) = neck_case(&[]);
+        assert!(steiners.is_empty());
+        // the square less the hole: 5 + 3 vertices, one hole, 5 + 3 + 2 * 1 - 2 = 8
+        assert_eq!(tris.len(), 8);
+    }
+
+    #[test]
+    fn a_bridge_along_another_faces_segment_goes_through_a_steiner_vertex() {
+        // G-8: the segment from the hole to the outer loop is a b-rep edge's sample
+        // segment, two other faces' side already
+        let (tris, steiners, used) = neck_case(&[(6, 8)]);
+        assert_eq!(steiners, vec![Point2::new(3.5, 2.0)]);
+        assert!(!has_edge(&tris, 6, 8), "{tris:?}");
+        let s = steiner_id(0);
+        assert!(has_edge(&tris, 6, s) && has_edge(&tris, s, 8), "{tris:?}");
+        // the borrowed segment is not left in the used set
+        assert!(!used.contains(&(6, 8)));
+        // the triangles cover the square less the hole: 16 - 1
+        let area: f64 = tris
+            .iter()
+            .map(|t| {
+                let p = |id: u32| match steiner_index(id) {
+                    Some(k) => steiners[k],
+                    None => [
+                        (0, 0.0, 0.0),
+                        (1, 4.0, 0.0),
+                        (8, 4.0, 2.0),
+                        (2, 4.0, 4.0),
+                        (3, 0.0, 4.0),
+                        (4, 2.0, 1.0),
+                        (5, 2.0, 3.0),
+                        (6, 3.0, 2.0),
+                    ]
+                    .iter()
+                    .find(|e| e.0 == id)
+                    .map(|e| Point2::new(e.1, e.2))
+                    .unwrap(),
+                };
+                let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                0.5 * ((b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v))
+            })
+            .sum();
+        assert!((area - 15.0).abs() < 1e-12, "{area}");
+    }
+
+    #[test]
+    fn a_diagonal_along_another_faces_segment_is_avoided() {
+        // item (b): a chord between two of the face's boundary vertices that is a
+        // b-rep edge of other faces; the square has two diagonals, one is owned
+        let square = vec![
+            (Point2::new(0.0, 0.0), 0u32),
+            (Point2::new(1.0, 0.0), 1),
+            (Point2::new(1.0, 1.0), 2),
+            (Point2::new(0.0, 1.0), 3),
+        ];
+        let position = |id: u32| {
+            let p = square[id as usize].0;
+            Point3::new(p.u, p.v, 0.0)
+        };
+        let surface_point = |p: Point2| Point3::new(p.u, p.v, 0.0);
+        for owned in [(0u32, 2u32), (1, 3)] {
+            let boundary: std::collections::HashSet<(u32, u32)> = [owned].into_iter().collect();
+            let mut used = std::collections::HashSet::new();
+            let (tris, _) = triangulate_with_holes(
+                std::slice::from_ref(&square),
+                &mut used,
+                &boundary,
+                &position,
+                &surface_point,
+                false,
+            )
+            .unwrap();
+            assert_eq!(tris.len(), 2);
+            assert!(!has_edge(&tris, owned.0, owned.1), "{owned:?}: {tris:?}");
+        }
     }
 
     #[test]
