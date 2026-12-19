@@ -645,6 +645,11 @@ fn loop_normal(points: &[Point3]) -> Option<Point3> {
     if points.len() < 3 {
         return None;
     }
+    newell_area(points).normalize()
+}
+
+/// Twice the vector area of a (possibly sampled) polygon loop (Newell).
+fn newell_area(points: &[Point3]) -> Point3 {
     let mut normal = Point3::ZERO;
     for i in 0..points.len() {
         let a = points[i];
@@ -653,7 +658,7 @@ fn loop_normal(points: &[Point3]) -> Option<Point3> {
         normal.y += (a.z - b.z) * (a.x + b.x);
         normal.z += (a.x - b.x) * (a.y + b.y);
     }
-    normal.normalize()
+    normal
 }
 
 /// Area centroid of the outer loop, projected into the face plane.
@@ -687,6 +692,61 @@ fn face_center(loops: &[Vec<Point3>], normal: Point3, diag: f64) -> Option<Point
         return None;
     }
     Some(origin + u * (cx / (3.0 * area2)) + v * (cy / (3.0 * area2)))
+}
+
+/// A face's centre and outward normal from its parameters: the surface at the
+/// area centroid in uv of the outer loop's pcurves (their mean, if that area is
+/// zero too).
+fn face_center_uv(ctx: &Context, face_id: crate::brep::FaceId) -> Option<(Point3, Point3)> {
+    let face = ctx.face(face_id);
+    let mut uvs: Vec<crate::linalg::Point2> = Vec::new();
+    for &cid in &ctx.loop_(face.outer).coedges {
+        let coedge = ctx.coedge(cid);
+        let edge = ctx.edge(coedge.edge);
+        let pcurve = ctx.curve2(coedge.pcurve);
+        let (t0, t1) = match coedge.orientation {
+            crate::brep::Orientation::Forward => (edge.t0, edge.t1),
+            crate::brep::Orientation::Reverse => (edge.t1, edge.t0),
+        };
+        for k in 0..16 {
+            uvs.push(pcurve.eval(t0 + (t1 - t0) * k as f64 / 16.0));
+        }
+    }
+    if uvs.is_empty() {
+        return None;
+    }
+    let (mut area2, mut cu, mut cv) = (0.0, 0.0, 0.0);
+    let o = uvs[0];
+    for i in 0..uvs.len() {
+        let (a, b) = (uvs[i] - o, uvs[(i + 1) % uvs.len()] - o);
+        let cross = a.u * b.v - b.u * a.v;
+        area2 += cross;
+        cu += (a.u + b.u) * cross;
+        cv += (a.v + b.v) * cross;
+    }
+    let (mut lo, mut hi) = (uvs[0], uvs[0]);
+    for p in &uvs {
+        lo = crate::linalg::Point2::new(lo.u.min(p.u), lo.v.min(p.v));
+        hi = crate::linalg::Point2::new(hi.u.max(p.u), hi.v.max(p.v));
+    }
+    let extent = (hi.u - lo.u) * (hi.v - lo.v);
+    let uv = if area2.abs() > 1e-12 * extent && extent > 0.0 {
+        crate::linalg::Point2::new(o.u + cu / (3.0 * area2), o.v + cv / (3.0 * area2))
+    } else {
+        let n = uvs.len() as f64;
+        crate::linalg::Point2::new(
+            uvs.iter().map(|p| p.u).sum::<f64>() / n,
+            uvs.iter().map(|p| p.v).sum::<f64>() / n,
+        )
+    };
+    let surface = ctx.surface(face.surface);
+    let center = surface.eval(uv.u, uv.v);
+    let mut normal = surface.normal(uv.u, uv.v)?;
+    if matches!(face.sense, crate::brep::FaceSense::AntiAligned) {
+        normal = -normal;
+    }
+    (center.x.is_finite() && center.y.is_finite() && center.z.is_finite())
+        .then_some((center, normal))
 }
 
 fn face_outward_normal(
@@ -1448,18 +1508,28 @@ impl PyNode {
                         )));
                     }
                     let diag = compiled.model.face_bbox(face_id).diagonal().max(1e-12);
-                    let loop_normal = loop_normal(&loops[0]).ok_or_else(|| {
-                        PyRuntimeError::new_err(format!(
-                            "cannot compute a normal for face {face_index}"
-                        ))
-                    })?;
-                    let center = face_center(&loops, loop_normal, diag).ok_or_else(|| {
-                        PyRuntimeError::new_err(format!(
-                            "cannot compute center for face {face_index}"
-                        ))
-                    })?;
-                    let normal = face_outward_normal(&compiled.model, face_id, center)
-                        .unwrap_or(loop_normal);
+                    // a loop enclosing less than 1e-9 of the face's diagonal squared
+                    // (a seamed band, below) has no plane to project into
+                    let planar = (newell_area(&loops[0]).length() > 1e-9 * diag * diag)
+                        .then(|| loop_normal(&loops[0]))
+                        .flatten()
+                        .and_then(|n| face_center(&loops, n, diag).map(|c| (c, n)));
+                    let (center, normal) = match planar {
+                        Some((center, loop_normal)) => (
+                            center,
+                            face_outward_normal(&compiled.model, face_id, center)
+                                .unwrap_or(loop_normal),
+                        ),
+                        // A face whose outer loop encloses no area in 3D (a seamed
+                        // band: a tube wall or a torus from a one-segment closed
+                        // path runs each rim and seam once each way) is described
+                        // from its own parameters.
+                        None => face_center_uv(&compiled.model, face_id).ok_or_else(|| {
+                            PyRuntimeError::new_err(format!(
+                                "cannot compute center for face {face_index}"
+                            ))
+                        })?,
+                    };
 
                     let face = compiled.model.face(face_id);
                     let surface = compiled.model.surface(face.surface);

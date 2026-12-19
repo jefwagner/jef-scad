@@ -202,3 +202,51 @@ def test_a_one_segment_closed_path_cut_through_its_centre(build, s, tmp_path):
     # both solids are symmetric through the origin: a plane through it halves them
     check(js.difference(shape, box), 1, 0.5 * v, s, tmp_path)
     check(js.intersection(shape, box), 1, 0.5 * v, s, tmp_path)
+
+
+# ------------------------------------------------------------------ (f) Node.faces()
+
+# A face whose outer loop encloses no area in 3D, a wall swept from one closed segment
+# (its loop runs each rim and the seam once each way), had no centre: it is described from
+# its parameters, a point of the wall with the wall's outward normal. A revolve's face
+# from one closed segment (a torus band) already had one, its loops' area centroid, as
+# every curved face's.
+
+
+def one_segment_wall(kind):
+    if kind == "circle":
+        p = js.Path2D().start_contour(0.5, 0.0).arc_to(0.0, 0.0, 0.5, 0.0, 2 * PI).close().finish()
+        return js.extrude(p, 1.2), PI * 0.25 * 1.2
+    p = js.Path2D().start_contour(0.9, 0.0).ellipse_arc_to(0, 0, 0.9, 0.5, 0.0, 0, 2 * PI).close().finish()
+    return js.extrude(p, 1.2), PI * 0.9 * 0.5 * 1.2
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("kind", ["circle", "ellipse"])
+def test_faces_describes_a_wall_swept_from_one_closed_segment(kind, s, tmp_path):
+    shape, v = one_segment_wall(kind)
+    shape = scaled(shape, s)
+    faces = shape.faces()
+    assert sorted(f["surface"] for f in faces) == ["extrusion", "plane", "plane"]
+    for f in faces:
+        c, n = f["center"], f["normal"]
+        assert all(math.isfinite(x) for x in c + n)
+        assert math.hypot(*n) == pytest.approx(1.0)
+        if f["surface"] == "extrusion":
+            # on the wall, halfway up, its normal pointing away from the axis
+            assert c[2] == pytest.approx(0.6 * s)
+            assert n[2] == pytest.approx(0.0, abs=1e-12)
+            assert c[0] * n[0] + c[1] * n[1] > 0.0, f
+    check(shape, 1, v, s, tmp_path)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_faces_describes_a_revolve_of_one_closed_segment(s, tmp_path):
+    shape, v = one_arc_torus()
+    shape = scaled(shape, s)
+    faces = shape.faces()
+    assert [f["surface"] for f in faces] == ["torus", "torus"]
+    for f in faces:
+        assert all(math.isfinite(x) for x in f["center"] + f["normal"])
+        assert math.hypot(*f["normal"]) == pytest.approx(1.0)
+    check(shape, 1, v, s, tmp_path)
