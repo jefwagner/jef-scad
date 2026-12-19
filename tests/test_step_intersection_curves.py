@@ -183,9 +183,14 @@ def test_numeric_edges_export_as_intersection_curves(name, s, tmp_path):
         spline = step.get(ic.args[1])
         assert "B_SPLINE_CURVE_WITH_KNOTS" in spline.types()
         assert len(spline.args[2]) <= 1000
-    # no kernel_bounds: they come from a mesh, and meshing crossing-cylinders-difference
-    # fails in the kernel ("mesh edge ... has more than two incident faces", backlog.md)
-    problems = check(step, kernel_faces=node.faces(), kernel_solids=node.num_solids())
+    # the bounds come from a mesh: every part meshes (crossing-cylinders-difference since
+    # the mesher-causes run, item (b))
+    problems = check(
+        step,
+        kernel_faces=node.faces(),
+        kernel_solids=node.num_solids(),
+        kernel_bounds=node.mesh().bounds(),
+    )
     assert problems == []
 
     # OCP: one valid solid of the oracle's volume

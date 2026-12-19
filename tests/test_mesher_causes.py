@@ -54,6 +54,55 @@ def ocp_of(node, s, tmp_path, name):
     return vol / s**3
 
 
+# ------------------------------------------------------------------ (a) a hole's neck
+
+# G-8's last cells: the pentagon prism's corner line pierces the sphere twice, and the
+# straight edge between the two points is one mesh segment, of the prism's cap and wall.
+# The sphere's face has one point on its outer loop and the other on a hole, and bridged
+# the hole along that segment: a third triangle on it. The bridge now goes through a
+# vertex at its middle when another face owns the segment.
+
+
+def g8_pair(tname):
+    a, b = G.SHAPES["ex-line"], G.SHAPES["rv-arc-on"]
+    move, factor = G.TRANSFORMS[tname]
+    na = move(a.build())
+    nb = move(G.place(a, b, "cross", b.build()))
+    return na, nb, b.volume * factor
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("tname", ["none", "rotate", "scale"])
+def test_a_bridge_along_another_faces_segment_is_split(tname, s, tmp_path):
+    prism, sphere, v_sphere = g8_pair(tname)
+    prism, sphere = scaled(prism, s), scaled(sphere, s)
+    inter = ocp_of(js.intersection(sphere, prism), s, tmp_path, "i")
+    # inclusion-exclusion against the sphere's closed form
+    check(js.difference(sphere, prism), 1, v_sphere - inter, s, tmp_path)
+    v_prism = ocp_of(prism, s, tmp_path, "p")
+    check(js.union(sphere, prism), 1, v_sphere + v_prism - inter, s, tmp_path)
+
+
+# ------------------------------------------------------------------ (b) crossing cylinders
+
+
+def cyl_z(r, h=4.0):
+    return js.cylinder(radius=r, height=h).translate(0, 0, -h / 2)
+
+
+def cyl_x(r, h=4.0):
+    return js.cylinder(radius=r, height=h).rotate_y(PI / 2).translate(-h / 2, 0, 0)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_crossing_cylinders_of_different_radii(s, tmp_path):
+    big, small = scaled(cyl_z(1.0), s), scaled(cyl_x(0.6), s)
+    inter = ocp_of(js.intersection(big, small), s, tmp_path, "i")
+    v_big, v_small = PI * 1.0 * 4.0, PI * 0.36 * 4.0
+    check(js.difference(big, small), 1, v_big - inter, s, tmp_path)
+    check(js.union(big, small), 1, v_big + v_small - inter, s, tmp_path)
+
+
 # ------------------------------------------------------------------ (c) a pole's pcurve
 
 

@@ -549,3 +549,19 @@ Keep this file current if the spec changes before the run.
   - *Fit target* `F` for an exact edge's fitted pcurve: OCP keeps a written pcurve only when
     accurate (coarse fits of 9 to 40 samples were partly rebuilt, `notes/pcurves-probe.md`).
   Spec: `meshing-export.md` §6.4, "Pcurves".
+- **A mesh segment belongs to the faces of its b-rep edge (2026-12-18, goal
+  mesher-causes, step 1).** Decided in control (goal 2026-12-18 mesher causes,
+  decisions 2–3): root causes, local fixes first, a constrained Delaunay triangulation
+  only if they failed twice. G-8's last cells and the crossing cylinders of different
+  radii were one cause: a face's triangulation used, as a hole's bridge or an ear's
+  diagonal, a straight mesh segment that a b-rep edge of two other faces owns, so the
+  segment had three triangles. The face's own loops can't show it (the segment joins two
+  of its boundary vertices). Chosen here:
+  - *Every edge's sample segments are known before any face is meshed* and count as used
+    diagonals for every face: the order the faces are meshed in no longer matters.
+  - *A bridge that would be such a segment goes through a Steiner vertex* at its uv
+    midpoint (decision 3's first local fix, a vertex in the neck): bridging elsewhere
+    moved the bridge and ear clipping then stalled in the narrow neck (the mesh-check run).
+    The vertex is a point of the surface, refined and given normals as any other.
+  - *No CDT*: the local fixes passed at the first attempt.
+  Spec: `meshing-export.md` §4.1.
