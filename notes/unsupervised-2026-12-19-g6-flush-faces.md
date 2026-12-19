@@ -184,8 +184,9 @@ Limits:
 
 The run made its checkout `worktree/agent-2026-12-19-g6-flush-faces` and the scratch
 directory `worktree/g6-run` (scripts, results, logs), both under the gitignored
-`worktree/`. Both are deleted at the close; the PR record below says so in the past
-tense.
+`worktree/`. The scratch directory was deleted after the PR opened. The checkout is
+removed with `git worktree remove` right after this record is pushed and jef is
+notified (it holds this commit until then); the branch stays, pushed.
 
 ## For the catalog
 
@@ -232,3 +233,9 @@ tense.
   rims", the partial rim weld, same-Bézier walls).
 - **The wiki** wasn't consulted for this run. Nothing in it was checked against
   `spec/` or the code.
+
+## PR
+
+Opened by the run with `gh pr create`, into `dev`: https://github.com/jefwagner/jefscad/pull/32
+(title "G-6 to the gate: other placements 99.9% (3493/3498), G-7 closed"; body: this
+summary's opening and Results, with a link here). Not merged.
