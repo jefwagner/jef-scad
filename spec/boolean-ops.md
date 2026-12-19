@@ -622,7 +622,12 @@ The §7.1 table is then applied as rules on candidate regions of the split faces
 
 An `Equal` touching union first **welds** the two solids' rim edges: vertices
 are merged and the other solid's wall coedges are re-pointed to the first
-solid's edges, with traces recomputed in the edge's own parameter. Faces on the
+solid's edges, with traces recomputed in the edge's own parameter. A `BInA` or
+`AInB` touching union welds the rim pieces the two faces share and leaves the rest
+(2026-12-19): a tube stacked on a cylinder of its outer radius loses the contact
+annulus from both faces, and the outer rim, one circle, is then one edge between the
+two walls; the tube's inner rim stays its own, between its wall and what is left of
+the cylinder's top. Faces on the
 *same quadric* (cylinder: same axis line and radius; sphere: same centre and
 radius; cone: same apex, axis and half-angle) have no transversal intersection
 and no SSI cut; because the other operand's caps cut both faces along each

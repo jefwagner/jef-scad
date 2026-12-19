@@ -10,12 +10,6 @@
 [xfail]
 
 # ---- backlog G-6 (flush or stacked faces with curved outlines): 673 cells
-"cylinder:rv-angled:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"cylinder:rv-angled:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"cylinder:rv-angled:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"cylinder:rv-par:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"cylinder:rv-par:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"cylinder:rv-par:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 "ex-quad:ex-cubic:a-b:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 "ex-quad:ex-cubic:a-b:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: boolean: cut pcurve leaves its face uv domain"
 "ex-quad:ex-cubic:a-b:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
@@ -29,23 +23,11 @@
 "rv-angled:rv-angled:b-a:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-angled:rv-angled:intersection:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-angled:rv-angled:union:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-angled:rv-angled:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-angled:rv-angled:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-angled:rv-angled:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 "rv-arc-off:rv-arc-off:union:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-angled:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-angled:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-angled:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 "rv-par:rv-par:a-b:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-par:rv-par:b-a:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-par:rv-par:intersection:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-par:rv-par:union:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-COCY: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-perp:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-perp:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-par:rv-perp:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CY-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-perp:rv-angled:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-perp:rv-angled:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"rv-perp:rv-angled:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CY, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 
 # ---- backlog G-7 (coincident quadratic or cubic walls): 42 cells
 "ex-cubic:ex-cubic:a-b:same:none" = "backlog G-7 (coincident quadratic or cubic walls): S-EX-EX, X-IDEM: ValueError: boolean: coincident walls with curved profiles are not implemented"

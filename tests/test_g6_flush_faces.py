@@ -103,3 +103,35 @@ def test_a_bezier_extrusion_stacked_on_a_prism(op, bezier, s, tmp_path):
         check(node, 0, 0.0, s, tmp_path)
     else:
         check(node, 1, expected(op, a.volume, b.volume, 0.0), s, tmp_path)
+
+
+# ------------------------------------- cause 3: a ring stacked on a disc of its radius
+
+# A tube stacked on a cylinder of its outer radius: the union removes the contact
+# annulus from both faces, and the two outer rims, one circle, were separate edges with
+# one coedge each ("open result"). The touching union now welds the rim pieces the two
+# faces share when one outline is inside the other, as it did for equal outlines.
+
+
+def tube(r_in, r_out, h):
+    p = (
+        js.Path2D()
+        .start_contour(r_in, 0.0)
+        .line_to(r_out, 0.0)
+        .line_to(r_out, h)
+        .line_to(r_in, h)
+        .close()
+        .finish()
+    )
+    return js.revolve(p)
+
+
+@pytest.mark.parametrize("op", ["union", "difference"])
+@pytest.mark.parametrize("s", SCALES)
+def test_a_tube_stacked_on_a_cylinder_welds_the_outer_rim(op, s, tmp_path):
+    a = js.cylinder(radius=R, height=H)
+    b = tube(0.25, R, H).translate(0.0, 0.0, H)
+    va = PI * R * R * H
+    vb = PI * (R * R - 0.25**2) * H
+    node = OPS[op](scaled(a, s), scaled(b, s))
+    check(node, 1, expected(op, va, vb, 0.0), s, tmp_path)

@@ -604,3 +604,13 @@ Keep this file current if the spec changes before the run.
   gives Bézier rims an exact Bézier pcurve. Not taken: fixing the bisection's end on the
   rim, which would keep a second, sampled-ended curve on top of the rim edge.
   Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".
+- **A touching union welds the rims two coplanar faces share (2026-12-19, goal
+  g6-flush-faces, step 2, cause 3).** A ring stacked on a disc of its outer radius (18
+  union cells: tubes and frustums on cylinders, tubes and pucks) had its contact removed
+  from both faces by the `BInA` rule, and the outer rims, two edges on one circle, kept
+  one coedge each. `weld_equal_rims` welded only `Equal` outlines, and failed on any rim
+  piece without a partner. Chosen here: for `BInA` and `AInB` touching unions it welds
+  the pieces that have a partner (both ends and the middle within the snap) and leaves the
+  rest; `Equal` stays strict. The pieces match because cause 1 splits both rims at the
+  same points.
+  Spec: `boolean-ops.md` §7.6.

@@ -775,15 +775,15 @@ fn boolean_core(
             // (a peg's cap flush in the mouth of its hole): both stay, and their
             // coincident rims become one edge between them.
             if rim_lies_on(&ctx, fb, fa, snap) {
-                weld_equal_rims(&mut ctx, fa, fb, snap, true)?;
+                weld_equal_rims(&mut ctx, fa, fb, snap, true, false)?;
             } else {
-                weld_equal_rims(&mut ctx, fb, fa, snap, true)?;
+                weld_equal_rims(&mut ctx, fb, fa, snap, true, false)?;
             }
         } else if let Some((rule, skip, weld)) =
             curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
         {
-            if weld {
-                weld_equal_rims(&mut ctx, fa, fb, snap, false)?;
+            if let Some(partial) = weld {
+                weld_equal_rims(&mut ctx, fa, fb, snap, false, partial)?;
             }
             overlap_rules.push(rule);
             skipped.extend(skip);
@@ -7443,11 +7443,16 @@ fn footprint_relation(ctx: &Context, fa: FaceId, fb: FaceId) -> Footprints {
     }
 }
 
+/// A curved pair's rule, the faces it skips, and whether the touching union welds the
+/// two faces' rims (`Some(partial)`: `partial` welds only the pieces both have).
+type CurvedOverlap = (OverlapRule, Vec<FaceId>, Option<bool>);
+
 /// The rule for a coplanar pair with a curved outline in a union, an
 /// intersection, or an anti-aligned difference (§7.1). `Ok(None)` means the pair
 /// only touches. Returns the faces to drop whole alongside the rule, and whether
-/// the two outlines are the same curves (their rim edges must then be welded so
-/// the operands share them).
+/// the rims must be welded so the operands share them: all of them for the same
+/// outlines, the coincident pieces when one outline is inside the other (a touching
+/// union).
 fn curved_overlap_rule(
     ctx: &Context,
     fa: FaceId,
@@ -7455,7 +7460,7 @@ fn curved_overlap_rule(
     aligned: bool,
     op: BoolOp,
     both_split: bool,
-) -> Result<Option<(OverlapRule, Vec<FaceId>, bool)>> {
+) -> Result<Option<CurvedOverlap>> {
     use OverlapAction::{Drop, Keep};
     let rel = footprint_relation(ctx, fa, fb);
     if rel == Footprints::Touch {
@@ -7499,7 +7504,16 @@ fn curved_overlap_rule(
             // The flush-tool rule handles this one.
             (BoolOp::Difference, true) => return Ok(None),
         };
-    let weld = rel == Footprints::Equal && op == BoolOp::Union && !aligned;
+    // A touching union fuses the two faces' rims where they coincide: all of them for
+    // equal outlines, and the coincident pieces (a ring stacked on a disc of its outer
+    // radius) when one outline is inside the other.
+    let weld = (op == BoolOp::Union && !aligned)
+        .then_some(rel)
+        .and_then(|rel| match rel {
+            Footprints::Equal => Some(false),
+            Footprints::BInA | Footprints::AInB => Some(true),
+            _ => None,
+        });
     Ok(Some((OverlapRule { fa, fb, a, b }, skip, weld)))
 }
 
@@ -7654,6 +7668,7 @@ fn weld_equal_rims(
     fb: FaceId,
     snap: f64,
     keep_b: bool,
+    partial: bool,
 ) -> Result<()> {
     let rim = |ctx: &Context, f: FaceId| -> Vec<EdgeId> {
         let face = ctx.face(f);
@@ -7687,6 +7702,11 @@ fn weld_equal_rims(
                 <= snap
         });
         let Some(ea) = found else {
+            // `partial`: only the rim pieces both faces have are welded (the inner rim
+            // of a ring stacked on a disc stays the ring's).
+            if partial {
+                continue;
+            }
             return cannot();
         };
         if ea == eb {
