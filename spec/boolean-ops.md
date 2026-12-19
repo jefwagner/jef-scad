@@ -659,7 +659,11 @@ an exact pcurve in the plane's uv — the image of an arc, an ellipse, a line, o
 quadratic or cubic Bézier (the Bézier of its control points' images, the plane's uv being
 affine, at the edge's own parameter). A Bézier wall's plane section is otherwise clipped
 by bisection against both faces; along the wall's own rim no point is strictly inside
-both, and the clip ended outside the plane face.
+both, and the clip ended outside the plane face. Likewise a plane's exact section of an
+elliptic wall that is a rim of the plane face itself (two mapped tubes on one wall: A's
+top crosses B's inner wall along A's inner rim) is that rim's edges, attached to the wall
+where they run through it; clipped against the plane face, whose boundary is the same
+ellipse, it flickered in and out along the boundary's chords.
 
 ### 7.2 Dice flush case
 

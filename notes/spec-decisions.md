@@ -625,3 +625,16 @@ Keep this file current if the spec changes before the run.
   overlap test made two cubes touching along an edge share a vertex
   (`test_curve_and_point_contact`): solids kept separate keep their own vertices (§7.4).
   Spec: `boolean-ops.md` §3.3.
+- **A section that is the plane face's own rim is that rim (2026-12-19, goal
+  g6-flush-faces, step 2, cause 5, partly).** Mapped revolves moved up their axis
+  (`equal-radii:scale`): the walls are elliptic extrusions on one surface, and a plane
+  face of A crosses B's wall along A's own rim. `plane_ellipse_clipped_cuts` clipped the
+  exact ellipse against the plane face, whose boundary is that ellipse, and got 16 pieces
+  whose ends missed the other operand's. Chosen here: for an elliptic-extrusion wall, a
+  section with rim edges on the plane face takes those edges, as the existing branch
+  for an empty clip did. Fixes the tubes (4 cells). Left (5 cells, stall rule): the
+  stepped revolve and `rv-angled`, where B's mapped wall halves report a uv range of a
+  whole turn and the other half's rim tests on their boundary (requiring the rim's
+  middle strictly inside was tried and didn't fix them), and the `rv-arc-off` union,
+  whose tube wall meets the half torus with no cap. See `backlog.md`.
+  Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".

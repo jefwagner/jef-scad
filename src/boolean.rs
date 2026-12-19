@@ -3994,7 +3994,18 @@ fn plane_ellipse_clipped_cuts(
     let tol = ctx.tolerance;
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_curved = *ctx.surface(ctx.face(fc).surface);
-    let intervals = clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol);
+    // The section is a rim of the plane face itself (a mapped tube's inner rim, where the
+    // other tube's wall on the same surface crosses the plane): it exists as edges.
+    // Clipping it would test the conic against the face's boundary, which is the conic
+    // itself, and the clip flickers in and out along the boundary's chords: pieces that
+    // end off each other.
+    let on_own_rim = matches!(surf_curved, Surface::Extrusion(_))
+        && !rim_edges_on_ellipse(ctx, fp, ellipse, snap).is_empty();
+    let intervals = if on_own_rim {
+        Vec::new()
+    } else {
+        clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol)
+    };
     if intervals.is_empty() && matches!(surf_curved, Surface::Extrusion(_)) {
         // The section may be exactly the rim of the plane's own face (a tool's cap
         // on the wall it was cut through): then it is that existing edge, and the

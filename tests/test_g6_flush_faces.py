@@ -52,6 +52,10 @@ OPS = {
 }
 
 
+def scaled_op(op, a, b, s):
+    return OPS[op](scaled(a, s), scaled(b, s))
+
+
 def expected(op, va, vb, common):
     return {"union": va + vb - common, "intersection": common, "difference": va - common}[op]
 
@@ -156,3 +160,24 @@ def test_a_pillow_stacked_on_a_wavy_square_shares_its_corners(op, s, tmp_path):
         check(node, 0, 0.0, s, tmp_path)
     else:
         check(node, 1, expected(op, a.volume, b.volume, 0.0), s, tmp_path)
+
+
+# ------------------------------------ cause 5: mapped tubes on one elliptic wall
+
+# Two tubes scaled by (1, 1.3, 0.7), B moved up the axis: their walls are elliptic
+# extrusions on one surface, and A's top crosses B's inner wall along A's own inner rim.
+# The plane section was clipped against A's top, whose boundary is that same ellipse, and
+# came out as 16 pieces whose ends missed the other operand's ("open result"). A section
+# that is a rim of the plane face itself is now that rim's edges.
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("s", SCALES)
+def test_mapped_tubes_on_one_wall_take_the_rim_as_the_section(op, s, tmp_path):
+    t = tube(0.25, R, H).translate(0.0, 0.0, -0.5 * H)
+    a = t.scale(1.0, 1.3, 0.7)
+    b = t.translate(0.0, 0.0, 0.3).scale(1.0, 1.3, 0.7)
+    det = 1.3 * 0.7
+    v = PI * (R * R - 0.25**2) * H * det
+    common = PI * (R * R - 0.25**2) * (H - 0.3) * det
+    check(scaled_op(op, a, b, s), 1, expected(op, v, v, common), s, tmp_path)
