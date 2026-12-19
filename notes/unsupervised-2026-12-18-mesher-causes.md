@@ -48,7 +48,7 @@ reverted.
   `tests/grid_xfail.toml`, and `test_step_intersection_curves.py` now gives the reader
   mesh bounds for every part. No other assertion, tolerance, input, oracle or grid
   cell changed.
-- Commits: 9 of 30, within 10 h (first commit 23:49, last code commit 04:30 on
+- Commits: 10 of 30, within 10 h (first commit 23:49, last code commit 04:30 on
   2026-12-19).
 
 ## What was done, by item
@@ -167,6 +167,7 @@ the wall halfway up, the normal pointing away from the axis), and the torus.
 - Left as is: the `test_step_pcurves.py` comment still says `Node.faces()` can't
   describe an extruded full circle's wall. It can now, but that file's text isn't
   among decision 9's allowed changes.
+- PR: https://github.com/jefwagner/jefscad/pull/31 (into `dev`, opened by the run; not merged).
 - Worktrees: the run's own worktree (`worktree/agent-2026-12-18-mesher-causes`) and its
   scratch directory (`worktree/mesher-run`) are deleted after the PR is opened and jef
   notified. The branch is pushed first.
