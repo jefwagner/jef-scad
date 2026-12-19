@@ -638,3 +638,17 @@ Keep this file current if the spec changes before the run.
   middle strictly inside was tried and didn't fix them), and the `rv-arc-off` union,
   whose tube wall meets the half torus with no cap. See `backlog.md`.
   Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".
+- **Coincident quadratic and cubic walls are one surface (2026-12-19, goal
+  g6-flush-faces, step 3, G-7).** Decided in control (decision 4: the aligned
+  coincident-face rule, exactly, from the profiles' own curves). A quadratic or cubic
+  extrusion against itself, or stacked on itself (42 cells), was the named error
+  "coincident walls with curved profiles are not implemented": `same_quadric` knew conic
+  walls only, so the pair went to the ruled-section crossings, which can't intersect a
+  curve with itself. Chosen here: `same_bezier_wall` (parallel directions, the same
+  control points in order after moving them along the direction onto one plane) makes
+  the walls one surface, resolved by §7.6's rules as arc walls are; and Bézier rims get
+  exact traces (`bezier_trace_on_surface`), which the stacked union's rim weld needs. A
+  reversed copy (the same Bézier run backwards) isn't taken: the rules compare the two
+  faces' uv, and the grid has none. Other coincident Bézier walls (a sub-range, an
+  overlap along part of a wall) are still the named error.
+  Spec: `boolean-ops.md` §7.6.

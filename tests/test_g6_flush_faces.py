@@ -181,3 +181,26 @@ def test_mapped_tubes_on_one_wall_take_the_rim_as_the_section(op, s, tmp_path):
     v = PI * (R * R - 0.25**2) * H * det
     common = PI * (R * R - 0.25**2) * (H - 0.3) * det
     check(scaled_op(op, a, b, s), 1, expected(op, v, v, common), s, tmp_path)
+
+
+# --------------------------- G-7: coincident quadratic and cubic extrusion walls
+
+# A quadratic or cubic extrusion against itself, or a copy stacked on it: its walls lie on
+# one surface, which was a named error ("coincident walls with curved profiles are not
+# implemented"). Walls swept from the same Bézier along parallel directions are now one
+# surface, resolved by the coincident-face rules as arc walls are, and a Bézier rim has an
+# exact trace on a plane and on such a wall.
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("placement", ["same", "touch"])
+@pytest.mark.parametrize("bezier", ["ex-quad", "ex-cubic"])
+@pytest.mark.parametrize("s", SCALES)
+def test_a_bezier_extrusion_against_itself(op, placement, bezier, s, tmp_path):
+    a = G.SHAPES[bezier]
+    nb = G.place(a, a, placement, a.build())
+    node = scaled_op(op, a.build(), nb, s)
+    v = a.volume
+    common = v if placement == "same" else 0.0
+    want = expected(op, v, v, common)
+    check(node, 0 if want == 0.0 else 1, want, s, tmp_path)

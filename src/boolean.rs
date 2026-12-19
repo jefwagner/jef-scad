@@ -7251,7 +7251,9 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
                 && x.axis.dot(y.axis) > 0.0
                 && (x.half_angle - y.half_angle).abs() <= 1e-9
         }
-        (Surface::Extrusion(x), Surface::Extrusion(y)) => same_conic_wall(x, y, snap),
+        (Surface::Extrusion(x), Surface::Extrusion(y)) => {
+            same_conic_wall(x, y, snap) || same_bezier_wall(x, y, snap)
+        }
         (Surface::Nurbs(x), Surface::Nurbs(y)) if !(x.is_ellipsoid() && y.is_ellipsoid()) => {
             same_affine_revolved(x, y, snap)
         }
@@ -7310,6 +7312,37 @@ fn same_affine_revolved(
 /// Two extrusion walls with circular or elliptical profiles that are the same
 /// cylinder: the same axis line and the same cross-section (up to the choice of
 /// semi-axes), whatever the parameterisation.
+/// Two quadratic or cubic extrusion walls on one surface: parallel directions and the
+/// same Bézier, its control points in the same order, once moved along the direction
+/// onto one plane (a wall against itself, or a copy stacked on it). A reversed copy has a
+/// reversed parameter and isn't taken: the coincident-face rules compare the faces' uv.
+fn same_bezier_wall(x: &crate::geom::Extrusion, y: &crate::geom::Extrusion, snap: f64) -> bool {
+    let ctrl = |e: &crate::geom::Extrusion| -> Option<Vec<Point3>> {
+        let pts = match e.profile {
+            Profile2::Quad(q) => vec![q.p0, q.p1, q.p2],
+            Profile2::Cubic(c) => vec![c.p0, c.p1, c.p2, c.p3],
+            _ => return None,
+        };
+        Some(pts.into_iter().map(|p| e.point2(p)).collect())
+    };
+    let (Some(px), Some(py)) = (ctrl(x), ctrl(y)) else {
+        return false;
+    };
+    if px.len() != py.len() {
+        return false;
+    }
+    let Some(dir) = x.dir.normalize() else {
+        return false;
+    };
+    if dir.cross(y.dir).length() > 1e-9 * y.dir.length() || dir.dot(y.dir) <= 0.0 {
+        return false;
+    }
+    let flat = |p: Point3| p - dir * p.dot(dir);
+    px.iter()
+        .zip(&py)
+        .all(|(a, b)| flat(*a).distance(flat(*b)) <= 10.0 * snap)
+}
+
 fn same_conic_wall(x: &crate::geom::Extrusion, y: &crate::geom::Extrusion, snap: f64) -> bool {
     let conic = wall_conic;
     let (Some((cx, ax)), Some((cy, ay))) = (conic(x), conic(y)) else {
@@ -7672,7 +7705,61 @@ fn edge_ssi_curve(ctx: &Context, eid: EdgeId) -> Option<SsiCurve3> {
 }
 
 /// The trace of edge `eid` on a surface, in the edge's own parameter.
+/// The exact trace of a quadratic or cubic Bézier edge (a rim of a Bézier extrusion) on
+/// a surface it lies in, at the edge's own parameter: on a plane, the Bézier of its control
+/// points' images (the plane's uv is affine); on a wall swept from the same Bézier, the
+/// line `(t, h)` of the wall's uv, checked at samples. `None` otherwise.
+fn bezier_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Option<Curve2> {
+    let e = ctx.edge(eid);
+    let curve = ctx.curve3(e.curve);
+    let ctrl: Vec<Point3> = match curve {
+        Curve3::Quad(q) => vec![q.p0, q.p1, q.p2],
+        Curve3::Cubic(c) => vec![c.p0, c.p1, c.p2, c.p3],
+        _ => return None,
+    };
+    if let Some(plane) = planar_surface(surface) {
+        if !matches!(surface, Surface::Plane(_)) {
+            return None;
+        }
+        let uv: Vec<Point2> = ctrl.iter().map(|&p| project_to_plane(&plane, p)).collect();
+        return Some(match uv.len() {
+            3 => Curve2::Quad(crate::geom::QuadBezier2 {
+                p0: uv[0],
+                p1: uv[1],
+                p2: uv[2],
+            }),
+            _ => Curve2::Cubic(crate::geom::CubicBezier2 {
+                p0: uv[0],
+                p1: uv[1],
+                p2: uv[2],
+                p3: uv[3],
+            }),
+        });
+    }
+    let Surface::Extrusion(ext) = surface else {
+        return None;
+    };
+    if !matches!(ext.profile, Profile2::Quad(_) | Profile2::Cubic(_)) {
+        return None;
+    }
+    let (q0, q1) = (
+        project_to_surface(surface, curve.eval(0.0))?,
+        project_to_surface(surface, curve.eval(1.0))?,
+    );
+    let line = Curve2::line(q0, q1);
+    let size = curve.bbox().diagonal().max(crate::tolerance::MIN_SCALE);
+    let exact = (1..8).all(|k| {
+        let t = k as f64 / 8.0;
+        let uv = line.eval(t);
+        surface.eval(uv.u, uv.v).distance(curve.eval(t)) <= 1e-9 * size
+    });
+    exact.then_some(line)
+}
+
 fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Option<Curve2> {
+    if let Some(trace) = bezier_trace_on_surface(ctx, eid, surface) {
+        return Some(trace);
+    }
     let curve = edge_ssi_curve(ctx, eid)?;
     let proj = ProjectSurface::from_surface(surface)?;
     Some(Curve2::Ssi(SsiPcurve2 {

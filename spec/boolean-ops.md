@@ -634,12 +634,18 @@ annulus from both faces, and the outer rim, one circle, is then one edge between
 two walls; the tube's inner rim stays its own, between its wall and what is left of
 the cylinder's top. Faces on the
 *same quadric* (cylinder: same axis line and radius; sphere: same centre and
-radius; cone: same apex, axis and half-angle) have no transversal intersection
+radius; cone: same apex, axis and half-angle; and, since 2026-12-19, two quadratic or
+cubic extrusion walls swept along parallel directions from the same Bézier, its control
+points in the same order once moved along the direction onto one plane) have no
+transversal intersection
 and no SSI cut; because the other operand's caps cut both faces along each
 other's boundary, a partial overlap on a quadric is resolved too (A keeps the
 overlap, B's copy is dropped). Identical operands, coaxial equal-radius
 cylinders that are longer, shorter or cover a sub-range, and end-to-end contact
-all follow.
+all follow. A Bézier rim's trace on a plane is the Bézier of its control points'
+images, and on a wall swept from the same Bézier the straight line `(t, h)` of the wall's
+uv (checked at samples against the rim), both at the edge's own parameter: welding the
+rims of a Bézier extrusion stacked on itself needs them.
 
 Tangent contact (a line or a point) is not a cut. A classification sample that
 lies on the other solid's boundary is replaced by another point of its region
