@@ -18,7 +18,22 @@ import jefscad as js
 pytest.importorskip("OCP")
 
 import grid_cells as G  # noqa: E402
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: E402
 from ocp_support import is_valid, read_step  # noqa: E402
+from test_gap4_cone_torus import (  # noqa: E402
+    CENTER,
+    RB,
+    RS,
+    cutter,
+    det,
+    elliptic_torus,
+    ocp_halfspace,
+    ocp_torus,
+    ocp_volume,
+    pull_back,
+    push_forward,
+    torus,
+)
 
 PI = math.pi
 SCALES = (1e-3, 1.0, 1e3)
@@ -122,3 +137,36 @@ def test_a_pole_pcurve_is_judged_in_3d(s, tmp_path):
     union, _, _ = sphere_excubic("union")
     check(scaled(diff, s), 2, a.volume - inter, s, tmp_path)
     check(scaled(union, s), 1, a.volume + b.volume - inter, s, tmp_path)
+
+
+# ------------------------------------------------------------------ (d) a near-tangent plane
+
+# Offsets in the unmapped torus's frame along (0.3, 0.2, 1): its inner tangent planes are
+# at +-0.0496, so +-0.05 cut a section with a narrow neck. The marcher stopped there as at
+# a singular point.
+NEAR_TANGENT = (-0.05, -0.0497, 0.0497, 0.05)
+N_LOCAL = (0.3, 0.2, 1.0)
+
+
+def near_tangent_case(name, off):
+    length = math.sqrt(sum(x * x for x in N_LOCAL))
+    if name == "circular":
+        n = [x / length for x in N_LOCAL]
+        d = off / length + sum(a * b for a, b in zip(n, CENTER))
+        t = torus().translate(*CENTER)
+        below = ocp_volume(BRepAlgoAPI_Common(ocp_torus(), ocp_halfspace(n, off / length)).Shape())
+        return t, cutter(n, d), 2.0 * PI**2 * RB * RS * RS, below
+    n, d = push_forward(name, list(N_LOCAL), off)
+    nn, dd = pull_back(name, n, d)
+    below = det(name) * ocp_volume(BRepAlgoAPI_Common(ocp_torus(), ocp_halfspace(nn, dd)).Shape())
+    return elliptic_torus(name), cutter(n, d), det(name) * 2.0 * PI**2 * RB * RS * RS, below
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("off", NEAR_TANGENT)
+@pytest.mark.parametrize("name", ["circular", "scale"])
+def test_a_torus_cut_near_a_tangent_plane(name, off, s, tmp_path):
+    t, c, v, below = near_tangent_case(name, off)
+    t, c = scaled(t, s), scaled(c, s)
+    check(js.intersection(t, c), 1, below, s, tmp_path)
+    check(js.difference(t, c), 1, v - below, s, tmp_path)
