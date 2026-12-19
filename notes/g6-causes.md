@@ -103,3 +103,20 @@ stepped revolve scaled (1, 1.3, 0.7), united with itself moved up 0.3); unscaled
 
 None of G-7's 42 cells changes under causes 1 and 2: they fail with the named error
 "coincident walls with curved profiles are not implemented", before Phase 1.
+
+## Outcome (step 2 and 3, 2026-12-19)
+
+| # | Commit | Cells | Other placements after |
+|---|---|---|---|
+| 1 | `57069ae` coplanar rims split where they cross | 284 | 3067 of 3498 (87.7%) |
+| 2 | `6d2d4e6` a flush Bézier rim is its own cut | 353 | 3420 (97.8%: the gate) |
+| 3 | `c842c42` a stacked ring's shared rim pieces welded | 18 | 3438 (98.3%) |
+| 4 | `9f84478` overlapping coplanar rims' shared corners welded | 9 | 3447 (98.5%) |
+| 5 | `45235eb` a plane face's own elliptic rim as its section (partly) | 4 | 3451 (98.7%) |
+| G-7 | `93a8b8f` walls swept from one Bézier are one surface | 42 | 3493 (99.9%) |
+
+Cause 1 first lost the inscribed-circle cells (a tangent contact split as a crossing) and
+cause 4 first lost `test_curve_and_point_contact` (two cubes along an edge welded at a
+corner); both were finished before their commits (transversal contacts only; corners
+welded only where the faces overlap with positive area). Cause 5 left 5 cells after two
+attempts (stall rule; `backlog.md`, G-6).

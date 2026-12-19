@@ -290,7 +290,9 @@ From `agent/2026-12-17-gap1-extrusion`
       on an open boundary", "loop is self-intersecting"). A tangent contact
       of an edge with a curved wall (R3 handled surfaces) hasn't been
       looked at.
-- [ ] **The 48 + 18 gap-1 re-pins on G-6.** The flush or stacked cells of
+- [x] **The 48 + 18 gap-1 re-pins on G-6.** Closed 2026-12-19 (run
+      `agent/2026-12-19-g6-flush-faces`): all pass, by G-6's causes 1 and 2
+      (`notes/g6-causes.md`). Was: the flush or stacked cells of
       curved walls against cones, and of an arc, quadratic or cubic
       extrusion stacked on or flush with `rv-angled`, now reach the boolean
       and fail as G-6 does ("cut pcurve leaves its face uv domain", "open
@@ -419,7 +421,31 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (`cone:rv-angled:intersection:cross:none|rotate`, 2 cells): "it
       doesn't lie between faces on two distinct surfaces". The boolean
       compiles; the export can't name the curve's two surfaces.
-- [ ] **G-6. Flush or stacked faces with curved outlines** (673 cells
+- [ ] **G-6. Flush or stacked faces with curved outlines: 5 cells left** (2026-12-19,
+      run `agent/2026-12-19-g6-flush-faces`, `notes/g6-causes.md`; 668 of 673 pass).
+      Fixed, by cause: coplanar rims weren't split where they cross (284 alone), a
+      flush Bézier rim was rebuilt as a sampled cut (162 alone, 637 with the first), a
+      stacked ring's equal outer rim wasn't welded (18), two rims sharing corners kept
+      two vertices each (9), a plane face's own elliptic rim was clipped as a section on a
+      mapped wall (4). Left, all `equal-radii:scale` (mapped revolves moved 0.3 up their
+      axis, walls on one elliptic surface):
+      - `rv-angled:rv-angled:*:equal-radii:scale` (4), and the minimal case below: the
+        stepped revolve (0.15, -0.5), (0.5, -0.5), (0.5, 0), (0.3, 0), (0.3, 0.5),
+        (0.15, 0.5) scaled (1, 1.3, 0.7), with itself moved up 0.3 before the scale,
+        "open result: edge has 1 coedges" on the inner rim (radius 0.15). Evidence: B's
+        mapped wall halves report a uv range of a whole turn (`face_uv_range` 0 to 2π
+        for a half), so in `plane_ellipse_clipped_cuts`' rim branch the other half's
+        rim tests on their boundary and is attached to both halves (edges of three
+        coedges). Two attempts (stall rule): taking the plane face's own rim as the
+        section (fixed the tubes, not these), then requiring the rim's middle strictly
+        inside the wall half (no change, reverted). Next: why a mapped half's uv loop
+        reaches both ends of the turn (its pcurves at the seam), before the rim test.
+      - `rv-arc-off:rv-arc-off:union:equal-radii:scale` (1): the tube wall meets the
+        half torus with no cap; one wall half isn't split by B's junction circle (one
+        candidate, the whole face), likely the same wrapped uv. Intersection and both
+        differences pass.
+
+      History: 673 cells
       since 2026-12-18, 454 since 2026-12-16; 458 when found. The counts by message are of the 458), in
       the coincident and touch placements): "cut pcurve leaves its face uv
       domain" (356), "open result: edge has 1 coedges" (90), and a few
@@ -459,7 +485,11 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       itself moved up 0.3 before the scale: "open result: edge has 1 coedges"
       (unscaled it passes). The plane cuts across those walls come out as
       sampled SSI pieces rather than one ellipse.
-- [ ] **G-7. Coincident quadratic or cubic walls** (42 cells): a quadratic
+- [x] **G-7. Coincident quadratic or cubic walls** — closed 2026-12-19 (run
+      `agent/2026-12-19-g6-flush-faces`): walls swept along parallel directions from the
+      same Bézier are one surface (`same_bezier_wall`, spec §7.6), and Bézier rims have
+      exact traces; all 42 cells pass. A reversed copy, a sub-range or a partial overlap
+      of two Bézier walls is still the named error (no grid cell). Was (42 cells): a quadratic
       or cubic extrusion against itself (`ex-quad:ex-quad:union:same:none`)
       or stacked on itself, whose walls lie on one surface, gives the named
       error "coincident walls with curved profiles are not implemented". Arc
