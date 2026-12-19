@@ -135,3 +135,24 @@ def test_a_tube_stacked_on_a_cylinder_welds_the_outer_rim(op, s, tmp_path):
     vb = PI * (R * R - 0.25**2) * H
     node = OPS[op](scaled(a, s), scaled(b, s))
     check(node, 1, expected(op, va, vb, 0.0), s, tmp_path)
+
+
+# ------------------------------------------- cause 4: two rims sharing their corners
+
+# The grid's pillow (quadratic sides) stacked on its wavy square (cubic sides): the two
+# outlines share their four corners and cross once on each side. The corners were two
+# vertices each, one per operand, so the rim pieces from a corner to a crossing didn't
+# connect ("open result", a mesh with an isolated vertex). A corner of both rims, where
+# they cross, is now one vertex.
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("s", SCALES)
+def test_a_pillow_stacked_on_a_wavy_square_shares_its_corners(op, s, tmp_path):
+    a, b = G.SHAPES["ex-quad"], G.SHAPES["ex-cubic"]
+    nb = G.place(a, b, "touch", b.build())
+    node = OPS[op](scaled(a.build(), s), scaled(nb, s))
+    if op == "intersection":
+        check(node, 0, 0.0, s, tmp_path)
+    else:
+        check(node, 1, expected(op, a.volume, b.volume, 0.0), s, tmp_path)

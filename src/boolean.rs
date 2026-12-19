@@ -347,7 +347,13 @@ fn boolean_core(
     }
     // Edges of A and B lying in one plane (the rims of flush or stacked faces) cross
     // each other there without crossing a plane: §3.3's edge-edge points.
-    for (edge, t, p) in coplanar_edge_crossings(&ctx, &a_faces, &b_faces, snap) {
+    let (coplanar_points, shared_corners) = coplanar_edge_crossings(&ctx, &a_faces, &b_faces, snap);
+    // Two operands' rims that meet at a corner of both (a pillow stacked on a wavy square
+    // with the same four corners) meet at one vertex.
+    if !shared_corners.is_empty() {
+        weld_coincident_vertices(&mut ctx, &shared_corners, snap);
+    }
+    for (edge, t, p) in coplanar_points {
         if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
             eprintln!("SPLIT coplanar edge {edge:?} t={t} p={p:?}");
         }
@@ -1376,8 +1382,9 @@ fn coplanar_edge_crossings(
     a_faces: &[FaceId],
     b_faces: &[FaceId],
     snap: f64,
-) -> Vec<(EdgeId, f64, Point3)> {
+) -> (Vec<(EdgeId, f64, Point3)>, Vec<VertexId>) {
     let mut out: Vec<(EdgeId, f64, Point3)> = Vec::new();
+    let mut corners: Vec<VertexId> = Vec::new();
     let mut done: BTreeSet<(usize, usize)> = BTreeSet::new();
     for &fa in a_faces {
         let Some(pa) = plane_of(ctx, fa) else {
@@ -1390,6 +1397,9 @@ fn coplanar_edge_crossings(
             if !planes_coincident(&pa, &pb, snap) {
                 continue;
             }
+            // Shared corners are welded only where the faces overlap with positive area:
+            // solids that merely touch at a corner (cubes along an edge) stay separate.
+            let mut shared: Vec<VertexId> = Vec::new();
             let ea = face_boundary_edges(ctx, fa);
             let eb = face_boundary_edges(ctx, fb);
             for &x in &ea {
@@ -1397,12 +1407,15 @@ fn coplanar_edge_crossings(
                     if x == y || !done.insert((x.0, y.0)) {
                         continue;
                     }
-                    edge_pair_crossings(ctx, &pa, x, y, snap, &mut out);
+                    edge_pair_crossings(ctx, &pa, x, y, snap, &mut out, &mut shared);
                 }
+            }
+            if !shared.is_empty() && footprint_relation(ctx, fa, fb) != Footprints::Touch {
+                corners.extend(shared);
             }
         }
     }
-    out
+    (out, corners)
 }
 
 /// The crossings of edges `x` and `y`, both lying in `plane` (see
@@ -1414,6 +1427,7 @@ fn edge_pair_crossings(
     y: EdgeId,
     snap: f64,
     out: &mut Vec<(EdgeId, f64, Point3)>,
+    corners: &mut Vec<VertexId>,
 ) {
     let (ex, ey) = (*ctx.edge(x), *ctx.edge(y));
     let (cx, cy) = (ctx.curve3(ex.curve), ctx.curve3(ey.curve));
@@ -1479,6 +1493,21 @@ fn edge_pair_crossings(
             let (t, d) = closest_on_edge(c_to, e_to.t0, e_to.t1, p);
             if d <= snap && (overlapping || transversal(c_from.dt(t_end), c_to.dt(t))) {
                 push(eid_to, e_to, c_to, t);
+            }
+        }
+    }
+    // A corner of both edges, two vertices at one point where the edges cross: they are
+    // to be one vertex (tangent ends, as of equal rims, are welded with the rims).
+    if !overlapping {
+        for (v, tv) in [(ex.v0, ex.t0), (ex.v1, ex.t1)] {
+            for (w, tw) in [(ey.v0, ey.t0), (ey.v1, ey.t1)] {
+                if v != w
+                    && ctx.vertex(v).point.distance(ctx.vertex(w).point) <= snap
+                    && transversal(cx.dt(tv), cy.dt(tw))
+                {
+                    corners.push(v);
+                    corners.push(w);
+                }
             }
         }
     }

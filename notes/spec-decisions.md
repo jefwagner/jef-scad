@@ -614,3 +614,14 @@ Keep this file current if the spec changes before the run.
   rest; `Equal` stays strict. The pieces match because cause 1 splits both rims at the
   same points.
   Spec: `boolean-ops.md` §7.6.
+- **Coplanar rims that share a corner share its vertex (2026-12-19, goal g6-flush-faces,
+  step 2, cause 4).** The pillow stacked on the wavy square (9 cells): the outlines share
+  four corners, each two vertices, one per operand, so the pieces from a corner to the
+  first crossing didn't connect. The straight coplanar groups weld their corners
+  (`weld_coincident_vertices`, §7.4); curved ones didn't. Chosen here: the coplanar rim
+  pass welds the ends of two in-plane edges that lie at one point where the edges cross
+  transversally, when their faces overlap with positive area; ends where they are tangent
+  (equal rims) are left to `weld_equal_rims`, which welds whole rims. Welding without the
+  overlap test made two cubes touching along an edge share a vertex
+  (`test_curve_and_point_contact`): solids kept separate keep their own vertices (§7.4).
+  Spec: `boolean-ops.md` §3.3.

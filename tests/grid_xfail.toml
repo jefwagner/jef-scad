@@ -10,15 +10,6 @@
 [xfail]
 
 # ---- backlog G-6 (flush or stacked faces with curved outlines): 673 cells
-"ex-quad:ex-cubic:a-b:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"ex-quad:ex-cubic:a-b:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-quad:ex-cubic:a-b:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"ex-quad:ex-cubic:b-a:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"ex-quad:ex-cubic:b-a:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-quad:ex-cubic:b-a:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"ex-quad:ex-cubic:union:touch:none" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
-"ex-quad:ex-cubic:union:touch:rotate" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: boolean: cut pcurve leaves its face uv domain"
-"ex-quad:ex-cubic:union:touch:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-EX-EX, X-KISS: RuntimeError: open result: edge # has 1 coedges"
 "rv-angled:rv-angled:a-b:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-angled:rv-angled:b-a:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"
 "rv-angled:rv-angled:intersection:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-CO-CO, X-COCY: RuntimeError: open result: edge # has 1 coedges"

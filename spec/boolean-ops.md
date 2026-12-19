@@ -430,7 +430,12 @@ angle between their tangents above 1e-4): a tangent contact (a circle inscribed 
 square) is a pinch, which `insert_touch_vertices` resolves after Phase 4. Two edges on
 one carrier (equal rims, collinear sides: two or more of seven interior samples of one on
 the other) overlap along a range and are split only at those endpoints, whatever their
-tangents. A point within the snap of the edge's own end is that vertex, not a split.
+tangents. A point within the snap of the edge's own end is that vertex, not a split;
+and where an end of each edge lies at one point (two outlines sharing a corner) and the
+edges cross transversally there, the two vertices are welded into one before the edges
+are split, so the pieces of both operands that start at that corner share it — when the
+two faces overlap with positive area (their footprints aren't `Touch`, §7.6): solids that
+only touch at the corner (two cubes along an edge) stay separate solids (§7.4, scope).
 Every rim piece then lies wholly inside or outside the other face, and the pieces of the
 two operands meet at shared vertices (§7.4's identity), so the coplanar rim paths of
 §7.6 and Phase 2 see whole pieces.
