@@ -170,3 +170,35 @@ def test_a_torus_cut_near_a_tangent_plane(name, off, s, tmp_path):
     t, c = scaled(t, s), scaled(c, s)
     check(js.intersection(t, c), 1, below, s, tmp_path)
     check(js.difference(t, c), 1, v - below, s, tmp_path)
+
+
+# ------------------------------------------------------------------ (e) one full-turn segment
+
+
+def through(center, n=(0.3, 0.2, 1.0), size=20.0):
+    """A cube whose bottom face is the plane through ``center`` with normal ``n``."""
+    ln = math.sqrt(sum(x * x for x in n))
+    nx, ny, nz = (x / ln for x in n)
+    box = js.cuboid(size, size, size).translate(-size / 2, -size / 2, 0.0)
+    box = box.rotate((-ny, nx, 0.0), math.acos(max(-1.0, min(1.0, nz))))
+    return box.translate(*center)
+
+
+def one_arc_torus():
+    p = js.Path2D().start_contour(0.85, 0.0).arc_to(0.6, 0.0, 0.25, 0.0, 2 * PI).close().finish()
+    return js.revolve(p), 2.0 * PI**2 * 0.6 * 0.25**2
+
+
+def one_segment_ellipse():
+    p = js.Path2D().start_contour(0.9, 0.0).ellipse_arc_to(0, 0, 0.9, 0.5, 0.0, 0, 2 * PI).close().finish()
+    return js.extrude(p, 1.2).translate(0, 0, -0.6), PI * 0.9 * 0.5 * 1.2
+
+
+@pytest.mark.parametrize("s", SCALES)
+@pytest.mark.parametrize("build", [one_arc_torus, one_segment_ellipse], ids=["torus", "ellipse"])
+def test_a_one_segment_closed_path_cut_through_its_centre(build, s, tmp_path):
+    shape, v = build()
+    shape, box = scaled(shape, s), scaled(through((0.0, 0.0, 0.0)), s)
+    # both solids are symmetric through the origin: a plane through it halves them
+    check(js.difference(shape, box), 1, 0.5 * v, s, tmp_path)
+    check(js.intersection(shape, box), 1, 0.5 * v, s, tmp_path)

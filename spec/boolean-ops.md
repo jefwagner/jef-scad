@@ -39,6 +39,14 @@ rather than guessing.
 Any SSI/arrangement scratch data lives in local structs in `boolean.rs`, never in
 `Context`.
 
+No operand face wraps its own seam (spans a whole period of a parameter): the phases
+clip and split in one branch of each face's uv. The primitive builders split their
+curved faces in angular spans of at most pi, and a path segment that turns a whole
+circle or ellipse (one closed segment, which a primitive alone keeps as one seamed face
+for its STEP file) is built for a boolean's operand as two half turns (the compiler's
+`operand` flag, 2026-12-18): a cut across a seamed face's seam had no pcurve in its
+domain ("cut pcurve leaves its face uv domain", "open result").
+
 ## 3. Phase 1 — geometric intersection
 
 ### 3.1 Pair culling

@@ -265,6 +265,38 @@ impl PathData {
         Ok(self)
     }
 
+    /// The same contours with each full-turn arc or elliptical arc split into two
+    /// half turns. A b-rep edge needs two distinct end vertices: one segment that
+    /// closes on itself would become an edge from a vertex to itself, which the
+    /// booleans cannot cut and split as they do a circle made of two arcs (the
+    /// kernel's own circles). Used for a boolean's operands; the `Path2D` keeps
+    /// the segments its author gave, and a primitive alone keeps its seamed face.
+    pub fn with_full_turns_split(&self) -> Self {
+        let tau = std::f64::consts::TAU;
+        let full = |t0: f64, t1: f64| (t1 - t0).abs() >= tau * (1.0 - 1e-12);
+        let mut next = self.clone();
+        for c in &mut next.contours {
+            let mut segments = Vec::with_capacity(c.segments.len() + 1);
+            for seg in &c.segments {
+                match *seg {
+                    Curve2::Arc(a) if full(a.t0, a.t1) => {
+                        let mid = 0.5 * (a.t0 + a.t1);
+                        segments.push(Curve2::Arc(crate::geom::Arc2 { t1: mid, ..a }));
+                        segments.push(Curve2::Arc(crate::geom::Arc2 { t0: mid, ..a }));
+                    }
+                    Curve2::Ellipse(e) if full(e.t0, e.t1) => {
+                        let mid = 0.5 * (e.t0 + e.t1);
+                        segments.push(Curve2::Ellipse(crate::geom::Ellipse2 { t1: mid, ..e }));
+                        segments.push(Curve2::Ellipse(crate::geom::Ellipse2 { t0: mid, ..e }));
+                    }
+                    ref other => segments.push(other.clone()),
+                }
+            }
+            c.segments = segments;
+        }
+        next
+    }
+
     pub fn area(&self) -> Result<f64> {
         if self.has_open_contour() {
             return invalid("path has open contours");
@@ -768,6 +800,39 @@ fn translate_curve(c: &Curve2, du: f64, dv: f64) -> Curve2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_turns_are_split_into_half_turns_when_compiled() {
+        let tau = std::f64::consts::TAU;
+        let path = PathData::new()
+            .start_contour(1.0, 0.0)
+            .unwrap()
+            .arc_to(0.0, 0.0, 1.0, 0.0, tau)
+            .unwrap()
+            .close()
+            .unwrap()
+            .start_contour(4.0, 0.0)
+            .unwrap()
+            .ellipse_arc_to(3.0, 0.0, 1.0, 0.5, 0.0, 0.0, tau)
+            .unwrap()
+            .close()
+            .unwrap()
+            .finish()
+            .unwrap();
+        assert_eq!(path.contours[0].segments.len(), 1);
+        let split = path.with_full_turns_split();
+        for (c, before) in split.contours.iter().zip(&path.contours) {
+            assert_eq!(c.segments.len(), 2);
+            // contiguous, closed, and the same area
+            let (a, b) = (&c.segments[0], &c.segments[1]);
+            assert!(a.eval(a.domain().1).distance(b.eval(b.domain().0)) < 1e-15);
+            assert!(b.eval(b.domain().1).distance(c.start) < 1e-12);
+            assert!((c.signed_area() - before.signed_area()).abs() < 1e-12);
+        }
+        // a path of half turns is unchanged
+        let halves = split.with_full_turns_split();
+        assert_eq!(halves, split);
+    }
 
     fn square() -> PathData {
         PathData::new()

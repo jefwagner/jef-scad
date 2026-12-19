@@ -565,3 +565,16 @@ Keep this file current if the spec changes before the run.
     The vertex is a point of the surface, refined and given normals as any other.
   - *No CDT*: the local fixes passed at the first attempt.
   Spec: `meshing-export.md` §4.1.
+- **A boolean's operands have no face that wraps its own seam (2026-12-18, goal
+  mesher-causes, step 2).** Decided in control (decision 5: fix a one-segment closed path
+  in the boolean or build it as two half-turn edges, whichever is the root cause). The
+  root cause is the boolean's assumption that every face lies in one branch of its uv,
+  which the primitive builders keep (angular spans of at most pi) except in the profile
+  parameter of a one-segment closed path. Splitting the path for every build was tried
+  first and broke the STEP pcurves contract (`test_a_seam_carries_both_sides`: a torus
+  revolved from one circle is one band closed by seams in its file). Chosen here: the
+  compiler builds such a path as two half turns only for a boolean's operand; a primitive
+  alone keeps its seamed face. Teaching the boolean to split cuts at seams was not taken:
+  every marched branch and every exact section would need it, where the operands' faces
+  are the arrangement the boolean already handles.
+  Spec: `boolean-ops.md` §2.
