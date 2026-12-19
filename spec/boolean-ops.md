@@ -414,6 +414,32 @@ For each edge of A against each face of B whose boxes overlap (and vice versa):
 For edge–edge pairs, use closest-point solve for lines/arcs; for beziers, sample
 and refine. A crossing point becomes a new vertex.
 
+**Coplanar rims (2026-12-19).** An edge that lies in a plane face of the other operand
+never changes sign against it, so the edge–face pass above finds nothing where the rims
+of two coplanar faces (a flush cap, a shape stacked on another) cross in their common
+plane. For each pair of planar faces, one of each operand, whose planes coincide, every
+boundary edge of one is split:
+
+- where it crosses a boundary edge of the other: seeds from the two edges' polylines
+  in the plane (64 chords each), refined by Gauss–Newton on the exact curves, kept when
+  the two points meet within 1e-9 of the edges' size;
+- where an endpoint of the other edge lies on its interior (within the vertex snap).
+
+Both kinds of point count only where the two edges cross transversally (the sine of the
+angle between their tangents above 1e-4): a tangent contact (a circle inscribed in a
+square) is a pinch, which `insert_touch_vertices` resolves after Phase 4. Two edges on
+one carrier (equal rims, collinear sides: two or more of seven interior samples of one on
+the other) overlap along a range and are split only at those endpoints, whatever their
+tangents. A point within the snap of the edge's own end is that vertex, not a split;
+and where an end of each edge lies at one point (two outlines sharing a corner) and the
+edges cross transversally there, the two vertices are welded into one before the edges
+are split, so the pieces of both operands that start at that corner share it — when the
+two faces overlap with positive area (their footprints aren't `Touch`, §7.6): solids that
+only touch at the corner (two cubes along an edge) stay separate solids (§7.4, scope).
+Every rim piece then lies wholly inside or outside the other face, and the pieces of the
+two operands meet at shared vertices (§7.4's identity), so the coplanar rim paths of
+§7.6 and Phase 2 see whole pieces.
+
 ## 4. Phase 2 — clip SSI to both face domains
 
 An SSI curve is between **surfaces**; a face is a bounded subset. A real new edge
@@ -601,14 +627,25 @@ The §7.1 table is then applied as rules on candidate regions of the split faces
 
 An `Equal` touching union first **welds** the two solids' rim edges: vertices
 are merged and the other solid's wall coedges are re-pointed to the first
-solid's edges, with traces recomputed in the edge's own parameter. Faces on the
+solid's edges, with traces recomputed in the edge's own parameter. A `BInA` or
+`AInB` touching union welds the rim pieces the two faces share and leaves the rest
+(2026-12-19): a tube stacked on a cylinder of its outer radius loses the contact
+annulus from both faces, and the outer rim, one circle, is then one edge between the
+two walls; the tube's inner rim stays its own, between its wall and what is left of
+the cylinder's top. Faces on the
 *same quadric* (cylinder: same axis line and radius; sphere: same centre and
-radius; cone: same apex, axis and half-angle) have no transversal intersection
+radius; cone: same apex, axis and half-angle; and, since 2026-12-19, two quadratic or
+cubic extrusion walls swept along parallel directions from the same Bézier, its control
+points in the same order once moved along the direction onto one plane) have no
+transversal intersection
 and no SSI cut; because the other operand's caps cut both faces along each
 other's boundary, a partial overlap on a quadric is resolved too (A keeps the
 overlap, B's copy is dropped). Identical operands, coaxial equal-radius
 cylinders that are longer, shorter or cover a sub-range, and end-to-end contact
-all follow.
+all follow. A Bézier rim's trace on a plane is the Bézier of its control points'
+images, and on a wall swept from the same Bézier the straight line `(t, h)` of the wall's
+uv (checked at samples against the rim), both at the edge's own parameter: welding the
+rims of a Bézier extrusion stacked on itself needs them.
 
 Tangent contact (a line or a point) is not a cut. A classification sample that
 lies on the other solid's boundary is replaced by another point of its region
@@ -619,6 +656,20 @@ Unsupported: placements through a seam or join vertex, and pinched results. A
 partial overlap of two coplanar faces with curved outlines (`boss` partly beyond
 the plate edge) is resolved by the cell rule of §7.1 (2026-11-26,
 `tests/test_coincident.py`, `tests/test_coincident_partial.py`).
+
+**Flush and stacked rims (2026-12-19).** A plane face that holds a rim of the other
+operand's wall (a cap flush with it, a shape stacked on it) gets that rim as its cut,
+never a new section curve: the rim's edges, split by §3.3's coplanar rim points, are
+attached to the plane face where they lie inside it (on or inside its outline), each with
+an exact pcurve in the plane's uv — the image of an arc, an ellipse, a line, or a
+quadratic or cubic Bézier (the Bézier of its control points' images, the plane's uv being
+affine, at the edge's own parameter). A Bézier wall's plane section is otherwise clipped
+by bisection against both faces; along the wall's own rim no point is strictly inside
+both, and the clip ended outside the plane face. Likewise a plane's exact section of an
+elliptic wall that is a rim of the plane face itself (two mapped tubes on one wall: A's
+top crosses B's inner wall along A's inner rim) is that rim's edges, attached to the wall
+where they run through it; clipped against the plane face, whose boundary is the same
+ellipse, it flickered in and out along the boundary's chords.
 
 ### 7.2 Dice flush case
 

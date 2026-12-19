@@ -3,6 +3,29 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-19 — G-6, flush and stacked faces, past the ≥95% gate
+
+Goal: `goal-2026-12-19-g6-flush-faces.md` ("jefscad's G-6, flush and stacked faces, to
+the ≥95% gate (order item 10c)"), an unsupervised run on
+`agent/2026-12-19-g6-flush-faces` (`notes/unsupervised-2026-12-19-g6-flush-faces.md`).
+Roadmap order item 10c.
+
+- **Other placements in the grid pass 3493 of 3498 (99.9%), past the beta's 95% gate**
+  (79.6% before); clear overlaps stay 1956 of 1956. Shapes whose flat faces lie flush
+  or are stacked on each other, with curved outlines, now combine correctly, built from
+  the shapes' own exact curves.
+- Five causes, each fixed and tested at three scales (`notes/g6-causes.md`): rims of
+  two faces in one plane weren't split where they cross; a flush quadratic or cubic
+  rim was rebuilt as an approximate cut; a ring stacked on a disc of its radius didn't
+  share the rim; outlines sharing corners kept two vertices; a mapped tube's own rim
+  was clipped as a section.
+- **G-7 is closed too:** a quadratic or cubic extrusion against itself, or stacked on
+  itself, works (was a named error).
+- **Grid 7673 → 8383 of 8388**, no regression in either suite. 5 cells are left on
+  G-6 (mapped revolves whose walls coincide), recorded in `backlog.md`. `pytest` 3685
+  passed (12 min 21 s), 87 new tests in `tests/test_g6_flush_faces.py`;
+  `pytest -m grid` 13 min 14 s.
+
 ## 2026-12-18 — G-8 and the mesher's causes
 
 Goal: `goal-2026-12-18-mesher-causes.md` ("jefscad's G-8 and the mesher's causes

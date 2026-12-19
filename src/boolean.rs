@@ -345,6 +345,20 @@ fn boolean_core(
         }
         splits.entry(edge).or_default().push(t);
     }
+    // Edges of A and B lying in one plane (the rims of flush or stacked faces) cross
+    // each other there without crossing a plane: §3.3's edge-edge points.
+    let (coplanar_points, shared_corners) = coplanar_edge_crossings(&ctx, &a_faces, &b_faces, snap);
+    // Two operands' rims that meet at a corner of both (a pillow stacked on a wavy square
+    // with the same four corners) meet at one vertex.
+    if !shared_corners.is_empty() {
+        weld_coincident_vertices(&mut ctx, &shared_corners, snap);
+    }
+    for (edge, t, p) in coplanar_points {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT coplanar edge {edge:?} t={t} p={p:?}");
+        }
+        splits.entry(edge).or_default().push(t);
+    }
     // Snapping is only needed when a coplanar group will be resolved: it welds
     // shared crossing vertices so the group pass sees one identity. Leaving it
     // off otherwise keeps the curved-boundary paths unchanged.
@@ -767,15 +781,15 @@ fn boolean_core(
             // (a peg's cap flush in the mouth of its hole): both stay, and their
             // coincident rims become one edge between them.
             if rim_lies_on(&ctx, fb, fa, snap) {
-                weld_equal_rims(&mut ctx, fa, fb, snap, true)?;
+                weld_equal_rims(&mut ctx, fa, fb, snap, true, false)?;
             } else {
-                weld_equal_rims(&mut ctx, fb, fa, snap, true)?;
+                weld_equal_rims(&mut ctx, fb, fa, snap, true, false)?;
             }
         } else if let Some((rule, skip, weld)) =
             curved_overlap_rule(&ctx, fa, fb, aligned, op, false)?
         {
-            if weld {
-                weld_equal_rims(&mut ctx, fa, fb, snap, false)?;
+            if let Some(partial) = weld {
+                weld_equal_rims(&mut ctx, fa, fb, snap, false, partial)?;
             }
             overlap_rules.push(rule);
             skipped.extend(skip);
@@ -1306,6 +1320,264 @@ fn edge_face_intersections(
     out
 }
 
+/// The boundary edges of a face (pole self-loops left out).
+fn face_boundary_edges(ctx: &Context, f: FaceId) -> Vec<EdgeId> {
+    let face = ctx.face(f);
+    let mut out: Vec<EdgeId> = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let eid = ctx.coedge(cid).edge;
+            let e = ctx.edge(eid);
+            if e.v0 != e.v1 && !out.contains(&eid) {
+                out.push(eid);
+            }
+        }
+    }
+    out
+}
+
+/// The point of the edge's piece of curve nearest `p`: `(t, distance)`, with `t`
+/// inside the edge's own range (a split edge is a sub-range of its curve, which
+/// `Curve3::closest_point` doesn't know).
+fn closest_on_edge(curve: &Curve3, t0: f64, t1: f64, p: Point3) -> (f64, f64) {
+    const N: usize = 32;
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let mut best = (lo, f64::INFINITY);
+    for k in 0..=N {
+        let t = lo + (hi - lo) * k as f64 / N as f64;
+        let d = curve.eval(t).distance(p);
+        if d < best.1 {
+            best = (t, d);
+        }
+    }
+    let mut t = best.0;
+    for _ in 0..30 {
+        let d = curve.dt(t);
+        let dd = d.dot(d);
+        if dd <= 0.0 {
+            break;
+        }
+        let step = (curve.eval(t) - p).dot(d) / dd;
+        let next = (t - step).clamp(lo, hi);
+        if (next - t).abs() <= 1e-15 * (hi - lo).max(1.0) {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    (t, curve.eval(t).distance(p))
+}
+
+/// Edge-edge points (§3.3) between the boundaries of coplanar faces of the two
+/// operands: a flush cap's or a stacked face's rim crosses the other's rim in their
+/// common plane, where no edge crosses a plane and edge-face intersection finds
+/// nothing. Each crossing splits both edges, and an endpoint of one edge on the
+/// interior of the other splits that edge, so every rim piece lies wholly inside or
+/// outside the other face and the pieces share vertices: `(edge, t, point)`.
+///
+/// Two edges on one carrier (equal rims, collinear sides) overlap along a range; only
+/// their endpoints split them.
+fn coplanar_edge_crossings(
+    ctx: &Context,
+    a_faces: &[FaceId],
+    b_faces: &[FaceId],
+    snap: f64,
+) -> (Vec<(EdgeId, f64, Point3)>, Vec<VertexId>) {
+    let mut out: Vec<(EdgeId, f64, Point3)> = Vec::new();
+    let mut corners: Vec<VertexId> = Vec::new();
+    let mut done: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for &fa in a_faces {
+        let Some(pa) = plane_of(ctx, fa) else {
+            continue;
+        };
+        for &fb in b_faces {
+            let Some(pb) = plane_of(ctx, fb) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) {
+                continue;
+            }
+            // Shared corners are welded only where the faces overlap with positive area:
+            // solids that merely touch at a corner (cubes along an edge) stay separate.
+            let mut shared: Vec<VertexId> = Vec::new();
+            let ea = face_boundary_edges(ctx, fa);
+            let eb = face_boundary_edges(ctx, fb);
+            for &x in &ea {
+                for &y in &eb {
+                    if x == y || !done.insert((x.0, y.0)) {
+                        continue;
+                    }
+                    edge_pair_crossings(ctx, &pa, x, y, snap, &mut out, &mut shared);
+                }
+            }
+            if !shared.is_empty() && footprint_relation(ctx, fa, fb) != Footprints::Touch {
+                corners.extend(shared);
+            }
+        }
+    }
+    (out, corners)
+}
+
+/// The crossings of edges `x` and `y`, both lying in `plane` (see
+/// `coplanar_edge_crossings`), pushed onto `out` for whichever edge they are interior to.
+fn edge_pair_crossings(
+    ctx: &Context,
+    plane: &Plane,
+    x: EdgeId,
+    y: EdgeId,
+    snap: f64,
+    out: &mut Vec<(EdgeId, f64, Point3)>,
+    corners: &mut Vec<VertexId>,
+) {
+    let (ex, ey) = (*ctx.edge(x), *ctx.edge(y));
+    let (cx, cy) = (ctx.curve3(ex.curve), ctx.curve3(ey.curve));
+    if matches!(cx, Curve3::Numeric(_)) || matches!(cy, Curve3::Numeric(_)) {
+        return;
+    }
+    let n = plane.normal();
+    let in_plane = |c: &Curve3, e: &crate::brep::Edge| {
+        (0..=4).all(|k| {
+            let p = c.eval(e.t0 + (e.t1 - e.t0) * k as f64 / 4.0);
+            n.dot(p - plane.p0).abs() <= snap
+        })
+    };
+    if !in_plane(cx, &ex) || !in_plane(cy, &ey) {
+        return;
+    }
+    let bx = cx.bbox();
+    let by = cy.bbox();
+    if !bbox_overlap(&bx, &by, snap) {
+        return;
+    }
+    let size = bx
+        .diagonal()
+        .max(by.diagonal())
+        .max(crate::tolerance::MIN_SCALE);
+    let interior = |e: &crate::brep::Edge, t: f64| {
+        let span = (e.t1 - e.t0).abs();
+        t > e.t0.min(e.t1) + 1e-9 * span && t < e.t0.max(e.t1) - 1e-9 * span
+    };
+    let mut push = |eid: EdgeId, e: &crate::brep::Edge, c: &Curve3, t: f64| {
+        if !interior(e, t) {
+            return;
+        }
+        let p = c.eval(t);
+        // An end of the edge within the snap is that vertex, not a split.
+        if p.distance(ctx.vertex(e.v0).point) <= snap || p.distance(ctx.vertex(e.v1).point) <= snap
+        {
+            return;
+        }
+        if !out
+            .iter()
+            .any(|(o, _, q)| *o == eid && q.distance(p) <= snap)
+        {
+            out.push((eid, t, p));
+        }
+    };
+    // Edges on one carrier overlap along a range: their endpoints are the only splits.
+    let overlapping = (1..8)
+        .filter(|&k| {
+            let p = cx.eval(ex.t0 + (ex.t1 - ex.t0) * k as f64 / 8.0);
+            closest_on_edge(cy, ey.t0, ey.t1, p).1 <= snap
+        })
+        .count()
+        >= 2;
+    // A contact where the two edges are tangent (a circle inscribed in a square) is not
+    // a crossing: `insert_touch_vertices` pinches the faces there. Transversal is a sine
+    // of the angle between the tangents above 1e-4.
+    let transversal = |a: Point3, b: Point3| a.cross(b).length() > 1e-4 * a.length() * b.length();
+    // An endpoint of one edge on the other's interior.
+    for (e_from, c_from, e_to, c_to, eid_to) in [(&ex, cx, &ey, cy, y), (&ey, cy, &ex, cx, x)] {
+        for (v, t_end) in [(e_from.v0, e_from.t0), (e_from.v1, e_from.t1)] {
+            let p = ctx.vertex(v).point;
+            let (t, d) = closest_on_edge(c_to, e_to.t0, e_to.t1, p);
+            if d <= snap && (overlapping || transversal(c_from.dt(t_end), c_to.dt(t))) {
+                push(eid_to, e_to, c_to, t);
+            }
+        }
+    }
+    // A corner of both edges, two vertices at one point where the edges cross: they are
+    // to be one vertex (tangent ends, as of equal rims, are welded with the rims).
+    if !overlapping {
+        for (v, tv) in [(ex.v0, ex.t0), (ex.v1, ex.t1)] {
+            for (w, tw) in [(ey.v0, ey.t0), (ey.v1, ey.t1)] {
+                if v != w
+                    && ctx.vertex(v).point.distance(ctx.vertex(w).point) <= snap
+                    && transversal(cx.dt(tv), cy.dt(tw))
+                {
+                    corners.push(v);
+                    corners.push(w);
+                }
+            }
+        }
+    }
+    if overlapping {
+        return;
+    }
+    // Proper crossings: seeds from the two polylines in the plane, refined on the
+    // curves by Gauss-Newton on x(s) - y(t).
+    const N: usize = 64;
+    let poly = |c: &Curve3, e: &crate::brep::Edge| -> Vec<(f64, Point2)> {
+        (0..=N)
+            .map(|k| {
+                let t = e.t0 + (e.t1 - e.t0) * k as f64 / N as f64;
+                (t, uv_of_point(plane, c.eval(t)))
+            })
+            .collect()
+    };
+    let (px, py) = (poly(cx, &ex), poly(cy, &ey));
+    let cross2 = |a: Point2, b: Point2| a.u * b.v - a.v * b.u;
+    for i in 0..N {
+        let (s0, a0) = px[i];
+        let (s1, a1) = px[i + 1];
+        for j in 0..N {
+            let (t0, b0) = py[j];
+            let (t1, b1) = py[j + 1];
+            let da = a1 - a0;
+            let db = b1 - b0;
+            let den = cross2(da, db);
+            if den.abs() <= 1e-300 {
+                continue;
+            }
+            let w = b0 - a0;
+            let fa = cross2(w, db) / den;
+            let fb = cross2(w, da) / den;
+            // a little past the ends, so a crossing at a polyline vertex isn't lost
+            let m = 1e-6;
+            if !(-m..=1.0 + m).contains(&fa) || !(-m..=1.0 + m).contains(&fb) {
+                continue;
+            }
+            let mut s = s0 + (s1 - s0) * fa;
+            let mut t = t0 + (t1 - t0) * fb;
+            for _ in 0..20 {
+                let f = cx.eval(s) - cy.eval(t);
+                let (de, dc) = (cx.dt(s), cy.dt(t));
+                let a11 = de.dot(de);
+                let a12 = -de.dot(dc);
+                let a22 = dc.dot(dc);
+                let b1 = -de.dot(f);
+                let b2 = dc.dot(f);
+                let det = a11 * a22 - a12 * a12;
+                if det.abs() <= 1e-18 * a11 * a22 {
+                    break;
+                }
+                let ds = (b1 * a22 - b2 * a12) / det;
+                let dt = (a11 * b2 - a12 * b1) / det;
+                s += ds;
+                t += dt;
+                if ds.abs() < 1e-15 && dt.abs() < 1e-15 {
+                    break;
+                }
+            }
+            if cx.eval(s).distance(cy.eval(t)) > 1e-9 * size || !transversal(cx.dt(s), cy.dt(t)) {
+                continue;
+            }
+            push(x, &ex, cx, s);
+            push(y, &ey, cy, t);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Edge splitting
 // ---------------------------------------------------------------------------
@@ -1578,6 +1850,20 @@ fn plane_extrusion_cuts(
     let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
     let seg = ext.profile;
     let (s0, s1) = seg.domain();
+    // The plane holds one of the wall's rims (a cap flush with the other operand's
+    // face, or a shape stacked on it): the section is that rim, which exists as edges,
+    // split where it crosses the plane face's boundary (`coplanar_edge_crossings`). The
+    // pieces inside the plane face are the cut, with their own exact curves.
+    let on_rim = |h: f64| {
+        (0..=8).all(|k| {
+            let q = seg.eval(s0 + (s1 - s0) * k as f64 / 8.0);
+            ((t_at(q) - h) * c).abs() <= snap
+        })
+    };
+    if on_rim(0.0) || on_rim(ext.height) {
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        return attach_coplanar_boundary_edges(ctx, fp, fe, &surf_p, snap, cuts);
+    }
     // Inside-or-on-the-boundary (`loose`), or strictly inside both faces. As in
     // `clip_line_to_faces`, a crossing with a face boundary is the middle of the
     // tolerance band (the mean of the two band edges), not its outer edge, which
@@ -3708,7 +3994,18 @@ fn plane_ellipse_clipped_cuts(
     let tol = ctx.tolerance;
     let surf_plane = *ctx.surface(ctx.face(fp).surface);
     let surf_curved = *ctx.surface(ctx.face(fc).surface);
-    let intervals = clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol);
+    // The section is a rim of the plane face itself (a mapped tube's inner rim, where the
+    // other tube's wall on the same surface crosses the plane): it exists as edges.
+    // Clipping it would test the conic against the face's boundary, which is the conic
+    // itself, and the clip flickers in and out along the boundary's chords: pieces that
+    // end off each other.
+    let on_own_rim = matches!(surf_curved, Surface::Extrusion(_))
+        && !rim_edges_on_ellipse(ctx, fp, ellipse, snap).is_empty();
+    let intervals = if on_own_rim {
+        Vec::new()
+    } else {
+        clip_ellipse_to_faces(ctx, fp, fc, ellipse, &tol)
+    };
     if intervals.is_empty() && matches!(surf_curved, Surface::Extrusion(_)) {
         // The section may be exactly the rim of the plane's own face (a tool's cap
         // on the wall it was cut through): then it is that existing edge, and the
@@ -3944,6 +4241,38 @@ fn attach_coplanar_boundary_edges(
                         t0: e.t0,
                         t1: e.t1,
                     },
+                }))
+            }
+            // A planar Bézier rim: its image in the plane's affine uv is the Bézier of
+            // its control points' images, at the same parameter.
+            Curve3::Quad(q) => {
+                let (Some(a), Some(b), Some(c)) = (
+                    plane_face_uv(q.p0),
+                    plane_face_uv(q.p1),
+                    plane_face_uv(q.p2),
+                ) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: a,
+                    p1: b,
+                    p2: c,
+                }))
+            }
+            Curve3::Cubic(q) => {
+                let (Some(a), Some(b), Some(c), Some(d)) = (
+                    plane_face_uv(q.p0),
+                    plane_face_uv(q.p1),
+                    plane_face_uv(q.p2),
+                    plane_face_uv(q.p3),
+                ) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: a,
+                    p1: b,
+                    p2: c,
+                    p3: d,
                 }))
             }
             _ => continue,
@@ -6922,7 +7251,9 @@ fn same_quadric(a: &Surface, b: &Surface, snap: f64) -> bool {
                 && x.axis.dot(y.axis) > 0.0
                 && (x.half_angle - y.half_angle).abs() <= 1e-9
         }
-        (Surface::Extrusion(x), Surface::Extrusion(y)) => same_conic_wall(x, y, snap),
+        (Surface::Extrusion(x), Surface::Extrusion(y)) => {
+            same_conic_wall(x, y, snap) || same_bezier_wall(x, y, snap)
+        }
         (Surface::Nurbs(x), Surface::Nurbs(y)) if !(x.is_ellipsoid() && y.is_ellipsoid()) => {
             same_affine_revolved(x, y, snap)
         }
@@ -6981,6 +7312,37 @@ fn same_affine_revolved(
 /// Two extrusion walls with circular or elliptical profiles that are the same
 /// cylinder: the same axis line and the same cross-section (up to the choice of
 /// semi-axes), whatever the parameterisation.
+/// Two quadratic or cubic extrusion walls on one surface: parallel directions and the
+/// same Bézier, its control points in the same order, once moved along the direction
+/// onto one plane (a wall against itself, or a copy stacked on it). A reversed copy has a
+/// reversed parameter and isn't taken: the coincident-face rules compare the faces' uv.
+fn same_bezier_wall(x: &crate::geom::Extrusion, y: &crate::geom::Extrusion, snap: f64) -> bool {
+    let ctrl = |e: &crate::geom::Extrusion| -> Option<Vec<Point3>> {
+        let pts = match e.profile {
+            Profile2::Quad(q) => vec![q.p0, q.p1, q.p2],
+            Profile2::Cubic(c) => vec![c.p0, c.p1, c.p2, c.p3],
+            _ => return None,
+        };
+        Some(pts.into_iter().map(|p| e.point2(p)).collect())
+    };
+    let (Some(px), Some(py)) = (ctrl(x), ctrl(y)) else {
+        return false;
+    };
+    if px.len() != py.len() {
+        return false;
+    }
+    let Some(dir) = x.dir.normalize() else {
+        return false;
+    };
+    if dir.cross(y.dir).length() > 1e-9 * y.dir.length() || dir.dot(y.dir) <= 0.0 {
+        return false;
+    }
+    let flat = |p: Point3| p - dir * p.dot(dir);
+    px.iter()
+        .zip(&py)
+        .all(|(a, b)| flat(*a).distance(flat(*b)) <= 10.0 * snap)
+}
+
 fn same_conic_wall(x: &crate::geom::Extrusion, y: &crate::geom::Extrusion, snap: f64) -> bool {
     let conic = wall_conic;
     let (Some((cx, ax)), Some((cy, ay))) = (conic(x), conic(y)) else {
@@ -7154,11 +7516,16 @@ fn footprint_relation(ctx: &Context, fa: FaceId, fb: FaceId) -> Footprints {
     }
 }
 
+/// A curved pair's rule, the faces it skips, and whether the touching union welds the
+/// two faces' rims (`Some(partial)`: `partial` welds only the pieces both have).
+type CurvedOverlap = (OverlapRule, Vec<FaceId>, Option<bool>);
+
 /// The rule for a coplanar pair with a curved outline in a union, an
 /// intersection, or an anti-aligned difference (§7.1). `Ok(None)` means the pair
 /// only touches. Returns the faces to drop whole alongside the rule, and whether
-/// the two outlines are the same curves (their rim edges must then be welded so
-/// the operands share them).
+/// the rims must be welded so the operands share them: all of them for the same
+/// outlines, the coincident pieces when one outline is inside the other (a touching
+/// union).
 fn curved_overlap_rule(
     ctx: &Context,
     fa: FaceId,
@@ -7166,7 +7533,7 @@ fn curved_overlap_rule(
     aligned: bool,
     op: BoolOp,
     both_split: bool,
-) -> Result<Option<(OverlapRule, Vec<FaceId>, bool)>> {
+) -> Result<Option<CurvedOverlap>> {
     use OverlapAction::{Drop, Keep};
     let rel = footprint_relation(ctx, fa, fb);
     if rel == Footprints::Touch {
@@ -7210,7 +7577,16 @@ fn curved_overlap_rule(
             // The flush-tool rule handles this one.
             (BoolOp::Difference, true) => return Ok(None),
         };
-    let weld = rel == Footprints::Equal && op == BoolOp::Union && !aligned;
+    // A touching union fuses the two faces' rims where they coincide: all of them for
+    // equal outlines, and the coincident pieces (a ring stacked on a disc of its outer
+    // radius) when one outline is inside the other.
+    let weld = (op == BoolOp::Union && !aligned)
+        .then_some(rel)
+        .and_then(|rel| match rel {
+            Footprints::Equal => Some(false),
+            Footprints::BInA | Footprints::AInB => Some(true),
+            _ => None,
+        });
     Ok(Some((OverlapRule { fa, fb, a, b }, skip, weld)))
 }
 
@@ -7329,7 +7705,61 @@ fn edge_ssi_curve(ctx: &Context, eid: EdgeId) -> Option<SsiCurve3> {
 }
 
 /// The trace of edge `eid` on a surface, in the edge's own parameter.
+/// The exact trace of a quadratic or cubic Bézier edge (a rim of a Bézier extrusion) on
+/// a surface it lies in, at the edge's own parameter: on a plane, the Bézier of its control
+/// points' images (the plane's uv is affine); on a wall swept from the same Bézier, the
+/// line `(t, h)` of the wall's uv, checked at samples. `None` otherwise.
+fn bezier_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Option<Curve2> {
+    let e = ctx.edge(eid);
+    let curve = ctx.curve3(e.curve);
+    let ctrl: Vec<Point3> = match curve {
+        Curve3::Quad(q) => vec![q.p0, q.p1, q.p2],
+        Curve3::Cubic(c) => vec![c.p0, c.p1, c.p2, c.p3],
+        _ => return None,
+    };
+    if let Some(plane) = planar_surface(surface) {
+        if !matches!(surface, Surface::Plane(_)) {
+            return None;
+        }
+        let uv: Vec<Point2> = ctrl.iter().map(|&p| project_to_plane(&plane, p)).collect();
+        return Some(match uv.len() {
+            3 => Curve2::Quad(crate::geom::QuadBezier2 {
+                p0: uv[0],
+                p1: uv[1],
+                p2: uv[2],
+            }),
+            _ => Curve2::Cubic(crate::geom::CubicBezier2 {
+                p0: uv[0],
+                p1: uv[1],
+                p2: uv[2],
+                p3: uv[3],
+            }),
+        });
+    }
+    let Surface::Extrusion(ext) = surface else {
+        return None;
+    };
+    if !matches!(ext.profile, Profile2::Quad(_) | Profile2::Cubic(_)) {
+        return None;
+    }
+    let (q0, q1) = (
+        project_to_surface(surface, curve.eval(0.0))?,
+        project_to_surface(surface, curve.eval(1.0))?,
+    );
+    let line = Curve2::line(q0, q1);
+    let size = curve.bbox().diagonal().max(crate::tolerance::MIN_SCALE);
+    let exact = (1..8).all(|k| {
+        let t = k as f64 / 8.0;
+        let uv = line.eval(t);
+        surface.eval(uv.u, uv.v).distance(curve.eval(t)) <= 1e-9 * size
+    });
+    exact.then_some(line)
+}
+
 fn edge_trace_on_surface(ctx: &Context, eid: EdgeId, surface: &Surface) -> Option<Curve2> {
+    if let Some(trace) = bezier_trace_on_surface(ctx, eid, surface) {
+        return Some(trace);
+    }
     let curve = edge_ssi_curve(ctx, eid)?;
     let proj = ProjectSurface::from_surface(surface)?;
     Some(Curve2::Ssi(SsiPcurve2 {
@@ -7365,6 +7795,7 @@ fn weld_equal_rims(
     fb: FaceId,
     snap: f64,
     keep_b: bool,
+    partial: bool,
 ) -> Result<()> {
     let rim = |ctx: &Context, f: FaceId| -> Vec<EdgeId> {
         let face = ctx.face(f);
@@ -7398,6 +7829,11 @@ fn weld_equal_rims(
                 <= snap
         });
         let Some(ea) = found else {
+            // `partial`: only the rim pieces both faces have are welded (the inner rim
+            // of a ring stacked on a disc stays the ring's).
+            if partial {
+                continue;
+            }
             return cannot();
         };
         if ea == eb {

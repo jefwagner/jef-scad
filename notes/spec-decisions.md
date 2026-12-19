@@ -578,3 +578,77 @@ Keep this file current if the spec changes before the run.
   every marched branch and every exact section would need it, where the operands' faces
   are the arrangement the boolean already handles.
   Spec: `boolean-ops.md` §2.
+- **Coplanar rims are split where they cross (2026-12-19, goal g6-flush-faces, step 2,
+  cause 1).** Decided in control (decisions 2–3: causes first, largest group first; flush
+  and stacked outlines from the operands' exact curves). G-6's largest cause: the rims of
+  two coplanar faces, one of each operand, cross in their plane, and Phase 1 split edges
+  only where they cross a plane, which an edge lying in it never does (spec §3.3's
+  edge-edge points were never built). Chosen here: an in-plane edge-edge pass in Phase 1,
+  for coplanar pairs of planar faces only, splitting at crossings and at endpoints on an
+  interior, where the edges cross transversally (a tangent contact stays the pinch that
+  `insert_touch_vertices` makes: splitting there lost the inscribed-circle cells and
+  `test_a_circle_inscribed_in_a_coplanar_square`); edges on one carrier only at endpoints. The crossings are refined on the
+  exact curves, so the pieces stay pieces of the operands' own lines, circles, ellipses
+  and Béziers. Not taken: intersecting every edge pair of the two operands (a 3D
+  edge-edge pass), which the grid's cells don't need and which would split edges that
+  only touch in space, away from any face they share.
+  Spec: `boolean-ops.md` §3.3.
+- **A flush Bézier rim is its own cut (2026-12-19, goal g6-flush-faces, step 2, cause 2).**
+  Decided in control (decision 3: flush and stacked outlines from the operands' exact
+  curves). `plane_extrusion_cuts` treated a plane holding a Bézier wall's rim as a
+  transversal section and clipped the profile by bisection; on the rim the strict test is
+  never true and the clip ended outside the plane face (162 cells alone, 210 more with
+  cause 1). Chosen here: when every sample of the profile lies at height 0 or the wall's
+  height in the plane (within the snap), the section is the rim, and its edges are
+  attached as for arc and ellipse walls (`attach_coplanar_boundary_edges`), which now
+  gives Bézier rims an exact Bézier pcurve. Not taken: fixing the bisection's end on the
+  rim, which would keep a second, sampled-ended curve on top of the rim edge.
+  Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".
+- **A touching union welds the rims two coplanar faces share (2026-12-19, goal
+  g6-flush-faces, step 2, cause 3).** A ring stacked on a disc of its outer radius (18
+  union cells: tubes and frustums on cylinders, tubes and pucks) had its contact removed
+  from both faces by the `BInA` rule, and the outer rims, two edges on one circle, kept
+  one coedge each. `weld_equal_rims` welded only `Equal` outlines, and failed on any rim
+  piece without a partner. Chosen here: for `BInA` and `AInB` touching unions it welds
+  the pieces that have a partner (both ends and the middle within the snap) and leaves the
+  rest; `Equal` stays strict. The pieces match because cause 1 splits both rims at the
+  same points.
+  Spec: `boolean-ops.md` §7.6.
+- **Coplanar rims that share a corner share its vertex (2026-12-19, goal g6-flush-faces,
+  step 2, cause 4).** The pillow stacked on the wavy square (9 cells): the outlines share
+  four corners, each two vertices, one per operand, so the pieces from a corner to the
+  first crossing didn't connect. The straight coplanar groups weld their corners
+  (`weld_coincident_vertices`, §7.4); curved ones didn't. Chosen here: the coplanar rim
+  pass welds the ends of two in-plane edges that lie at one point where the edges cross
+  transversally, when their faces overlap with positive area; ends where they are tangent
+  (equal rims) are left to `weld_equal_rims`, which welds whole rims. Welding without the
+  overlap test made two cubes touching along an edge share a vertex
+  (`test_curve_and_point_contact`): solids kept separate keep their own vertices (§7.4).
+  Spec: `boolean-ops.md` §3.3.
+- **A section that is the plane face's own rim is that rim (2026-12-19, goal
+  g6-flush-faces, step 2, cause 5, partly).** Mapped revolves moved up their axis
+  (`equal-radii:scale`): the walls are elliptic extrusions on one surface, and a plane
+  face of A crosses B's wall along A's own rim. `plane_ellipse_clipped_cuts` clipped the
+  exact ellipse against the plane face, whose boundary is that ellipse, and got 16 pieces
+  whose ends missed the other operand's. Chosen here: for an elliptic-extrusion wall, a
+  section with rim edges on the plane face takes those edges, as the existing branch
+  for an empty clip did. Fixes the tubes (4 cells). Left (5 cells, stall rule): the
+  stepped revolve and `rv-angled`, where B's mapped wall halves report a uv range of a
+  whole turn and the other half's rim tests on their boundary (requiring the rim's
+  middle strictly inside was tried and didn't fix them), and the `rv-arc-off` union,
+  whose tube wall meets the half torus with no cap. See `backlog.md`.
+  Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".
+- **Coincident quadratic and cubic walls are one surface (2026-12-19, goal
+  g6-flush-faces, step 3, G-7).** Decided in control (decision 4: the aligned
+  coincident-face rule, exactly, from the profiles' own curves). A quadratic or cubic
+  extrusion against itself, or stacked on itself (42 cells), was the named error
+  "coincident walls with curved profiles are not implemented": `same_quadric` knew conic
+  walls only, so the pair went to the ruled-section crossings, which can't intersect a
+  curve with itself. Chosen here: `same_bezier_wall` (parallel directions, the same
+  control points in order after moving them along the direction onto one plane) makes
+  the walls one surface, resolved by §7.6's rules as arc walls are; and Bézier rims get
+  exact traces (`bezier_trace_on_surface`), which the stacked union's rim weld needs. A
+  reversed copy (the same Bézier run backwards) isn't taken: the rules compare the two
+  faces' uv, and the grid has none. Other coincident Bézier walls (a sub-range, an
+  overlap along part of a wall) are still the named error.
+  Spec: `boolean-ops.md` §7.6.

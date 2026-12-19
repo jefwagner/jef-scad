@@ -282,3 +282,18 @@ No global tolerance changes. New or changed constants:
 | `singular_stop` (1e-6, unchanged), 48 golden-section steps | `numeric::march_branch`, `min_cross_over_step` | dimensionless (`|n_a × n_b|` of unit normals; a fraction 0.618^48 < 1e-10 of the step) | where the normals' cross product grows over a step taken while approaching a low one, its least value over the step decides: at or below `singular_stop` a singular crossing was jumped (halve, as before), above it the section turns sharply but regularly (a torus cut near a tangent plane: item (d)) and the step stands |
 | `2π (1 − 1e-12)` | `path::PathData::with_full_turns_split` | dimensionless (radians) | an arc or elliptical arc whose sweep is a whole turn to rounding is built as two half turns for a boolean's operand, so no operand face wraps its own seam (item (e)) |
 | `1e-9 · diag²`, `1e-12 · extent` | `py::faces` band test, `py::face_center_uv` | relative (to the face's 3D diagonal squared; to its uv bounding box's area) | an outer loop enclosing less than 1e-9 of the diagonal squared in 3D is a band (a wall swept from one closed segment), described from the surface at its uv centroid, or at its pcurves' mean where the uv area is below 1e-12 of the box (item (f)) |
+
+## G-6 flush faces (2026-12-19, run `agent/2026-12-19-g6-flush-faces`)
+
+No global tolerance changes. New constants:
+
+| Constant | Where | Kind | Why |
+|---|---|---|---|
+| `snap` (`VERTEX_SNAP_REL` · scene, unchanged), `10 · snap` | `boolean::coplanar_edge_crossings` (`planes_coincident`, unchanged), `edge_pair_crossings` | relative to the scene | two faces are coplanar, an edge lies in their plane (5 samples), an endpoint of one edge lies on another, a crossing is an edge's own end: the existing vertex snap, so a split lands on the vertex the other paths snap to |
+| `1e-9 · size` (the two edges' larger bounding-box diagonal) | `boolean::edge_pair_crossings` | relative to the edges' size | a Gauss–Newton crossing of two in-plane edges is kept when its two points meet this closely (the curves are exact; a miss means no crossing there) |
+| `1e-9 · span` | `boolean::edge_pair_crossings` | dimensionless (of the edge's parameter span) | a crossing inside an edge, as `split_edges` keeps one |
+| 64 chords, 7 interior samples (2 on the other edge) | `boolean::edge_pair_crossings` | counts | the polyline seeds for crossings; two edges on one carrier overlap along a range and are split only at endpoints |
+| `1e-4` (sine of the angle between the tangents) | `boolean::edge_pair_crossings` | dimensionless | a contact of two in-plane edges is a crossing only above it; a tangent contact (an inscribed circle) is left to `insert_touch_vertices` |
+| `snap`, 9 samples | `boolean::plane_extrusion_cuts`, the rim test | relative to the scene | a plane holds a wall's rim when 9 profile samples lie at height 0 or the wall's height within the vertex snap (cause 2) |
+| `10 · snap`, `1e-9` (of a unit direction) | `boolean::same_bezier_wall` | relative to the scene; dimensionless | two Bézier walls are one surface: parallel directions and control points within ten vertex snaps once moved onto one plane, as `same_conic_wall` |
+| `1e-9 · size` (the rim's bounding-box diagonal), 7 samples | `boolean::bezier_trace_on_surface` | relative to the rim's size | the straight uv trace of a Bézier rim on a wall of the same Bézier is exact |

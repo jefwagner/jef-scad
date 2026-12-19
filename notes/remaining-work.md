@@ -146,10 +146,10 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-18, after the mesher-causes run): clear overlaps in the matrix
-  1956 of 1956 pass (100%, the beta's bar), other placements 2783 of 3498
-  (79.6%; no gap cells are left), all cells 7673 of 8388 (91.5%); every
-  failure is pinned with what it waits on (G-6 673, G-7 42). The other bars
+  Today (2026-12-19, after the G-6 flush-faces run): clear overlaps in the
+  matrix 1956 of 1956 pass (100%, the beta's bar), other placements 3493 of 3498
+  (99.9%, past the beta's 95% gate), all cells 8383 of 8388 (99.9%); every
+  failure is pinned with what it waits on (G-6 5, G-7 0). The other bars
   below are the beta's, not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -296,7 +296,16 @@ Order after 10a, set in control (2026-12-18):
     as half turns, `Node.faces()` of a wall swept from one closed segment. Grid
     7670 → 7673, clear overlaps 1956 of 1956 (100%), no regression; 54 tests
     at 3 scales (`tests/test_mesher_causes.py`).
-10c. **[beta: G-6]** **G-6, to the ≥95% gate on other placements** (decision 4).
+10c. **Done, 2026-12-19** (run `agent/2026-12-19-g6-flush-faces`; Completed) —
+    **[beta: G-6]** **G-6, to the ≥95% gate on other placements** (decision 4).
+    Flush and stacked faces with curved outlines resolve from the operands'
+    exact curves: coplanar rims split where they cross, a flush Bézier rim as
+    its own cut, a stacked ring's equal rim welded, shared corners shared, a
+    plane face's own elliptic rim as its section (`notes/g6-causes.md`). G-7 too:
+    walls swept from one Bézier are one surface. Other placements 2783 → 3493 of
+    3498 (79.6% → 99.9%), grid 7673 → 8383, no regression; 87 tests at 3 scales
+    (`tests/test_g6_flush_faces.py`). Left: 5 `equal-radii:scale` cells on G-6
+    (mapped wall halves whose uv spans a whole turn; `backlog.md`).
 11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
     test, no publishing; LICENSE; a fast/full split of the tests for CI.
@@ -306,9 +315,9 @@ Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
 grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
 release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
-regenerated 2026-12-18 after the mesher-causes run): clear overlaps in the
-matrix pass 1956 of 1956, the beta's 100% bar (10b); the ≥95% gate on other
-placements needs G-6 (10c, 79.6% today).
+regenerated 2026-12-19 after the G-6 flush-faces run): clear overlaps in the
+matrix pass 1956 of 1956, the beta's 100% bar (10b); other placements 3493 of
+3498 (99.9%), past the ≥95% gate (10c). Next: R7, R8a, R8b.
 
 After the beta, not ordered:
 
@@ -454,6 +463,17 @@ Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
 
 
 ## Completed
+
+Landed in the run `agent/2026-12-19-g6-flush-faces` (2026-12-19), with evidence
+(`notes/unsupervised-2026-12-19-g6-flush-faces.md`, `notes/g6-causes.md`,
+`tests/test_g6_flush_faces.py`):
+
+- **G-6 and G-7, order item 10c:** other placements 2783 → 3493 of 3498 (99.9%), past
+  the beta's 95% gate; G-7's 42 cells and 668 of G-6's 673 pass; 5 cells left on G-6.
+  Phase 1 splits coplanar rims where they cross (§3.3's edge-edge points), flush and
+  stacked rims are attached as their own edges with exact pcurves (Bézier ones too),
+  a stacked ring's equal rim and two outlines' shared corners are welded, and walls
+  swept from the same Bézier are one surface (§7.6).
 
 Landed in the run `agent/2026-12-18-gap4-ellipsoid` (2026-12-18), with evidence
 (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`, `tests/test_gap4_ellipsoid.py`):
