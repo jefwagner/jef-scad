@@ -1821,6 +1821,20 @@ fn plane_extrusion_cuts(
     let p3_at = |q: Point2| ext.point2(q) + ext.dir * t_at(q);
     let seg = ext.profile;
     let (s0, s1) = seg.domain();
+    // The plane holds one of the wall's rims (a cap flush with the other operand's
+    // face, or a shape stacked on it): the section is that rim, which exists as edges,
+    // split where it crosses the plane face's boundary (`coplanar_edge_crossings`). The
+    // pieces inside the plane face are the cut, with their own exact curves.
+    let on_rim = |h: f64| {
+        (0..=8).all(|k| {
+            let q = seg.eval(s0 + (s1 - s0) * k as f64 / 8.0);
+            ((t_at(q) - h) * c).abs() <= snap
+        })
+    };
+    if on_rim(0.0) || on_rim(ext.height) {
+        let surf_p = *ctx.surface(ctx.face(fp).surface);
+        return attach_coplanar_boundary_edges(ctx, fp, fe, &surf_p, snap, cuts);
+    }
     // Inside-or-on-the-boundary (`loose`), or strictly inside both faces. As in
     // `clip_line_to_faces`, a crossing with a face boundary is the middle of the
     // tolerance band (the mean of the two band edges), not its outer edge, which
@@ -4187,6 +4201,38 @@ fn attach_coplanar_boundary_edges(
                         t0: e.t0,
                         t1: e.t1,
                     },
+                }))
+            }
+            // A planar Bézier rim: its image in the plane's affine uv is the Bézier of
+            // its control points' images, at the same parameter.
+            Curve3::Quad(q) => {
+                let (Some(a), Some(b), Some(c)) = (
+                    plane_face_uv(q.p0),
+                    plane_face_uv(q.p1),
+                    plane_face_uv(q.p2),
+                ) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Quad(crate::geom::QuadBezier2 {
+                    p0: a,
+                    p1: b,
+                    p2: c,
+                }))
+            }
+            Curve3::Cubic(q) => {
+                let (Some(a), Some(b), Some(c), Some(d)) = (
+                    plane_face_uv(q.p0),
+                    plane_face_uv(q.p1),
+                    plane_face_uv(q.p2),
+                    plane_face_uv(q.p3),
+                ) else {
+                    continue;
+                };
+                ctx.add_curve2(Curve2::Cubic(crate::geom::CubicBezier2 {
+                    p0: a,
+                    p1: b,
+                    p2: c,
+                    p3: d,
                 }))
             }
             _ => continue,

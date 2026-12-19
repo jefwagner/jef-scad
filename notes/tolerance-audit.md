@@ -294,3 +294,4 @@ No global tolerance changes. New constants:
 | `1e-9 · span` | `boolean::edge_pair_crossings` | dimensionless (of the edge's parameter span) | a crossing inside an edge, as `split_edges` keeps one |
 | 64 chords, 7 interior samples (2 on the other edge) | `boolean::edge_pair_crossings` | counts | the polyline seeds for crossings; two edges on one carrier overlap along a range and are split only at endpoints |
 | `1e-4` (sine of the angle between the tangents) | `boolean::edge_pair_crossings` | dimensionless | a contact of two in-plane edges is a crossing only above it; a tangent contact (an inscribed circle) is left to `insert_touch_vertices` |
+| `snap`, 9 samples | `boolean::plane_extrusion_cuts`, the rim test | relative to the scene | a plane holds a wall's rim when 9 profile samples lie at height 0 or the wall's height within the vertex snap (cause 2) |

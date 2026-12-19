@@ -593,3 +593,14 @@ Keep this file current if the spec changes before the run.
   edge-edge pass), which the grid's cells don't need and which would split edges that
   only touch in space, away from any face they share.
   Spec: `boolean-ops.md` §3.3.
+- **A flush Bézier rim is its own cut (2026-12-19, goal g6-flush-faces, step 2, cause 2).**
+  Decided in control (decision 3: flush and stacked outlines from the operands' exact
+  curves). `plane_extrusion_cuts` treated a plane holding a Bézier wall's rim as a
+  transversal section and clipped the profile by bisection; on the rim the strict test is
+  never true and the clip ended outside the plane face (162 cells alone, 210 more with
+  cause 1). Chosen here: when every sample of the profile lies at height 0 or the wall's
+  height in the plane (within the snap), the section is the rim, and its edges are
+  attached as for arc and ellipse walls (`attach_coplanar_boundary_edges`), which now
+  gives Bézier rims an exact Bézier pcurve. Not taken: fixing the bisection's end on the
+  rim, which would keep a second, sampled-ended curve on top of the rim edge.
+  Spec: `boolean-ops.md` §7.6, "Flush and stacked rims".

@@ -641,6 +641,16 @@ partial overlap of two coplanar faces with curved outlines (`boss` partly beyond
 the plate edge) is resolved by the cell rule of §7.1 (2026-11-26,
 `tests/test_coincident.py`, `tests/test_coincident_partial.py`).
 
+**Flush and stacked rims (2026-12-19).** A plane face that holds a rim of the other
+operand's wall (a cap flush with it, a shape stacked on it) gets that rim as its cut,
+never a new section curve: the rim's edges, split by §3.3's coplanar rim points, are
+attached to the plane face where they lie inside it (on or inside its outline), each with
+an exact pcurve in the plane's uv — the image of an arc, an ellipse, a line, or a
+quadratic or cubic Bézier (the Bézier of its control points' images, the plane's uv being
+affine, at the edge's own parameter). A Bézier wall's plane section is otherwise clipped
+by bisection against both faces; along the wall's own rim no point is strictly inside
+both, and the clip ended outside the plane face.
+
 ### 7.2 Dice flush case
 
 The important Tier 1 instance: cube top face (outward +z) and the subtractor

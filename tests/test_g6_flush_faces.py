@@ -15,6 +15,7 @@ import jefscad as js
 
 pytest.importorskip("OCP")
 
+import grid_cells as G  # noqa: E402
 from ocp_support import is_valid, read_step  # noqa: E402
 
 PI = math.pi
@@ -80,3 +81,25 @@ def test_flush_cylinders_split_their_crossing_rims(op, s, tmp_path):
     common = disc_lens(R, math.hypot(*OFFSET)) * H
     node = OPS[op](scaled(a, s), scaled(b, s))
     check(node, 1, expected(op, v, v, common), s, tmp_path)
+
+
+# --------------------------------------------- cause 2: a flush Bézier rim on a plane
+
+# A quadratic or cubic extrusion's rim lying in the other operand's plane face (stacked
+# on it, or flush with it) was rebuilt as a new cut clipped by bisection, which ended
+# just outside the plane face ("cut pcurve leaves its face uv domain"). The rim's own
+# edges, split by cause 1, are now the cut, with an exact Bézier pcurve on the plane.
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("bezier", ["ex-quad", "ex-cubic"])
+@pytest.mark.parametrize("s", SCALES)
+def test_a_bezier_extrusion_stacked_on_a_prism(op, bezier, s, tmp_path):
+    a, b = G.SHAPES["ex-line"], G.SHAPES[bezier]
+    na = a.build()
+    nb = G.place(a, b, "touch", b.build())
+    node = OPS[op](scaled(na, s), scaled(nb, s))
+    if op == "intersection":
+        check(node, 0, 0.0, s, tmp_path)
+    else:
+        check(node, 1, expected(op, a.volume, b.volume, 0.0), s, tmp_path)
