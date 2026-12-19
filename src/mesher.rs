@@ -1407,6 +1407,14 @@ fn validate_face_pcurves(
 ) -> Result<()> {
     let face = ctx.face(face_id);
     let tol = 1e-7 * scale.max(crate::tolerance::MIN_SCALE);
+    // The same-point test compares 3D points, so its tolerance is the face's 3D
+    // size, not its uv's: at a sphere's pole under a 1e3 scale the projection's
+    // 1.5e-8 rad of v is 7.5e-6 in 3D, which a uv-sized 6e-7 rejected.
+    let tol_3d = 1e-7
+        * ctx
+            .face_bbox(face_id)
+            .diagonal()
+            .max(crate::tolerance::MIN_SCALE);
     for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
         for &cid in &ctx.loop_(*lid).coedges {
             let coedge = ctx.coedge(cid);
@@ -1436,7 +1444,7 @@ fn validate_face_pcurves(
                 let same_point = surface
                     .eval(uv.u, uv.v)
                     .distance(surface.eval(projected.u, projected.v))
-                    <= tol;
+                    <= tol_3d;
                 if uv_error > tol && !same_point {
                     return topology(format!(
                         "face {face_id:?} pcurve disagrees with its 3D edge: {uv:?} vs {projected:?}"

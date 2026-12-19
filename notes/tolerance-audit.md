@@ -271,3 +271,11 @@ New constants:
 | `1 + 1e-12` | `step::major_first`, `step_pcurve::conic` | dimensionless | an ellipse whose second semi-axis is longer than its first by more than rounding is written major-first (a quarter turn) |
 | `1e-9 · max(range, 1)` | `StepGeom::in_domain` | dimensionless (parameter units: radians, knots) | a pcurve point is inside a non-periodic parameter range (a sphere's latitude, a B-spline's knots) |
 | `2π (1 − 1e-12)` | `step::Writer::surface_curve` | dimensionless (radians) | a closed curve's range starting a rounding below a whole turn starts at 0, where a reader finds the vertex |
+
+## Mesher causes (2026-12-18, run `agent/2026-12-18-mesher-causes`)
+
+No global tolerance changes. New or changed constants:
+
+| Constant | Where | Kind | Why |
+|---|---|---|---|
+| `1e-7 · diag` (face's 3D bounding-box diagonal) | `mesher::validate_face_pcurves`, the same-point test | relative to the face's 3D size | was `1e-7 · max|uv|`, a uv size compared with a 3D distance: at a sphere's pole under a 1e3 scale the projection's 1.5e-8 rad of `v` is 7.5e-6 in 3D, and `sphere:ex-cubic:a-b:cross:rotate` failed at that scale only (item (c)) |
