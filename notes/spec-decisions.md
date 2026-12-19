@@ -578,3 +578,18 @@ Keep this file current if the spec changes before the run.
   every marched branch and every exact section would need it, where the operands' faces
   are the arrangement the boolean already handles.
   Spec: `boolean-ops.md` §2.
+- **Coplanar rims are split where they cross (2026-12-19, goal g6-flush-faces, step 2,
+  cause 1).** Decided in control (decisions 2–3: causes first, largest group first; flush
+  and stacked outlines from the operands' exact curves). G-6's largest cause: the rims of
+  two coplanar faces, one of each operand, cross in their plane, and Phase 1 split edges
+  only where they cross a plane, which an edge lying in it never does (spec §3.3's
+  edge-edge points were never built). Chosen here: an in-plane edge-edge pass in Phase 1,
+  for coplanar pairs of planar faces only, splitting at crossings and at endpoints on an
+  interior, where the edges cross transversally (a tangent contact stays the pinch that
+  `insert_touch_vertices` makes: splitting there lost the inscribed-circle cells and
+  `test_a_circle_inscribed_in_a_coplanar_square`); edges on one carrier only at endpoints. The crossings are refined on the
+  exact curves, so the pieces stay pieces of the operands' own lines, circles, ellipses
+  and Béziers. Not taken: intersecting every edge pair of the two operands (a 3D
+  edge-edge pass), which the grid's cells don't need and which would split edges that
+  only touch in space, away from any face they share.
+  Spec: `boolean-ops.md` §3.3.

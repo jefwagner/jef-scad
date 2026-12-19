@@ -414,6 +414,27 @@ For each edge of A against each face of B whose boxes overlap (and vice versa):
 For edge–edge pairs, use closest-point solve for lines/arcs; for beziers, sample
 and refine. A crossing point becomes a new vertex.
 
+**Coplanar rims (2026-12-19).** An edge that lies in a plane face of the other operand
+never changes sign against it, so the edge–face pass above finds nothing where the rims
+of two coplanar faces (a flush cap, a shape stacked on another) cross in their common
+plane. For each pair of planar faces, one of each operand, whose planes coincide, every
+boundary edge of one is split:
+
+- where it crosses a boundary edge of the other: seeds from the two edges' polylines
+  in the plane (64 chords each), refined by Gauss–Newton on the exact curves, kept when
+  the two points meet within 1e-9 of the edges' size;
+- where an endpoint of the other edge lies on its interior (within the vertex snap).
+
+Both kinds of point count only where the two edges cross transversally (the sine of the
+angle between their tangents above 1e-4): a tangent contact (a circle inscribed in a
+square) is a pinch, which `insert_touch_vertices` resolves after Phase 4. Two edges on
+one carrier (equal rims, collinear sides: two or more of seven interior samples of one on
+the other) overlap along a range and are split only at those endpoints, whatever their
+tangents. A point within the snap of the edge's own end is that vertex, not a split.
+Every rim piece then lies wholly inside or outside the other face, and the pieces of the
+two operands meet at shared vertices (§7.4's identity), so the coplanar rim paths of
+§7.6 and Phase 2 see whole pieces.
+
 ## 4. Phase 2 — clip SSI to both face domains
 
 An SSI curve is between **surfaces**; a face is a bounded subset. A real new edge

@@ -1,0 +1,82 @@
+"""Order item 10c: G-6, flush and stacked faces with curved outlines, one test per cause.
+
+The goal is ``notes/goal-2026-12-19-g6-flush-faces.md``; ``notes/g6-causes.md`` names
+each cause, its cells and its minimal case. Every case is that minimal case at three
+scales, and checks the solid count, ``mesh()`` (watertight, manifold, outward, the
+volume within 1%) and OCP's read-back of the STEP file (valid, the solid count, the
+volume against a closed form).
+"""
+
+import math
+
+import pytest
+
+import jefscad as js
+
+pytest.importorskip("OCP")
+
+from ocp_support import is_valid, read_step  # noqa: E402
+
+PI = math.pi
+SCALES = (1e-3, 1.0, 1e3)
+REL = 1e-6  # the shapes here are exact: planes, cylinders, Bézier extrusions
+
+
+def check(node, solids, volume, s, tmp_path):
+    """Solid count, mesh (watertight, manifold, outward, within 1%), OCP's read-back."""
+    assert node.num_solids() == solids
+    if solids == 0:
+        return
+    mesh = node.mesh()
+    assert mesh.is_watertight()
+    assert mesh.is_manifold()
+    assert mesh.volume() > 0.0, "the mesh is inward"
+    assert mesh.volume() == pytest.approx(volume * s**3, rel=1e-2)
+    path = tmp_path / "r.step"
+    node.export_step(str(path))
+    shape, ocp_solids, ocp_vol = read_step(path)
+    assert is_valid(shape)
+    assert ocp_solids == solids
+    assert ocp_vol == pytest.approx(volume * s**3, rel=REL)
+
+
+def scaled(node, s):
+    return node.scale(s, s, s) if s != 1.0 else node
+
+
+OPS = {
+    "union": js.union,
+    "intersection": js.intersection,
+    "difference": js.difference,
+}
+
+
+def expected(op, va, vb, common):
+    return {"union": va + vb - common, "intersection": common, "difference": va - common}[op]
+
+
+# ------------------------------------------------- cause 1: coplanar rims crossing
+
+# Two faces in one plane, one of each operand, have rims that cross there. No edge
+# crosses a plane, so Phase 1 split nothing, and a half-rim ran partly outside the other
+# face: "cut pcurve leaves its face uv domain". Phase 1 now splits both rims at their
+# in-plane crossings (spec boolean-ops §3.3, edge-edge points).
+
+R, H = 0.5, 1.0
+OFFSET = (0.17, 0.11)
+
+
+def disc_lens(r, d):
+    """The area common to two discs of radius r whose centres are d apart."""
+    return 2.0 * r * r * math.acos(d / (2.0 * r)) - 0.5 * d * math.sqrt(4.0 * r * r - d * d)
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("s", SCALES)
+def test_flush_cylinders_split_their_crossing_rims(op, s, tmp_path):
+    a = js.cylinder(radius=R, height=H).translate(0.0, 0.0, -0.5 * H)
+    b = a.translate(*OFFSET, 0.0)
+    v = PI * R * R * H
+    common = disc_lens(R, math.hypot(*OFFSET)) * H
+    node = OPS[op](scaled(a, s), scaled(b, s))
+    check(node, 1, expected(op, v, v, common), s, tmp_path)

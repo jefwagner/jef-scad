@@ -345,6 +345,14 @@ fn boolean_core(
         }
         splits.entry(edge).or_default().push(t);
     }
+    // Edges of A and B lying in one plane (the rims of flush or stacked faces) cross
+    // each other there without crossing a plane: §3.3's edge-edge points.
+    for (edge, t, p) in coplanar_edge_crossings(&ctx, &a_faces, &b_faces, snap) {
+        if std::env::var("JEF_DEBUG_SPLIT").is_ok() {
+            eprintln!("SPLIT coplanar edge {edge:?} t={t} p={p:?}");
+        }
+        splits.entry(edge).or_default().push(t);
+    }
     // Snapping is only needed when a coplanar group will be resolved: it welds
     // shared crossing vertices so the group pass sees one identity. Leaving it
     // off otherwise keeps the curved-boundary paths unchanged.
@@ -1304,6 +1312,241 @@ fn edge_face_intersections(
         }
     }
     out
+}
+
+/// The boundary edges of a face (pole self-loops left out).
+fn face_boundary_edges(ctx: &Context, f: FaceId) -> Vec<EdgeId> {
+    let face = ctx.face(f);
+    let mut out: Vec<EdgeId> = Vec::new();
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        for &cid in &ctx.loop_(*lid).coedges {
+            let eid = ctx.coedge(cid).edge;
+            let e = ctx.edge(eid);
+            if e.v0 != e.v1 && !out.contains(&eid) {
+                out.push(eid);
+            }
+        }
+    }
+    out
+}
+
+/// The point of the edge's piece of curve nearest `p`: `(t, distance)`, with `t`
+/// inside the edge's own range (a split edge is a sub-range of its curve, which
+/// `Curve3::closest_point` doesn't know).
+fn closest_on_edge(curve: &Curve3, t0: f64, t1: f64, p: Point3) -> (f64, f64) {
+    const N: usize = 32;
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let mut best = (lo, f64::INFINITY);
+    for k in 0..=N {
+        let t = lo + (hi - lo) * k as f64 / N as f64;
+        let d = curve.eval(t).distance(p);
+        if d < best.1 {
+            best = (t, d);
+        }
+    }
+    let mut t = best.0;
+    for _ in 0..30 {
+        let d = curve.dt(t);
+        let dd = d.dot(d);
+        if dd <= 0.0 {
+            break;
+        }
+        let step = (curve.eval(t) - p).dot(d) / dd;
+        let next = (t - step).clamp(lo, hi);
+        if (next - t).abs() <= 1e-15 * (hi - lo).max(1.0) {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    (t, curve.eval(t).distance(p))
+}
+
+/// Edge-edge points (§3.3) between the boundaries of coplanar faces of the two
+/// operands: a flush cap's or a stacked face's rim crosses the other's rim in their
+/// common plane, where no edge crosses a plane and edge-face intersection finds
+/// nothing. Each crossing splits both edges, and an endpoint of one edge on the
+/// interior of the other splits that edge, so every rim piece lies wholly inside or
+/// outside the other face and the pieces share vertices: `(edge, t, point)`.
+///
+/// Two edges on one carrier (equal rims, collinear sides) overlap along a range; only
+/// their endpoints split them.
+fn coplanar_edge_crossings(
+    ctx: &Context,
+    a_faces: &[FaceId],
+    b_faces: &[FaceId],
+    snap: f64,
+) -> Vec<(EdgeId, f64, Point3)> {
+    let mut out: Vec<(EdgeId, f64, Point3)> = Vec::new();
+    let mut done: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for &fa in a_faces {
+        let Some(pa) = plane_of(ctx, fa) else {
+            continue;
+        };
+        for &fb in b_faces {
+            let Some(pb) = plane_of(ctx, fb) else {
+                continue;
+            };
+            if !planes_coincident(&pa, &pb, snap) {
+                continue;
+            }
+            let ea = face_boundary_edges(ctx, fa);
+            let eb = face_boundary_edges(ctx, fb);
+            for &x in &ea {
+                for &y in &eb {
+                    if x == y || !done.insert((x.0, y.0)) {
+                        continue;
+                    }
+                    edge_pair_crossings(ctx, &pa, x, y, snap, &mut out);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The crossings of edges `x` and `y`, both lying in `plane` (see
+/// `coplanar_edge_crossings`), pushed onto `out` for whichever edge they are interior to.
+fn edge_pair_crossings(
+    ctx: &Context,
+    plane: &Plane,
+    x: EdgeId,
+    y: EdgeId,
+    snap: f64,
+    out: &mut Vec<(EdgeId, f64, Point3)>,
+) {
+    let (ex, ey) = (*ctx.edge(x), *ctx.edge(y));
+    let (cx, cy) = (ctx.curve3(ex.curve), ctx.curve3(ey.curve));
+    if matches!(cx, Curve3::Numeric(_)) || matches!(cy, Curve3::Numeric(_)) {
+        return;
+    }
+    let n = plane.normal();
+    let in_plane = |c: &Curve3, e: &crate::brep::Edge| {
+        (0..=4).all(|k| {
+            let p = c.eval(e.t0 + (e.t1 - e.t0) * k as f64 / 4.0);
+            n.dot(p - plane.p0).abs() <= snap
+        })
+    };
+    if !in_plane(cx, &ex) || !in_plane(cy, &ey) {
+        return;
+    }
+    let bx = cx.bbox();
+    let by = cy.bbox();
+    if !bbox_overlap(&bx, &by, snap) {
+        return;
+    }
+    let size = bx
+        .diagonal()
+        .max(by.diagonal())
+        .max(crate::tolerance::MIN_SCALE);
+    let interior = |e: &crate::brep::Edge, t: f64| {
+        let span = (e.t1 - e.t0).abs();
+        t > e.t0.min(e.t1) + 1e-9 * span && t < e.t0.max(e.t1) - 1e-9 * span
+    };
+    let mut push = |eid: EdgeId, e: &crate::brep::Edge, c: &Curve3, t: f64| {
+        if !interior(e, t) {
+            return;
+        }
+        let p = c.eval(t);
+        // An end of the edge within the snap is that vertex, not a split.
+        if p.distance(ctx.vertex(e.v0).point) <= snap || p.distance(ctx.vertex(e.v1).point) <= snap
+        {
+            return;
+        }
+        if !out
+            .iter()
+            .any(|(o, _, q)| *o == eid && q.distance(p) <= snap)
+        {
+            out.push((eid, t, p));
+        }
+    };
+    // Edges on one carrier overlap along a range: their endpoints are the only splits.
+    let overlapping = (1..8)
+        .filter(|&k| {
+            let p = cx.eval(ex.t0 + (ex.t1 - ex.t0) * k as f64 / 8.0);
+            closest_on_edge(cy, ey.t0, ey.t1, p).1 <= snap
+        })
+        .count()
+        >= 2;
+    // A contact where the two edges are tangent (a circle inscribed in a square) is not
+    // a crossing: `insert_touch_vertices` pinches the faces there. Transversal is a sine
+    // of the angle between the tangents above 1e-4.
+    let transversal = |a: Point3, b: Point3| a.cross(b).length() > 1e-4 * a.length() * b.length();
+    // An endpoint of one edge on the other's interior.
+    for (e_from, c_from, e_to, c_to, eid_to) in [(&ex, cx, &ey, cy, y), (&ey, cy, &ex, cx, x)] {
+        for (v, t_end) in [(e_from.v0, e_from.t0), (e_from.v1, e_from.t1)] {
+            let p = ctx.vertex(v).point;
+            let (t, d) = closest_on_edge(c_to, e_to.t0, e_to.t1, p);
+            if d <= snap && (overlapping || transversal(c_from.dt(t_end), c_to.dt(t))) {
+                push(eid_to, e_to, c_to, t);
+            }
+        }
+    }
+    if overlapping {
+        return;
+    }
+    // Proper crossings: seeds from the two polylines in the plane, refined on the
+    // curves by Gauss-Newton on x(s) - y(t).
+    const N: usize = 64;
+    let poly = |c: &Curve3, e: &crate::brep::Edge| -> Vec<(f64, Point2)> {
+        (0..=N)
+            .map(|k| {
+                let t = e.t0 + (e.t1 - e.t0) * k as f64 / N as f64;
+                (t, uv_of_point(plane, c.eval(t)))
+            })
+            .collect()
+    };
+    let (px, py) = (poly(cx, &ex), poly(cy, &ey));
+    let cross2 = |a: Point2, b: Point2| a.u * b.v - a.v * b.u;
+    for i in 0..N {
+        let (s0, a0) = px[i];
+        let (s1, a1) = px[i + 1];
+        for j in 0..N {
+            let (t0, b0) = py[j];
+            let (t1, b1) = py[j + 1];
+            let da = a1 - a0;
+            let db = b1 - b0;
+            let den = cross2(da, db);
+            if den.abs() <= 1e-300 {
+                continue;
+            }
+            let w = b0 - a0;
+            let fa = cross2(w, db) / den;
+            let fb = cross2(w, da) / den;
+            // a little past the ends, so a crossing at a polyline vertex isn't lost
+            let m = 1e-6;
+            if !(-m..=1.0 + m).contains(&fa) || !(-m..=1.0 + m).contains(&fb) {
+                continue;
+            }
+            let mut s = s0 + (s1 - s0) * fa;
+            let mut t = t0 + (t1 - t0) * fb;
+            for _ in 0..20 {
+                let f = cx.eval(s) - cy.eval(t);
+                let (de, dc) = (cx.dt(s), cy.dt(t));
+                let a11 = de.dot(de);
+                let a12 = -de.dot(dc);
+                let a22 = dc.dot(dc);
+                let b1 = -de.dot(f);
+                let b2 = dc.dot(f);
+                let det = a11 * a22 - a12 * a12;
+                if det.abs() <= 1e-18 * a11 * a22 {
+                    break;
+                }
+                let ds = (b1 * a22 - b2 * a12) / det;
+                let dt = (a11 * b2 - a12 * b1) / det;
+                s += ds;
+                t += dt;
+                if ds.abs() < 1e-15 && dt.abs() < 1e-15 {
+                    break;
+                }
+            }
+            if cx.eval(s).distance(cy.eval(t)) > 1e-9 * size || !transversal(cx.dt(s), cy.dt(t)) {
+                continue;
+            }
+            push(x, &ex, cx, s);
+            push(y, &ey, cy, t);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
