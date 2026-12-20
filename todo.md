@@ -28,7 +28,7 @@ Decided in planning (jef, 2026-12-19):
       - the test is skipped with `pytest.importorskip("mypy")`;
       - the allowlist holds only what stubtest can't see, each line with a reason;
       - any drift found is fixed in the stub.
-- [ ] **The README and its examples test.** Add `README.md` at the root, with
+- [x] **The README and its examples test.** Add `README.md` at the root, with
       `readme = "README.md"` in `pyproject.toml`, holding:
       - what jefscad is;
       - install: `pip install jefscad` (live from the beta release, R8b), and from
