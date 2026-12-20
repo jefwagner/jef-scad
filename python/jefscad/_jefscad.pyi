@@ -9,10 +9,36 @@ Hand-written; `tests/test_stubs.py` keeps it in step with the module
 """
 
 from collections.abc import Sequence
-from typing import Any, Literal, NotRequired, Self, TypeAlias, TypedDict
+from typing import Any, Literal, NotRequired, Self, TypeAlias, TypedDict, final
 
 _Point2: TypeAlias = tuple[float, float]
 _Point3: TypeAlias = tuple[float, float, float]
+
+__all__ = [
+    "__version__",
+    "Color",
+    "Path2D",
+    "Node",
+    "Mesh",
+    "cuboid",
+    "cylinder",
+    "cone",
+    "sphere",
+    "convex_hull",
+    "select_largest",
+    "select_closest_to",
+    "select_contains",
+    "extrude",
+    "revolve",
+    "pyramid",
+    "font_glyph",
+    "font_text",
+    "difference",
+    "union",
+    "intersection",
+    "read_stl_py",
+    "read_obj_py",
+]
 
 __version__: str
 
@@ -59,6 +85,7 @@ class _RefineStats(TypedDict):
     skipped_patches: int
     exempt: int
 
+@final
 class Color:
     """An immutable color, kept in the space it was authored in.
 
@@ -96,6 +123,7 @@ class Color:
     def hex(self) -> str:
         """The display color as `"#rrggbb"`."""
 
+@final
 class Path2D:
     """An immutable 2D contour set: outer contours and holes.
 
@@ -188,6 +216,7 @@ class Path2D:
     def to_payload(self) -> dict[str, Any]:
         """The geometric payload for `jefscad.viewers.Path2DViewer`."""
 
+@final
 class Node:
     """An immutable handle to a CSG solid.
 
@@ -262,6 +291,7 @@ class Node:
     def export_obj(self, path: str) -> None:
         """Mesh with the default parameters and write OBJ."""
 
+@final
 class Mesh:
     """A triangle mesh, from `Node.mesh()` or `read_stl` / `read_obj`."""
 

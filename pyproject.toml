@@ -25,6 +25,8 @@ dependencies = [
 dev = [
     # OCP reads jefscad's STEP files back in tests (pytest.importorskip("OCP")).
     "cadquery-ocp-novtk",
+    # mypy.stubtest checks python/jefscad/_jefscad.pyi against the built module (tests/test_stubs.py).
+    "mypy",
 ]
 
 [tool.maturin]

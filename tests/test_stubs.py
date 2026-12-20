@@ -6,13 +6,18 @@ and ships with a `py.typed` marker. Signatures are checked by `mypy.stubtest`.
 
 import ast
 import inspect
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 import jefscad
 import jefscad._jefscad as ext
 
 PACKAGE = Path(jefscad.__file__).parent
 STUB = PACKAGE / "_jefscad.pyi"
+ALLOWLIST = Path(__file__).parent / "stubtest_allowlist.txt"
 
 
 def _stub() -> ast.Module:
@@ -101,3 +106,32 @@ def test_jefscad_reexports_resolve_in_the_stub():
         if source_of.get(name) not in stub
     ]
     assert not unresolved, f"jefscad.__all__ names with no stub definition: {unresolved}"
+
+
+def test_stubtest_finds_no_drift():
+    pytest.importorskip("mypy")
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy.stubtest",
+            "jefscad._jefscad",
+            "--allowlist",
+            str(ALLOWLIST),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, f"stubtest:\n{run.stdout}{run.stderr}"
+
+
+def test_each_allowlist_entry_has_a_reason():
+    lines = ALLOWLIST.read_text(encoding="utf-8").splitlines()
+    unexplained = [
+        line
+        for previous, line in zip([""] + lines, lines)
+        if line.strip()
+        and not line.lstrip().startswith("#")
+        and not previous.lstrip().startswith("#")
+    ]
+    assert not unexplained, f"allowlist entries with no reason above them: {unexplained}"

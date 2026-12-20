@@ -21,7 +21,7 @@ Decided in planning (jef, 2026-12-19):
         line;
       - the stubs describe the API as it is;
       - `maturin build --release` puts both files in the wheel (list its contents).
-- [ ] **The stubtest check.** Add a test that runs `mypy.stubtest` against the built
+- [x] **The stubtest check.** Add a test that runs `mypy.stubtest` against the built
       `jefscad._jefscad`, so a stub that drifts from the module fails the suite:
       - mypy goes in the dev group only (`pyproject.toml` and `uv.lock`, with jef's
         approval at that step);
