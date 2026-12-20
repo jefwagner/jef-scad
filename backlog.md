@@ -556,12 +556,34 @@ a regression test in `tests/test_grid_kernel_causes.py`.
 
 ## Wanted
 
-- [ ] **LICENSE, README.md, DEVELOPMENT.md.** v1 had all three; the merged
-      tree has none (they are at `archive/v1`). Decide what the merged
-      project carries. The README overlaps the roadmap's documentation
-      quickstart (state 5). LICENSE is beta requirement R8a and the README
-      quickstart R7 (`notes/remaining-work.md`, "Beta release");
-      DEVELOPMENT.md is not.
+- [ ] **LICENSE, DEVELOPMENT.md.** v1 had both; the merged tree has neither
+      (they are at `archive/v1`). LICENSE is beta requirement R8a
+      (`notes/remaining-work.md`, "Beta release"); DEVELOPMENT.md is not.
+      README.md landed with R7 (2026-12-20, branch `agent/r7-docs`).
+- [ ] **Rust `///` docstrings, for `help()`** (jef, 2026-12-19). The
+      docstrings live in `python/jefscad/_jefscad.pyi`, which editors read;
+      `help()` reads the module's `__doc__`, which PyO3 takes from `///`
+      comments, and 67 of the 77 public names have none. Deferred until a
+      Rust crate is released on crates.io, with a way to keep the two
+      consistent (one source, or a test comparing them), rather than
+      maintaining the text twice by hand (`spec/python-api.md` §9).
+- [ ] **Path arguments take `str` only** (found writing the stubs, R7). The
+      exporters, `read_stl`/`read_obj` and the font functions take a Rust
+      `String`, so `node.export_step(tmp_path / "a.step")` raises
+      `TypeError`; Python's convention is `str | os.PathLike` (PyO3: a
+      `PathBuf` argument). An API change: the stub's `path: str` would widen
+      with it.
+- [ ] **`read_stl_py` and `read_obj_py`** (found writing the stubs, R7). The
+      extension exports them with a `_py` suffix, and only `jefscad/__init__.py`
+      renames them to `read_stl` and `read_obj`, so `jefscad._jefscad` (and its
+      stub) carries the suffixed names. Rename them in Rust
+      (`#[pyo3(name = "read_stl")]`) and drop the alias: an API change for the
+      private module only.
+- [ ] **`spec/python-api.md` drift** (found writing the stubs, R7). §3 names a
+      `line_to_close()` alias for `close()` that doesn't exist; §1's module
+      surface leaves out `pyramid`, `convex_hull`, `font_text` and
+      `Node.faces()`, which exist and are in the stub. Fix the spec, or add
+      the alias.
 - [ ] **Runtime dependencies the package doesn't use.** `pyproject.toml`'s
       `[project] dependencies` has 12 packages; `python/jefscad/` imports
       none of them at load time (`__init__.py` loads only `_jefscad`). Only

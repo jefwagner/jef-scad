@@ -170,8 +170,12 @@ Requirements:
     broken STEP.
 - **R6. Done** — the supported matrix, decided 2026-12-15 (decision 8;
   Supported matrix, below).
-- **R7.** Docs (order item 11): README quickstart, `.pyi` stubs. Sphinx and
-  rustdoc are not required for the beta. LICENSE moved to R8a.
+- **R7. Done, 2026-12-20** (branch `agent/r7-docs`; brief
+  `brief-2026-12-19-r7-docs.md`) — docs (order item 11): a README whose quickstart
+  runs in the suite (`tests/test_readme.py`), and hand-written `.pyi` stubs with
+  docstrings and `py.typed`, checked against the module by `mypy.stubtest`
+  (`tests/test_stubs.py`). Sphinx and rustdoc are not required for the beta. LICENSE
+  moved to R8a.
 - **R8a. New** — CI wheel builds on all five platforms and the smoke test, no
   publishing (decision 2); LICENSE (order item 4).
 - **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
@@ -306,7 +310,13 @@ Order after 10a, set in control (2026-12-18):
     3498 (79.6% → 99.9%), grid 7673 → 8383, no regression; 87 tests at 3 scales
     (`tests/test_g6_flush_faces.py`). Left: 5 `equal-radii:scale` cells on G-6
     (mapped wall halves whose uv spans a whole turn; `backlog.md`).
-11. **[beta: R7]** **Documentation:** README quickstart, `.pyi` stubs.
+11. **Done, 2026-12-20** (branch `agent/r7-docs`) — **[beta: R7]**
+    **Documentation:** `README.md` (install, a quickstart run by
+    `tests/test_readme.py`, the supported matrix, the beta's named errors) and PyPI's
+    long description; `python/jefscad/_jefscad.pyi` and `py.typed`, every export typed
+    with a docstring, checked by `mypy.stubtest` (mypy in the dev group only). Docstrings
+    live in the stub; Rust `///` for `help()` is deferred to a crates.io release
+    (`backlog.md`).
 12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
     test, no publishing; LICENSE; a fast/full split of the tests for CI.
 13. **[beta: R8b]** **The release.**
@@ -317,7 +327,7 @@ release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
 regenerated 2026-12-19 after the G-6 flush-faces run): clear overlaps in the
 matrix pass 1956 of 1956, the beta's 100% bar (10b); other placements 3493 of
-3498 (99.9%), past the ≥95% gate (10c). Next: R7, R8a, R8b.
+3498 (99.9%), past the ≥95% gate (10c). Docs done (R7, 11). Next: R8a, R8b.
 
 After the beta, not ordered:
 
