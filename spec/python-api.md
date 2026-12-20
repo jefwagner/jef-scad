@@ -452,9 +452,14 @@ MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
 
 ## 9. Stubs and docs
 
-- If `pyo3-stub-gen` is used, regenerate `python/jefscad/_jefscad/__init__.pyi`
-  whenever the public API changes and commit it with the change.
-- If stub generation is not implemented, hand-write the `.pyi` for the public
-  surface in §1–§6. It MUST list every public name; tests import-check it.
-- Docstrings: Rust `///` comments are the source of truth and PyO3 maps them to
-  Python `__doc__`. Do not maintain a separate Python docstring layer.
+- `python/jefscad/_jefscad.pyi` is the hand-written stub for the extension module, shipped
+  with a `py.typed` marker in the wheel and the sdist. No stub generator is used.
+- It lists every public name of `jefscad._jefscad` (§1–§6) with a typed signature that
+  describes the API as it is, and each public class, method and function has a docstring
+  of at least one line. Those docstrings are what editors and type checkers show.
+- Tests keep it in step with the module: `tests/test_stubs.py` checks the names, the
+  members and the docstrings (and, with mypy installed, `mypy.stubtest` checks the
+  signatures). Change the stub in the same commit as the API.
+- `help()` shows the module's own `__doc__`, which PyO3 takes from Rust `///` comments;
+  most exports have none. Filling them in is deferred until a Rust crate is released on
+  crates.io, with a way to keep them consistent with the stub (jef, 2026-12-19).

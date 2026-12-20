@@ -3,6 +3,30 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-20 — R7, the beta's docs: a README and type stubs
+
+Brief: `brief-2026-12-19-r7-docs.md` (from control, approved by jef 2026-12-19), a
+supervised `tdd` session on `agent/r7-docs`. Roadmap order item 11 (R7). The brief is
+done, every item met, and `notes/from-control/` is deleted.
+
+- **A README** (`README.md`, also PyPI's long description): what jefscad is, install
+  (`pip install jefscad` from the beta release on, or from source), a quickstart, the
+  supported matrix with the grid's result, and the named errors left in the beta. The
+  quickstart builds a plate with a boss, a hole and a slot, exports STEP and STL, and
+  checks the volume. `tests/test_readme.py` runs every Python block in it and checks its
+  links into the repo, so the examples can't go stale.
+- **Type stubs:** `python/jefscad/_jefscad.pyi` and `py.typed`, in the wheel and the
+  sdist. Every class, method and function the extension exports has a typed signature
+  and a docstring, so editors and type checkers know the API. `tests/test_stubs.py`
+  checks the names and docstrings, and runs `mypy.stubtest` against the built module
+  (mypy is in the dev group only; the allowlist is empty). stubtest found the
+  module's `__all__` and the classes' finality missing, both fixed in the stub.
+- Docstrings live in the stub; `help()` still shows the Rust ones, mostly absent,
+  deferred until a crates.io release (jef). The stubs turned up three API and spec
+  warts, recorded in `backlog.md`; the API didn't change.
+- `pytest` 3695 passed (12 min 42 s), 10 new tests; `pytest -m grid` 8383 passed, 5
+  xfailed (13 min 19 s); `cargo test` 281 passed.
+
 ## 2026-12-19 — G-6, flush and stacked faces, past the ≥95% gate
 
 Goal: `goal-2026-12-19-g6-flush-faces.md` ("jefscad's G-6, flush and stacked faces, to

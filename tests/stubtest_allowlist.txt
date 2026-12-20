@@ -1,0 +1,5 @@
+# mypy.stubtest allowlist for jefscad._jefscad (tests/test_stubs.py).
+#
+# One regex per line, for what stubtest can't see in the compiled module; each entry
+# comes right after a comment giving its reason. stubtest reports an entry that no
+# longer matches anything, so a stale one fails the suite.
