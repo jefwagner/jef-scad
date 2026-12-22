@@ -6,6 +6,10 @@ build-backend = "maturin"
 name = "jefscad"
 version = "0.1.0"
 readme = "README.md"
+license = "MIT"
+# THIRD-PARTY-LICENSES holds the notices of the Rust crates compiled into the wheel
+# (notes/third-party-licenses.md says how it was made).
+license-files = ["LICENSE", "THIRD-PARTY-LICENSES"]
 requires-python = ">=3.12"
 dependencies = [
     "anywidget",

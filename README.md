@@ -125,3 +125,9 @@ These raise a named error in the beta:
   dice. `jefscad.viewers` has notebook viewers for paths and meshes, for Jupyter and
   marimo.
 - The package ships type stubs, so editors show every signature and docstring.
+
+## License
+
+jefscad is under the [MIT license](https://github.com/jefwagner/jefscad/blob/main/LICENSE).
+The wheels also contain compiled Rust crates, whose notices are in
+[`THIRD-PARTY-LICENSES`](https://github.com/jefwagner/jefscad/blob/main/THIRD-PARTY-LICENSES).
