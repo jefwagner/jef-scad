@@ -236,6 +236,7 @@ def _params():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("part,mp", _params())
 def test_transform_of_a_boolean_result(part, mp):
     ops = MAPS[mp]
@@ -283,6 +284,7 @@ def _oracle(part, ops):
         raise
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("part,mp", _params())
 def test_matches_the_part_built_in_place(part, mp):
     ops = MAPS[mp]
@@ -542,6 +544,7 @@ _ROTATE_SCALE = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", (1e-3, 1.0, 1e3))
 @pytest.mark.parametrize("name", sorted(_ROTATE_SCALE))
 @pytest.mark.parametrize("part", ["cylinder-bore", "stadium-with-a-hole", "revolve-with-a-cut"])

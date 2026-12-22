@@ -170,11 +170,13 @@ def _cases():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,oblique,small", _cases())
 def test_single_glyph_die_engraves(name, oblique, small):
     _check(*_engrave(name, oblique, small))
 
 
+@pytest.mark.slow
 def test_engraving_order_does_not_matter():
     """Glyph by glyph, forwards and reversed, on the oblique d8: the same solid."""
     node, faces, labels, depth = _die("d8", True)
@@ -205,14 +207,17 @@ _NESTING = (
 )
 
 
+@pytest.mark.slow
 def test_d20_regular_engraves():
     _check(*_engrave("d20", False, False))
 
 
+@pytest.mark.slow
 def test_d100_regular_engraves():
     _check(*_engrave("d100", False, False))
 
 
+@pytest.mark.slow
 def test_d12_oblique_engraves():
     _check(*_engrave("d12", True, False))
 

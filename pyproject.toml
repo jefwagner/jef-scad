@@ -78,3 +78,6 @@ profile = "release"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "slow: left out of the fast set (`pytest -m \"not slow and not grid\"`), still in the default run",
+]

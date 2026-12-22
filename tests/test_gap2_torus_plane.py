@@ -217,6 +217,7 @@ GENERAL = {
 OPS = ("union", "intersection", "a-b", "b-a")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES, ids=lambda s: f"{s:g}")
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("name", list(GENERAL))
@@ -269,6 +270,7 @@ def special_solids(name, side, op):
     return {"union": 2, "intersection": 0}.get(op, 1)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES, ids=lambda s: f"{s:g}")
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("side", ["below", "above"])
@@ -305,6 +307,7 @@ GRID_MESH_CELLS = [
 ]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("cell", GRID_MESH_CELLS)
 def test_gap2_grid_cell_meshes(cell):
     import grid_cells as G

@@ -195,6 +195,7 @@ def test_an_elliptic_cone_and_an_unscaled_box(name, op, s, tmp_path):
     check(node, 1, expected(op, v, BOX_VOLUME, v_in), s, v, tmp_path)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name,op", MAP_OPS)
 def test_an_elliptic_cone_and_an_unscaled_extrusion(name, op, s, tmp_path):
@@ -217,6 +218,7 @@ CONE_PLANES = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name,op", MAP_OPS)
 @pytest.mark.parametrize("plane", sorted(CONE_PLANES))
@@ -264,6 +266,7 @@ def torus_below(name, n, d):
     return det(name) * ocp_volume(BRepAlgoAPI_Common(ocp_torus(), ocp_halfspace(nn, dd)).Shape())
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(MAPS))
 def test_an_elliptic_torus_alone(name, s, tmp_path):
@@ -285,6 +288,7 @@ def torus_box():
     return js.cuboid(6.0, 6.0, TZ + 3.0).translate(-3.0, -3.0, -3.0)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name,op", MAP_OPS)
 def test_an_elliptic_torus_and_an_unscaled_box(name, op, s, tmp_path):
@@ -305,6 +309,7 @@ TORUS_PLANES = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name,op", MAP_OPS)
 @pytest.mark.parametrize("plane", sorted(TORUS_PLANES))
@@ -358,6 +363,7 @@ COAXIAL_CASES = [(kind, name, op) for kind in ("cone", "sphere", "torus") for na
 ]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("kind,name,op", COAXIAL_CASES)
 def test_an_affinely_coaxial_pair_with_an_elliptic_torus(kind, name, op, s, tmp_path):
@@ -378,6 +384,7 @@ def test_an_affinely_coaxial_pair_with_an_elliptic_torus(kind, name, op, s, tmp_
 # ------------------------------------------------------------------ the STEP forms
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", sorted(MAPS))
 def test_the_in_repo_reader_checks_the_new_forms(name, tmp_path):
     """Decision 6: the only new STEP forms are the cone's and the torus's rational B-spline

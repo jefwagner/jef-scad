@@ -36,6 +36,7 @@ def _cases():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,oblique,small", _cases())
 def test_refined_die_is_above_the_floor(name, oblique, small):
     result, expected = _engrave(name, oblique, small)

@@ -242,6 +242,7 @@ def _params():
 KNOWN_SCALED: dict = {}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", _params())
 def test_coincident(name, s):
     node, volume, solids = CASES[name](s)

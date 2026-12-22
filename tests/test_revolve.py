@@ -294,6 +294,7 @@ PAIRS = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(PAIRS))
 def test_revolve_matches_primitive_under_a_box_cut(name, s):
@@ -571,6 +572,7 @@ COAXIAL_PAIRS = [
 ]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", (1.0, 1e-3, 1e3))
 @pytest.mark.parametrize("pair", COAXIAL_PAIRS, ids=lambda p: "-".join(p))
 def test_coaxial_pairs_obey_inclusion_exclusion(pair, s):

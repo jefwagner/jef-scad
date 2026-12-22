@@ -194,6 +194,7 @@ def scaled_params():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", scaled_params())
 def test_plane_tool_on_curved_solid_scaled(name, s):
     """The same case with every length multiplied by ``s`` (same topology, volume
@@ -207,6 +208,7 @@ def test_plane_tool_on_curved_solid_scaled(name, s):
     assert mesh.volume() / s**3 == pytest.approx(reference_volume(name), rel=0.01)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", params())
 def test_plane_tool_on_curved_solid(name):
     kind, tool, solids = CASES[name]

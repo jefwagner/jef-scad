@@ -47,6 +47,7 @@ def _engraved(oblique, small):
     return node, labels, slots, result, expected
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("oblique,small", _cases())
 def test_d4_engraves_three_glyphs_per_face(oblique, small):
     node, labels, slots, result, expected = _engraved(oblique, small)
@@ -96,6 +97,7 @@ def test_d4_glyphs_point_at_their_vertex(oblique):
         assert len({s.face for s in around}) == 3
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("oblique,small", _cases())
 def test_refined_d4_meets_the_floor_and_target(oblique, small):
     _, _, _, result, expected = _engraved(oblique, small)

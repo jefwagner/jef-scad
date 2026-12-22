@@ -231,6 +231,8 @@ def params():
             marks = []
             if (name, s) in KNOWN_FAILURES:
                 marks.append(pytest.mark.xfail(reason=KNOWN_FAILURES[(name, s)], strict=False))
+            if s != 1.0:
+                marks.append(pytest.mark.slow)
             out.append(pytest.param(name, s, marks=marks, id=f"{name}-{s:g}"))
     return out
 

@@ -186,6 +186,7 @@ def _params():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,op,s", _params())
 def test_partial_overlap(name, op, s):
     ba, bb, va, vb, vi = PAIRS[name]
@@ -395,6 +396,7 @@ def _removed_angle(sweep, cutter):
 _SWEEP_NOTE = "a sweep cut through the axis by a plane flush with a cap or a span boundary (gap close-out Step 4)"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("sweep", (0.5, 1.0, 1.5, 1.83))
 @pytest.mark.parametrize("cutter", ["x>0", "y>0", "x<0", "y<0"])
 @pytest.mark.parametrize("shape", ["tube", "cone", "sphere", "torus"])

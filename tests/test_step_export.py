@@ -337,6 +337,7 @@ def _check(node, text, units="mm"):
     return check(StepFile(text), **kw)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", sorted(CORPUS))
 def test_the_corpus_exports_valid_step(name, tmp_path):
     node = CORPUS[name]()
@@ -410,6 +411,7 @@ def test_an_unwritable_path_is_an_error(tmp_path):
         js.cuboid(1, 1, 1).export_step(str(tmp_path / "missing-dir" / "x.step"))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", [1e-3, 1e3])
 @pytest.mark.parametrize("name", sorted(CORPUS))
 def test_the_corpus_at_other_scales(name, s, tmp_path):

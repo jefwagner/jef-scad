@@ -139,6 +139,7 @@ def label_result(s):
     return dice.engrave_labels(octahedron(s), LABELS, FONT, size=0.4 * s, depth=0.08 * s)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "s",
     [
@@ -293,6 +294,7 @@ def test_untouched_octahedron_faces_gain_no_vertices(s):
 # 1e3 (a pcurve consistency error equal to the overcut).
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", [1e-8, 1e-6, 1e-4, 1e-3, 1e3, 1e4, 1e6, 1e8])
 def test_extreme_scale_labels(s):
     result = label_result(s)

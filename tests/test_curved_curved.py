@@ -213,6 +213,7 @@ def _params():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", _params())
 def test_curved_curved(name, s):
     op, a, b, solids = CASES[name]()
@@ -229,6 +230,7 @@ def test_curved_curved(name, s):
 FONT = "tests/data/DejaVuSans.ttf"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
 def test_ball_with_a_drilled_hole_and_a_flat(s):
     """A ball drilled through off-centre, with a flat cut on top."""

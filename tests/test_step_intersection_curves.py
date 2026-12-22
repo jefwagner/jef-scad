@@ -166,6 +166,7 @@ def test_the_crossing_cylinder_closed_form_is_converged():
     assert _cap(1.0, 0.6, n=2000) == pytest.approx(_cap(1.0, 0.6), rel=1e-13)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(PARTS))
 def test_numeric_edges_export_as_intersection_curves(name, s, tmp_path):
