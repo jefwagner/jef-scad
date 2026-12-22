@@ -44,3 +44,12 @@ def test_viewers_without_the_extra_name_it(monkeypatch, missing):
     monkeypatch.delitem(sys.modules, "jefscad.viewers", raising=False)
     with pytest.raises(ImportError, match=r'pip install "jefscad\[viewer\]"'):
         importlib.import_module("jefscad.viewers")
+
+
+def test_the_loaded_extension_is_the_abi3_build():
+    # An extension built for one Python version, left over from before abi3, is imported
+    # ahead of the abi3 one, so a rebuild would have no effect.
+    import jefscad._jefscad as ext
+
+    name = Path(ext.__file__).name
+    assert "cpython-" not in name and ".cp3" not in name, f"delete the stale {ext.__file__}"
