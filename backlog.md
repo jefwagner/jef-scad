@@ -584,18 +584,18 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       surface leaves out `pyramid`, `convex_hull`, `font_text` and
       `Node.faces()`, which exist and are in the stub. Fix the spec, or add
       the alias.
-- [ ] **Runtime dependencies the package doesn't use.** `pyproject.toml`'s
-      `[project] dependencies` has 12 packages; `python/jefscad/` imports
-      none of them at load time (`__init__.py` loads only `_jefscad`). Only
-      `viewers.py`, imported explicitly, uses `anywidget` (with `traitlets`)
-      and `msgpack`; `numpy`, `scipy` and `click` are imported nowhere in the
-      package. So `pip install jefscad` would pull in `jupyter`, `marimo`,
-      `pytest`, `maturin` and the rest for nothing. Before the release (R8b,
-      `notes/remaining-work.md`): no required dependencies, a `viewer` extra
-      (`anywidget`, `msgpack`), and the rest in the `dev` group (as
-      `cadquery-ocp-novtk` is, 2026-12-15). Check `examples/` and `tests/`
-      for what the dev group must keep. Found closing
-      `brief-2026-12-15-ocp-and-matrix`.
+- [x] **Runtime dependencies the package doesn't use.** Done 2026-12-22 (run
+      `agent/2026-12-22-r8a-local`): no required dependencies, a `viewer` extra
+      (`anywidget`, `msgpack`), what `tests/` and `examples/` need in the `dev`
+      group, and `click`, `ipykernel`, `jupyter`, `matplotlib` and `plotly` dropped
+      (`tests/test_packaging.py`).
+- [ ] **The sdist carries the whole repo** (R8b, before the first upload): `notes/`,
+      `.devcontainer/`, `agentkit.toml`, `backlog.md` and the rest, 1.9 MB. It builds
+      and the repo is public, so nothing is broken; `[tool.maturin] exclude` would
+      trim it. jef's call.
+- [ ] **`THIRD-PARTY-LICENSES` is made by hand** for `Cargo.lock` and Rust 1.100.1
+      (`notes/third-party-licenses.md`); nothing fails when either changes. Check it
+      at each release.
 - [ ] **Text shaping** (kerning, ligatures) for multi-glyph dice labels,
       e.g. `rustybuzz`. Layout uses horizontal advances only
       (`src/font.rs:27, 62`). Low priority: dice labels are one or two glyphs

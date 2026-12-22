@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-20, after R7, the beta's docs):** the
+**Status (2026-12-22, after R8a's local half, packaging for the beta):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the
 tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
-`pytest` 3695 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+`pytest` 3700 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -61,7 +61,10 @@ failing cells (mapped revolves whose walls coincide, `equal-radii:scale`) are
 strict xfails in `tests/grid_xfail.toml` naming backlog G-6. Next
 (`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
 R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
-10c and 11 are done. **The docs exist:** `README.md` (install, a quickstart that
+10c and 11 are done, and R8a's local half (12). **The package is ready to build:** MIT
+(`LICENSE`), the linked crates' notices (`THIRD-PARTY-LICENSES`), no required
+dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3` wheel
+per platform, which `scripts/smoke_wheel.py` checks in a clean venv. **The docs exist:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
 hand-written stub, `python/jefscad/_jefscad.pyi` with `py.typed`, whose docstrings
 editors show and which `mypy.stubtest` checks against the module. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
@@ -70,8 +73,9 @@ they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
 earlier runs: the mesher causes (G-8), STEP pcurves (G-5), gap 4 (the ellipsoid,
 elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
-`changelog.md`. Next: CI wheels, LICENSE, the dependency cleanup and a fast/full
-test split (R8a), then the release (R8b); G-6's last 5 cells are not on the path.
+`changelog.md`. Next: jef installs the draft CI workflow (`notes/ci/README.md`) and it
+runs green on five platforms (R8a's CI half), then the release (R8b); G-6's last 5
+cells are not on the path.
 
 ## System layout
 
@@ -88,6 +92,11 @@ test split (R8a), then the release (R8b); G-6's last 5 cells are not on the path
   `python/jefscad/` is the thin Python package, `tests/` the black-box
   acceptance tests, `examples/` the dice scripts and notebooks. The test
   font is vendored at `tests/data/DejaVuSans.ttf` with a licence note.
+- `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
+- `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
+  `notes/third-party-licenses.md` says how the second was made. Update it when
+  `Cargo.lock` or the Rust toolchain that builds the wheels changes.
+- `notes/ci/` — the draft GitHub Actions workflow and how jef installs it.
 - `notes/` — working notes, run reports, coverage matrices
   (`notes/coverage/`) and design records (`design-decisions.md`,
   `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.
@@ -104,9 +113,12 @@ cargo test                   # Rust unit + integration tests
 cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
-pytest -v                    # Python acceptance tests (~11 min; bar 15 min), with the grid's sample
-pytest -m grid               # the full geometry grid, 8388 cells, meshed (~12 min; bar 15 min)
+pytest -m "not slow and not grid"   # the fast set (~1.5 min; bar 2 min): a test from every file
+pytest -v                    # Python acceptance tests (~12.5 min; bar 15 min), with the grid's sample
+pytest -m grid               # the full geometry grid, 8388 cells, meshed (~14 min; bar 15 min)
 pytest tests/test_stubs.py   # the .pyi stub against the module (mypy.stubtest; mypy is in the dev group)
+maturin build --release --out /tmp/dist   # the wheel; then its smoke test, on a Python with ensurepip (the container's has none):
+uv run --no-project --managed-python --python 3.12 scripts/smoke_wheel.py /tmp/dist/*.whl
 uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```
 
@@ -117,6 +129,15 @@ with what it waits on: when work makes a cell pass, delete its line. From
 `tests/`: `python grid_runner.py report` prints the counts from that file;
 `python grid_runner.py run --all --out /tmp/g.json` then `propose /tmp/g.json`
 lists cells that changed.
+
+The `slow` marker only leaves a test out of the fast set; the default run and the grid
+run are the bar for a change. Mark a new test function `slow` if its cases together take
+over about 2 s. In a worktree, set `UV_PROJECT_ENVIRONMENT=$PWD/.venv` before any `uv`
+command: the container points it at the main checkout's venv.
+
+**After pulling the abi3 change (2026-12-22),** delete
+`python/jefscad/_jefscad.cpython-*.so` from an older checkout: Python loads it ahead of
+the new `_jefscad.abi3.so`, so rebuilds have no effect (`tests/test_packaging.py` fails).
 
 The Python API's types are the hand-written `python/jefscad/_jefscad.pyi`
 (`spec/python-api.md` §9): a change to an exported name, signature or class goes into
