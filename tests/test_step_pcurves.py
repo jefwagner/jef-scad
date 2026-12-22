@@ -368,6 +368,7 @@ def check_part(node, volume, s, tmp_path, solids=1, surface=None, rel=None):
 # ------------------------------------------------------------------ the tests
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(PARTS))
 def test_a_part_per_surface_kind(name, s, tmp_path):
@@ -461,6 +462,7 @@ def _bspline_parts():
 BSPLINE_PARTS = _bspline_parts()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(BSPLINE_PARTS))
 def test_a_part_on_the_bspline_surface(name, s, tmp_path):
@@ -479,6 +481,7 @@ def _lens_volume(r, d):
     return PI * (4.0 * r + d) * (2.0 * r - d) ** 2 / 12.0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("op", ["intersection", "union", "a-b"])
 def test_g5_lens(op, s, tmp_path):

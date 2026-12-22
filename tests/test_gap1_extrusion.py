@@ -166,6 +166,7 @@ def params():
     ]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", params())
 def test_curved_wall_against_a_crossing_solid(name, s, tmp_path):
     a, va, b, vb = operands(name)

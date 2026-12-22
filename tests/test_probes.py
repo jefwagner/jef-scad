@@ -305,6 +305,7 @@ def test_arc_profile_extrusion_builds(name):
     check(build(), volume)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", _params(PROBES))
 def test_probe(name):
     node, volume, solids = PROBES[name]()

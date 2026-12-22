@@ -131,6 +131,7 @@ def _params():
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", _params())
 def test_elliptical_wall_pair(name, s):
     op, a, b, solids = CASES[name]()

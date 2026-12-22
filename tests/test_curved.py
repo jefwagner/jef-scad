@@ -78,6 +78,7 @@ def test_steinmetz_bicylinder_intersection():
     assert hi == pytest.approx((1.0, 1.0, 1.0))
 
 
+@pytest.mark.slow
 def test_steinmetz_truncated_intersection():
     """The +z cylinder is short, so the intersection terminates in its caps."""
     a = js.cylinder(radius=1.0, height=1.0).translate(0.0, 0.0, -0.5)

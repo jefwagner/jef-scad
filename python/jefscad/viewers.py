@@ -9,8 +9,13 @@ from __future__ import annotations
 import json
 import math
 
-import anywidget
-import traitlets
+try:
+    import anywidget
+    import traitlets
+except ImportError as error:
+    raise ImportError(
+        'jefscad.viewers needs the "viewer" extra: pip install "jefscad[viewer]"'
+    ) from error
 
 try:
     import msgpack

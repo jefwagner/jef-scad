@@ -189,6 +189,7 @@ def test_the_oracle_matches_the_sphere():
         del MAPS["identity"]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("name", sorted(MAPS))
 def test_an_ellipsoid_alone(name, s, tmp_path):
@@ -202,6 +203,7 @@ def test_an_ellipsoid_alone(name, s, tmp_path):
 # ------------------------------------------------------------------ against a box, an extrusion
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("op", ["union", "difference", "intersection"])
 @pytest.mark.parametrize("name", sorted(MAPS))
@@ -212,6 +214,7 @@ def test_an_ellipsoid_and_an_unscaled_box(name, op, s, tmp_path):
     check(node, 1, expected(op, v_e, BOX_VOLUME, v_in), s, v_e, tmp_path)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("op", ["union", "difference", "intersection"])
 @pytest.mark.parametrize("name", sorted(MAPS))

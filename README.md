@@ -19,6 +19,13 @@ From the beta release on:
 pip install jefscad
 ```
 
+The package has no required dependencies. The notebook viewers, `jefscad.viewers`, need
+the `viewer` extra:
+
+```sh
+pip install "jefscad[viewer]"
+```
+
 From source, with a Rust toolchain (1.85 or later) and Python 3.12 or later:
 
 ```sh
@@ -125,3 +132,9 @@ These raise a named error in the beta:
   dice. `jefscad.viewers` has notebook viewers for paths and meshes, for Jupyter and
   marimo.
 - The package ships type stubs, so editors show every signature and docstring.
+
+## License
+
+jefscad is under the [MIT license](https://github.com/jefwagner/jefscad/blob/main/LICENSE).
+The wheels also contain compiled Rust crates, whose notices are in
+[`THIRD-PARTY-LICENSES`](https://github.com/jefwagner/jefscad/blob/main/THIRD-PARTY-LICENSES).

@@ -186,6 +186,7 @@ def test_required_coincident_case(case, op, frame, tmp_path):
             assert classify(shape, to_frame(point)) == rules[op], f"at {point}"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("frame", sorted(FRAMES))
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_inclusion_exclusion(case, frame, tmp_path):

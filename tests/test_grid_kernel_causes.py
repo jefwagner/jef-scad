@@ -194,6 +194,7 @@ def test_pentagon_prism_and_a_crossing_quadratic_extrusion_scaled(tmp_path):
 # of one surface (``cone:rv-angled:*:cross:*``).
 
 
+@pytest.mark.slow
 def test_cone_tip_cut_off_by_a_crossing_frustum(tmp_path):
     check_ops(
         unit_cone,
@@ -225,6 +226,7 @@ def test_cone_and_an_overlapping_tube(tmp_path):
     )
 
 
+@pytest.mark.slow
 def test_cone_and_a_crossing_puck(tmp_path):
     check_ops(
         unit_cone,
@@ -314,6 +316,7 @@ def long_rod(h):
     return js.cylinder(radius=0.4, height=h).rotate_y(PI / 2).translate(-h / 2, 0.3, 0.0)
 
 
+@pytest.mark.slow
 def test_sphere_and_a_long_crossing_cylinder(tmp_path):
     short = tmp_path / "short.step"
     js.intersection(js.sphere(1.0), long_rod(4.0)).export_step(str(short))

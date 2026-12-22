@@ -5,29 +5,66 @@ build-backend = "maturin"
 [project]
 name = "jefscad"
 version = "0.1.0"
+description = "Exact solid modeling in Python: CSG on a Rust b-rep kernel, with STEP and mesh export"
 readme = "README.md"
+license = "MIT"
+# THIRD-PARTY-LICENSES holds the notices of the Rust crates compiled into the wheel
+# (notes/third-party-licenses.md says how it was made).
+license-files = ["LICENSE", "THIRD-PARTY-LICENSES"]
 requires-python = ">=3.12"
-dependencies = [
-    "anywidget",
-    "click",
-    "ipykernel",
-    "jupyter",
-    "marimo",
-    "matplotlib",
-    "maturin",
-    "msgpack>=1.2.3",
-    "numpy",
-    "plotly",
-    "pytest",
-    "scipy",
+authors = [{ name = "Jef Wagner" }]
+keywords = ["cad", "csg", "solid-modeling", "b-rep", "step", "3d-printing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
 ]
+# The package itself needs nothing; jefscad.viewers needs the viewer extra.
+dependencies = []
+
+[project.optional-dependencies]
+viewer = [
+    "anywidget",
+    "msgpack>=1.2.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/jefwagner/jefscad"
+Documentation = "https://github.com/jefwagner/jefscad/blob/main/spec/index.md"
+Repository = "https://github.com/jefwagner/jefscad"
+Issues = "https://github.com/jefwagner/jefscad/issues"
+Changelog = "https://github.com/jefwagner/jefscad/blob/main/changelog.md"
 
 [dependency-groups]
 dev = [
+    # The viewer extra, for tests/test_viewers*.py and the example notebooks.
+    "anywidget",
+    "msgpack>=1.2.3",
     # OCP reads jefscad's STEP files back in tests (pytest.importorskip("OCP")).
     "cadquery-ocp-novtk",
+    # The notebooks in examples/ are marimo notebooks.
+    "marimo",
+    "maturin",
     # mypy.stubtest checks python/jefscad/_jefscad.pyi against the built module (tests/test_stubs.py).
     "mypy",
+    "numpy",
+    "pytest",
+    # tests/ checks some volumes and curves with numpy and scipy.
+    "scipy",
 ]
 
 [tool.maturin]
@@ -41,3 +78,6 @@ profile = "release"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "slow: left out of the fast set (`pytest -m \"not slow and not grid\"`), still in the default run",
+]

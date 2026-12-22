@@ -132,6 +132,7 @@ def test_bore_whose_wall_passes_through_a_cone_apex(s, tmp_path):
 # ---- extreme scale
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", [1e-5, 1e-6])
 def test_truncated_steinmetz_at_a_small_scale(s, tmp_path):
     """A cylinder (r 1, |z| <= 1/2) and a long one along x: each cap plane is

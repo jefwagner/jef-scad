@@ -86,6 +86,7 @@ def g8_pair(tname):
     return na, nb, b.volume * factor
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("tname", ["none", "rotate", "scale"])
 def test_a_bridge_along_another_faces_segment_is_split(tname, s, tmp_path):
@@ -109,6 +110,7 @@ def cyl_x(r, h=4.0):
     return js.cylinder(radius=r, height=h).rotate_y(PI / 2).translate(-h / 2, 0, 0)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 def test_crossing_cylinders_of_different_radii(s, tmp_path):
     big, small = scaled(cyl_z(1.0), s), scaled(cyl_x(0.6), s)
@@ -129,6 +131,7 @@ def sphere_excubic(op):
     return {"a-b": js.difference, "union": js.union, "intersection": js.intersection}[op](na, nb), a, b
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 def test_a_pole_pcurve_is_judged_in_3d(s, tmp_path):
     inter_node, a, b = sphere_excubic("intersection")
@@ -162,6 +165,7 @@ def near_tangent_case(name, off):
     return elliptic_torus(name), cutter(n, d), det(name) * 2.0 * PI**2 * RB * RS * RS, below
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("off", NEAR_TANGENT)
 @pytest.mark.parametrize("name", ["circular", "scale"])
@@ -194,6 +198,7 @@ def one_segment_ellipse():
     return js.extrude(p, 1.2).translate(0, 0, -0.6), PI * 0.9 * 0.5 * 1.2
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("build", [one_arc_torus, one_segment_ellipse], ids=["torus", "ellipse"])
 def test_a_one_segment_closed_path_cut_through_its_centre(build, s, tmp_path):

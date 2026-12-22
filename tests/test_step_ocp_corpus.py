@@ -131,6 +131,7 @@ def read_ocp(path):
     return shape, solids, props.Mass()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
 @pytest.mark.parametrize("name", sorted(CORPUS))
 def test_ocp_reads_the_corpus(name, s, tmp_path):

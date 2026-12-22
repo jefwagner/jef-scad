@@ -3,6 +3,26 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-22 — R8a, the local half: license, metadata, a fast test set and the wheel
+
+Goal: `goal-2026-12-22-r8a-local.md` ("jefscad's R8a, the local half: license, metadata,
+a fast test set and a wheel smoke test (order item 12)"), an unsupervised run on
+`agent/2026-12-22-r8a-local` (`notes/unsupervised-2026-12-22-r8a-local.md`).
+
+- **Licensed:** MIT. The wheel and the sdist also ship `THIRD-PARTY-LICENSES`, the
+  notices of the Rust crates and standard library compiled in; none is copyleft
+  (`notes/third-party-licenses.md`).
+- **`pip install jefscad` installs jefscad alone,** where it used to pull in Jupyter,
+  marimo, pytest and more. The notebook viewers are the `viewer` extra, and importing
+  them without it says so. The PyPI metadata is final except the version.
+- **One wheel per platform for Python 3.12 and later** (`abi3`), checked on 3.12 to 3.15
+  by `scripts/smoke_wheel.py`, which installs a wheel in a clean environment, cuts a hole
+  through a box and exports STEP.
+- **A fast test set,** `pytest -m "not slow and not grid"`: a test from every file in
+  about a minute and a half, for CI. The full suites are unchanged.
+- **A draft CI workflow** for five platforms (`notes/ci/`). jef installs it, because
+  agents can't push workflows; R8a stays open until it runs green.
+
 ## 2026-12-20 — R7, the beta's docs: a README and type stubs
 
 Brief: `brief-2026-12-19-r7-docs.md` (from control, approved by jef 2026-12-19), a

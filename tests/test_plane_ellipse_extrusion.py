@@ -124,6 +124,7 @@ def _check(result, expected, solids, s=1.0):
     assert mesh.volume() / s**3 == pytest.approx(expected, rel=0.01)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,s", _params(CASES, (1.0, 1e-3, 1e3)))
 def test_plane_tool_on_elliptical_extrusion(name, s):
     kind, tool, solids = CASES[name]
