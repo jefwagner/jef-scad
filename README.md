@@ -19,6 +19,13 @@ From the beta release on:
 pip install jefscad
 ```
 
+The package has no required dependencies. The notebook viewers, `jefscad.viewers`, need
+the `viewer` extra:
+
+```sh
+pip install "jefscad[viewer]"
+```
+
 From source, with a Rust toolchain (1.85 or later) and Python 3.12 or later:
 
 ```sh
