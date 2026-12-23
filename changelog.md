@@ -3,6 +3,20 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-23 — R8a done: CI builds the wheels on five platforms
+
+Roadmap order item 12, the CI half (PR #36); R8a is closed.
+
+- **Every pull request into `dev` now builds and smoke-tests the wheels** for Linux
+  x86_64 and aarch64, macOS Intel and ARM, and Windows, plus the sdist, and runs the fast
+  test set, `cargo test`, clippy and fmt (`.github/workflows/wheels.yml`). The first
+  complete run was green, in 2 min 26 s. It publishes nothing.
+- **The first run hung** on the sdist: maturin 1.17.0 packs its own temporary file when
+  the output directory is in the repo and not ignored (PyO3/maturin#3439). `dist/` is now
+  in `.gitignore`.
+- The draft in `notes/ci/` is deleted. The full suites, run by hand from the Actions tab,
+  haven't been run in CI yet. Next: the release (R8b).
+
 ## 2026-12-22 — R8a, the local half: license, metadata, a fast test set and the wheel
 
 Goal: `goal-2026-12-22-r8a-local.md` ("jefscad's R8a, the local half: license, metadata,

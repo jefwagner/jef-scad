@@ -176,14 +176,13 @@ Requirements:
   docstrings and `py.typed`, checked against the module by `mypy.stubtest`
   (`tests/test_stubs.py`). Sphinx and rustdoc are not required for the beta. LICENSE
   moved to R8a.
-- **R8a. Open, half done** (order item 12) — CI wheel builds on all five platforms and
-  the smoke test, no publishing (decision 2); LICENSE.
-  - **The local half: done, 2026-12-22** (run `agent/2026-12-22-r8a-local`;
-    `notes/unsupervised-2026-12-22-r8a-local.md`): `LICENSE` and
-    `THIRD-PARTY-LICENSES`, no required dependencies and a `viewer` extra, the
-    metadata, the fast test set, the `abi3` wheel, `scripts/smoke_wheel.py`.
-  - **The CI half: open.** jef installs the draft workflow (`notes/ci/README.md`), and
-    it runs green on the five platforms.
+- **R8a. Done, 2026-12-23** (order item 12) — CI wheel builds on all five platforms and
+  the smoke test, no publishing (decision 2); LICENSE. The local half, licenses,
+  dependencies, metadata, the fast test set, the `abi3` wheel and
+  `scripts/smoke_wheel.py`: run `agent/2026-12-22-r8a-local` (PR #35;
+  `notes/unsupervised-2026-12-22-r8a-local.md`). The CI half,
+  `.github/workflows/wheels.yml`: PR #36, green on five platforms, the sdist and the
+  fast set. The full suites, run by manual dispatch, haven't been run in CI yet.
 - **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
   (decision 2); check that the name `jefscad` is free on PyPI (order item 12).
 
@@ -323,11 +322,10 @@ Order after 10a, set in control (2026-12-18):
     with a docstring, checked by `mypy.stubtest` (mypy in the dev group only). Docstrings
     live in the stub; Rust `///` for `help()` is deferred to a crates.io release
     (`backlog.md`).
-12. **[beta: R8a]** **CI wheel builds** on all five platforms and the smoke
-    test, no publishing. The local half is done (2026-12-22, run
-    `agent/2026-12-22-r8a-local`): licenses, dependencies, metadata, the fast/full
-    split of the tests, the `abi3` wheel and its smoke test. Left: the CI half, the
-    draft workflow installed and green (`notes/ci/README.md`).
+12. **Done, 2026-12-23** (PRs #35 and #36) — **[beta: R8a]** **CI wheel builds** on all
+    five platforms and the smoke test, no publishing; LICENSE; the dependency cleanup;
+    a fast/full split of the tests. `.github/workflows/wheels.yml` runs on pull
+    requests into `dev`.
 13. **[beta: R8b]** **The release.**
 
 Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
@@ -336,8 +334,8 @@ release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
 regenerated 2026-12-19 after the G-6 flush-faces run): clear overlaps in the
 matrix pass 1956 of 1956, the beta's 100% bar (10b); other placements 3493 of
-3498 (99.9%), past the ≥95% gate (10c). Docs done (R7, 11), and R8a's local half (12).
-Next: R8a's CI half, then R8b.
+3498 (99.9%), past the ≥95% gate (10c). Docs (R7, 11) and CI wheels (R8a, 12) done.
+Next: R8b.
 
 After the beta, not ordered:
 

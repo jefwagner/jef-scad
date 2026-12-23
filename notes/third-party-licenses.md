@@ -56,4 +56,5 @@ note (`tests/data/README.md`). `libgcc_s`, `libm` and `libc` are the system's.
 - Each notice is the crate's own license file, copied whole.
 
 Redo this when `Cargo.lock` changes. The standard library's versions follow the Rust
-toolchain that builds the wheels, so check them again when CI's toolchain is known (R8b).
+toolchain that builds the wheels: CI pins it (`RUST_VERSION` in
+`.github/workflows/wheels.yml`), so change the two together.

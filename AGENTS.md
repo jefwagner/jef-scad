@@ -28,7 +28,7 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-22, after R8a's local half, packaging for the beta):** the
+**Status (2026-12-23, after R8a, packaging and CI for the beta):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the
 tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
@@ -61,10 +61,11 @@ failing cells (mapped revolves whose walls coincide, `equal-radii:scale`) are
 strict xfails in `tests/grid_xfail.toml` naming backlog G-6. Next
 (`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
 R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
-10c and 11 are done, and R8a's local half (12). **The package is ready to build:** MIT
+10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
 (`LICENSE`), the linked crates' notices (`THIRD-PARTY-LICENSES`), no required
 dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3` wheel
-per platform, which `scripts/smoke_wheel.py` checks in a clean venv. **The docs exist:** `README.md` (install, a quickstart that
+per platform, which `scripts/smoke_wheel.py` checks in a clean venv. CI builds and
+checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
 hand-written stub, `python/jefscad/_jefscad.pyi` with `py.typed`, whose docstrings
 editors show and which `mypy.stubtest` checks against the module. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
@@ -73,9 +74,7 @@ they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
 earlier runs: the mesher causes (G-8), STEP pcurves (G-5), gap 4 (the ellipsoid,
 elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
-`changelog.md`. Next: jef installs the draft CI workflow (`notes/ci/README.md`) and it
-runs green on five platforms (R8a's CI half), then the release (R8b); G-6's last 5
-cells are not on the path.
+`changelog.md`. Next: the release (R8b); G-6's last 5 cells are not on the path.
 
 ## System layout
 
@@ -96,7 +95,10 @@ cells are not on the path.
 - `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
   `notes/third-party-licenses.md` says how the second was made. Update it when
   `Cargo.lock` or the Rust toolchain that builds the wheels changes.
-- `notes/ci/` — the draft GitHub Actions workflow and how jef installs it.
+- `.github/workflows/wheels.yml` — CI, on pull requests into `dev`: the five wheels and
+  the sdist, smoke-tested, and the fast test set; the full suites by manual dispatch.
+  It publishes nothing. Only jef can change it: the agents' PAT has no Workflows
+  permission.
 - `notes/` — working notes, run reports, coverage matrices
   (`notes/coverage/`) and design records (`design-decisions.md`,
   `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.
