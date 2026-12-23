@@ -23,3 +23,6 @@ notes/__marimo__/
 
 # Agent worktrees (unsupervised runs)
 worktree/
+
+# Built wheels and sdists
+/dist/
