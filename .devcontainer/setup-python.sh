@@ -28,7 +28,7 @@ if [ -f pyproject.toml ]; then
     uv pip install --python "$venv" "${tools[@]}"
 else
     # No project yet: create one for the extra and add the tools to it.
-    uv init --bare --python 3.12 --name "jefscad"
+    uv init --bare --python 3.12 --name "jef-scad"
     echo "  ✓ pyproject.toml created"
     echo "→ Adding packages: ${tools[*]}"
     uv add "${tools[@]}"
@@ -39,8 +39,8 @@ echo "  ✓ Packages installed"
 # Register a Jupyter kernel pointing to this venv
 "$venv/bin/python" -m ipykernel install \
     --user \
-    --name "jefscad" \
-    --display-name "Python 3.12 (jefscad)"
+    --name "jef-scad" \
+    --display-name "Python 3.12 (jef-scad)"
 
 echo "  ✓ Jupyter kernel registered"
 

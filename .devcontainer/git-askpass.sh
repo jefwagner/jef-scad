@@ -4,12 +4,12 @@
 # git-askpass.sh — supply this repo's fine-grained PAT to git.
 #
 # The token never lives in this repo. It is read at call time from
-#     ~/.config/jef/jefscad-pat      (mode 600; scoped to jefwagner/jefscad only)
+#     ~/.config/jef/jef-scad-pat      (mode 600; scoped to jefwagner/jef-scad only)
 # See the pat-setup skill for how to cut it.
 
 set -euo pipefail
 
-PAT_FILE="$HOME/.config/jef/jefscad-pat"
+PAT_FILE="$HOME/.config/jef/jef-scad-pat"
 
 if [[ ! -r "$PAT_FILE" ]]; then
     echo "git-askpass: cannot read PAT at $PAT_FILE" >&2

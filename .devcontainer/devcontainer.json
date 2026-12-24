@@ -6,7 +6,7 @@
     "/home/vscode/wiki: the project catalog, read-only: agents read it from ~/wiki/index.md and never write it (only control does)",
     "/home/vscode/.claude/skills: agent-kit's worker skills where Claude Code looks for them (the host's path too; not ~/.agents/skills, which would load every skill twice), read-only",
     "/home/vscode/.pi/agent/skills: agent-kit's worker skills where pi looks for them (the host's path too), read-only",
-    "/home/vscode/.config/jef/jefscad-pat: this repo's own fine-grained PAT (this one repo only) for git push, at the host's path so git-askpass.sh reads it unchanged",
+    "/home/vscode/.config/jef/jef-scad-pat: this repo's own fine-grained PAT (this one repo only) for git push, at the host's path so git-askpass.sh reads it unchanged",
     "/home/vscode/.pi/agent/auth.json: pi's OpenRouter key: the bot's spend-capped key, not a personal one",
     "/home/vscode/.claude: a named volume for this repo's Claude Code login and state (sign in once with `claude`), NOT the host ~/.claude; `docker volume rm <name>-claude-config` discards it",
     "/home/vscode/tools/spend.py: spend.py, read-only, so an unsupervised run can track its own spend",
@@ -46,20 +46,20 @@
       }
     }
   },
-  "initializeCommand": "{ echo 'agentkit: start this container with `agentkit up`, not devcontainer up' >&2; exit 1; } && mkdir -p \"$HOME/.config/jef\" && touch \"$HOME/.config/jef/jefscad-pat\" && chmod 600 \"$HOME/.config/jef/jefscad-pat\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jefscad/new\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jefscad/sent\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jefscad/rejected\"",
+  "initializeCommand": "{ echo 'agentkit: start this container with `agentkit up`, not devcontainer up' >&2; exit 1; } && mkdir -p \"$HOME/.config/jef\" && touch \"$HOME/.config/jef/jef-scad-pat\" && chmod 600 \"$HOME/.config/jef/jef-scad-pat\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jef-scad/new\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jef-scad/sent\" && mkdir -p \"$HOME/.local/state/agentd/outbox/jef-scad/rejected\"",
   "mounts": [
     "source=${localEnv:HOME}/.local/share/agent-kit/instructions,target=/home/vscode/tools/llm-instructions,type=bind,readonly",
     "source=${localEnv:HOME}/wiki,target=/home/vscode/wiki,type=bind,readonly",
     "source=${localEnv:HOME}/.local/share/agent-kit/skills/worker,target=/home/vscode/.claude/skills,type=bind,readonly",
     "source=${localEnv:HOME}/.local/share/agent-kit/skills/worker,target=/home/vscode/.pi/agent/skills,type=bind,readonly",
-    "source=${localEnv:HOME}/.config/jef/jefscad-pat,target=/home/vscode/.config/jef/jefscad-pat,type=bind,readonly",
+    "source=${localEnv:HOME}/.config/jef/jef-scad-pat,target=/home/vscode/.config/jef/jef-scad-pat,type=bind,readonly",
     "source=${localEnv:HOME}/.config/lab-bot/pi-auth.json,target=/home/vscode/.pi/agent/auth.json,type=bind,readonly",
-    "source=jefscad-claude-config,target=/home/vscode/.claude,type=volume",
+    "source=jef-scad-claude-config,target=/home/vscode/.claude,type=volume",
     "source=${localEnv:HOME}/tools/spend.py,target=/home/vscode/tools/spend.py,type=bind,readonly",
-    "source=${localEnv:HOME}/.local/state/agentd/outbox/jefscad/new,target=/home/vscode/outbox,type=bind",
+    "source=${localEnv:HOME}/.local/state/agentd/outbox/jef-scad/new,target=/home/vscode/outbox,type=bind",
     "source=${localEnv:HOME}/tools/bin-container,target=/home/vscode/tools/bin-container,type=bind,readonly"
   ],
-  "name": "jefscad",
+  "name": "jef-scad",
   "postCreateCommand": "bash .devcontainer/setup-python.sh",
   "postStartCommand": "mkdir -p /home/vscode/.pi/agent /home/vscode/.claude && ln -sfn /home/vscode/tools/llm-instructions/AGENTS.global.md /home/vscode/.pi/agent/AGENTS.md && ln -sfn /home/vscode/tools/llm-instructions/AGENTS.global.md /home/vscode/.claude/CLAUDE.md && test \"$(command -v gh)\" = /usr/local/bin/gh && gh auth status 2>&1 | grep -q 'gh auth is refused'",
   "remoteEnv": {
