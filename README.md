@@ -144,8 +144,6 @@ that just fits in a box, a corner on a cone's tip. A few things still go wrong:
 - a lens-shaped cavity made from two equal balls, each exactly through the other's centre, may be
   misread from its STEP file by other CAD programs (its mesh is right). Change the distance
   between the balls by a thousandth;
-- a rib that fits flush into the corner between two united plates can raise a `RuntimeError`,
-  "open result". Unite the rib with one of the plates first, or draw the plates' L as one profile;
 - a few lowercase letters can't be used in some fonts, such as "a" and "u" in DejaVu Sans: `mesh()`
   or `font_text` raises an error. Use capitals or another font.
 <!-- docs:end-limits -->

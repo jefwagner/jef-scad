@@ -730,6 +730,27 @@ fn boolean_core(
             ctx.rebuild_indices();
         }
     }
+    // The faces that two or more pairs would resolve: one that overlaps a face of the other
+    // operand and abuts another, or abuts two. Merging an abutting pair takes each of its
+    // faces whole, so neither may be resolved elsewhere as well.
+    let shared: std::collections::HashSet<usize> = {
+        let mut count: BTreeMap<usize, usize> = BTreeMap::new();
+        for &(fb, fa, aligned) in &pairs {
+            let abutting = face_is_straight(&ctx, fa)
+                && face_is_straight(&ctx, fb)
+                && pair_overlap_area(&ctx, fa, fb, &tol) <= positive_overlap_area(&ctx, fa, fb);
+            // `merge_coplanar_group` leaves the other abutting pairs alone
+            if !abutting || (aligned && area_contact) {
+                *count.entry(fb.0).or_default() += 1;
+                *count.entry(fa.0).or_default() += 1;
+            }
+        }
+        count
+            .into_iter()
+            .filter(|&(_, n)| n > 1)
+            .map(|(f, _)| f)
+            .collect()
+    };
     let mut merged_faces: Vec<FaceId> = Vec::new();
     let mut dropped: Vec<FaceId> = Vec::new();
     let mut coincident_b: Vec<FaceId> = Vec::new();
@@ -766,6 +787,21 @@ fn boolean_core(
             // partly: each is cut along the other solid's walls, so every cell lies wholly
             // on or off the other face and the §7.1 table applies per cell.
             overlap_rules.push(partial_cell_rule(fa, fb, op, aligned));
+            continue;
+        }
+        if aligned
+            && area_contact
+            && face_is_straight(&ctx, fa)
+            && face_is_straight(&ctx, fb)
+            && pair_overlap_area(&ctx, fa, fb, &tol) <= positive_overlap_area(&ctx, fa, fb)
+            && (shared.contains(&fa.0)
+                || shared.contains(&fb.0)
+                || remainder_inside_other(&ctx, fa, fb, &cuts, a, b, &tol)?)
+        {
+            // Two faces that only share a border, of which one also runs into the other solid
+            // (a bar through the wall that the neighbour is flush with), or is resolved
+            // against another face: no whole face can be kept. Both stay, cut by the other
+            // operand's walls, and each cell is classified by itself.
             continue;
         }
         if face_is_straight(&ctx, fa) && face_is_straight(&ctx, fb) {
@@ -12184,5 +12220,77 @@ mod tests {
         );
         assert!(message.contains("used by FaceId("), "{message}");
         assert!(!message.contains("open result"), "{message}");
+    }
+
+    // ── flush unions (2026-12-24) ──────────────────────────────────────────────
+
+    /// The union of boxes given as (size, corner), one after the other.
+    fn boxes_united(boxes: &[([f64; 3], [f64; 3])]) -> (Context, SolidSetId) {
+        let mut ctx = Context::new(Tolerance::default());
+        let mut sets = Vec::new();
+        for (s, at) in boxes {
+            let xform = Mat4::translate(at[0], at[1], at[2]);
+            sets.push(build_cuboid(&mut ctx, s[0], s[1], s[2], xform).unwrap());
+        }
+        let mut set = sets[0];
+        for &next in &sets[1..] {
+            (ctx, set) = boolean(ctx, set, next, BoolOp::Union).unwrap();
+        }
+        (ctx, set)
+    }
+
+    #[test]
+    fn a_ray_hits_a_merged_face_beyond_its_surfaces_own_extent() {
+        // The L's ends are one face each, on the wall of the operand given first: 1 high for the
+        // floor, 1 deep for the upright. The face reaches 4 both ways, whichever it is.
+        let floor = ([6.0, 4.0, 1.0], [0.0, 0.0, 0.0]);
+        let upright = ([6.0, 1.0, 4.0], [0.0, 3.0, 0.0]);
+        for order in [[floor, upright], [upright, floor]] {
+            let (ctx, set) = boxes_united(&order);
+            let tol = ctx.tolerance;
+            for i in 0..12 {
+                for j in 0..9 {
+                    for k in 0..9 {
+                        let p = Point3::new(
+                            0.27 + 0.5 * f64::from(i),
+                            0.21 + 0.43 * f64::from(j),
+                            0.13 + 0.42 * f64::from(k),
+                        );
+                        let inside = p.z < 1.0 || p.y > 3.0;
+                        let want = if inside {
+                            Containment::Inside
+                        } else {
+                            Containment::Outside
+                        };
+                        assert_eq!(
+                            pis::classify_set(p, &ctx, set, &tol).unwrap(),
+                            want,
+                            "{p:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn abutting_faces_are_not_merged_over_the_other_solids_inside() {
+        // A block with a bar through its end, and a second block flush with the end: the blocks'
+        // tops share a border, but part of the second one's top is inside the bar.
+        for bar in [
+            ([2.0, 1.0, 0.5], [2.0, 1.0, 0.75]),
+            // only against the end: its foot shares a plane with both blocks' ends
+            ([1.0, 1.0, 1.0], [3.0, 1.0, 0.5]),
+        ] {
+            let block = ([3.0, 4.0, 1.0], [0.0, 0.0, 0.0]);
+            let next = ([3.0, 4.0, 1.0], [3.0, 0.0, 0.0]);
+            let (mut ctx, set) = boxes_united(&[block, bar, next]);
+            assert_eq!(ctx.solid_set(set).solids.len(), 1);
+            ctx.rebuild_indices();
+            let faces = ctx.faces_of_set(set);
+            let above = bar.0[0] * bar.0[1] * (bar.0[2] + bar.1[2] - 1.0);
+            let volume = component_volume(&ctx, &faces);
+            assert!((volume - 24.0 - above).abs() < 1e-9, "{volume}");
+        }
     }
 }

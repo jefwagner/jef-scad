@@ -53,6 +53,30 @@ pub fn ray_face(ctx: &Context, face_id: FaceId, origin: Point3, dir: Point3) -> 
             if qd.length() <= 1e-14 {
                 return hits;
             }
+            // A wall over a straight profile is a plane, and its face can reach beyond the
+            // profile's ends and the sweep's height: flush faces of two operands merge into
+            // one face on the first one's surface. Only the face's outline bounds it.
+            if let crate::geom::Profile2::Line(line) = &e.profile {
+                let along = line.p1 - line.p0;
+                let across = qd.cross(along);
+                if across.abs() <= 1e-14 * qd.length() * along.length() {
+                    return hits;
+                }
+                let l = (line.p0 - qo).cross(along) / across;
+                if !(l > 0.0) {
+                    return hits;
+                }
+                let s = (qo + qd * l - line.p0).dot(along) / along.dot(along);
+                let uv = Point2::new(s, ho + l * hd);
+                if face_contains_uv(ctx, face_id, uv, tol) {
+                    hits.push(SurfaceHit {
+                        ray_t: l,
+                        point: origin + dir * l,
+                        uv,
+                    });
+                }
+                return hits;
+            }
             for seg in profile_segments(&e.profile) {
                 for s in ray_curve_params(&seg, qo, qd) {
                     let q = seg.eval(s);
