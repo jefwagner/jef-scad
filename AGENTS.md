@@ -133,7 +133,7 @@ cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
 pytest -m "not slow and not grid"   # the fast set (~1.5 min; bar 2 min): a test from every file
-pytest -v                    # Python acceptance tests (~12.5 min; bar 15 min), with the grid's sample
+pytest -v                    # Python acceptance tests (~13 min; bar 15 min), with the grid's sample
 pytest -m grid               # the full geometry grid, 8388 cells, meshed (~7.5 min; bar 15 min)
 uv sync --group docs         # the site's tools (all groups: add --all-groups), then build it, output outside the repo:
 sphinx-build -W --keep-going -j auto -d /tmp/docs/doctrees docs /tmp/docs/html   # ~40 s; open /tmp/docs/html/index.html
