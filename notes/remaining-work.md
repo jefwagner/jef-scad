@@ -146,10 +146,10 @@ Requirements:
   overlap). A pinned test.
 - **R5. Done, measured** (run `agent/2026-12-15-geometry-grid`; Completed,
   `notes/grid-2026-12.md`) — the geometry grid: one generated, parametrized test.
-  Today (2026-12-19, after the G-6 flush-faces run): clear overlaps in the
-  matrix 1956 of 1956 pass (100%, the beta's bar), other placements 3493 of 3498
-  (99.9%, past the beta's 95% gate), all cells 8383 of 8388 (99.9%); every
-  failure is pinned with what it waits on (G-6 5, G-7 0). The other bars
+  Today (2026-12-24, after the shared-edges run): clear overlaps in the
+  matrix 1956 of 1956 pass (100%, the beta's bar), other placements 3497 of 3498
+  (past the beta's 95% gate), all cells 8387 of 8388; the one
+  failure is pinned with what it waits on (G-6). The other bars
   below are the beta's, not yet met.
   - Solids: box, sphere, cylinder, cone, torus.
   - Extrude: a closed profile per `Path2D` segment type (line, arc, quad,
@@ -189,9 +189,10 @@ Requirements:
   (`tests/test_sdist.py`), and that the license notices match the wheel
   (`tests/test_third_party_licenses.py`). The first-use fixes (run
   `agent/2026-12-24-first-use-fixes`) closed the cleanup's six findings, among them text
-  without a size and a unit sphere minus a unit box. Their survey of first-try models has
-  489 of 588 right; the rest are in `backlog.md` and in the README's limits, and whether
-  any must be fixed before the upload is jef's call.
+  without a size and a unit sphere minus a unit box. Their survey of first-try models had
+  489 of 588 right. The shared edges (run `agent/2026-12-24-shared-edges`) fixed the other 99 at
+  their causes: round-ended rods, STEP files of touching cavities, and shapes that line up at
+  round numbers. What that run found and left is in `backlog.md` and the README's limits.
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.

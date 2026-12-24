@@ -3,6 +3,28 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — Shared edges: round-ended rods, touching cavities, and shapes that line up
+
+Goal: `goal-2026-12-24-shared-edges.md`, an unsupervised run on `agent/2026-12-24-shared-edges`
+(`notes/unsupervised-2026-12-24-shared-edges.md`). It went after the causes of the 99 failures the
+first-use survey left, not the cases.
+
+- **Round-ended rods work:** a ball on a cylinder's end, at either or both ends, any way round.
+- **STEP files of cavities that touch the outside read back right:** a ball cut from the box it
+  just fits in, a cone from its ball.
+- **So does everything else in the survey:** 588 of 588 (489 before), and 764 of 764 (483) in a new
+  set with the round shapes turned. No case is handled by name: the causes are in
+  `notes/shared-edges-diagnosis.md`.
+- **1600 random models of eight kinds of contact** found over a dozen more causes, most of them older
+  than this run. One had dropped a cavity without an error. 6397 of 6400 results are now right; the
+  other three raise an error.
+- **Some models are much faster:** a cone's tip on a cylinder's rim takes 0.2 s, not 27, and a
+  cone cut at an angle meshes with far fewer triangles.
+- Both full suites match the base result by result, except four grid cells that now pass.
+- Left, in `backlog.md`: one lens-shaped cavity that OCP misreads from its STEP file, slivers thinner
+  than the vertex snap, and rims nearer to an edge than the default mesh can follow.
+- Next: the release (R8b).
+
 ## 2026-12-24 — First-use fixes: unsized text, export errors, a unit sphere minus a unit box
 
 Goal: `goal-2026-12-24-first-use-fixes.md`, an unsupervised run on
