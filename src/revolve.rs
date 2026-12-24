@@ -211,6 +211,7 @@ pub fn build_revolve(
     }
     let full = angle >= TAU * (1.0 - 1e-12);
     let angle = if full { TAU } else { angle };
+    path.validate_apart()?;
     if path.contours.len() != 1 {
         return unsupported("revolve of a profile with holes or several contours is not supported");
     }

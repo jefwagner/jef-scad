@@ -7592,6 +7592,21 @@ fn split_face_candidates(
         if !contiguous(&hes) {
             return topology("boolean: DCEL cycle emitted a non-contiguous loop");
         }
+        // A cut that hangs in the face, joined to no other (a tool's edge that rests on the
+        // face from inside): the walk goes along it and back, and encloses nothing. Its area
+        // is rounding, which can be of a hole's sign. (A row of a pole is no edge, and a walk
+        // along a seam, the row and the seam again does enclose the face.)
+        if hes.len() == cycle.half_edges.len() {
+            let mut open: BTreeSet<EdgeId> = BTreeSet::new();
+            for h in &hes {
+                if !open.remove(&h.edge) {
+                    open.insert(h.edge);
+                }
+            }
+            if open.is_empty() {
+                continue;
+            }
+        }
         let mut pts = points_of(&hes);
         let mut area = polygon_area(&pts);
         // The arrangement walks bounded regions counter-clockwise in uv. An
@@ -12469,5 +12484,27 @@ mod tests {
         ];
         let volume = hulls_united(&[wedge, hull, block([6.0, 4.0, 1.0], [0.0; 3])]);
         assert!((volume - 53.59214823128612).abs() < 1e-9, "{volume}");
+    }
+
+    #[test]
+    fn a_tools_edge_that_rests_on_a_face_makes_no_hole_in_it() {
+        // a pocket whose edge reaches the plate's front from inside, off the face's middle
+        for (from, to) in [(0.5, 1.5), (2.5, 3.5), (4.0, 5.5)] {
+            let mut ctx = Context::new(Tolerance::default());
+            let plate = build_cuboid(&mut ctx, 6.0, 4.0, 1.0, Mat4::identity()).unwrap();
+            let points: Vec<Point3> = [from, to]
+                .into_iter()
+                .flat_map(|x| {
+                    [(0.0, 0.5), (2.0, 2.5), (2.0, 0.5)].map(|(y, z)| Point3::new(x, y, z))
+                })
+                .collect();
+            let tool = crate::hull::build_convex_hull(&mut ctx, &points, Mat4::identity()).unwrap();
+            let (mut ctx, set) = boolean(ctx, plate, tool, BoolOp::Difference).unwrap();
+            ctx.rebuild_indices();
+            let mesh = mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap();
+            assert!(mesh.is_watertight() && mesh.is_manifold());
+            // the pocket's section: the triangle below z = 1, 0.5 high, cut off at y = 2
+            assert!((mesh.volume() - (24.0 - 0.875 * (to - from))).abs() < 1e-9);
+        }
     }
 }

@@ -96,11 +96,21 @@ fn outline_glyph(face: &Face<'_>, gid: GlyphId, scale: f64) -> Result<PathData> 
     if let Some(e) = sink.error {
         return Err(e);
     }
-    // Some fonts keep an anchor for accents as a contour of one point ("u" in DejaVu Sans). It
-    // draws nothing, so it is no part of the outline.
     let mut data = sink.data;
-    data.contours.retain(|c| !c.closed || !draws_nothing(c));
+    drop_strays(&mut data);
     data.finish()
+}
+
+/// Take out what a font holds beside its outline, and what would not be an outline: contours that
+/// enclose nothing (an anchor for accents, one point, in "u" of DejaVu Sans) and lines from a
+/// point to itself ("a" in DejaVu Serif Italic repeats one).
+fn drop_strays(data: &mut PathData) {
+    data.contours.retain(|c| !c.closed || !draws_nothing(c));
+    for contour in &mut data.contours {
+        contour
+            .segments
+            .retain(|s| !matches!(s, Curve2::Line(l) if l.p0 == l.p1));
+    }
 }
 
 /// Whether a contour of a font encloses nothing because it is a point, lies on one straight line,
@@ -286,6 +296,22 @@ mod tests {
         // a figure eight: no net area, but not nothing
         let eight = [(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)];
         assert!(!draws_nothing(&contour(&eight)));
+    }
+
+    #[test]
+    fn a_repeated_point_is_dropped_and_the_outline_kept() {
+        let square = |repeat: bool| {
+            let p = PathData::new().start_contour(0.0, 0.0).unwrap();
+            let mut p = p.line_to(1.0, 0.0).unwrap();
+            if repeat {
+                p = p.line_to(1.0, 0.0).unwrap();
+            }
+            p.line_to(1.0, 1.0).unwrap().close().unwrap()
+        };
+        let mut path = square(true);
+        assert_eq!(path.contours[0].segments.len(), 4);
+        drop_strays(&mut path);
+        assert_eq!(path, square(false));
     }
 
     #[test]

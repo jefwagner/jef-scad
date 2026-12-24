@@ -437,6 +437,8 @@ impl PathData {
                 .min_by(|(ia, _), (ib, _)| outer_areas[*ia].total_cmp(&outer_areas[*ib]))
                 .map(|(gi, _)| gi);
             let Some(owner) = owner else {
+                // most often it lies partly outside: say that, if so
+                self.validate_apart()?;
                 return invalid(format!("cannot assign contour {i} to an outer contour"));
             };
             groups[owner].push(i);

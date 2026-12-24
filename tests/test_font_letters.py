@@ -91,15 +91,17 @@ def test_a_contour_without_area_that_a_user_draws_is_still_refused():
         flat.finish()
 
 
-@pytest.mark.parametrize("use", ["mesh", "export_step", "num_solids", "difference"])
+@pytest.mark.parametrize("use", ["mesh", "export_step", "num_solids", "difference", "revolve"])
 def test_overlapping_outlines_are_a_clear_error(use, tmp_path):
-    letter = js.extrude(js.font_glyph(FONT, "Ç", target_size=10), 1)
+    path = js.font_glyph(FONT, "Ç", target_size=10)
+    letter = js.extrude(path, 1)
     file = tmp_path / "letter.step"
     uses = {
         "mesh": letter.mesh,
         "export_step": lambda: letter.export_step(file),
         "num_solids": letter.num_solids,
         "difference": lambda: js.difference(js.cuboid(20, 20, 1), letter).mesh(),
+        "revolve": js.revolve(path.translated(20, 0)).mesh,
     }
     with pytest.raises(ValueError, match="contours 0 and 1 overlap"):
         uses[use]()
