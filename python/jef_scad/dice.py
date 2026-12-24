@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._jefscad import Node, Path2D, difference, extrude, font_text, union
+from ._jef_scad import Node, Path2D, difference, extrude, font_text, union
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]

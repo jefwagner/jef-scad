@@ -10,7 +10,7 @@ closing the sampled outline by construction).
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 FONT = "tests/data/DejaVuSans.ttf"
 SIZES = [0.05, 0.1, 0.3, 1.0]

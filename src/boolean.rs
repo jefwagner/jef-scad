@@ -14,7 +14,7 @@ use crate::brep::{
     face_uv_contours,
 };
 use crate::color::Color;
-use crate::error::{JefscadError, Result, topology, unsupported};
+use crate::error::{JefScadError, Result, topology, unsupported};
 use crate::geom::{
     Curve2, Curve3, Cylinder, Ellipse3, Plane, Profile2, ProjectSurface, SsiCurve3, SsiKind,
     SsiPcurve2, Surface,
@@ -201,10 +201,10 @@ fn boolean_in_context(
             Ok((result_ctx, result))
         })
         .map_err(|err| match err {
-            JefscadError::InvalidInput(m) => JefscadError::InvalidInput(m + &context_text()),
-            JefscadError::Unsupported(m) => JefscadError::Unsupported(m + &context_text()),
-            JefscadError::Degenerate(m) => JefscadError::Degenerate(m + &context_text()),
-            JefscadError::Topology(m) => JefscadError::Topology(m + &context_text()),
+            JefScadError::InvalidInput(m) => JefScadError::InvalidInput(m + &context_text()),
+            JefScadError::Unsupported(m) => JefScadError::Unsupported(m + &context_text()),
+            JefScadError::Degenerate(m) => JefScadError::Degenerate(m + &context_text()),
+            JefScadError::Topology(m) => JefScadError::Topology(m + &context_text()),
             other => other,
         })
 }
@@ -258,7 +258,7 @@ fn ensure_not_silent_noop(
             }
             let point = ctx.vertex(v).point;
             if let Ok(Containment::Inside) = pis::classify_set(point, ctx, result, &tol) {
-                return Err(JefscadError::Degenerate(format!(
+                return Err(JefScadError::Degenerate(format!(
                     "Difference had no effect although subtracted operand B has a vertex \
                      strictly inside the minuend A at ({:.6e}, {:.6e}, {:.6e}); the tool is \
                      probably too small or thin for the tolerances at this model scale",
@@ -2652,10 +2652,10 @@ fn add_ssi_cut(
         return Ok(false);
     }
     let proj_a = ProjectSurface::from_surface(surface_a).ok_or_else(|| {
-        JefscadError::Unsupported("boolean: cannot project SSI onto face A".into())
+        JefScadError::Unsupported("boolean: cannot project SSI onto face A".into())
     })?;
     let proj_b = ProjectSurface::from_surface(surface_b).ok_or_else(|| {
-        JefscadError::Unsupported("boolean: cannot project SSI onto face B".into())
+        JefScadError::Unsupported("boolean: cannot project SSI onto face B".into())
     })?;
     let class = classify_edge_between_faces(ctx, fa, fb, &Curve3::Ssi(curve), curve.t0, curve.t1);
     let c3 = ctx.add_curve3(Curve3::Ssi(curve));
@@ -2693,7 +2693,7 @@ fn attach_ssi_pcurve(
     }
     let surface = *ctx.surface(ctx.face(face).surface);
     let proj = ProjectSurface::from_surface(&surface)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project SSI onto face".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: cannot project SSI onto face".into()))?;
     let pc = ctx.add_curve2(Curve2::Ssi(SsiPcurve2 {
         surface: proj,
         curve,
@@ -5338,9 +5338,9 @@ fn add_numeric_closed_cut(
         return Ok(());
     }
     let proj_a = ProjectSurface::from_surface(surf_a)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
     let proj_b = ProjectSurface::from_surface(surf_b)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
     let shift_a = numeric_u_shift(ctx, fa);
     let shift_b = numeric_u_shift(ctx, fb);
     for (a, b, v0, v1) in [(0.0, 0.5, va, vh), (0.5, 1.0, vh, va)] {
@@ -6064,9 +6064,9 @@ fn add_numeric_open_cut(
     curve.seed = vp0;
 
     let proj_a = ProjectSurface::from_surface(surf_a)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: numeric pcurve surface A".into()))?;
     let proj_b = ProjectSurface::from_surface(surf_b)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: numeric pcurve surface B".into()))?;
     let shift_a = numeric_u_shift(ctx, fa);
     let shift_b = numeric_u_shift(ctx, fb);
     let arc = Arc::new(curve);
@@ -6332,17 +6332,17 @@ fn add_cut_segment_uv(
     let surf_a = ctx.surface(ctx.face(fa).surface);
     let surf_b = ctx.surface(ctx.face(fb).surface);
     let uva0 = project_to_surface(surf_a, a3)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face A".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: cannot project onto face A".into()))?;
     let uva1 = project_to_surface(surf_a, b3)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face A".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: cannot project onto face A".into()))?;
     let (uvb0, uvb1) = match uv_b {
         Some(pair) => pair,
         None => (
             project_to_surface(surf_b, a3).ok_or_else(|| {
-                JefscadError::Unsupported("boolean: cannot project onto face B".into())
+                JefScadError::Unsupported("boolean: cannot project onto face B".into())
             })?,
             project_to_surface(surf_b, b3).ok_or_else(|| {
-                JefscadError::Unsupported("boolean: cannot project onto face B".into())
+                JefScadError::Unsupported("boolean: cannot project onto face B".into())
             })?,
         ),
     };
@@ -6391,9 +6391,9 @@ fn pcurve_for_edge_on_face(ctx: &mut Context, e: EdgeId, f: FaceId) -> Result<Cu
         (c.eval(edge.t0), c.eval(edge.t1))
     };
     let uv0 = project_to_surface(&surface, p0)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: cannot project onto face".into()))?;
     let uv1 = project_to_surface(&surface, p1)
-        .ok_or_else(|| JefscadError::Unsupported("boolean: cannot project onto face".into()))?;
+        .ok_or_else(|| JefScadError::Unsupported("boolean: cannot project onto face".into()))?;
     Ok(ctx.add_curve2(Curve2::line(uv0, uv1)))
 }
 

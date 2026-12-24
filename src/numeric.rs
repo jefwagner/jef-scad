@@ -4,7 +4,7 @@
 //! against both surfaces. Nodes are cached at creation, so a curve evaluates
 //! deterministically from its nearest cached node.
 
-use crate::error::{JefscadError, Result};
+use crate::error::{JefScadError, Result};
 use crate::geom::Surface;
 use crate::linalg::Point3;
 use crate::tolerance::Tolerance;
@@ -254,10 +254,10 @@ pub fn march_to_singular(
     let mut s = 0.0;
     let mut last_dir = seed_dir.normalize().unwrap_or(Point3::new(1.0, 0.0, 0.0));
     for i in 1..=max_steps {
-        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface A".into(),
         ))?;
-        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface B".into(),
         ))?;
         let cross = na.cross(nb);
@@ -274,7 +274,7 @@ pub fn march_to_singular(
             });
         }
         let mut dir = cross.normalize().ok_or_else(|| {
-            JefscadError::Degenerate("numeric SSI: tangent undefined before singular stop".into())
+            JefScadError::Degenerate("numeric SSI: tangent undefined before singular stop".into())
         })?;
         let flip = (i == 1 && dir.dot(seed_dir) < 0.0) || (i > 1 && dir.dot(last_dir) < 0.0);
         if flip {
@@ -285,7 +285,7 @@ pub fn march_to_singular(
         correct(&surface_a, &surface_b, &mut next, eps, tol)?;
         let ds = next.distance(p);
         if ds <= eps {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: march stalled before singular stop".into(),
             ));
         }
@@ -293,7 +293,7 @@ pub fn march_to_singular(
         nodes.push(NumericNode { t: s, point: next });
         p = next;
     }
-    Err(JefscadError::Degenerate(
+    Err(JefScadError::Degenerate(
         "numeric SSI: no singular stop before step limit".into(),
     ))
 }
@@ -311,7 +311,7 @@ pub fn continue_from(
 ) -> Result<Point3> {
     let dir = tangent
         .normalize()
-        .ok_or_else(|| JefscadError::Degenerate("branch continuation: zero tangent".into()))?;
+        .ok_or_else(|| JefScadError::Degenerate("branch continuation: zero tangent".into()))?;
     let scale = feature_scale(&surface_a, &surface_b, p);
     let eps = tol.eps_rel * scale * 1e-3;
     let mut q = p + dir * delta;
@@ -337,20 +337,20 @@ pub fn march(
     let _requested_step = step;
     let step = 0.01 * scale;
     let eps = tol.eps_rel * scale * 1e-3;
-    let (na, ra) = closest_and_normal(&surface_a, seed).ok_or(JefscadError::Unsupported(
+    let (na, ra) = closest_and_normal(&surface_a, seed).ok_or(JefScadError::Unsupported(
         "numeric SSI: unsupported surface A".into(),
     ))?;
-    let (nb, rb) = closest_and_normal(&surface_b, seed).ok_or(JefscadError::Unsupported(
+    let (nb, rb) = closest_and_normal(&surface_b, seed).ok_or(JefScadError::Unsupported(
         "numeric SSI: unsupported surface B".into(),
     ))?;
     if ra.abs() > 1e-3 * scale || rb.abs() > 1e-3 * scale {
-        return Err(JefscadError::Unsupported(
+        return Err(JefScadError::Unsupported(
             "numeric SSI: seed is not on both surfaces".into(),
         ));
     }
     let tangent = na.cross(nb);
     if tangent.length() <= tol.eps_rel {
-        return Err(JefscadError::Degenerate(
+        return Err(JefScadError::Degenerate(
             "numeric SSI: tangent undefined at the seed".into(),
         ));
     }
@@ -363,15 +363,15 @@ pub fn march(
     let mut last_dir: Option<Point3> = None;
 
     for i in 1..=max_steps {
-        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface A".into(),
         ))?;
-        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface B".into(),
         ))?;
         let cross = na.cross(nb);
         if cross.length() <= tol.eps_rel {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: surfaces are tangent along the march".into(),
             ));
         }
@@ -386,7 +386,7 @@ pub fn march(
         correct(&surface_a, &surface_b, &mut next, eps, tol)?;
         let ds = next.distance(p);
         if ds <= eps {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: march stalled".into(),
             ));
         }
@@ -435,19 +435,19 @@ where
     let mut p = seed;
     correct(&surface_a, &surface_b, &mut p, eps, tol)?;
     if !inside(p) {
-        return Err(JefscadError::Unsupported(
+        return Err(JefScadError::Unsupported(
             "numeric SSI: seed is outside the face domains".into(),
         ));
     }
-    let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+    let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefScadError::Unsupported(
         "numeric SSI: unsupported surface A".into(),
     ))?;
-    let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+    let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefScadError::Unsupported(
         "numeric SSI: unsupported surface B".into(),
     ))?;
     let cross = na.cross(nb);
     if cross.length() <= tol.eps_rel {
-        return Err(JefscadError::Degenerate(
+        return Err(JefScadError::Degenerate(
             "numeric SSI: tangent undefined at the seed".into(),
         ));
     }
@@ -456,15 +456,15 @@ where
     let mut closed = false;
     let mut last_dir: Option<Point3> = None;
     for i in 1..=max_steps {
-        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface A".into(),
         ))?;
-        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface B".into(),
         ))?;
         let cross = na.cross(nb);
         if cross.length() <= tol.eps_rel {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: surfaces are tangent along the march".into(),
             ));
         }
@@ -501,7 +501,7 @@ where
         }
         let ds = next.distance(p);
         if ds <= eps {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: march stalled".into(),
             ));
         }
@@ -579,7 +579,7 @@ where
     let mut p = seed;
     correct(&surface_a, &surface_b, &mut p, eps, tol)?;
     if !inside(p) {
-        return Err(JefscadError::Unsupported(
+        return Err(JefScadError::Unsupported(
             "numeric SSI: branch seed is outside the face domains".into(),
         ));
     }
@@ -614,10 +614,10 @@ where
     let mut prev_ds = 0.0;
 
     for i in 1..=max_steps {
-        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefscadError::Unsupported(
+        let (na, _) = closest_and_normal(&surface_a, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface A".into(),
         ))?;
-        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefscadError::Unsupported(
+        let (nb, _) = closest_and_normal(&surface_b, p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface B".into(),
         ))?;
         let cross = na.cross(nb);
@@ -723,10 +723,10 @@ where
                 });
             }
             let (na2, _) = closest_and_normal(&surface_a, candidate).ok_or(
-                JefscadError::Unsupported("numeric SSI: unsupported surface A".into()),
+                JefScadError::Unsupported("numeric SSI: unsupported surface A".into()),
             )?;
             let (nb2, _) = closest_and_normal(&surface_b, candidate).ok_or(
-                JefscadError::Unsupported("numeric SSI: unsupported surface B".into()),
+                JefScadError::Unsupported("numeric SSI: unsupported surface B".into()),
             )?;
             let candidate_cross = na2.cross(nb2).length();
             if !approaching
@@ -805,7 +805,7 @@ where
         }
     }
 
-    Err(JefscadError::Degenerate(
+    Err(JefScadError::Degenerate(
         "numeric SSI: branch march reached its step limit".into(),
     ))
 }
@@ -881,10 +881,10 @@ fn correct(
     tol: &Tolerance,
 ) -> Result<()> {
     for _ in 0..30 {
-        let (na, ra) = closest_and_normal(surface_a, *p).ok_or(JefscadError::Unsupported(
+        let (na, ra) = closest_and_normal(surface_a, *p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface A".into(),
         ))?;
-        let (nb, rb) = closest_and_normal(surface_b, *p).ok_or(JefscadError::Unsupported(
+        let (nb, rb) = closest_and_normal(surface_b, *p).ok_or(JefScadError::Unsupported(
             "numeric SSI: unsupported surface B".into(),
         ))?;
         if ra.abs() <= eps && rb.abs() <= eps {
@@ -892,7 +892,7 @@ fn correct(
         }
         let tangent = na.cross(nb);
         if tangent.length() <= tol.eps_rel {
-            return Err(JefscadError::Degenerate(
+            return Err(JefScadError::Degenerate(
                 "numeric SSI: tangent undefined during correction".into(),
             ));
         }
@@ -901,11 +901,11 @@ fn correct(
             [-ra, -rb, 0.0],
         )
         .ok_or_else(|| {
-            JefscadError::Degenerate("numeric SSI: singular correction system".into())
+            JefScadError::Degenerate("numeric SSI: singular correction system".into())
         })?;
         *p += dp;
     }
-    Err(JefscadError::Degenerate(
+    Err(JefScadError::Degenerate(
         "numeric SSI: correction did not converge".into(),
     ))
 }
@@ -1085,7 +1085,7 @@ mod tests {
             &Tolerance::default(),
         )
         .unwrap_err();
-        assert!(matches!(err, crate::error::JefscadError::Degenerate(_)));
+        assert!(matches!(err, crate::error::JefScadError::Degenerate(_)));
     }
 
     #[test]
@@ -1101,7 +1101,7 @@ mod tests {
             &Tolerance::default(),
         )
         .unwrap_err();
-        assert!(matches!(err, crate::error::JefscadError::Unsupported(_)));
+        assert!(matches!(err, crate::error::JefScadError::Unsupported(_)));
     }
 
     #[test]

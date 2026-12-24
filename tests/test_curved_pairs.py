@@ -12,7 +12,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 # ----------------------------------------------------------------- shapes
 # Each shape: (node, indicator(x, y, z), bounding box)

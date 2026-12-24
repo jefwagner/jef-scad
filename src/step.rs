@@ -17,7 +17,7 @@ use crate::brep::{
     SurfaceId, VertexId,
 };
 use crate::curvefit::{BSpline, fit_numeric};
-use crate::error::{JefscadError, Result, invalid, unsupported};
+use crate::error::{JefScadError, Result, invalid, unsupported};
 use crate::geom::{Curve3, Profile2, SsiKind, Surface};
 use crate::linalg::{Point2, Point3};
 use crate::step_pcurve::{Frame, Job, Pcurve, StepGeom, Swept, UvMap};
@@ -55,7 +55,7 @@ impl Default for StepOptions {
     fn default() -> Self {
         Self {
             units: StepUnits::Millimeter,
-            name: "jefscad".to_string(),
+            name: "jef-scad".to_string(),
         }
     }
 }
@@ -218,7 +218,7 @@ impl Writer {
     fn direction(&mut self, d: Point3) -> Result<usize> {
         let d = d
             .normalize()
-            .ok_or_else(|| JefscadError::InvalidInput("STEP export of a zero direction".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("STEP export of a zero direction".into()))?;
         let c = Self::coords(d)?;
         if let Some(&id) = self.directions.get(&c) {
             return Ok(id);
@@ -560,7 +560,7 @@ impl Writer {
     fn direction_2d(&mut self, d: Point2) -> Result<usize> {
         let d = d
             .normalize()
-            .ok_or_else(|| JefscadError::InvalidInput("STEP export of a zero direction".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("STEP export of a zero direction".into()))?;
         let c = format!("({},{})", step_real(d.u)?, step_real(d.v)?);
         if let Some(&id) = self.directions.get(&c) {
             return Ok(id);
@@ -800,7 +800,7 @@ impl Writer {
 fn step_geom(surface: &Surface) -> Result<(StepGeom, UvMap)> {
     let frame = |loc: Point3, axis: Point3, ref_dir: Point3| {
         Frame::new(loc, axis, ref_dir)
-            .ok_or_else(|| JefscadError::InvalidInput("STEP export of a zero direction".into()))
+            .ok_or_else(|| JefScadError::InvalidInput("STEP export of a zero direction".into()))
     };
     // the affine map of a kernel parameterization `p0 + du u + dv v` into a plane's frame
     let planar = |f: Frame, du: Point3, dv: Point3| UvMap::Affine {
@@ -835,7 +835,7 @@ fn step_geom(surface: &Surface) -> Result<(StepGeom, UvMap)> {
             _ => {
                 let len = e.dir.length();
                 let d = e.dir.normalize().ok_or_else(|| {
-                    JefscadError::InvalidInput("STEP export of a zero direction".into())
+                    JefScadError::InvalidInput("STEP export of a zero direction".into())
                 })?;
                 // the swept curve as `Writer::profile_curve` writes it
                 let to3 = |p: Point2| e.point2(p);
@@ -1043,7 +1043,7 @@ fn face_bounds(w: &mut Writer, ctx: &Context, face: FaceId, flip: bool) -> Resul
         let loop_ent = if oriented.is_empty() {
             // the boundary is a single point (a pole cap)
             let v = any_vertex
-                .ok_or_else(|| JefscadError::Topology("a face loop without edges".into()))?;
+                .ok_or_else(|| JefScadError::Topology("a face loop without edges".into()))?;
             let v = w.vertex(ctx, v)?;
             w.add(format!("VERTEX_LOOP('',#{v})"))
         } else {
@@ -1229,9 +1229,9 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
     // assemble the file
     let mut out = String::new();
     out.push_str("ISO-10303-21;\nHEADER;\n");
-    out.push_str("FILE_DESCRIPTION(('jefscad export'),'2;1');\n");
+    out.push_str("FILE_DESCRIPTION(('jef-scad export'),'2;1');\n");
     out.push_str(&format!(
-        "FILE_NAME({name},'{}',('jefscad'),(''),'jefscad','jefscad','');\n",
+        "FILE_NAME({name},'{}',('jef-scad'),(''),'jef-scad','jef-scad','');\n",
         timestamp()
     ));
     out.push_str(

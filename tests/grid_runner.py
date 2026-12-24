@@ -6,7 +6,7 @@ reads it back with OCP, then judges the whole group's volumes together (decision
 
 - every op gives an estimate of vol(A n B): the intersection itself, A + B - union,
   A - (A - B), B - (B - A); A's and B's volumes are closed forms (times the transform's
-  |det|), never jefscad's own ``volume()``;
+  |det|), never jef-scad's own ``volume()``;
 - where the placement has a closed form for vol(A n B), each op's estimate is held to it;
   otherwise an op passes when its estimate agrees with another op's;
 - the bar is 1e-6 of the larger operand's volume, 1e-5 when the op's file has an
@@ -51,7 +51,7 @@ GROUP_TIMEOUT = 300.0
 # Each cell's record: {"kind": ..., "msg": ..., "pass": bool, "why": ...}
 #   kind: "ok"         a non-empty result, read back by OCP
 #         "empty"      a clean empty result (no solids)
-#         "error"      a readable jefscad error: ValueError or RuntimeError with a message
+#         "error"      a readable jef-scad error: ValueError or RuntimeError with a message
 #         "panic"      a Rust panic surfaced as pyo3's PanicException
 #         "unexpected" any other exception
 #         "bad-step"   the STEP file OCP can't read, finds invalid, or reads with another
@@ -140,7 +140,7 @@ def evaluate_group(gid, workdir):
         nb = move(G.place(a, b, placement, b.build()))
         return na, nb
 
-    import jefscad as js
+    import jef_scad as js
 
     fns = {
         "union": lambda: js.union(*operands()),
@@ -231,7 +231,7 @@ def worker_main():
     sys.path.insert(0, str(HERE))
     import grid_cells  # noqa: F401 - load the definitions before the first group
 
-    with tempfile.TemporaryDirectory(prefix="jefscad-grid-") as workdir:
+    with tempfile.TemporaryDirectory(prefix="jef-scad-grid-") as workdir:
         for line in sys.stdin:
             gid = line.strip()
             if not gid:

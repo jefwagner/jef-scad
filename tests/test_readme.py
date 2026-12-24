@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
-REPO_LINK = re.compile(r"https://github\.com/jefwagner/jefscad/(?:blob|tree)/main/([^)\s#\"'>]+)")
+REPO_LINK = re.compile(r"https://github\.com/jefwagner/jef-scad/(?:blob|tree)/main/([^)\s#\"'>]+)")
 
 
 def _python_blocks() -> list[str]:

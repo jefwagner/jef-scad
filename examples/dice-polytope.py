@@ -10,9 +10,9 @@ def _():
 
     import marimo as mo
 
-    import jefscad as js
-    from jefscad import dice
-    from jefscad.viewers import MeshViewer, Path2DViewer
+    import jef_scad as js
+    from jef_scad import dice
+    from jef_scad.viewers import MeshViewer, Path2DViewer
 
     return MeshViewer, Path2DViewer, dice, js, mo
 

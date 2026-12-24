@@ -1,4 +1,4 @@
-"""The hand-written stub `jefscad/_jefscad.pyi` names the compiled module's API.
+"""The hand-written stub `jef_scad/_jef_scad.pyi` names the compiled module's API.
 
 Spec `python-api.md` §9: the stub lists every public name, each with a docstring,
 and ships with a `py.typed` marker. Signatures are checked by `mypy.stubtest`.
@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-import jefscad
-import jefscad._jefscad as ext
+import jef_scad
+import jef_scad._jef_scad as ext
 
-PACKAGE = Path(jefscad.__file__).parent
-STUB = PACKAGE / "_jefscad.pyi"
+PACKAGE = Path(jef_scad.__file__).parent
+STUB = PACKAGE / "_jef_scad.pyi"
 ALLOWLIST = Path(__file__).parent / "stubtest_allowlist.txt"
 
 
@@ -92,20 +92,20 @@ def test_every_stub_name_has_a_docstring():
     assert not missing, f"no docstring: {missing}"
 
 
-def test_jefscad_reexports_resolve_in_the_stub():
+def test_jef_scad_reexports_resolve_in_the_stub():
     init = ast.parse((PACKAGE / "__init__.py").read_text(encoding="utf-8"))
     source_of: dict[str, str] = {}
     for node in init.body:
-        if isinstance(node, ast.ImportFrom) and node.module == "_jefscad" and node.level == 1:
+        if isinstance(node, ast.ImportFrom) and node.module == "_jef_scad" and node.level == 1:
             for alias in node.names:
                 source_of[alias.asname or alias.name] = alias.name
     stub = _stub_top_level()
     unresolved = [
         name
-        for name in jefscad.__all__
+        for name in jef_scad.__all__
         if source_of.get(name) not in stub
     ]
-    assert not unresolved, f"jefscad.__all__ names with no stub definition: {unresolved}"
+    assert not unresolved, f"jef_scad.__all__ names with no stub definition: {unresolved}"
 
 
 def test_stubtest_finds_no_drift():
@@ -115,7 +115,7 @@ def test_stubtest_finds_no_drift():
             sys.executable,
             "-m",
             "mypy.stubtest",
-            "jefscad._jefscad",
+            "jef_scad._jef_scad",
             "--allowlist",
             str(ALLOWLIST),
         ],

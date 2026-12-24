@@ -9,7 +9,7 @@ authoring frame are the reference.
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 OBLIQUE = ((1.0, 2.0, 3.0), 0.9)
 

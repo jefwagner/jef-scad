@@ -1,8 +1,8 @@
-# jefscad
+# jef-scad
 
-jefscad is a solid-modelling kernel written in Rust, with a Python API for building parts
+jef-scad is a solid-modelling kernel written in Rust, with a Python API for building parts
 in code. You describe a part from primitives, 2D profiles, extrusions, revolves and
-booleans. jefscad computes an exact boundary representation: a circle stays a circle,
+booleans. jef-scad computes an exact boundary representation: a circle stays a circle,
 and a cylinder stays a cylinder, through every boolean and transform. It writes AP242
 STEP files with the exact surfaces, for CAD and CNC, and meshes only when you ask, at
 the resolution you choose, for STL and 3D printing. Flush and coincident faces are
@@ -16,21 +16,21 @@ application is engraved D&D dice.
 From the beta release on:
 
 ```sh
-pip install jefscad
+pip install jef-scad
 ```
 
-The package has no required dependencies. The notebook viewers, `jefscad.viewers`, need
+The package has no required dependencies. The notebook viewers, `jef_scad.viewers`, need
 the `viewer` extra:
 
 ```sh
-pip install "jefscad[viewer]"
+pip install "jef-scad[viewer]"
 ```
 
 From source, with a Rust toolchain (1.85 or later) and Python 3.12 or later:
 
 ```sh
-git clone https://github.com/jefwagner/jefscad.git
-cd jefscad
+git clone https://github.com/jefwagner/jef-scad.git
+cd jef-scad
 pip install .                # or, for development, in a virtual environment:
 pip install maturin
 maturin develop --release --features extension-module
@@ -44,7 +44,7 @@ meshed and exported as STL:
 ```python
 import math
 
-import jefscad as js
+import jef_scad as js
 
 # A 40 x 30 x 5 plate with a round boss, a through hole and a slot.
 plate = js.cuboid(40, 30, 5)                     # spans (0, 0, 0) to (40, 30, 5)
@@ -110,7 +110,7 @@ transforms, 8388 cells. Each result is checked against closed-form volumes, read
 through OpenCascade, and meshed watertight. In the beta's supported matrix, clear
 overlaps pass 1956 of 1956 (100%). Other placements pass 3493 of 3498 (99.9%):
 touching, flush, contained, coincident and equal-radius. The details are in
-[the grid notes](https://github.com/jefwagner/jefscad/blob/main/notes/grid-2026-12.md).
+[the grid notes](https://github.com/jefwagner/jef-scad/blob/main/notes/grid-2026-12.md).
 
 These raise a named error in the beta:
 
@@ -121,20 +121,20 @@ These raise a named error in the beta:
 - horn and spindle tori;
 - a non-uniform scale after a rotation that shears a circle's frame (scale first, then
   rotate);
-- STEP import (jefscad writes STEP but doesn't read it);
+- STEP import (jef-scad writes STEP but doesn't read it);
 - 5 cells of the grid: scaled revolves whose coincident walls don't resolve yet.
 
 ## Learn more
 
-- [The specification](https://github.com/jefwagner/jefscad/blob/main/spec/index.md),
-  starting with [the Python API](https://github.com/jefwagner/jefscad/blob/main/spec/python-api.md).
-- [Examples](https://github.com/jefwagner/jefscad/tree/main/examples), including the
-  dice. `jefscad.viewers` has notebook viewers for paths and meshes, for Jupyter and
+- [The specification](https://github.com/jefwagner/jef-scad/blob/main/spec/index.md),
+  starting with [the Python API](https://github.com/jefwagner/jef-scad/blob/main/spec/python-api.md).
+- [Examples](https://github.com/jefwagner/jef-scad/tree/main/examples), including the
+  dice. `jef_scad.viewers` has notebook viewers for paths and meshes, for Jupyter and
   marimo.
 - The package ships type stubs, so editors show every signature and docstring.
 
 ## License
 
-jefscad is under the [MIT license](https://github.com/jefwagner/jefscad/blob/main/LICENSE).
+jef-scad is under the [MIT license](https://github.com/jefwagner/jef-scad/blob/main/LICENSE).
 The wheels also contain compiled Rust crates, whose notices are in
-[`THIRD-PARTY-LICENSES`](https://github.com/jefwagner/jefscad/blob/main/THIRD-PARTY-LICENSES).
+[`THIRD-PARTY-LICENSES`](https://github.com/jefwagner/jef-scad/blob/main/THIRD-PARTY-LICENSES).

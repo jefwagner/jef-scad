@@ -9,7 +9,7 @@ unmark.
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 REPORT = "notes/state-2026-12.md, item 5"
 _CUBIC = f"Curve2::signed_area is wrong for cubic Béziers ({REPORT})"

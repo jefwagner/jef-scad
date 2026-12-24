@@ -2,7 +2,7 @@
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def cube():
@@ -26,7 +26,7 @@ def test_ascii_stl_round_trip(tmp_path):
     m = cube()
     m.export_stl(str(path), binary=False)
     text = path.read_text()
-    assert text.startswith("solid jefscad")
+    assert text.startswith("solid jef-scad")
     assert "facet normal" in text
 
     re = js.read_stl(str(path))

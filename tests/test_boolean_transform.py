@@ -13,8 +13,8 @@ import math
 
 import pytest
 
-import jefscad as js
-from jefscad import dice
+import jef_scad as js
+from jef_scad import dice
 
 PI = math.pi
 FONT = "tests/data/DejaVuSans.ttf"

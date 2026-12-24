@@ -12,7 +12,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from step_reader import Geometry, Ref, StepFile, check
 
 PI = math.pi

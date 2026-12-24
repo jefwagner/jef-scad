@@ -9,7 +9,7 @@ import subprocess
 import msgpack
 import pytest
 
-from jefscad import viewers
+from jef_scad import viewers
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")

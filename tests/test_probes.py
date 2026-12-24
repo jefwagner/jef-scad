@@ -12,7 +12,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 PI = math.pi
 

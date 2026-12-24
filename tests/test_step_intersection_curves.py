@@ -40,7 +40,7 @@ from OCP.STEPControl import STEPControl_Reader  # noqa: E402
 from OCP.TopAbs import TopAbs_SOLID  # noqa: E402
 from OCP.TopExp import TopExp_Explorer  # noqa: E402
 
-import jefscad as js  # noqa: E402
+import jef_scad as js  # noqa: E402
 from step_reader import StepFile, check  # noqa: E402
 
 PI = math.pi
@@ -72,7 +72,7 @@ def steinmetz_truncated():
     return js.intersection(a, b)
 
 
-# name -> (the jefscad part, the same CSG in OCP)
+# name -> (the jef-scad part, the same CSG in OCP)
 PARTS = {
     "crossing-cylinders-union": (
         lambda: js.union(cyl_z(1.0), cyl_x(0.6)),

@@ -1,7 +1,7 @@
-//! jefscad — an analytic boundary-representation CSG kernel.
+//! jef-scad — an analytic boundary-representation CSG kernel.
 //!
 //! The crate is compiled both as an `rlib` (for `cargo test`) and as the
-//! `_jefscad` extension module (for the Python package). `pyo3` is optional so
+//! `_jef_scad` extension module (for the Python package). `pyo3` is optional so
 //! that unit tests never need to link Python.
 
 // Style lints deliberately not chased in this run: domain guards are written as

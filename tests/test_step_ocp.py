@@ -1,10 +1,10 @@
 """STEP files read back by a real CAD kernel: OCP, the OpenCascade kernel behind FreeCAD.
 
 A smoke test for the beta's STEP check (decision 5 in notes/remaining-work.md): two
-primitives exported by jefscad, read by OCP's STEPControl_Reader, must be valid shapes
+primitives exported by jef-scad, read by OCP's STEPControl_Reader, must be valid shapes
 (BRepCheck_Analyzer) with the exact volume. The corpus read-back is a later goal.
 
-jefscad's own volume() measures a mesh, so the reference is the solid's closed form.
+jef-scad's own volume() measures a mesh, so the reference is the solid's closed form.
 """
 
 import math
@@ -19,7 +19,7 @@ from OCP.GProp import GProp_GProps  # noqa: E402
 from OCP.IFSelect import IFSelect_RetDone  # noqa: E402
 from OCP.STEPControl import STEPControl_Reader  # noqa: E402
 
-import jefscad as js  # noqa: E402
+import jef_scad as js  # noqa: E402
 
 CASES = {
     "cuboid": (lambda: js.cuboid(1.0, 2.0, 3.0), 6.0),

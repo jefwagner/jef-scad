@@ -4,7 +4,7 @@
 //! by `Context::rebuild_indices()`.
 
 use crate::color::Color;
-use crate::error::{JefscadError, Result, topology};
+use crate::error::{JefScadError, Result, topology};
 use crate::geom::{Curve2, Curve3, Surface};
 use crate::linalg::{Aabb, Point2, Point3};
 use crate::tolerance::{TANGENT_ANGLE_EPS, Tolerance, VERTEX_SNAP_REL};
@@ -1207,7 +1207,7 @@ fn fmt_pt(p: Point3) -> String {
 }
 
 pub fn err_invalid_input<T>(msg: impl Into<String>) -> Result<T> {
-    Err(JefscadError::InvalidInput(msg.into()))
+    Err(JefScadError::InvalidInput(msg.into()))
 }
 
 #[cfg(test)]

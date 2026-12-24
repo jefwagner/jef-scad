@@ -1,6 +1,6 @@
 """Closed-form volume and area oracles shared by the OCP read-back tests and the grid.
 
-Never jefscad's own ``volume()`` or ``Path2D.area``: every value here is computed from a
+Never jef-scad's own ``volume()`` or ``Path2D.area``: every value here is computed from a
 path's own segments (lines, arcs and Bezier curves), exactly.
 """
 

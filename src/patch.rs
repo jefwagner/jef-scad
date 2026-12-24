@@ -287,7 +287,7 @@ impl SurfaceTable {
             match slot {
                 Some(e) => edge.push(e),
                 None => {
-                    return Err(crate::error::JefscadError::Topology(
+                    return Err(crate::error::JefScadError::Topology(
                         "patch table has an unresolved edge".into(),
                     ));
                 }

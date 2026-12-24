@@ -15,7 +15,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_probes import cone_z, cylinder_x, cylinder_z, integrate, sphere
 
 PI = math.pi
@@ -264,7 +264,7 @@ def test_ball_with_a_drilled_hole_and_a_flat(s):
 def test_round_bar_with_an_off_axis_bore_and_a_label_on_a_flat(s):
     """A bar with a flat milled on one side, an off-axis bore, and a label engraved
     into the flat."""
-    from jefscad import dice
+    from jef_scad import dice
 
     bar_node, _, _ = bar()
     flat_cut = js.cuboid(2.0, 4.0, 4.0).translate(0.7, -2.0, -1.0)  # leaves a flat at x = 0.7

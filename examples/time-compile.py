@@ -5,8 +5,8 @@ Usage: uv run python examples/time-compile.py
 
 import time
 
-import jefscad as js
-from jefscad import dice
+import jef_scad as js
+from jef_scad import dice
 
 FONT = "tests/data/DejaVuSans.ttf"
 LABELS = {0: "1", 1: "5", 2: "3", 3: "7", 4: "2", 5: "6", 6: "4", 7: "8"}

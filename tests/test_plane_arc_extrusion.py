@@ -19,7 +19,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_plane_curved import BIG, box, half_space, tool_indicator, tool_node
 
 PI = math.pi
@@ -332,7 +332,7 @@ FONT = "tests/data/DejaVuSans.ttf"
 @pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
 def test_label_engraved_into_the_flat_face_of_a_d_solid(s):
     """A text label engraved into the chord face of a D-profile solid."""
-    from jefscad import dice
+    from jef_scad import dice
 
     base = js.extrude(d_path(1.0), 1.0)
     face = next(f for f in base.faces() if all(abs(a - b) < 1e-9 for a, b in zip(f["normal"], (-1.0, 0.0, 0.0))))

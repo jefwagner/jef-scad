@@ -1,6 +1,6 @@
-"""jefscad — analytic b-rep CSG kernel with an immutable-value Python API."""
+"""jef-scad — analytic b-rep CSG kernel with an immutable-value Python API."""
 
-from ._jefscad import (
+from ._jef_scad import (
     Color,
     Mesh,
     Node,

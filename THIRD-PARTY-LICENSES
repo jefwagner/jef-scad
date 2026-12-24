@@ -1,8 +1,8 @@
 Third-party licenses
 
-The compiled extension in jefscad's wheels contains the Rust crates below and the
-Rust standard library. jefscad itself is under the MIT license (LICENSE). Where a
-crate offers a choice of licenses, the one named here is the one jefscad uses.
+The compiled extension in jef-scad's wheels contains the Rust crates below and the
+Rust standard library. jef-scad itself is under the MIT license (LICENSE). Where a
+crate offers a choice of licenses, the one named here is the one jef-scad uses.
 
   pyo3 0.27.2: MIT
   pyo3-ffi 0.27.2: MIT

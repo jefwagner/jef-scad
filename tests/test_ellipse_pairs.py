@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_probes import cylinder_x, cylinder_z, integrate, sphere
 
 PI = math.pi

@@ -6,7 +6,7 @@ transform of both operands. Its id is ``"A:B:op:placement:transform"``, for exam
 form a *group*, ``"A:B:placement:transform"``: their volumes are checked together by
 inclusion-exclusion (``grid_runner.py``).
 
-Everything here is pure definition: building the nodes needs ``jefscad``, nothing runs a
+Everything here is pure definition: building the nodes needs ``jef_scad``, nothing runs a
 boolean. The placements are recorded in ``notes/grid-2026-12.md``.
 
 Shapes are about one unit across and centred on the origin. The ones with an axis
@@ -17,7 +17,7 @@ equal-radii placement makes their curved faces coincide.
 import hashlib
 import math
 
-import jefscad as js
+import jef_scad as js
 from oracles import outline_area, revolve_volume
 
 PI = math.pi
@@ -159,7 +159,7 @@ def _inradius_2d(path, p, axis=False):
 class Shape:
     """One operand of the grid.
 
-    - ``build()``: the jefscad node, centred on the origin.
+    - ``build()``: the jef-scad node, centred on the origin.
     - ``volume``: its closed-form volume.
     - ``surfaces``: the coverage tables' surface codes it carries (``PL`` plane, ``CY``
       cylinder, ``CO`` cone, ``SP`` sphere, ``TO`` torus, ``EXA``/``EXQ``/``EXC`` arc,

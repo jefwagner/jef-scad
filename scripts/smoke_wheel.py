@@ -1,6 +1,6 @@
-"""Smoke-test a built jefscad wheel in a clean virtual environment.
+"""Smoke-test a built jef-scad wheel in a clean virtual environment.
 
-    python scripts/smoke_wheel.py dist/jefscad-0.1.0-cp312-abi3-....whl
+    python scripts/smoke_wheel.py dist/jef_scad-0.1.0-cp312-abi3-....whl
 
 Creates a new venv, installs the wheel with no extras, checks that nothing else came with
 it, then builds a box minus a cylinder, checks its volume and exports a STEP file. Exits
@@ -26,7 +26,7 @@ from pathlib import Path
 
 scratch = Path(sys.argv[1]).resolve()
 
-import jefscad as js
+import jef_scad as js
 
 
 def check(ok, message):
@@ -35,12 +35,12 @@ def check(ok, message):
 
 
 origin = Path(js.__file__).resolve()
-check(scratch in origin.parents, f"jefscad was imported from {origin}, not from the wheel")
+check(scratch in origin.parents, f"jef_scad was imported from {origin}, not from the wheel")
 installed = {d.metadata["Name"].lower() for d in metadata.distributions()} - {"pip"}
-check(installed == {"jefscad"}, f"the wheel installed more than jefscad: {sorted(installed)}")
-for name in ("_jefscad.pyi", "py.typed"):
+check(installed == {"jef-scad"}, f"the wheel installed more than jef-scad: {sorted(installed)}")
+for name in ("_jef_scad.pyi", "py.typed"):
     check((origin.parent / name).is_file(), f"{name} is not in the package")
-shipped = {f.name for f in metadata.files("jefscad")}
+shipped = {f.name for f in metadata.files("jef-scad")}
 for name in ("LICENSE", "THIRD-PARTY-LICENSES"):
     check(name in shipped, f"{name} is not in the wheel")
 
@@ -66,12 +66,12 @@ data = text.split("DATA;", 1)[1]
 defined = set(re.findall(r"^\s*#(\d+)\s*=", data, re.M))
 missing = set(re.findall(r"#(\d+)", data)) - defined
 check(not missing, f"the STEP file refers to undefined entities: {sorted(missing)[:5]}")
-print(f"ok: jefscad {metadata.version('jefscad')}, volume {volume:.3f}, STEP {len(text)} bytes")
+print(f"ok: jef-scad {metadata.version('jef-scad')}, volume {volume:.3f}, STEP {len(text)} bytes")
 '''
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Smoke-test a jefscad wheel in a clean venv.")
+    parser = argparse.ArgumentParser(description="Smoke-test a jef-scad wheel in a clean venv.")
     parser.add_argument("wheel", type=Path)
     wheel = parser.parse_args().wheel.resolve()
     if not wheel.is_file():
@@ -81,7 +81,7 @@ def main() -> int:
     # A checkout or another environment on the path must not stand in for the wheel.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "PIP_"))}
     # On Windows a file can stay locked for a moment after its process ends.
-    with tempfile.TemporaryDirectory(prefix="jefscad-smoke-", ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="jef-scad-smoke-", ignore_cleanup_errors=True) as tmp:
         scratch = Path(tmp).resolve()
         venv.create(scratch / "venv", with_pip=True)
         python = scratch / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

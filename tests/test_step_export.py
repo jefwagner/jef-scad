@@ -12,8 +12,8 @@ import math
 
 import pytest
 
-import jefscad as js
-from jefscad import dice
+import jef_scad as js
+from jef_scad import dice
 from step_reader import StepFile, check, check_text
 from test_revolve import circle, poly
 

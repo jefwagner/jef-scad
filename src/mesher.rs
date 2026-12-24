@@ -1460,7 +1460,7 @@ fn validate_face_pcurves(
             for k in 0..=8 {
                 let t = edge.t0 + (edge.t1 - edge.t0) * k as f64 / 8.0;
                 let projected = surface.project_uv(curve.eval(t)).ok_or_else(|| {
-                    crate::error::JefscadError::Topology(format!(
+                    crate::error::JefScadError::Topology(format!(
                         "face {face_id:?} pcurve has no surface projection"
                     ))
                 })?;

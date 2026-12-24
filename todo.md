@@ -13,11 +13,12 @@ of done" apply to every item. If a count differs from the base, stop and show je
     file, and the brief, which item 4 deletes.
   - `git push --dry-run` works for the branch, and `gh repo view` names
     `jefwagner/jef-scad`.
-- [ ] **2. Rename the code**, so that it builds, installs and passes only as `jef_scad`.
+- [x] **2. Rename the code**, so that it builds, installs and passes only as `jef_scad`.
   - Package folder, stub, `Cargo.toml`, `pyproject.toml`, `#[pymodule]` and the pyclass
     module names, `tests/`, `examples/` (`jefscad-examples.py` becomes
-    `jef-scad-examples.py`), `scripts/smoke_wheel.py`, `THIRD-PARTY-LICENSES`, and both
-    lock files with no dependency version changed.
+    `jef-scad-examples.py`), `scripts/smoke_wheel.py`, `THIRD-PARTY-LICENSES`, both
+    lock files with no dependency version changed, and `README.md`, whose code and links
+    `tests/test_readme.py` checks (moved here from item 3, agreed by jef).
   - Names in output become `jef-scad`: the STEP header and default product name, the
     binary STL header, ASCII STL's `solid` and `endsolid` lines, and the viewers'
     messages, with the install hint `pip install "jef-scad[viewer]"`.
@@ -32,7 +33,7 @@ of done" apply to every item. If a count differs from the base, stop and show je
     `test_jefscad_reexports_resolve_in_the_stub` becomes
     `test_jef_scad_reexports_resolve_in_the_stub`.
 - [ ] **3. Rename the docs**, so that they describe the present.
-  - `README.md`, `AGENTS.md`, `spec/` (with `JefScadError`), `backlog.md`, and the live
+  - `AGENTS.md`, `spec/` (with `JefScadError`), `backlog.md`, and the live
     notes: `README`, `remaining-work`, `grid-2026-12`, `step-validation`, `viewer-plan`
     and `tolerance-audit`. All other notes are history and stay as they are, including
     the `probes-2026-12/` scripts.

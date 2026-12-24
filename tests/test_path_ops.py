@@ -2,7 +2,7 @@
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def square(lo=0.0, hi=10.0):

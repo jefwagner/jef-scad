@@ -11,9 +11,9 @@ geometry-grid goal):
   placement has one; within 1e-6 of the larger operand (1e-5 with an
   ``INTERSECTION_CURVE``).
 
-A cell outside the supported matrix passes when it raises a readable jefscad error (a
+A cell outside the supported matrix passes when it raises a readable jef-scad error (a
 ``ValueError`` or ``RuntimeError`` with a message, the Python form of the kernel's
-``JefscadError``), or gives the correct result anyway. A panic, a crash, a broken STEP file
+``JefScadError``), or gives the correct result anyway. A panic, a crash, a broken STEP file
 or a wrong volume is always a failure.
 
 Failing cells are pinned in ``grid_xfail.toml`` as strict xfails, each with the order item

@@ -12,7 +12,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_plane_curved import box, half_space, tool_indicator, tool_node
 
 PI = math.pi
