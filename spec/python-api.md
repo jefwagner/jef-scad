@@ -8,6 +8,10 @@ stored b-rep values. No degree conversion is performed at any boundary. Points
 are `tuple[float, float, float]`. All lengths are model units (millimetres in
 the dice example).
 
+A **path argument** (`path` of the exporters and readers, `font_path`, and `font` in
+`jef_scad.dice`) accepts a `str` or an `os.PathLike[str]`, such as `pathlib.Path`; both
+name the same file. Anything else, `bytes` included, raises `TypeError`.
+
 ## 1. Module surface
 
 ```python
@@ -435,8 +439,8 @@ MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
   JSON string trait is the fallback when MessagePack is unavailable. The
   payload is produced in one conversion pass; JS must not rebuild geometry on
   camera movement.
-- The Python side accepts a `Mesh`, a `Node` (meshed on demand), or the result
-  of `read_stl`; payload arrays are flat sequences rather than numpy arrays for
+- The Python side accepts a `Mesh`, a `Node` (meshed on demand), the result
+  of `read_stl`, or the path of an STL file; payload arrays are flat sequences rather than numpy arrays for
   anywidget portability.
 
 ### 8.3 Notebook and marimo smoke tests
