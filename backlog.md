@@ -554,6 +554,26 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       "open result" message format is untested. Pick an input that is
       unsupported by design rather than by bug, or it will go stale again.
 
+## From the pre-release cleanup (2026-12-24)
+
+Found while comparing `spec/python-api.md` with the module. Neither was changed.
+
+- [ ] **A glyph without `target_size` keeps the font's winding.** The spec (§3) says
+      `font_glyph` normalizes it (outer contours counterclockwise). It does only when
+      `target_size` is given (`PathData::prepare_glyph`, `src/path.rs`), and `font_text` is
+      the same, so `extrude(font_glyph(DejaVuSans, "I"), 1)` raises "contour 0 winding does
+      not match nesting". With `target_size=1` it works. The dice always give a size.
+- [ ] **A sphere minus a box with corners exactly on it fails:**
+      `difference(sphere(1), cuboid(1, 1, 1))` raises `RuntimeError` ("open result: edge 2
+      has 1 coedges"). `cuboid(2, 2, 2)`, whose corners are off the sphere, works.
+- [ ] **`export_step` of an empty result writes a file with no solid** and raises nothing;
+      `mesh()` raises "mesh is empty". Decide whether it should raise too.
+- [ ] **File errors don't name the file,** except `export_step`'s: `export_stl`,
+      `export_obj`, `read_stl`, `read_obj` and the font functions give only the system's
+      message, such as "No such file or directory (os error 2)".
+- [ ] **`spec/geometry.md` §5, "What still has no exact form",** still lists a cone, sphere
+      or torus under a map that isn't a similarity; the table above it says those are exact.
+
 ## Wanted
 
 - [ ] **LICENSE, DEVELOPMENT.md.** v1 had both; the merged tree has neither

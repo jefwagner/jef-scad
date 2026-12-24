@@ -246,9 +246,8 @@ class Node:
     def scale(self, sx: float, sy: float | None = None, sz: float | None = None) -> Node:
         """Scale about the origin; `scale(s)` is uniform.
 
-        A negative factor reflects. Where a non-uniform scale has no exact result
-        (a sphere, a torus, a shear of a circle's frame), compiling raises
-        `ValueError` naming the surface.
+        A negative factor reflects. Where a rotation followed by a non-uniform scale
+        would shear a cuboid, cylinder or extrusion, compiling raises `ValueError`.
         """
 
     def color(self, color: Color) -> Node:
