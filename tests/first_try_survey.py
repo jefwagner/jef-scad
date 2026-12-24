@@ -10,7 +10,11 @@ file OCP reads back as valid, a watertight, manifold, outward mesh, and volumes 
 by inclusion-exclusion. The intersection is also compared with OCP's own boolean of the
 two operands ("OCP differs"), which is a hint, not a verdict: OCP can be wrong here too.
 
-    python first_try_survey.py [--workers N] [--out results.json] [--scale S]
+    python first_try_survey.py [--set first|turned] [--workers N] [--out results.json] [--scale S]
+
+The second set, `--set turned` (goal of 2026-12-24, shared edges), holds what the first can't
+see: the round shapes' pairs with the second one turned about its own axis, which changes
+where its seam is and nothing else, and round-ended rods and stacked cylinders.
 
 pytest doesn't collect this file. Results: `notes/first-try-survey-2026-12.md`.
 """
@@ -39,6 +43,37 @@ SHAPES = {
 }
 MOVES = {"default": (0, 0, 0), "x+1": (1, 0, 0), "xyz+1": (1, 1, 1)}
 
+# The second set only.
+ROUND = ["sphere(1)", "sphere(2)", "cylinder(1,1)", "cylinder(1,2)", "cone(1,1)"]
+TURNS = {"z0.7": ("rotate_z", 0.7), "z90": ("rotate_z", PI / 2)}
+MORE_SHAPES = {
+    "cylinder(1,3)": ("cylinder", (1, 3), 3 * PI),
+    "cylinder(0.5,3)": ("cylinder", (0.5, 3), 0.75 * PI),
+    "sphere(0.5)": ("sphere", (0.5,), PI / 6),
+}
+MORE_MOVES = {"z+3": (0, 0, 3), "z+1": (0, 0, 1), "z+0.5": (0, 0, 0.5)}
+MORE_TURNS = {"none": None, **TURNS, "x0.7": ("rotate_x", 0.7), "x90": ("rotate_x", PI / 2)}
+
+
+def first_jobs(scale):
+    return [(a, b, m, "none", scale) for m in MOVES for a in SHAPES for b in SHAPES]
+
+
+def turned_jobs(scale):
+    jobs = [(a, b, m, t, scale) for t in TURNS for m in MOVES for a in ROUND for b in ROUND]
+    about_z = ["none", *TURNS]
+    for rod, ball in (("cylinder(1,3)", "sphere(1)"), ("cylinder(0.5,3)", "sphere(0.5)")):
+        for move in ("default", "z+3"):
+            jobs += [(rod, ball, move, t, scale) for t in MORE_TURNS]
+            jobs += [(ball, rod, move, t, scale) for t in about_z]
+    for a, b, move in (
+        ("cylinder(1,1)", "cylinder(1,1)", "z+1"),
+        ("cylinder(1,2)", "cylinder(1,1)", "z+0.5"),
+        ("cylinder(1,1)", "cone(1,1)", "z+1"),
+    ):
+        jobs += [(a, b, move, t, scale) for t in about_z]
+    return jobs
+
 
 def ocp_common(a, b, folder):
     """The volume of the operands' intersection by OCP's own boolean."""
@@ -62,13 +97,19 @@ def run_group(job):
     import grid_runner as R
     import jef_scad as js
 
-    a_name, b_name, move, scale = job
+    a_name, b_name, move, turn, scale = job
     s3 = scale**3
-    (fa, aa, va), (fb, ab, vb) = SHAPES[a_name], SHAPES[b_name]
+    shapes = SHAPES | MORE_SHAPES
+    (fa, aa, va), (fb, ab, vb) = shapes[a_name], shapes[b_name]
+    offset = (MOVES | MORE_MOVES)[move]
 
     def operands():
         a = getattr(js, fa)(*aa)
-        b = getattr(js, fb)(*ab).translate(*MOVES[move])
+        b = getattr(js, fb)(*ab)
+        if MORE_TURNS[turn]:
+            how, angle = MORE_TURNS[turn]
+            b = getattr(b, how)(angle)
+        b = b.translate(*offset)
         return [n.scale(scale) if scale != 1 else n for n in (a, b)]
 
     ops = {
@@ -102,16 +143,18 @@ def cause(rec):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--set", choices=["first", "turned"], default="first")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--scale", type=float, default=1)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    jobs = [(a, b, m, args.scale) for m in MOVES for a in SHAPES for b in SHAPES]
+    jobs = (first_jobs if args.set == "first" else turned_jobs)(args.scale)
     results = {}
     with ProcessPoolExecutor(args.workers) as pool:
-        for (a, b, m, _), ops in pool.map(run_group, jobs):
+        for (a, b, m, turn, _), ops in pool.map(run_group, jobs):
+            place = m if turn == "none" else f"{m} {turn}"
             for op, rec in ops.items():
-                results[f"{a} | {b} | {m} | {op}"] = rec
+                results[f"{a} | {b} | {place} | {op}"] = rec
     if args.out:
         args.out.write_text(json.dumps(results, indent=1))
     failed = {k: r for k, r in results.items() if not r["pass"]}
