@@ -17,7 +17,7 @@ use crate::brep::{
     SurfaceId, VertexId,
 };
 use crate::curvefit::{BSpline, fit_numeric};
-use crate::error::{JefScadError, Result, invalid, unsupported};
+use crate::error::{JefScadError, Result, invalid, topology, unsupported};
 use crate::geom::{Curve3, Profile2, SsiKind, Surface};
 use crate::linalg::{Point2, Point3};
 use crate::step_pcurve::{Frame, Job, Pcurve, StepGeom, Swept, UvMap};
@@ -1063,6 +1063,9 @@ fn face_bounds(w: &mut Writer, ctx: &Context, face: FaceId, flip: bool) -> Resul
 
 /// Write the solid set of `ctx` as an AP242 STEP file.
 pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result<String> {
+    if ctx.solid_set(set).solids.is_empty() {
+        return topology("the result is empty: there is no solid to export");
+    }
     let name = step_string(&opts.name)?;
     let bbox = ctx.solid_set_bbox(set);
     let diag = bbox.diagonal();

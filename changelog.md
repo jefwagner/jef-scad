@@ -3,6 +3,25 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — First-use fixes: unsized text, export errors, a unit sphere minus a unit box
+
+Goal: `goal-2026-12-24-first-use-fixes.md`, an unsupervised run on
+`agent/2026-12-24-first-use-fixes`
+(`notes/unsupervised-2026-12-24-first-use-fixes.md`). It closes the pre-release cleanup's six
+findings: things a new user meets in the first few minutes.
+
+- **A unit sphere minus a unit box works,** with the other three operations, at any scale and
+  rotation. It took four fixes to the boolean kernel. One is wider than this pair: a small curved
+  solid away from the origin could vanish from a result without an error.
+- **Text made without a size can be extruded.**
+- **File errors name the file,** and exporting an empty result to STEP raises instead of
+  writing an empty file.
+- **A survey of first-try models:** plain shapes at default positions and simple offsets, 588 results.
+  418 were right before the fix, 489 after. The other 99 are in `backlog.md` by likely cause,
+  and in the README's limits with a way around.
+- Both full suites match the base result by result.
+- Next: the release (R8b); whether any of the survey's failures must be fixed first is jef's call.
+
 ## 2026-12-24 — Pre-release cleanup: path arguments, the sdist and the license check
 
 Goal: `goal-2026-12-24-pre-release-cleanup.md`, an unsupervised run on

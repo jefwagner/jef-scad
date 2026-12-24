@@ -907,7 +907,7 @@ impl ProjectSurface {
             }
             Self::Sphere(s) => {
                 let local = p - s.center;
-                let v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0).asin();
+                let v = s.latitude(local);
                 if v.cos().abs() < 1e-12 {
                     return Some(Point2::new(0.0, v));
                 }
@@ -1488,6 +1488,15 @@ pub struct Sphere {
     pub radius: f64,
 }
 
+impl Sphere {
+    /// The latitude `v` of the point `center + local`. Near a pole `asin(z / r)` is only good
+    /// to the square root of roundoff, too coarse to tell whether the point is the pole.
+    pub fn latitude(&self, local: Point3) -> f64 {
+        let z = local.dot(self.axis);
+        z.atan2((local - self.axis * z).length())
+    }
+}
+
 /// Torus (a ring: `major_radius > minor_radius`).
 /// `eval(u,v) = center + (R + r cos v)(cos u·ref_dir + sin u·perp) + r sin v·axis`;
 /// `u` is the angle about the axis, `v` the angle about the tube from the outward radial.
@@ -1678,7 +1687,7 @@ impl Surface {
             }
             Self::Sphere(s) => {
                 let local = p - s.center;
-                let v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0).asin();
+                let v = s.latitude(local);
                 if v.cos().abs() < 1e-12 {
                     return Some(Point2::new(0.0, v));
                 }

@@ -124,6 +124,22 @@ These raise a named error in the beta:
 - STEP import (jef-scad writes STEP but doesn't read it);
 - 5 cells of the grid: scaled revolves whose coincident walls don't resolve yet.
 
+Some models with round numbers fail where edges or rims land exactly on each other:
+
+- a box edge running along a cylinder's side with both ends flush, such as a 1 × 1 × 1 box and
+  a cylinder of radius 1 and height 1;
+- a round solid sharing its base circle with another one, or with a sphere's equator, or with its
+  flat base in the plane of a sphere's equator;
+- a box corner exactly on a cone's tip;
+- a cylinder that just fits inside a box, touching its sides;
+- a few other cylinders and cones crossing a sphere at round-number positions.
+
+Nearly all of them raise a `RuntimeError` or a `ValueError`. Three don't: a sphere or cone that just fits
+inside a box, cut from it, and a cone inscribed in a sphere, cut from it, write a STEP file that
+other CAD programs may misread (their meshes are right). Moving or resizing one of the shapes by
+a hundredth usually avoids the problem: let a cutting tool stick out a little, or make the inner
+shape slightly smaller.
+
 ## Learn more
 
 - [The specification](https://github.com/jefwagner/jef-scad/blob/main/spec/index.md),

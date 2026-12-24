@@ -187,7 +187,11 @@ Requirements:
   (decision 2). The name `jef-scad` was free on PyPI on 2026-12-23 (jef checked). Settled
   2026-12-24 (run `agent/2026-12-24-pre-release-cleanup`): what the sdist holds
   (`tests/test_sdist.py`), and that the license notices match the wheel
-  (`tests/test_third_party_licenses.py`).
+  (`tests/test_third_party_licenses.py`). The first-use fixes (run
+  `agent/2026-12-24-first-use-fixes`) closed the cleanup's six findings, among them text
+  without a size and a unit sphere minus a unit box. Their survey of first-try models has
+  489 of 588 right; the rest are in `backlog.md` and in the README's limits, and whether
+  any must be fixed before the upload is jef's call.
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.

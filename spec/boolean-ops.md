@@ -384,6 +384,20 @@ it (more than `1e-6` of its parameter span from its ends, within the vertex snap
 where the two share a face: the face's arrangement needs that vertex on both. The
 pieces keep the cut's curve, faces and pcurves.
 
+**A cut that ends at a corner (2026-12-24).** A section can end where both operands already
+have a vertex: a unit box's corner (1, 0, 0) on the unit sphere's equator. Three rules make the
+cut connect there:
+
+- The operands' coincident vertices at the ends of the cuts are welded, and straight edges that
+  then coincide become one, each keeping its place in its face's chart (a cylinder's seam stays
+  at `u = 2 pi` on the second half). Vertices that no cut reaches are not welded: solids that
+  only touch at a corner stay separate.
+- A section tangent to the face's boundary at that corner meets it in a double root, which a
+  search finds only to the square root of roundoff. When the end is within the vertex snap of a
+  corner that lies on the section, the end is the section's parameter at the corner.
+- Whether a point is a sphere's pole is decided from its latitude by `atan2`, which is exact to
+  roundoff there; `asin(z / r)` is not.
+
 **Exactness of the split result.** A curved face split by an SSI curve keeps
 that curve as the new edge: no polyline edge may be created from an analytic
 SSI. Where a pcurve has no authored form (the cylinder-side sinusoid above) only
@@ -983,7 +997,8 @@ detail.
 3. Treat each face as a node and each shared edge as an adjacency edge. Find
    connected components. Each component is a **shell**.
 4. For each shell, compute its signed volume (a coarse triangulation is enough
-   for the sign):
+   for the sign, taken from the shell's own centre: from a far origin the error grows with
+   the distance and can turn a small curved solid into a void, 2026-12-24):
    - positive → outer shell,
    - negative → inner shell (void boundary).
 5. For each inner shell, find the outer shell that contains a sample point of the

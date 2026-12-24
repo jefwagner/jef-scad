@@ -607,6 +607,9 @@ fn boolean_core(
             );
         }
     }
+    // A cut that ends where both operands have a vertex (a box's corner on a sphere's
+    // equator or pole) must connect to both of their edges there.
+    weld_vertices_at_cut_ends(&mut ctx, &a_faces, &b_faces, &mut cuts, snap)?;
     // A cut that ends inside another cut of a face they share (a tangent ruling
     // ending on the section circle that touches the rim there) splits it: the
     // face's arrangement needs the vertex on both.
@@ -1131,6 +1134,56 @@ fn weld_coincident_vertices(ctx: &mut Context, among: &[VertexId], snap: f64) {
     }
 }
 
+/// Weld the operands' coincident vertices at the ends of the cuts. A vertex found for a cut's
+/// end is one of the vertices at that point: when both operands have one there, the cut would
+/// connect to only one operand's edges, and the other operand's face would not be split.
+/// Vertices that no cut reaches (solids that only touch at a corner) stay separate.
+fn weld_vertices_at_cut_ends(
+    ctx: &mut Context,
+    a_faces: &[FaceId],
+    b_faces: &[FaceId],
+    cuts: &mut [CutSeg],
+    snap: f64,
+) -> Result<()> {
+    let mut ends: BTreeSet<usize> = BTreeSet::new();
+    for c in cuts.iter() {
+        let e = ctx.edge(c.edge);
+        ends.extend([e.v0.0, e.v1.0]);
+    }
+    let mut by_x: Vec<(f64, VertexId)> = ends
+        .iter()
+        .map(|&v| (ctx.vertex(VertexId(v)).point.x, VertexId(v)))
+        .collect();
+    by_x.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let faces: Vec<FaceId> = a_faces.iter().chain(b_faces).copied().collect();
+    let mut among: BTreeSet<usize> = BTreeSet::new();
+    for &f in &faces {
+        for eid in face_boundary_edges(ctx, f) {
+            let e = ctx.edge(eid);
+            for v in [e.v0, e.v1] {
+                let p = ctx.vertex(v).point;
+                let first = by_x.partition_point(|(x, _)| *x < p.x - snap);
+                for &(x, end) in &by_x[first..] {
+                    if x > p.x + snap {
+                        break;
+                    }
+                    if end != v && ctx.vertex(end).point.distance(p) <= snap {
+                        among.extend([v.0, end.0]);
+                    }
+                }
+            }
+        }
+    }
+    if among.is_empty() {
+        return Ok(());
+    }
+    let among: Vec<VertexId> = among.into_iter().map(VertexId).collect();
+    weld_coincident_vertices(ctx, &among, snap);
+    weld_duplicate_edges(ctx, &faces, cuts, &among, snap)?;
+    ctx.rebuild_indices();
+    Ok(())
+}
+
 /// After vertices were welded, two straight edges can join the same two vertices along
 /// the same segment (a corner edge of one operand and the piece of the other operand's
 /// edge it lies on). Keep the lower-numbered edge and point every coedge and cut that used
@@ -1194,7 +1247,7 @@ fn weld_duplicate_edges(
                     (Orientation::Forward, false) => Orientation::Reverse,
                     (Orientation::Reverse, false) => Orientation::Forward,
                 };
-                let pcurve = pcurve_for_edge_on_face(ctx, k, f)?;
+                let pcurve = pcurve_in_place_of(ctx, k, f, ce.edge, ce.pcurve)?;
                 let c = ctx.coedge_mut(cid);
                 c.edge = k;
                 c.orientation = orientation;
@@ -1204,9 +1257,10 @@ fn weld_duplicate_edges(
     }
     for cut in cuts.iter_mut() {
         if let Some(&k) = remap.get(&cut.edge.0) {
+            let old = cut.edge;
             cut.edge = k;
             for (f, pc) in &mut cut.face_pcurves {
-                *pc = pcurve_for_edge_on_face(ctx, k, *f)?;
+                *pc = pcurve_in_place_of(ctx, k, *f, old, *pc)?;
             }
         }
     }
@@ -1366,6 +1420,33 @@ fn closest_on_edge(curve: &Curve3, t0: f64, t1: f64, p: Point3) -> (f64, f64) {
         t = next;
     }
     (t, curve.eval(t).distance(p))
+}
+
+/// The pcurve on `f` of the straight edge `new`, which takes the place of its coincident twin
+/// `old` there. On a surface with an angular `u` the projection knows the angle only modulo
+/// 2 pi, and the face may lie on another branch (the seam of a cylinder's second half is at
+/// 2 pi, not 0): stay on the branch of `old`'s pcurve.
+fn pcurve_in_place_of(
+    ctx: &mut Context,
+    new: EdgeId,
+    f: FaceId,
+    old: EdgeId,
+    old_pcurve: Curve2Id,
+) -> Result<Curve2Id> {
+    let pc = pcurve_for_edge_on_face(ctx, new, f)?;
+    let surface = *ctx.surface(ctx.face(f).surface);
+    if !periodic_u(&surface) {
+        return Ok(pc);
+    }
+    let e = ctx.edge(old);
+    // a straight edge on such a surface is a ruling, of constant `u`
+    let u = ctx.curve2(old_pcurve).eval(0.5 * (e.t0 + e.t1)).u;
+    let tau = std::f64::consts::TAU;
+    let line = ctx.curve2(pc);
+    let (d0, d1) = line.domain();
+    let on_branch = |q: Point2| Point2::new(q.u + tau * ((u - q.u) / tau).round(), q.v);
+    let (q0, q1) = (on_branch(line.eval(d0)), on_branch(line.eval(d1)));
+    Ok(ctx.add_curve2(Curve2::line(q0, q1)))
 }
 
 /// Edge-edge points (§3.3) between the boundaries of coplanar faces of the two
@@ -2363,8 +2444,7 @@ fn project_to_surface(surface: &Surface, p: Point3) -> Option<Point2> {
         }
         Surface::Sphere(s) => {
             let local = p - s.center;
-            let sin_v = (local.dot(s.axis) / s.radius).clamp(-1.0, 1.0);
-            let v = sin_v.asin();
+            let v = s.latitude(local);
             if v.cos().abs() < 1e-12 {
                 return Some(Point2::new(0.0, v));
             }
@@ -3369,8 +3449,8 @@ fn sphere_sphere_cuts(
             continue;
         }
         let (t0, t1) = (
-            refine_to_boundary(ctx, circle, t0, [fa, fb]),
-            refine_to_boundary(ctx, circle, t1, [fa, fb]),
+            refine_to_boundary(ctx, circle, t0, [fa, fb], snap),
+            refine_to_boundary(ctx, circle, t1, [fa, fb], snap),
         );
         let curve = SsiCurve3 {
             kind: SsiKind::Ellipse(*circle),
@@ -3899,16 +3979,46 @@ fn clip_ellipse_to_faces_with(
 /// Move `t` onto the exact intersection with the nearest circular or straight
 /// boundary edge (Gauss-Newton on `E(t) - C(s)`); an endpoint that is not near
 /// any such edge (an arbitrary split of a full circle) is left alone.
-fn refine_to_boundary(ctx: &Context, ellipse: &Ellipse3, t: f64, faces: [FaceId; 2]) -> f64 {
-    refine_curve_to_boundary(
+///
+/// Where the section is tangent to the boundary at one of its corners, that crossing is a
+/// double root, known only to about the square root of roundoff. The end would be snapped to
+/// the corner's vertex anyway, so a corner within `snap` of it that lies on the section gives
+/// the end's exact parameter.
+fn refine_to_boundary(
+    ctx: &Context,
+    ellipse: &Ellipse3,
+    t: f64,
+    faces: [FaceId; 2],
+    snap: f64,
+) -> f64 {
+    let size = ellipse.a.max(ellipse.b);
+    let t = refine_curve_to_boundary(
         ctx,
         &|t| ellipse.eval(t),
         &|t| ellipse.dt(t),
         t,
         faces,
-        ellipse.a.max(ellipse.b),
+        size,
         0.05,
-    )
+    );
+    let end = ellipse.eval(t);
+    for f in faces {
+        for eid in face_boundary_edges(ctx, f) {
+            let e = ctx.edge(eid);
+            for v in [e.v0, e.v1] {
+                let p = ctx.vertex(v).point;
+                if p.distance(end) > snap {
+                    continue;
+                }
+                let tv = ellipse_param(ellipse, p);
+                if ellipse.eval(tv).distance(p) <= 1e-9 * size {
+                    let tau = std::f64::consts::TAU;
+                    return tv + tau * ((t - tv) / tau).round();
+                }
+            }
+        }
+    }
+    t
 }
 
 /// `refine_to_boundary` for any curve `eval(t)` with derivative `deriv(t)`: `size`
@@ -3951,7 +4061,9 @@ fn refine_curve_to_boundary(
         return t;
     };
     let mut tt = t;
-    for _ in 0..8 {
+    // A crossing converges in a few steps. Where the curve is tangent to the boundary (a
+    // circle ending at the corner of the square around it) each step only halves the error.
+    for step in 0..60 {
         let f = eval(tt) - curve.eval(s);
         let (de, dc) = (deriv(tt), curve.dt(s));
         // Normal equations of J = [de, -dc].
@@ -3962,13 +4074,18 @@ fn refine_curve_to_boundary(
         let b2 = dc.dot(f);
         let det = a11 * a22 - a12 * a12;
         if det.abs() <= 1e-18 * a11 * a22 {
-            return t;
+            // parallel from the start: nothing to refine; or converged on a tangency
+            if step == 0 {
+                return t;
+            }
+            break;
         }
         let dt = (b1 * a22 - b2 * a12) / det;
         let ds = (a11 * b2 - a12 * b1) / det;
         tt += dt;
         s += ds;
-        if dt.abs() < 1e-15 && ds.abs() < 1e-15 {
+        let done = if step < 7 { 1e-15 } else { 1e-12 };
+        if dt.abs() < done && ds.abs() < done {
             break;
         }
     }
@@ -4042,8 +4159,8 @@ fn plane_ellipse_clipped_cuts(
             continue;
         }
         let (mut t0, mut t1) = (
-            refine_to_boundary(ctx, ellipse, t0, [fp, fc]),
-            refine_to_boundary(ctx, ellipse, t1, [fp, fc]),
+            refine_to_boundary(ctx, ellipse, t0, [fp, fc], snap),
+            refine_to_boundary(ctx, ellipse, t1, [fp, fc], snap),
         );
         if let Some((poles, size)) = sphere_poles(&surf_curved) {
             t0 = snap_to_sphere_pole(ctx, fc, poles, size, ellipse, t0);
@@ -8904,7 +9021,7 @@ fn reassemble(
         components.push(comp);
     }
 
-    // Shell sign from a planar divergence-theorem volume.
+    // Shell sign from the divergence-theorem volume.
     let mut outers: Vec<(ShellId, Aabb, f64)> = Vec::new();
     let mut inners: Vec<(ShellId, Aabb, f64)> = Vec::new();
     for comp in &components {
@@ -8952,62 +9069,74 @@ fn uv_area_eps(pts: &[Point2]) -> f64 {
     1e-15 * ((hi.u - lo.u) * (hi.v - lo.v)).min(1.0)
 }
 
+/// The signed volume a closed component of faces encloses, by the divergence theorem: a third
+/// of the flux of `p - c` through its faces. Only its sign is used (a shell or a void), but the
+/// sign must be right wherever the component is: `c` is the component's own centre, since
+/// from a far origin the faces' errors are multiplied by the distance and swamp the volume.
 fn component_volume(ctx: &Context, faces: &[FaceId]) -> f64 {
-    let mut vol = 0.0;
+    let mut bbox = Aabb::empty();
     for &f in faces {
-        let face = ctx.face(f);
-        let surface = ctx.surface(face.surface);
-        let mut area_region = 0.0;
-        let mut region_eps = 0.0f64;
-        let mut weighted = Point2::new(0.0, 0.0);
-        for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
-            let pts = loop_points_uv(ctx, *lid);
-            let a = polygon_area(&pts).abs();
-            let eps = uv_area_eps(&pts);
-            region_eps = region_eps.max(eps);
-            if a <= eps {
-                continue;
-            }
-            let mut cx = 0.0;
-            let mut cy = 0.0;
-            for i in 0..pts.len() {
-                let p = pts[i];
-                let q = pts[(i + 1) % pts.len()];
-                let cr = p.cross(q);
-                cx += (p.u + q.u) * cr;
-                cy += (p.v + q.v) * cr;
-            }
-            let cent = Point2::new(
-                cx / (6.0 * polygon_area(&pts)),
-                cy / (6.0 * polygon_area(&pts)),
-            );
-            if ctx.loop_(*lid).is_outer {
-                area_region += a;
-                weighted = weighted + cent * a;
-            } else {
-                area_region -= a;
-                weighted = weighted - cent * a;
-            }
-        }
-        if area_region.abs() <= region_eps {
-            continue;
-        }
-        let centroid = weighted / area_region;
-        let p3 = surface.eval(centroid.u, centroid.v);
-        let Some(n) = surface.normal(centroid.u, centroid.v) else {
-            continue;
-        };
-        let n = match face.sense {
-            FaceSense::Aligned => n,
-            FaceSense::AntiAligned => -n,
-        };
-        let jac = surface
-            .du(centroid.u, centroid.v)
-            .cross(surface.dv(centroid.u, centroid.v))
-            .length();
-        vol += area_region * jac * p3.dot(n) / 3.0;
+        bbox = bbox.union(&ctx.face_bbox(f));
     }
-    vol
+    let centre = bbox.min.lerp(bbox.max, 0.5);
+    faces.iter().map(|&f| face_flux(ctx, f, centre) / 3.0).sum()
+}
+
+/// The flux of `p - centre` through a face, along its outward normal. The face's region is
+/// integrated in uv by Green's theorem, `∬ F du dv = ∮ (∫ F du) dv`, over its loops' sampled
+/// outlines, with a Gauss rule across.
+fn face_flux(ctx: &Context, f: FaceId, centre: Point3) -> f64 {
+    // 5-point Gauss-Legendre on [-1, 1]
+    const GAUSS: [(f64, f64); 5] = [
+        (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
+        (-0.538_469_310_105_683, 0.478_628_670_499_366_5),
+        (0.0, 0.568_888_888_888_888_9),
+        (0.538_469_310_105_683, 0.478_628_670_499_366_5),
+        (0.906_179_845_938_664, 0.236_926_885_056_189_1),
+    ];
+    let face = ctx.face(f);
+    let surface = ctx.surface(face.surface);
+    let flux_density = |u: f64, v: f64| {
+        // no normal at a pole or an apex: no area there either
+        surface.normal(u, v).map_or(0.0, |n| {
+            let jac = surface.du(u, v).cross(surface.dv(u, v)).length();
+            (surface.eval(u, v) - centre).dot(n) * jac
+        })
+    };
+    let planar = planar_surface(surface).is_some();
+    let mut flux = 0.0;
+    for lid in std::iter::once(&face.outer).chain(face.inners.iter()) {
+        let pts = loop_points_uv(ctx, *lid);
+        let area = polygon_area(&pts);
+        if area.abs() <= uv_area_eps(&pts) {
+            continue;
+        }
+        let through = if planar {
+            flux_density(pts[0].u, pts[0].v) * area.abs()
+        } else {
+            let u0 = pts[0].u;
+            let mut sum = 0.0;
+            for (i, &p) in pts.iter().enumerate() {
+                let q = pts[(i + 1) % pts.len()];
+                let (half, v) = (0.5 * (0.5 * (p.u + q.u) - u0), 0.5 * (p.v + q.v));
+                let across: f64 = GAUSS
+                    .iter()
+                    .map(|&(x, w)| w * flux_density(u0 + half * (1.0 + x), v))
+                    .sum();
+                sum += half * across * (q.v - p.v);
+            }
+            sum * area.signum()
+        };
+        flux += if ctx.loop_(*lid).is_outer {
+            through
+        } else {
+            -through
+        };
+    }
+    match face.sense {
+        FaceSense::Aligned => flux,
+        FaceSense::AntiAligned => -flux,
+    }
 }
 
 fn loop_points_uv(ctx: &Context, lid: LoopId) -> Vec<Point2> {

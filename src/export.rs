@@ -12,6 +12,16 @@ fn io_err(e: impl std::fmt::Display) -> JefScadError {
     JefScadError::Io(e.to_string())
 }
 
+/// `io_err` for a file that can't be read, naming it.
+fn read_err(path: &Path) -> impl Fn(std::io::Error) -> JefScadError + '_ {
+    move |e| JefScadError::Io(format!("cannot read {}: {e}", path.display()))
+}
+
+/// `io_err` for a file that can't be written, naming it.
+fn write_err(path: &Path) -> impl Fn(std::io::Error) -> JefScadError + '_ {
+    move |e| JefScadError::Io(format!("cannot write {}: {e}", path.display()))
+}
+
 fn facet_normal(a: Point3, b: Point3, c: Point3) -> Point3 {
     (b - a).cross(c - a).normalize().unwrap_or(Point3::ZERO)
 }
@@ -26,13 +36,13 @@ pub fn export_stl(mesh: &Mesh, path: &Path, binary: bool) -> Result<()> {
 }
 
 fn write_stl_binary(mesh: &IndexedMesh, path: &Path) -> Result<()> {
-    let mut file = File::create(path).map_err(io_err)?;
+    let mut file = File::create(path).map_err(write_err(path))?;
     let mut header = [0u8; 80];
     let text = b"jef-scad binary STL";
     header[..text.len()].copy_from_slice(text);
-    file.write_all(&header).map_err(io_err)?;
+    file.write_all(&header).map_err(write_err(path))?;
     file.write_all(&(mesh.triangles.len() as u32).to_le_bytes())
-        .map_err(io_err)?;
+        .map_err(write_err(path))?;
     for t in &mesh.triangles {
         let a = mesh.vertices[t[0] as usize];
         let b = mesh.vertices[t[1] as usize];
@@ -41,38 +51,40 @@ fn write_stl_binary(mesh: &IndexedMesh, path: &Path) -> Result<()> {
         for v in [n, a, b, c] {
             for comp in [v.x, v.y, v.z] {
                 file.write_all(&(comp as f32).to_le_bytes())
-                    .map_err(io_err)?;
+                    .map_err(write_err(path))?;
             }
         }
-        file.write_all(&0u16.to_le_bytes()).map_err(io_err)?;
+        file.write_all(&0u16.to_le_bytes())
+            .map_err(write_err(path))?;
     }
     Ok(())
 }
 
 fn write_stl_ascii(mesh: &IndexedMesh, path: &Path) -> Result<()> {
-    let mut file = File::create(path).map_err(io_err)?;
-    writeln!(file, "solid jef-scad").map_err(io_err)?;
+    let mut file = File::create(path).map_err(write_err(path))?;
+    writeln!(file, "solid jef-scad").map_err(write_err(path))?;
     for t in &mesh.triangles {
         let a = mesh.vertices[t[0] as usize];
         let b = mesh.vertices[t[1] as usize];
         let c = mesh.vertices[t[2] as usize];
         let n = facet_normal(a, b, c);
-        writeln!(file, "  facet normal {:e} {:e} {:e}", n.x, n.y, n.z).map_err(io_err)?;
-        writeln!(file, "    outer loop").map_err(io_err)?;
+        writeln!(file, "  facet normal {:e} {:e} {:e}", n.x, n.y, n.z).map_err(write_err(path))?;
+        writeln!(file, "    outer loop").map_err(write_err(path))?;
         for v in [a, b, c] {
-            writeln!(file, "      vertex {:e} {:e} {:e}", v.x, v.y, v.z).map_err(io_err)?;
+            writeln!(file, "      vertex {:e} {:e} {:e}", v.x, v.y, v.z)
+                .map_err(write_err(path))?;
         }
-        writeln!(file, "    endloop").map_err(io_err)?;
-        writeln!(file, "  endfacet").map_err(io_err)?;
+        writeln!(file, "    endloop").map_err(write_err(path))?;
+        writeln!(file, "  endfacet").map_err(write_err(path))?;
     }
-    writeln!(file, "endsolid jef-scad").map_err(io_err)?;
+    writeln!(file, "endsolid jef-scad").map_err(write_err(path))?;
     Ok(())
 }
 
 pub fn read_stl(path: &Path) -> Result<Mesh> {
-    let mut file = File::open(path).map_err(io_err)?;
+    let mut file = File::open(path).map_err(read_err(path))?;
     let mut data = Vec::new();
-    file.read_to_end(&mut data).map_err(io_err)?;
+    file.read_to_end(&mut data).map_err(read_err(path))?;
     if data.len() >= 84 {
         let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
         if data.len() == 84 + count * 50 {
@@ -163,28 +175,28 @@ fn read_stl_ascii(data: &[u8]) -> Result<Mesh> {
 
 pub fn export_obj(mesh: &Mesh, path: &Path) -> Result<()> {
     let indexed = mesh.to_indexed();
-    let mut file = File::create(path).map_err(io_err)?;
+    let mut file = File::create(path).map_err(write_err(path))?;
     for v in &indexed.vertices {
-        writeln!(file, "v {:e} {:e} {:e}", v.x, v.y, v.z).map_err(io_err)?;
+        writeln!(file, "v {:e} {:e} {:e}", v.x, v.y, v.z).map_err(write_err(path))?;
     }
     if let Some(normals) = &indexed.normals {
         for n in normals {
-            writeln!(file, "vn {:e} {:e} {:e}", n.x, n.y, n.z).map_err(io_err)?;
+            writeln!(file, "vn {:e} {:e} {:e}", n.x, n.y, n.z).map_err(write_err(path))?;
         }
     }
     for t in &indexed.triangles {
-        writeln!(file, "f {} {} {}", t[0] + 1, t[1] + 1, t[2] + 1).map_err(io_err)?;
+        writeln!(file, "f {} {} {}", t[0] + 1, t[1] + 1, t[2] + 1).map_err(write_err(path))?;
     }
     Ok(())
 }
 
 pub fn read_obj(path: &Path) -> Result<Mesh> {
-    let file = File::open(path).map_err(io_err)?;
+    let file = File::open(path).map_err(read_err(path))?;
     let reader = BufReader::new(file);
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
     for line in reader.lines() {
-        let line = line.map_err(io_err)?;
+        let line = line.map_err(read_err(path))?;
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("v ") {
             let nums: Vec<f64> = rest

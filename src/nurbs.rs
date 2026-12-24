@@ -345,7 +345,8 @@ impl NurbsSurface {
                 if !(len > 0.0) {
                     return None;
                 }
-                let v = (q.z / len).clamp(-1.0, 1.0).asin();
+                // `atan2`, not `asin`: see `Sphere::latitude`
+                let v = q.z.atan2(q.x.hypot(q.y));
                 if rho <= 1e-12 * len {
                     return Some(Point2::new(0.0, v));
                 }

@@ -118,7 +118,8 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   half faces and two planes, an extruded glyph planes and B-spline-swept walls. `units`
   (`"mm"` by default, `"cm"`, `"m"`, `"in"`) only labels the numbers, it never scales them;
   anything else raises `ValueError`. `name` is the product name (printable ASCII, default
-  `"jef-scad"`). Face colors are written as styled items. A numeric curved-curved
+  `"jef-scad"`). An empty result raises `RuntimeError`, as `mesh()` and the mesh exporters
+  do, and nothing is written: an existing file stays as it was. Face colors are written as styled items. A numeric curved-curved
   intersection curve (for example an edge of two crossing cylinders) has no closed form; it
   is written as an `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted
   within half the file's declared uncertainty. An edge the fit can't follow within that
@@ -129,6 +130,8 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   locked b-rep boundaries, refreshed corner normals). It changes edge
   connectivity but not the vertex set; the default is `False` so `mesh()` stays
   a direct b-rep triangulation.
+- A file that can't be read or written raises `RuntimeError` naming its path, in every
+  exporter, reader and font function.
 - `faces()` compiles and describes each face, for picking a face to work on
   (`jef_scad.dice`). Each dict has `index`, `solid` (which solid it belongs to), `surface`
   (its kind, such as `"plane"`), `center` (a point), `normal` (the outward unit normal

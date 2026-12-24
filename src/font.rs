@@ -7,10 +7,16 @@ use ttf_parser::{Face, GlyphId, OutlineBuilder};
 use crate::error::{JefScadError, Result, invalid};
 use crate::path::PathData;
 
+fn read_font(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path)
+        .map_err(|e| JefScadError::Io(format!("cannot read font {}: {e}", path.display())))
+}
+
 /// Read a glyph outline and return it with the em normalized to 1.0 and y up.
+///
+/// The contours keep the font's own winding (TrueType: outer contours clockwise).
 pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
-    let data =
-        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
+    let data = read_font(font_path)?;
     let face = Face::parse(&data, 0)
         .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let gid = face
@@ -28,16 +34,15 @@ pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
 ///
 /// Coordinates are in em units (y up). Newlines stack lines downwards using the
 /// font's line height, and each line is centered horizontally. With
-/// `target_size`, the finished block is normalized, scaled, and centered by
-/// `PathData::prepare_glyph`.
+/// `target_size`, the finished block is also scaled and centered, by
+/// `PathData::prepare_glyph`. Outer contours are CCW and holes CW either way.
 pub fn text_path(
     font_path: &Path,
     text: &str,
     target_size: Option<f64>,
     margin: f64,
 ) -> Result<PathData> {
-    let data =
-        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
+    let data = read_font(font_path)?;
     let face = Face::parse(&data, 0)
         .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let scale = 1.0 / face.units_per_em().max(1) as f64;
@@ -73,10 +78,10 @@ pub fn text_path(
     if block.contours.is_empty() {
         return invalid("text has no outline");
     }
-    if let Some(size) = target_size {
-        block = block.prepare_glyph(size, margin)?;
+    match target_size {
+        Some(size) => block.prepare_glyph(size, margin),
+        None => block.normalized_by_nesting(),
     }
-    Ok(block)
 }
 
 fn outline_glyph(face: &Face<'_>, gid: GlyphId, scale: f64) -> Result<PathData> {
