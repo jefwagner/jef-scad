@@ -284,7 +284,8 @@ class Node:
         """Write the exact b-rep as an AP242 STEP file, not a mesh.
 
         `units` labels the numbers and never scales them. `name` is the product name
-        (printable ASCII; default `"jef-scad"`).
+        (printable ASCII; default `"jef-scad"`). An empty result raises `RuntimeError`
+        and writes nothing, as in the other exporters.
         """
 
     def export_stl(self, path: _Path, binary: bool = True) -> None:
