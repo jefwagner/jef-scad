@@ -43,7 +43,7 @@ def check(make, want):
     assert sweep.judge(js, make, want) is None
 
 
-@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("turn", ["in place", pytest.param("turned", marks=pytest.mark.slow)])
 @pytest.mark.parametrize("name", MODELS)
 def test_a_part_added_to_a_flush_union(name, turn):
     parts = MODELS[name]
@@ -82,15 +82,27 @@ def test_a_tool_that_touches_a_wall_cuts_nothing():
 
 
 @pytest.mark.slow
+def test_eight_tools_that_meet_inside_an_octahedron():
+    # An error until 2026-12-24: test_multi_tool_engraving_failure_has_operand_context used it as an
+    # input that fails, and skips itself now. The volume is an inclusion-exclusion sum.
+    from jef_scad import dice
+
+    node = js.convex_hull([(0, 0, -1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)])
+    square = js.Path2D().start_contour(-0.15, -0.15).line_to(0.15, -0.15).line_to(0.15, 0.15)
+    square = square.line_to(-0.15, 0.15).close().finish()
+    tools = [dice.extrude_on_face(square, face, 1.3, 0.01) for face in node.faces()]
+    check(lambda: js.difference(node, js.union(*tools)), 1.0143488613514737)
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("base", sweep.BASES)
 def test_random_sloped_parts_on_a_base(base):
-    # seeds that all pass; the sweep's counts are in notes/flush-unions.md
     for seed in SEEDS[base]:
         wrong = {op: why for op, why in sweep.run(base, seed).items() if why}
         assert not wrong, f"{base} {seed}"
 
 
-# the models that found a cause: 125 to 147 and 200 to 260 of the sweep
+# Models of the sweep, most of which found a cause (notes/flush-unions.md).
 SEEDS = {
     "one box": [1, 2, 3],
     "floor and wall": [2, 129, 142],

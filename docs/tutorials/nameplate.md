@@ -66,7 +66,7 @@ mesh.export_stl("nameplate.stl")
 print(mesh.is_watertight())
 ```
 
-If a letter gives an error, try capitals or another font: a few lowercase letters fail in some fonts
-([Limits](../limits.md)).
+Plain letters and digits work in every text font tried. A letter whose mark overlaps it in the font, such
+as "Ç", is an error ([Limits](../limits.md)).
 
 **Next:** [a die](die.md), which places text on faces that aren't level.

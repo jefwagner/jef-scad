@@ -80,6 +80,14 @@ It is often simpler to extrude the outline and take a cylinder away.
 `font_text` and `font_glyph` give outlines from a TrueType font. Text has an outline for each letter,
 and `extrude` takes one at a time: use `components()`, as in [the nameplate](../tutorials/nameplate.md).
 
+The outlines of a path must be apart, or one inside another. Two that overlap are an error:
+
+```{example}
+:raises: ValueError
+square = js.Path2D().start_contour(0, 0).line_to(4, 0).line_to(4, 4).line_to(0, 4).close().finish()
+js.extrude(square.appended(square.translated(2, 2)), 1).mesh()
+```
+
 ## Check a path
 
 ```{example}

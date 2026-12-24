@@ -284,6 +284,11 @@ Builder rules:
 - Winding: the builder does not silently reorder contours. `extrude` classifies
   nesting: outer contours must be CCW and holes CW; a mismatch raises
   `ValueError("contour winding does not match nesting")`.
+- Contours must be apart, or one inside another. Two that overlap raise
+  `ValueError("contours 0 and 1 overlap: …")` where the solid is first needed (`mesh`, an export,
+  a boolean), from `extrude` and `revolve`; `components()` raises it when it can't tell whose a
+  contour is. They overlap when one has points clearly inside and points clearly outside the other,
+  farther than the chords of the sampled curves are from the curves, so contours that touch pass.
 
 The font pipeline produces a `Path2D` already normalized to CCW outers / CW
 holes. Author-created paths follow the same convention.

@@ -193,12 +193,13 @@ Requirements:
   489 of 588 right. The shared edges (run `agent/2026-12-24-shared-edges`) fixed the other 99 at
   their causes: round-ended rods, STEP files of touching cavities, and shapes that line up at
   round numbers. What that run found and left is in `backlog.md` and the README's limits.
-  **The site is published when `dev` is merged into `main`** (run `agent/2026-12-24-docs-site`), if jef has
-  installed `notes/ci/docs.yml` as `.github/workflows/docs.yml` and set Pages' source to
+  **The site is published when `dev` is merged into `main`** (run `agent/2026-12-24-docs-site`) by
+  `.github/workflows/docs.yml`, which jef has installed; Pages' source must be
   "GitHub Actions". The package's `Documentation` link already points there, and a PyPI page
-  can't be edited, so publish the site before the upload. Whether the two ordinary models the
-  site's examples found failing (a rib in a corner, the letter "a"; `backlog.md`) are fixed first
-  is jef's call.
+  can't be edited, so publish the site before the upload. The two ordinary models the site's
+  examples found failing, a rib in a corner and the letter "a", work since the run
+  `agent/2026-12-24-flush-unions` (`notes/flush-unions.md`). What is left is
+  rare, and in `backlog.md`.
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.

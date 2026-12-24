@@ -144,8 +144,12 @@ that just fits in a box, a corner on a cone's tip. A few things still go wrong:
 - a lens-shaped cavity made from two equal balls, each exactly through the other's centre, may be
   misread from its STEP file by other CAD programs (its mesh is right). Change the distance
   between the balls by a thousandth;
-- a few lowercase letters can't be used in some fonts, such as "a" and "u" in DejaVu Sans: `mesh()`
-  or `font_text` raises an error. Use capitals or another font.
+- two sloped parts cut from a box can fail when a corner or an edge of one just reaches the box's
+  outside from within, or passes a few millionths from the other. Move it clearly through, or
+  clearly short;
+- a letter that a font draws as two overlapping outlines, such as "Ç" or "ş" in DejaVu Sans, raises
+  a `ValueError`: outlines can't be united yet. Plain letters and digits work in every text font
+  tried.
 <!-- docs:end-limits -->
 
 ## Learn more

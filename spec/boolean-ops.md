@@ -208,6 +208,17 @@ at the equator) is the normal case, not an exception. Rules:
 5. A straight cut that runs entirely along straight boundary edges of its face
    is ignored: a coincident duplicate half-edge breaks cycle enumeration.
 
+6. A cut line is sampled in even steps, and close to each point where a boundary edge of either face
+   crosses it or ends on it: the edges have been split where they meet the other solid's faces, so
+   most crossings are ends. A piece shorter than a step is kept if its middle is strictly inside each
+   face, or on a straight boundary edge of the face that runs along the line.
+7. A straight cut, or a piece of one, that joins the two ends of an operand's straight edge *is* that
+   edge: the faces that don't have it yet get a pcurve of it. Two edges on the same place leave a
+   region without area between them, and the regions on either side are traced as one.
+8. A cut that hangs in a face, joined to no other (a tool's edge that rests on the face from inside),
+   is walked along and back: a cycle that uses each of its edges once each way encloses nothing and
+   is dropped, whatever sign rounding gives its area.
+
 Planar *walls* (a straight-profile extrusion) are planes for SSI but have their
 own natural uv; every pcurve on them is in that uv (`ProjectSurface::LineWall`).
 
@@ -655,6 +666,17 @@ Notes:
   a pair with a curved outline when one outline lies inside the other but one of the faces also crosses
   the other solid's interior outside the overlap (a cutter flush with a partial sweep's end cap that cuts
   through the rest of it): `remainder_inside_other` decides, the faces are then not skipped whole.
+- **Abutting faces.** Two aligned coplanar faces that only share a border are merged whole when the
+  solids also share a coplanar patch, but not if either face runs into the other solid
+  (`remainder_inside_other`) or is resolved against another face as well: a merge takes each of its
+  faces whole. Then both stay, are cut, and each cell is classified by itself.
+- **A merged face is larger than the wall it came from.** The surface it keeps is one operand's
+  straight extrusion wall, whose profile segment and height are that wall's. Such a wall is a plane,
+  bounded by the face's outline alone: a ray that classifies a point must not stop at the segment or
+  the height, or it passes through the part of the face beyond them.
+- The outline algebra asks on which side of each edge the result lies at a point beside the edge's
+  middle. The point is nearer to the edge than any other edge is: two outlines can run closer to each
+  other than any fixed step.
 - The reference cases for partial overlap are the overlapping-cube union and
   intersection in `acceptance.md` §8.
 
