@@ -1067,7 +1067,39 @@ impl NumericPcurve2 {
         self.curve.domain()
     }
 
+    /// The uv point at `t`. A sphere's pole and a cone's apex have no angle of their own, so a
+    /// curve that ends there has the angle it arrives at: the limit along the curve.
     pub fn eval(&self, t: f64) -> Point2 {
+        let uv = self.project(t);
+        let (t0, t1) = self.domain();
+        let is_cap = |v: f64| (v.abs() - std::f64::consts::FRAC_PI_2).abs() <= 1e-6;
+        let is_tip = |v: f64| !(v.abs() > 1e-6 * (t1 - t0).abs());
+        let at_pole = match &self.surface {
+            ProjectSurface::Sphere(_) => is_cap(uv.v),
+            ProjectSurface::Cone(_) => is_tip(uv.v),
+            ProjectSurface::Nurbs(n) if n.is_ellipsoid() => is_cap(uv.v),
+            ProjectSurface::Nurbs(n) if n.is_cone() => is_tip(uv.v),
+            _ => false,
+        };
+        if !at_pole {
+            return uv;
+        }
+        let h = 1e-4 * (t1 - t0);
+        let (end, h) = if (t - t0).abs() <= 0.1 * h.abs() {
+            (t0, h)
+        } else if (t1 - t).abs() <= 0.1 * h.abs() {
+            (t1, -h)
+        } else {
+            return uv;
+        };
+        let (near, far) = (self.project(end + h), self.project(end + 2.0 * h));
+        let tau = std::f64::consts::TAU;
+        let bend = far.u - near.u;
+        let u = near.u - (bend - tau * (bend / tau).round());
+        Point2::new(u, if uv.v.is_nan() { 0.0 } else { uv.v })
+    }
+
+    fn project(&self, t: f64) -> Point2 {
         let Some(mut uv) = self.surface.project_uv(self.curve.eval(t)) else {
             return Point2::new(f64::NAN, f64::NAN);
         };

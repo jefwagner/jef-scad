@@ -150,6 +150,23 @@ fn ray_curve_params(curve: &Curve2, qo: Point2, qd: Point2) -> Vec<f64> {
     roots
 }
 
+/// The band around a curved outline's polygon that counts as the face, relative to the face.
+const CURVED_EDGE_BAND: f64 = 1e-4;
+
+/// Whether the face's outline has a curve that is sampled to a polygon.
+fn has_curved_outline(ctx: &Context, face_id: FaceId) -> bool {
+    let face = ctx.face(face_id);
+    std::iter::once(&face.outer)
+        .chain(face.inners.iter())
+        .flat_map(|l| ctx.loop_(*l).coedges.iter())
+        .any(|&c| {
+            !matches!(
+                ctx.curve2(ctx.coedge(c).pcurve),
+                Curve2::Line(_) | Curve2::Quad(_) | Curve2::Cubic(_)
+            )
+        })
+}
+
 /// Point-in-face-domain test in the face's uv frame.
 pub fn face_contains_uv(
     ctx: &Context,
@@ -164,24 +181,10 @@ pub fn face_contains_uv(
     // the caller), so the boundary band of a curved outline is that wide. The
     // polygon is finer than for the general domain test to keep that band small.
     let contours = crate::brep::face_uv_contours_n(ctx, face_id, 256);
-    let curved = {
-        let face = ctx.face(face_id);
-        std::iter::once(&face.outer)
-            .chain(face.inners.iter())
-            .flat_map(|l| ctx.loop_(*l).coedges.iter())
-            .any(|&c| {
-                !matches!(
-                    ctx.curve2(ctx.coedge(c).pcurve),
-                    crate::geom::Curve2::Line(_)
-                        | crate::geom::Curve2::Quad(_)
-                        | crate::geom::Curve2::Cubic(_)
-                )
-            })
-    };
     let wide;
-    let tol = if curved {
+    let tol = if has_curved_outline(ctx, face_id) {
         wide = crate::tolerance::Tolerance {
-            eps_rel: tol.eps_rel.max(1e-4),
+            eps_rel: tol.eps_rel.max(CURVED_EDGE_BAND),
             ..*tol
         };
         &wide
@@ -192,6 +195,23 @@ pub fn face_contains_uv(
         crate::pip2d::classify_sampled(uv, &contours, tol),
         Ok(Containment::Inside) | Ok(Containment::OnBoundary)
     )
+}
+
+/// Whether a hit is so near a curved outline that it may be past the true edge: a ray that passes
+/// just outside a cylinder's end hits its cap in the band of `face_contains_uv`, and no wall.
+pub fn hit_is_near_curved_edge(ctx: &Context, face_id: FaceId, uv: Point2) -> bool {
+    has_curved_outline(ctx, face_id)
+        && matches!(
+            crate::pip2d::classify_sampled(
+                uv,
+                &crate::brep::face_uv_contours_n(ctx, face_id, 256),
+                &crate::tolerance::Tolerance {
+                    eps_rel: 2.0 * CURVED_EDGE_BAND,
+                    ..ctx.tolerance
+                },
+            ),
+            Ok(Containment::OnBoundary)
+        )
 }
 
 /// Outward unit normal of a face at a parameter point.
@@ -332,7 +352,7 @@ fn ray_sphere(
         }
         let p = origin + a * t;
         let local = p - sph.center;
-        let v = (local.dot(sph.axis) / sph.radius).asin();
+        let v = (local.dot(sph.axis) / sph.radius).clamp(-1.0, 1.0).asin();
         let cos_v = v.cos();
         let u = if cos_v.abs() < 1e-12 {
             0.0
