@@ -41,3 +41,64 @@ also has to come first. Two causes:
 `difference(cylinder(2,3), cylinder(1,1).translate(1,0,1))` read back right but didn't mesh:
 the contact leaves two straight edges between the same two vertices, which made one mesh edge
 with four faces. The second one now gets a vertex of its own.
+
+## What fixing them turned up
+
+The random models of `shared-edges-sweeps.md` failed for reasons of their own once A to I were
+out of the way. None is about one shape; most are older than this run.
+
+**Curves and where they end** (`boolean.rs`)
+
+- *Cancellation.* The section of a cylinder or cone by a plane nearly across its axis lost half
+  its digits: `tr²/4 − det` for two nearly equal eigenvalues.
+- *The ellipse pointed the wrong way.* Its major axis was taken from the eigenvector
+  `(l1 − s22, s12)`, which is two rounding errors when the second base direction is nearly the
+  axis: the section curve wasn't on the cylinder, and the cut was missing. Smallest:
+  `corner-on-wall` 1017, placed.
+- *Short pieces.* A section was sampled at even steps to see where it is on both faces, and a
+  piece shorter than a step was missed. The points where the faces' edges cross the section, and
+  their corners on it, are now samples too.
+- *Traced ends.* A numerically traced curve ended where the tracing stopped, up to a step short
+  of the face's edge, or ran on past a corner where it is tangent to the edge. It ends at the
+  exact crossing.
+- *Edges that start on the other surface*, and distances that are rounding noise where the two
+  touch to a high order (a ball at (1,1,1) on a cylinder), gave crossings that aren't there or
+  hid the one that is.
+- *A cut along an edge that had been split since* kept the old edge.
+- *The tip was a guess.* A line on a cone that started within a tenth of the model of the tip was
+  taken to start at it.
+
+**Putting the faces together** (`boolean.rs`, `pip2d.rs`, `pis.rs`, `raycast.rs`)
+
+- *Slits.* A loop that goes along an edge and straight back is no boundary there. It is taken out.
+- *Point in polygon counted along the wrong ray*, always the first axis, and skipped edges
+  parallel to the ray it meant. A point level with a triangle's side was "inside".
+- *A ray past a rim.* F again, from the other side: a ray that passes just outside a cylinder's
+  end hits the cap, in the band a curved outline is given, and no wall: one hit, "inside". Such a
+  ray doesn't count either if another is clear. Smallest: `same-wall` 1022, placed.
+
+**The mesh** (`mesher.rs`, `refine.rs`)
+
+- *Notches.* A face whose outline has a notch (a cone with a box's corner cut out at its tip) was
+  meshed as a full grid; and clipping its triangles joined points across the tip or the notch.
+- *Midpoints.* An edge is split over the middle of its chord. Between opposite seams of a
+  cylinder that is on the axis, and lands anywhere; between two samples of a ball's great circle
+  it is on that circle, at the sample between them, which got a second vertex there: "zero area".
+  Smallest: `rod` 2007. Both now split in the middle of the face's own chart.
+- *Edges with the same ends* sampled to the same two points, whatever they are, get a point each
+  but one; and a flip may not make an edge that a face still to be meshed has.
+- *A cone's length target* cut the straight lines to a slender cone's tip into thousands of
+  pieces. A cone needs none: its deviation and angle are exact. One model's mesh went from 9 s to
+  under 0.05 s.
+
+**STEP** (`step.rs`)
+
+- *Lined up is not touching.* The gap between a cavity and the outside is measured to the outer
+  faces, not to their unbounded surfaces: a cavity in the planes of far notches touches nothing.
+- **Not fixed: a lens of two equal balls, each through the other's centre**
+  (`difference(cuboid(6,6,4), lens)`, unit balls 1 apart). OCP adds its volume. The file from
+  before this run reads the same, the cavity needn't touch anything, and at 0.9998 or 1.0002
+  apart it reads right. Changing the number of vertices or the order of the faces doesn't help;
+  writing the void unreversed does, which would be wrong for every other reader. Likely
+  (not traced inside OCP) it finds a shell's orientation along a normal of one face, and here
+  every normal of a cap passes through the middle of the other cap, where its edges are.
