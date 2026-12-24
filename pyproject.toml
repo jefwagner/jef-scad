@@ -74,6 +74,23 @@ features = ["extension-module"]
 # The kernel is numerically heavy: an unoptimised extension makes the test suite
 # about five times slower (steinmetz truncated: 9.4 s -> 1.9 s).
 profile = "release"
+# The sdist is the source, the tests and what building needs. tests/test_sdist.py checks
+# the result; spec/ and examples/ stay because tests/test_readme.py checks links to them.
+exclude = [
+    { path = ".devcontainer/**/*", format = "sdist" },
+    { path = ".github/**/*", format = "sdist" },
+    { path = "notes/**/*", format = "sdist" },
+    { path = "scripts/**/*", format = "sdist" },
+    { path = ".gitignore", format = "sdist" },
+    { path = "AGENTS.md", format = "sdist" },
+    { path = "CLAUDE.md", format = "sdist" },
+    { path = "agentkit.toml", format = "sdist" },
+    { path = "backlog.md", format = "sdist" },
+    { path = "changelog.md", format = "sdist" },
+    { path = "goal.md", format = "sdist" },
+    { path = "todo.md", format = "sdist" },
+    { path = "uv.lock", format = "sdist" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
