@@ -7,12 +7,16 @@ use ttf_parser::{Face, GlyphId, OutlineBuilder};
 use crate::error::{JefScadError, Result, invalid};
 use crate::path::PathData;
 
+fn read_font(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path)
+        .map_err(|e| JefScadError::Io(format!("cannot read font {}: {e}", path.display())))
+}
+
 /// Read a glyph outline and return it with the em normalized to 1.0 and y up.
 ///
 /// The contours keep the font's own winding (TrueType: outer contours clockwise).
 pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
-    let data =
-        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
+    let data = read_font(font_path)?;
     let face = Face::parse(&data, 0)
         .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let gid = face
@@ -38,8 +42,7 @@ pub fn text_path(
     target_size: Option<f64>,
     margin: f64,
 ) -> Result<PathData> {
-    let data =
-        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
+    let data = read_font(font_path)?;
     let face = Face::parse(&data, 0)
         .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let scale = 1.0 / face.units_per_em().max(1) as f64;
