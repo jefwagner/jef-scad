@@ -12229,7 +12229,7 @@ mod tests {
         let mut ctx = Context::new(Tolerance::default());
         let mut sets = Vec::new();
         for (s, at) in boxes {
-            let xform = Mat4::translate(at[0], at[1], at[2]);
+            let xform = Mat4::translation(at[0], at[1], at[2]);
             sets.push(build_cuboid(&mut ctx, s[0], s[1], s[2], xform).unwrap());
         }
         let mut set = sets[0];
