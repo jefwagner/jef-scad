@@ -1,8 +1,8 @@
-"""Helpers for placing geometry on convex-polytope faces.
+"""Text and shapes on the flat faces of a part, and meshes for printing.
 
-The face descriptor comes from ``Node.faces()``. A ``FaceFrame`` supplies a
-right-handed local frame ``(u, v, n)`` with ``u x v = n`` and helpers to map
-points and nodes between face-local coordinates and world coordinates.
+Made for dice, but any flat face will do. The face descriptor comes from ``Node.faces()``.
+A ``FaceFrame`` supplies a right-handed local frame ``(u, v, n)`` with ``u x v = n`` and
+helpers to map points and nodes between face-local coordinates and world coordinates.
 """
 
 from __future__ import annotations
@@ -101,7 +101,12 @@ def _axis_angle(u: Vec3, v: Vec3, n: Vec3) -> tuple[Vec3, float]:
 
 @dataclass(frozen=True)
 class FaceFrame:
-    """A right-handed local frame on a planar face."""
+    """A right-handed local frame on a planar face, from :func:`face_frame`.
+
+    ``origin`` is the face's center, a point ``(x, y, z)``. ``u``, ``v`` and ``n`` are unit
+    vectors: to the right, up, and out of the solid, as seen by someone looking at the face.
+    ``index`` is the face's index in ``Node.faces()``, and ``loops`` its outline and holes.
+    """
 
     origin: Vec3
     u: Vec3
@@ -118,17 +123,21 @@ class FaceFrame:
         up: Vec3 = (0.0, 0.0, 1.0),
         rotate: float = 0.0,
     ) -> "FaceFrame":
+        """The same as :func:`face_frame`."""
         return face_frame(face, up=up, rotate=rotate)
 
     @property
     def axis_angle(self) -> tuple[Vec3, float]:
+        """The axis and angle (radians) of the rotation from x, y, z to u, v, n."""
         return _axis_angle(self.u, self.v, self.n)
 
     def to_local(self, point: Vec3) -> Vec2:
+        """The ``(u, v)`` coordinates of a point in space."""
         d = _sub(tuple(point), self.origin)
         return (_dot(d, self.u), _dot(d, self.v))
 
     def to_world(self, uv: Vec2, z: float = 0.0) -> Vec3:
+        """The point in space at ``(u, v)`` on the face, ``z`` above it."""
         return _add(
             self.origin,
             _add(_mul(self.u, float(uv[0])), _add(_mul(self.v, float(uv[1])), _mul(self.n, z))),
@@ -147,6 +156,7 @@ class FaceFrame:
         return node.translate(-ox, -oy, -oz).rotate(axis, -angle)
 
     def outline(self) -> Path2D:
+        """The face's outline and holes, in ``(u, v)`` coordinates."""
         if not self.loops:
             raise ValueError("face frame has no boundary loops")
         path = Path2D()
@@ -161,6 +171,7 @@ class FaceFrame:
         return path.finish()
 
     def bounds(self) -> tuple[Vec2, Vec2]:
+        """The bounds of :meth:`outline`, ``((umin, vmin), (umax, vmax))``."""
         return self.outline().bounds()
 
 
@@ -322,7 +333,12 @@ def engrave_on_face(
     up: Vec3 = (0.0, 0.0, 1.0),
     rotate: float = 0.0,
 ) -> Node:
-    """Engrave ``path`` into one face of ``node`` and return the result."""
+    """Engrave ``path`` into one face of ``node`` and return the result.
+
+    ``path`` is drawn in the face's local frame: its origin lands on the face's center. The
+    groove is ``depth`` deep. An :class:`EngravingWarning` is issued when that is more than
+    the part's thickness there (checked against planar faces only).
+    """
     frame = _coerce_frame(face, up, rotate)
     # Compiled node results are cached, so reading the faces here for the
     # thickness check does not cost a second compile.
@@ -766,10 +782,10 @@ def engrave_vertex_labels(
     return difference(node, _combine_tools(tools))
 
 
-#: Default quality bound for :func:`print_mesh`: π/9 rad (20 degrees), the
-#: quality target of goal 2026-12-14. Every die of the standard set reaches it
-#: except the small-text d100s, which stay above the π/180 floor.
+# The quality target of goal 2026-12-14. Every die of the standard set reaches it
+# except the small-text d100s, which stay above the π/180 floor.
 PRINT_MIN_ANGLE = math.pi / 9
+"""The smallest triangle angle :func:`print_mesh` accepts by default: π/9 rad, 20°."""
 
 
 def print_mesh(

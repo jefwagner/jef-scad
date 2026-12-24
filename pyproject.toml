@@ -67,6 +67,17 @@ dev = [
     "scipy",
 ]
 
+# The documentation site (docs/): `uv sync --group docs`, then docs/README.md's command.
+docs = [
+    "furo",
+    "myst-parser",
+    # docs/_ext/render.py draws the pictures of parts with numpy.
+    "numpy",
+    "sphinx",
+    # Reads the .pyi stub; the compiled module has no docstrings for autodoc.
+    "sphinx-autoapi",
+]
+
 [tool.maturin]
 python-source = "python"
 module-name = "jef_scad._jef_scad"
@@ -80,6 +91,7 @@ exclude = [
     { path = ".devcontainer/**/*", format = "sdist" },
     { path = ".github/**/*", format = "sdist" },
     { path = "notes/**/*", format = "sdist" },
+    { path = "docs/**/*", format = "sdist" },
     { path = "scripts/**/*", format = "sdist" },
     { path = ".gitignore", format = "sdist" },
     { path = "AGENTS.md", format = "sdist" },

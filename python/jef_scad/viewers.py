@@ -1,7 +1,7 @@
 """Offline anywidget viewers for `Path2D` and `Mesh`.
 
-No CDN, WebGL, or external JS is used. `Path2DViewer` builds inline SVG;
-`MeshViewer` paints triangles on a 2D canvas with painter sorting.
+Nothing is loaded from the network. `Path2DViewer` builds inline SVG;
+`MeshViewer` draws with WebGL, or on a 2D canvas where there is none.
 """
 
 from __future__ import annotations
@@ -781,6 +781,7 @@ DEFAULT_CAMERA = {
     "pitch": math.atan(1 / math.sqrt(2)),
     "zoom": 1.0,
 }
+"""Where `MeshViewer` looks from at first: yaw -π/4, pitch atan(1/√2), zoom 1."""
 
 
 def _normalize_camera(camera) -> dict:
@@ -829,7 +830,7 @@ def _encode_mesh_payload(payload: dict) -> tuple[bytes, str]:
 
 
 class Path2DViewer(anywidget.AnyWidget):
-    """Render a `Path2D` as inline SVG, offline."""
+    """Shows a `Path2D` in a notebook, as SVG. `width` and `height` are in pixels."""
 
     _esm = _PATH_JS
     _path = traitlets.Dict().tag(sync=True)
@@ -841,7 +842,16 @@ class Path2DViewer(anywidget.AnyWidget):
 
 
 class MeshViewer(anywidget.AnyWidget):
-    """Render a `Mesh`, a `Node` or an STL file (its path) on a 2D canvas, offline."""
+    """Shows a `Mesh`, a `Node` or an STL file (its path) in a notebook, to turn and zoom.
+
+    Drag to turn it, use the wheel to zoom, and double-click to go back. `w` shows and hides
+    the part's edges, `W` the edges of every triangle.
+
+    - `width`, `height`: in pixels.
+    - `camera`: a dict with any of `yaw` and `pitch`, in radians, and `zoom`.
+    - `lighting`: `"camera"` keeps the light with the viewer, `"world"` with the part.
+    - `force_canvas`: draw without WebGL.
+    """
 
     _esm = _MESH_JS
     _mesh_msgpack = traitlets.Bytes().tag(sync=True)
