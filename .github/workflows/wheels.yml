@@ -51,7 +51,7 @@ jobs:
           args: --release --out dist
       - name: The wheel is abi3
         shell: bash
-        run: ls dist && test -f dist/jef-scad-*-cp312-abi3-*.whl
+        run: ls dist && test -f dist/jef_scad-*-cp312-abi3-*.whl
       - name: Smoke test, Python 3.12
         shell: bash
         run: python scripts/smoke_wheel.py dist/*.whl
