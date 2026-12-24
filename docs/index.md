@@ -29,8 +29,8 @@ just 40 until you write a STEP file, which calls it 40 mm unless you say otherwi
 
 ## Where next
 
-- New here? [Make a bracket](tutorials/bracket.md), the first of four tutorials, builds one part
-  step by step.
+- New here? [Make a bracket](tutorials/bracket.md), the first of four
+  [tutorials](tutorials/index.md), builds one part step by step.
 - Looking something up? The [guides](guides/index.md) are short, one for each subject.
 - Before a big model, look at [what isn't supported](limits.md) yet.
 - The [API reference](reference/index.md) lists every function.

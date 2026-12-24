@@ -189,6 +189,42 @@ models has no failure left. These are what random models and probes still find.
       raises "loop 0 is self-intersecting". `linear_deflection=0.005` works. Traced: the rim is
       sampled without looking at what is near it.
 
+## From the docs site (2026-12-24)
+
+Found by writing the site's examples (run `agent/2026-12-24-docs-site`), on the kernel of `09e2d88`. The first two
+are ordinary models, in the README's limits with a way round. None was traced.
+
+- [ ] **A wedge flush in the corner of two united boxes: "open result".** A bracket's rib.
+      `floor = cuboid(6, 4, 1)`, `wall = cuboid(6, 1, 4).translate(0, 3, 0)`, `rib` the hull of
+      x in (2, 3) with (y, z) in (1, 1), (3, 1), (3, 3): `union(floor, wall, rib)` raises "edge 24
+      has 1 coedges", and so does `difference(union(floor, wall), rib)`, a wall that stands on the
+      floor, a rib level with their ends, and one sunk into both. Every face is flat.
+      `union(floor, rib, wall)` works, as does the rib on an L extruded as one profile, and a box in
+      place of the wedge. `union(floor, wall)` keeps coplanar faces apart at the ends and the
+      back, which the L doesn't have; that may be where to look.
+- [ ] **Some lowercase letters can't be used.** In DejaVu Sans, at every size: "a" (and á, à, â, ä,
+      å), `extrude(font_glyph(font, "a", 10), 1).mesh()` raises "mesh edge 493 is on an open
+      boundary", though OCP reads its STEP file as valid with the right volume, so it is the mesher;
+      and "u" and "ü", `font_glyph` raises "contour 1 has zero area", a stray contour in the font that
+      could be skipped. The same on `9a1d646`, before the shared edges. In 18 other fonts of the
+      DejaVu, STIX and Computer Modern families, "a" fails in 4, and "g" and "q" in 1; no capital or
+      digit fails in any.
+- [ ] **A torus against a cylinder, cone, sphere or torus off its axis is unsupported,** a
+      `ValueError` that names the pair. So a round hole or a drilled grip can't cut a rounded edge
+      that a revolved arc made: the usual way to make one, since there are no fillets. The README
+      didn't say so until now. `difference(torus, cylinder(0.5, 4).translate(3, 0, -2))`.
+- [ ] **`faces()` gives a curved face a `center` off the surface and an arbitrary `normal`.**
+      `cylinder(2, 5).faces()[0]`: center (0, 0, 2.5), on the axis. A drilled hole's two half
+      walls get the same normal. `center` is the centroid of the outline's points (`face_center` in
+      `src/py.rs`), right for flat faces only; `face_center_uv`, beside it, does it right. The
+      docstring now says flat faces only.
+- [ ] **`dice.print_mesh` leaves thin triangles on curved faces.** `print_mesh(cylinder(4, 9))` keeps
+      an angle of 2.5° (128 triangles in `remaining_bad`), a ball 5.6°, a cone 2.9°; flat faces
+      reach the 20°. The docstring promised every face, and now says flat ones. Dice are fine.
+
+What the site still lacks: pictures you can turn, a version of the site per release, and a page on
+the viewers' look (they need a browser to draw, so that page has no picture).
+
 ## Wanted
 
 - [ ] **DEVELOPMENT.md.** v1 had one (`archive/v1`); the merged tree has none. The beta
