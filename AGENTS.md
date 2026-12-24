@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the rename to jef-scad; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the pre-release cleanup; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
 hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
-`pytest` 3700 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+`pytest` 3781 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -64,7 +64,8 @@ R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
 10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
 (`LICENSE`), the linked crates' notices (`THIRD-PARTY-LICENSES`), no required
 dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3` wheel
-per platform, which `scripts/smoke_wheel.py` checks in a clean venv. CI builds and
+per platform, which `scripts/smoke_wheel.py` checks in a clean venv. The sdist holds only
+the source, the tests and what building needs. CI builds and
 checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
 hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstrings
@@ -94,7 +95,8 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
 - `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
 - `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
   `notes/third-party-licenses.md` says how the second was made. Update it when
-  `Cargo.lock` or the Rust toolchain that builds the wheels changes.
+  `Cargo.lock` or the Rust toolchain that builds the wheels changes;
+  `tests/test_third_party_licenses.py` fails until you do.
 - `.github/workflows/wheels.yml` — CI, on pull requests into `dev`: the five wheels and
   the sdist, smoke-tested, and the fast test set; the full suites by manual dispatch.
   It publishes nothing. Only jef can change it: the agents' PAT has no Workflows
@@ -103,7 +105,8 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
   (`notes/coverage/`) and design records (`design-decisions.md`,
   `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.
 - `todo.md`, `backlog.md`, `changelog.md` — session items, parked ideas,
-  milestones.
+  milestones. `backlog.md` holds open entries only; closed ones move, whole, to
+  `notes/backlog-closed-2026-12.md`.
 - `goal.md` — the prompt for an unsupervised run; only exists while one is
   underway or recently completed.
 
@@ -147,6 +150,10 @@ the stub in the same commit, or `tests/test_stubs.py` fails. `README.md`'s Pytho
 blocks are run by `tests/test_readme.py`.
 
 `pyproject.toml` and `uv.lock` are tracked, so a fresh clone is reproducible.
+
+The sdist's contents are set by `[tool.maturin] exclude` in `pyproject.toml`.
+`tests/test_sdist.py` checks its top level against an exact list, so a new top-level file
+in the repo, even an untracked one, fails there until it is excluded or added to the list.
 
 ## Modes of work
 
