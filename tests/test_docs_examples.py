@@ -27,7 +27,7 @@ def _pages():
             yield pytest.param(page, id=name, marks=[pytest.mark.slow] * (name in SLOW))
 
 
-@pytest.mark.parametrize("page", _pages())
+@pytest.mark.parametrize("page", list(_pages()))
 def test_the_examples_of_a_page_run(page, tmp_path):
     for example in examples.run_page(page, tmp_path):
         if "show" in example.options:
