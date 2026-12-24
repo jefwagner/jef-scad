@@ -32,7 +32,7 @@ of done" apply to every item. If a count differs from the base, stop and show je
   - One test ID may differ from the base, agreed by jef:
     `test_jefscad_reexports_resolve_in_the_stub` becomes
     `test_jef_scad_reexports_resolve_in_the_stub`.
-- [ ] **3. Rename the docs**, so that they describe the present.
+- [x] **3. Rename the docs**, so that they describe the present.
   - `AGENTS.md`, `spec/` (with `JefScadError`), `backlog.md`, and the live
     notes: `README`, `remaining-work`, `grid-2026-12`, `step-validation`, `viewer-plan`
     and `tolerance-audit`. All other notes are history and stay as they are, including

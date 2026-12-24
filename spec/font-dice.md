@@ -12,7 +12,7 @@ CFF/cubic (`.otf`) is Tier 3 and may return `Unsupported`.
 ### 1.1 API
 
 ```rust
-pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData, JefscadError>;
+pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData, JefScadError>;
 ```
 
 Steps:

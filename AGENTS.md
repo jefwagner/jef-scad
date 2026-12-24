@@ -1,8 +1,8 @@
-# AGENTS.md — jefscad
+# AGENTS.md — jef-scad
 
 ## Project summary
 
-**jefscad** is a code-based solid-modelling language for constructive solid
+**jef-scad** is a code-based solid-modelling language for constructive solid
 geometry: an analytic boundary-representation (b-rep) kernel in Rust, exposed
 to Python through maturin + PyO3. CSG is authored in Python (primitives,
 `Path2D` extrusions and revolutions, transforms, union / intersection /
@@ -14,7 +14,7 @@ It exists to produce one concrete deliverable, and that is the minimum viable
 product: a 3D-printable D&D die, a convex polytope with a font glyph (or a
 short string) engraved into each face. The cuboid with one glyph-engraved face
 that this aim started from is out of date. The polytope workflow is in the
-tree (`convex_hull`, `jefscad.dice.engrave_labels`,
+tree (`convex_hull`, `jef_scad.dice.engrave_labels`,
 `examples/dice-polytope.py`, `tests/test_dice_polytope_workflow.py`); making it
 robust for real dice is the current measure of whether the kernel works. The
 surface and boolean coverage beyond what dice need is in service of that.
@@ -30,8 +30,8 @@ the normative design; start at `spec/index.md`.
 
 **Status (2026-12-23, after R8a, packaging and CI for the beta):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
-primary line on 2026-12-12 and renamed `jefscad`; the hand-written v1 is at the
-tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
+primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
+hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
 `pytest` 3700 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
@@ -67,7 +67,7 @@ dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3`
 per platform, which `scripts/smoke_wheel.py` checks in a clean venv. CI builds and
 checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
-hand-written stub, `python/jefscad/_jefscad.pyi` with `py.typed`, whose docstrings
+hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstrings
 editors show and which `mypy.stubtest` checks against the module. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
 curved outlines resolve from the operands' exact curves (coplanar rims split where
 they cross, flush Bézier rims, stacked rings, shared corners) and coincident
@@ -84,11 +84,11 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
   with `agentkit up` and is entered with `agentkit shell` (`-- claude` or
   `-- pi` to start an agent). Git pushes through
   `.devcontainer/git-askpass.sh` with the repo-scoped PAT; Claude Code's login
-  lives in the volume `jefscad-claude-config`.
+  lives in the volume `jef-scad-claude-config`.
 - `spec/` — the normative design. Start at `spec/index.md`; the module map
   is there.
-- `Cargo.toml` + `src/` — one Rust crate (`jefscad`, lib `_jefscad`).
-  `python/jefscad/` is the thin Python package, `tests/` the black-box
+- `Cargo.toml` + `src/` — one Rust crate (`jef_scad`, lib `_jef_scad`).
+  `python/jef_scad/` is the thin Python package, `tests/` the black-box
   acceptance tests, `examples/` the dice scripts and notebooks. The test
   font is vendored at `tests/data/DejaVuSans.ttf` with a licence note.
 - `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
@@ -137,11 +137,11 @@ run are the bar for a change. Mark a new test function `slow` if its cases toget
 over about 2 s. In a worktree, set `UV_PROJECT_ENVIRONMENT=$PWD/.venv` before any `uv`
 command: the container points it at the main checkout's venv.
 
-**After pulling the abi3 change (2026-12-22),** delete
-`python/jefscad/_jefscad.cpython-*.so` from an older checkout: Python loads it ahead of
-the new `_jefscad.abi3.so`, so rebuilds have no effect (`tests/test_packaging.py` fails).
+**After pulling the rename (2026-12-24),** clean up an older checkout: `git pull` leaves the
+ignored build files behind, so delete `python/jefscad/`, run `uv pip uninstall jefscad`, and
+rebuild. Until then `import jefscad` still succeeds and can hide a missed rename.
 
-The Python API's types are the hand-written `python/jefscad/_jefscad.pyi`
+The Python API's types are the hand-written `python/jef_scad/_jef_scad.pyi`
 (`spec/python-api.md` §9): a change to an exported name, signature or class goes into
 the stub in the same commit, or `tests/test_stubs.py` fails. `README.md`'s Python
 blocks are run by `tests/test_readme.py`.
@@ -175,8 +175,8 @@ jef says so.
 
 ## Git
 
-- Remote: `jefwagner/jefscad` over HTTPS. Pushes use the repo-scoped PAT at
-  `~/.config/jef/jefscad-pat` through the container's askpass; never put a
+- Remote: `jefwagner/jef-scad` over HTTPS. Pushes use the repo-scoped PAT at
+  `~/.config/jef/jef-scad-pat` through the container's askpass; never put a
   token in a URL.
 - `dev` is the primary branch; `main` holds releases. Both are protected
   (no force-push), and that binds jef too.
@@ -188,8 +188,8 @@ jef says so.
   `gh pr merge`) and never run `gh auth`.
 - Commit style: a short summary line, then a body saying what and why.
 - **jef's host clone.** On the host, jef does his own git and test work in a
-  separate clone, `~/src/jefscad`, never in this working tree
-  (`~/projects/jefscad`), which the container can write. Agent work reaches
+  separate clone, `~/src/jef-scad`, never in this working tree
+  (`~/projects/jef-scad`), which the container can write. Agent work reaches
   his clone only as a pushed branch he has reviewed. So nothing in `.git/`
   here (hooks, config) ever runs on the host, and a change is "done" when it
   is pushed, not when it is in this working tree. Why: agent-kit's

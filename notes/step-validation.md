@@ -57,7 +57,7 @@ back (`notes/grid-2026-12.md`).
 
 ```bash
 # 1. export from Python
-python -c "import jefscad as js; js.difference(js.cuboid(4,4,2), js.cylinder(radius=0.5, height=4).translate(2,2,-1)).export_step('/tmp/part.step')"
+python -c "import jef_scad as js; js.difference(js.cuboid(4,4,2), js.cylinder(radius=0.5, height=4).translate(2,2,-1)).export_step('/tmp/part.step')"
 
 # 2. import, check validity and print volume, area and bounding box
 freecadcmd -c "

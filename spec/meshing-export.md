@@ -282,8 +282,8 @@ mesher's own per-face refinement.
 - Binary: 80-byte header (ASCII, zero-padded), little-endian `u32` triangle
   count, then 50 bytes per triangle: 3×`f32` normal, 3×3 `f32` vertices, `u16`
   attribute = 0.
-- ASCII: `solid jefscad`, one `facet normal ... outer loop` with three
-  `vertex ...` lines per triangle, `endloop endfacet`, `endsolid jefscad`.
+- ASCII: `solid jef-scad`, one `facet normal ... outer loop` with three
+  `vertex ...` lines per triangle, `endloop endfacet`, `endsolid jef-scad`.
 - No units in the file; the caller is responsible for model units (millimetres in
   the dice example).
 

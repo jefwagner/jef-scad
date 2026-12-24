@@ -13,7 +13,7 @@ the dice example).
 ```python
 import math
 
-import jefscad as js
+import jef_scad as js
 
 # Primitives
 js.cuboid(dx, dy, dz) -> Node          # spans (0,0,0)..(dx,dy,dz)
@@ -113,7 +113,7 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   half faces and two planes, an extruded glyph planes and B-spline-swept walls. `units`
   (`"mm"` by default, `"cm"`, `"m"`, `"in"`) only labels the numbers, it never scales them;
   anything else raises `ValueError`. `name` is the product name (printable ASCII, default
-  `"jefscad"`). Face colors are written as styled items. A numeric curved-curved
+  `"jef-scad"`). Face colors are written as styled items. A numeric curved-curved
   intersection curve (for example an edge of two crossing cylinders) has no closed form; it
   is written as an `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted
   within half the file's declared uncertainty. An edge the fit can't follow within that
@@ -150,7 +150,7 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
 formatting.
 
 - `repr(node)` is a complete one-line Python expression using the lowercase
-  authoring API. It is valid as `eval(repr(node), vars(jefscad))`, preserves
+  authoring API. It is valid as `eval(repr(node), vars(jef_scad))`, preserves
   transform call order, and is never truncated. Color metadata appears as a
   `.color(Color...)` call at the node that carries it. For example:
   `union(sphere(radius=0.5).translate(0.0, 0.0, 0.5), cylinder(radius=0.5, height=0.0))`.
@@ -272,7 +272,7 @@ holes. Author-created paths follow the same convention.
 
 - `repr(path)` is a complete `Path2D()` builder-chain expression, including
   `.close()` for closed contours, and is valid as
-  `eval(repr(path), vars(jefscad))`.
+  `eval(repr(path), vars(jef_scad))`.
 - `str(path)` is a summary:
   `Path2D(contours=N, segments=M, closed=True|False, bounds=...)`; an empty path
   reports `bounds=None`.
@@ -356,17 +356,17 @@ mesh.export_obj(path) -> None
 | `Degenerate`, `Topology`, `Io` | `RuntimeError` |
 
 Messages are preserved verbatim. No custom exception classes are required in
-Tier 1; Tier 2 MAY add a `JefscadError` base class while keeping the two builtin
+Tier 1; Tier 2 MAY add a `JefScadError` base class while keeping the two builtin
 mappings.
 
 ## 8. Viewers (Tier 1.5)
 
-`python/jefscad/viewers.py` provides two [anywidget](https://anywidget.dev)
+`python/jef_scad/viewers.py` provides two [anywidget](https://anywidget.dev)
 widgets. They MUST work offline: no CDN, no network fetch. The JavaScript/ESM is
 vendored as a Python string or a package data file.
 
 ```python
-from jefscad.viewers import Path2DViewer, MeshViewer
+from jef_scad.viewers import Path2DViewer, MeshViewer
 
 Path2DViewer(path, width=600, height=400)
 MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
@@ -452,9 +452,9 @@ MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
 
 ## 9. Stubs and docs
 
-- `python/jefscad/_jefscad.pyi` is the hand-written stub for the extension module, shipped
+- `python/jef_scad/_jef_scad.pyi` is the hand-written stub for the extension module, shipped
   with a `py.typed` marker in the wheel and the sdist. No stub generator is used.
-- It lists every public name of `jefscad._jefscad` (§1–§6) with a typed signature that
+- It lists every public name of `jef_scad._jef_scad` (§1–§6) with a typed signature that
   describes the API as it is, and each public class, method and function has a docstring
   of at least one line. Those docstrings are what editors and type checkers show.
 - Tests keep it in step with the module: `tests/test_stubs.py` checks the names, the

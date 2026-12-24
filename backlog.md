@@ -80,7 +80,7 @@ Each has a minimal case. No kernel change was made in the evaluation
 
 ## From the intersection-curve export run (2026-12-15)
 
-OCP found nothing in jefscad's STEP files to fix (all 32 corpus parts at three scales
+OCP found nothing in jef-scad's STEP files to fix (all 32 corpus parts at three scales
 are valid with exact volumes). What's here are the run's other findings.
 
 - [ ] **Place a vertex where three surfaces meet at their exact three-way
@@ -561,7 +561,7 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (`notes/remaining-work.md`, "Beta release"); DEVELOPMENT.md is not.
       README.md landed with R7 (2026-12-20, branch `agent/r7-docs`).
 - [ ] **Rust `///` docstrings, for `help()`** (jef, 2026-12-19). The
-      docstrings live in `python/jefscad/_jefscad.pyi`, which editors read;
+      docstrings live in `python/jef_scad/_jef_scad.pyi`, which editors read;
       `help()` reads the module's `__doc__`, which PyO3 takes from `///`
       comments, and 67 of the 77 public names have none. Deferred until a
       Rust crate is released on crates.io, with a way to keep the two
@@ -574,8 +574,8 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       `PathBuf` argument). An API change: the stub's `path: str` would widen
       with it.
 - [ ] **`read_stl_py` and `read_obj_py`** (found writing the stubs, R7). The
-      extension exports them with a `_py` suffix, and only `jefscad/__init__.py`
-      renames them to `read_stl` and `read_obj`, so `jefscad._jefscad` (and its
+      extension exports them with a `_py` suffix, and only `jef_scad/__init__.py`
+      renames them to `read_stl` and `read_obj`, so `jef_scad._jef_scad` (and its
       stub) carries the suffixed names. Rename them in Rust
       (`#[pyo3(name = "read_stl")]`) and drop the alias: an API change for the
       private module only.

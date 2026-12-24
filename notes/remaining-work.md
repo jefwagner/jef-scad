@@ -82,7 +82,7 @@ Definitions:
 
 ## Beta release
 
-Goal (jef, 2026-12-14): publish a beta of `jefscad` to PyPI. The release gates
+Goal (jef, 2026-12-14): publish a beta of `jef-scad` to PyPI. The release gates
 on R1–R8 below: deferring one moves the release. Plan in control's roadmap,
 "jefscad beta: publish to PyPI"; brought here by
 `brief-2026-12-14-beta-milestone`.
@@ -184,7 +184,7 @@ Requirements:
   `.github/workflows/wheels.yml`: PR #36, green on five platforms, the sdist and the
   fast set. The full suites, run by manual dispatch, haven't been run in CI yet.
 - **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
-  (decision 2); check that the name `jefscad` is free on PyPI (order item 12).
+  (decision 2); check that the name `jef-scad` is free on PyPI (order item 12).
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.
@@ -318,7 +318,7 @@ Order after 10a, set in control (2026-12-18):
 11. **Done, 2026-12-20** (branch `agent/r7-docs`) — **[beta: R7]**
     **Documentation:** `README.md` (install, a quickstart run by
     `tests/test_readme.py`, the supported matrix, the beta's named errors) and PyPI's
-    long description; `python/jefscad/_jefscad.pyi` and `py.typed`, every export typed
+    long description; `python/jef_scad/_jef_scad.pyi` and `py.typed`, every export typed
     with a docstring, checked by `mypy.stubtest` (mypy in the dev group only). Docstrings
     live in the stub; Rust `///` for `help()` is deferred to a crates.io release
     (`backlog.md`).
@@ -465,7 +465,7 @@ Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
 
 - **Open — `INTERSECTION_CURVE` export** for intersection edges with no
   closed form, and an OCP read-back of the STEP corpus (gap 5, order item 2).
-- **Done — OCP reads jefscad STEP** (`tests/test_step_ocp.py`, cuboid and
+- **Done — OCP reads jef-scad STEP** (`tests/test_step_ocp.py`, cuboid and
   cylinder; Completed); the corpus read-back is gap 5. FreeCAD stays jef's
   manual check on the host (decision 5).
 - **Open — Tier 3 surfaces, `Mesh` export.** **Deferred — STEP import**, behind
@@ -639,7 +639,7 @@ evidence:
 - **OCP in the container, R6 decided** (order item 1) — `libgl1` and
   `libx11-6` from `.devcontainer/Dockerfile.local`; `cadquery-ocp-novtk`
   8.0.1.1.0 in the `dev` dependency group (decision 9). A cuboid and a cylinder
-  exported by jefscad are read back by OCP as valid shapes with the exact
+  exported by jef-scad are read back by OCP as valid shapes with the exact
   volume (`tests/test_step_ocp.py`). The supported matrix and the beta order
   are above (decision 8, Supported matrix, Suggested order).
 
