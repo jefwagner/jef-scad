@@ -1,18 +1,21 @@
 """jef-scad's compiled kernel: CSG nodes, 2D paths, meshes and colors.
 
 Import these names from `jef_scad`, which re-exports them. All angles are radians,
-lengths are model units, and points are `(x, y, z)` tuples. Errors are `ValueError`
-(invalid or unsupported input) and `RuntimeError` (a degenerate case, topology, I/O).
+lengths are model units, and points are `(x, y, z)` tuples. A file path is a `str` or an
+`os.PathLike[str]`, such as `pathlib.Path`. Errors are `ValueError` (invalid or
+unsupported input) and `RuntimeError` (a degenerate case, topology, I/O).
 
 Hand-written; `tests/test_stubs.py` keeps it in step with the module
 (`spec/python-api.md` §9).
 """
 
 from collections.abc import Sequence
+from os import PathLike
 from typing import Any, Literal, NotRequired, Self, TypeAlias, TypedDict, final
 
 _Point2: TypeAlias = tuple[float, float]
 _Point3: TypeAlias = tuple[float, float, float]
+_Path: TypeAlias = str | PathLike[str]
 
 __all__ = [
     "__version__",
@@ -36,8 +39,8 @@ __all__ = [
     "difference",
     "union",
     "intersection",
-    "read_stl_py",
-    "read_obj_py",
+    "read_stl",
+    "read_obj",
 ]
 
 __version__: str
@@ -243,9 +246,8 @@ class Node:
     def scale(self, sx: float, sy: float | None = None, sz: float | None = None) -> Node:
         """Scale about the origin; `scale(s)` is uniform.
 
-        A negative factor reflects. Where a non-uniform scale has no exact result
-        (a sphere, a torus, a shear of a circle's frame), compiling raises
-        `ValueError` naming the surface.
+        A negative factor reflects. Where a rotation followed by a non-uniform scale
+        would shear a cuboid, cylinder or extrusion, compiling raises `ValueError`.
         """
 
     def color(self, color: Color) -> Node:
@@ -275,7 +277,7 @@ class Node:
 
     def export_step(
         self,
-        path: str,
+        path: _Path,
         units: Literal["mm", "cm", "m", "in"] = "mm",
         name: str | None = None,
     ) -> None:
@@ -285,10 +287,10 @@ class Node:
         (printable ASCII; default `"jef-scad"`).
         """
 
-    def export_stl(self, path: str, binary: bool = True) -> None:
+    def export_stl(self, path: _Path, binary: bool = True) -> None:
         """Mesh with the default parameters and write STL."""
 
-    def export_obj(self, path: str) -> None:
+    def export_obj(self, path: _Path) -> None:
         """Mesh with the default parameters and write OBJ."""
 
 @final
@@ -360,10 +362,10 @@ class Mesh:
         `split_brep_edges` need a mesh from `Node.mesh()`.
         """
 
-    def export_stl(self, path: str, binary: bool = True) -> None:
+    def export_stl(self, path: _Path, binary: bool = True) -> None:
         """Write STL, binary by default."""
 
-    def export_obj(self, path: str) -> None:
+    def export_obj(self, path: _Path) -> None:
         """Write OBJ."""
 
     def to_viewer_payload(self) -> dict[str, Any]:
@@ -422,7 +424,7 @@ def select_contains(node: Node, point: _Point3) -> Node:
     """
 
 def font_glyph(
-    font_path: str, character: str, target_size: float | None = None, margin: float = 0.0
+    font_path: _Path, character: str, target_size: float | None = None, margin: float = 0.0
 ) -> Path2D:
     """A TTF glyph's outline, with outer contours counterclockwise and holes clockwise.
 
@@ -431,12 +433,12 @@ def font_glyph(
     """
 
 def font_text(
-    font_path: str, text: str, target_size: float | None = None, margin: float = 0.0
+    font_path: _Path, text: str, target_size: float | None = None, margin: float = 0.0
 ) -> Path2D:
     """A string's outline, sized like `font_glyph`; a newline starts a new line."""
 
-def read_stl_py(path: str) -> Mesh:
-    """Read a binary or ASCII STL file; exported as `jef_scad.read_stl`."""
+def read_stl(path: _Path) -> Mesh:
+    """Read a binary or ASCII STL file."""
 
-def read_obj_py(path: str) -> Mesh:
-    """Read an OBJ file as jef-scad writes it; exported as `jef_scad.read_obj`."""
+def read_obj(path: _Path) -> Mesh:
+    """Read an OBJ file as jef-scad writes it."""

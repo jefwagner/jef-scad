@@ -1,7 +1,7 @@
 //! PyO3 bindings: immutable authoring handles over a hidden append-only arena.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path as FsPath;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -1557,18 +1557,18 @@ impl PyNode {
     }
 
     #[pyo3(signature = (path, binary=true))]
-    fn export_stl(&self, path: String, binary: bool) -> PyResult<()> {
+    fn export_stl(&self, path: PathBuf, binary: bool) -> PyResult<()> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let bbox = compiled.model.solid_set_bbox(compiled.set);
         let params = MeshParams::defaults_for(&bbox);
         let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
-        export_stl(&mesh, FsPath::new(&path), binary).map_err(to_pyerr)
+        export_stl(&mesh, &path, binary).map_err(to_pyerr)
     }
 
     /// Write the solid as an AP242 STEP file (analytic surfaces, not a mesh). `units` only
     /// labels the numbers ("mm" by default, "cm", "m", "in"); it never scales them.
     #[pyo3(signature = (path, units="mm", name=None))]
-    fn export_step(&self, path: String, units: &str, name: Option<String>) -> PyResult<()> {
+    fn export_step(&self, path: PathBuf, units: &str, name: Option<String>) -> PyResult<()> {
         let units = crate::step::StepUnits::parse(units).map_err(to_pyerr)?;
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let mut opts = crate::step::StepOptions {
@@ -1581,15 +1581,15 @@ impl PyNode {
         let text =
             crate::step::export_step(&compiled.model, compiled.set, &opts).map_err(to_pyerr)?;
         std::fs::write(&path, text)
-            .map_err(|e| PyRuntimeError::new_err(format!("cannot write {path}: {e}")))
+            .map_err(|e| PyRuntimeError::new_err(format!("cannot write {}: {e}", path.display())))
     }
 
-    fn export_obj(&self, path: String) -> PyResult<()> {
+    fn export_obj(&self, path: PathBuf) -> PyResult<()> {
         let compiled = compile(self.id).map_err(to_pyerr)?;
         let bbox = compiled.model.solid_set_bbox(compiled.set);
         let params = MeshParams::defaults_for(&bbox);
         let mesh = mesh_solid_set(&compiled.model, compiled.set, &params).map_err(to_pyerr)?;
-        export_obj(&mesh, FsPath::new(&path)).map_err(to_pyerr)
+        export_obj(&mesh, &path).map_err(to_pyerr)
     }
 
     fn __repr__(&self) -> String {
@@ -1873,12 +1873,12 @@ impl PyMesh {
     }
 
     #[pyo3(signature = (path, binary=true))]
-    fn export_stl(&self, path: String, binary: bool) -> PyResult<()> {
-        export_stl(&self.mesh, FsPath::new(&path), binary).map_err(to_pyerr)
+    fn export_stl(&self, path: PathBuf, binary: bool) -> PyResult<()> {
+        export_stl(&self.mesh, &path, binary).map_err(to_pyerr)
     }
 
-    fn export_obj(&self, path: String) -> PyResult<()> {
-        export_obj(&self.mesh, FsPath::new(&path)).map_err(to_pyerr)
+    fn export_obj(&self, path: PathBuf) -> PyResult<()> {
+        export_obj(&self.mesh, &path).map_err(to_pyerr)
     }
 
     fn __repr__(&self) -> String {
@@ -2033,7 +2033,7 @@ fn fold_boolean(nodes: Vec<PyNode>, op: BoolOp) -> PyResult<PyNode> {
 #[pyfunction]
 #[pyo3(signature = (font_path, character, target_size=None, margin=0.0))]
 fn font_glyph(
-    font_path: String,
+    font_path: PathBuf,
     character: String,
     target_size: Option<f64>,
     margin: f64,
@@ -2042,7 +2042,7 @@ fn font_glyph(
         .chars()
         .next()
         .ok_or_else(|| PyValueError::new_err("character must not be empty"))?;
-    let mut data = glyph_path(FsPath::new(&font_path), ch).map_err(to_pyerr)?;
+    let mut data = glyph_path(&font_path, ch).map_err(to_pyerr)?;
     if let Some(size) = target_size {
         data = data.prepare_glyph(size, margin).map_err(to_pyerr)?;
     }
@@ -2052,18 +2052,20 @@ fn font_glyph(
 #[pyfunction]
 #[pyo3(signature = (font_path, text, target_size=None, margin=0.0))]
 fn font_text(
-    font_path: String,
+    font_path: PathBuf,
     text: String,
     target_size: Option<f64>,
     margin: f64,
 ) -> PyResult<PyPath2D> {
-    let data = text_path(FsPath::new(&font_path), &text, target_size, margin).map_err(to_pyerr)?;
+    let data = text_path(&font_path, &text, target_size, margin).map_err(to_pyerr)?;
     Ok(PyPath2D::from_data(data))
 }
 
+// The Rust names keep `_py`: `read_stl` and `read_obj` are the crate's own readers.
 #[pyfunction]
-fn read_stl_py(path: String) -> PyResult<PyMesh> {
-    let mesh = read_stl(FsPath::new(&path)).map_err(to_pyerr)?;
+#[pyo3(name = "read_stl")]
+fn read_stl_py(path: PathBuf) -> PyResult<PyMesh> {
+    let mesh = read_stl(&path).map_err(to_pyerr)?;
     Ok(PyMesh {
         mesh,
         context: None,
@@ -2071,8 +2073,9 @@ fn read_stl_py(path: String) -> PyResult<PyMesh> {
 }
 
 #[pyfunction]
-fn read_obj_py(path: String) -> PyResult<PyMesh> {
-    let mesh = read_obj(FsPath::new(&path)).map_err(to_pyerr)?;
+#[pyo3(name = "read_obj")]
+fn read_obj_py(path: PathBuf) -> PyResult<PyMesh> {
+    let mesh = read_obj(&path).map_err(to_pyerr)?;
     Ok(PyMesh {
         mesh,
         context: None,

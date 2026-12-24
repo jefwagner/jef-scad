@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 
 try:
     import anywidget
@@ -809,7 +810,7 @@ def _path_payload(path) -> dict:
 
 
 def _mesh_payload(mesh) -> dict:
-    if isinstance(mesh, str):
+    if isinstance(mesh, (str, os.PathLike)):
         mesh = js.read_stl(mesh)
     elif isinstance(mesh, js.Node):
         mesh = mesh.mesh()
@@ -840,7 +841,7 @@ class Path2DViewer(anywidget.AnyWidget):
 
 
 class MeshViewer(anywidget.AnyWidget):
-    """Render a `Mesh` (or STL path) on a 2D canvas, offline."""
+    """Render a `Mesh`, a `Node` or an STL file (its path) on a 2D canvas, offline."""
 
     _esm = _MESH_JS
     _mesh_msgpack = traitlets.Bytes().tag(sync=True)

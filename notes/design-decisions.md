@@ -640,3 +640,17 @@ From `brief-2026-12-23-rename.md`, with jef's answers in the planning session.
   branches.
 - **`jefwagner/jefscad` is never reused on GitHub:** a new repo there would break the
   redirect from the old URLs.
+
+## Before the first release (jef, 2026-12-24)
+
+From `goal-2026-12-24-pre-release-cleanup.md`, decided while they were cheap to change.
+
+- **A path argument is `str | os.PathLike[str]`** everywhere, as Python's own functions
+  take; `bytes` is refused.
+- **The compiled module uses the public names** (`read_stl`, `read_obj`), with no alias for
+  the old `_py` ones.
+- **The sdist holds the source, the tests and what building needs,** not the notes, CI, the
+  container or the planning files. `spec/` and `examples/` stay because a test checks the
+  README's links to them; `scripts/`, `uv.lock` and `changelog.md` go.
+- **The notices stay hand-made, with a test** that fails when a linked crate or CI's Rust
+  version changes, rather than a generator, which would be a new dependency.

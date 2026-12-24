@@ -8,6 +8,10 @@ stored b-rep values. No degree conversion is performed at any boundary. Points
 are `tuple[float, float, float]`. All lengths are model units (millimetres in
 the dice example).
 
+A **path argument** (`path` of the exporters and readers, `font_path`, and `font` in
+`jef_scad.dice`) accepts a `str` or an `os.PathLike[str]`, such as `pathlib.Path`; both
+name the same file. Anything else, `bytes` included, raises `TypeError`.
+
 ## 1. Module surface
 
 ```python
@@ -17,20 +21,23 @@ import jef_scad as js
 
 # Primitives
 js.cuboid(dx, dy, dz) -> Node          # spans (0,0,0)..(dx,dy,dz)
-js.sphere(r) -> Node                   # centered at the origin
-js.cylinder(r, h) -> Node              # base at the origin, axis +z, to (0,0,h)
-js.cone(r, h) -> Node                  # base at z=0, apex at (0,0,h), axis +z
+js.sphere(radius) -> Node              # centered at the origin
+js.cylinder(radius, height) -> Node    # base at the origin, axis +z, to (0,0,height)
+js.cone(radius, height) -> Node        # base at z=0, apex at (0,0,height), axis +z
+js.convex_hull(points) -> Node         # the hull of a sequence of 3D points
 js.extrude(path, height) -> Node       # profile in xy, extrudes +z
 js.revolve(path, angle_rad=math.tau) -> Node  # profile drawn as (x, y) = (r, z), revolves about z
 # revolve: one closed contour with r >= 0 made of lines and circular arcs (a profile that
 # crosses the axis, has holes, or has Bezier/elliptical segments raises ValueError naming it).
-# angle_rad < tau adds two planar end caps. Non-uniform scale raises ValueError.
-js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
+# angle_rad < tau adds two planar end caps.
+js.pyramid(path, height) -> Node       # base in xy, apex at z=height above the mean of its vertices
 # Convention: linear dimensions run 0 -> L; circular dimensions are centred on
-# the axis. So extrusions put the path base at z=0 and grow to z=h, while
+# the axis. So extrusions put the path base at z=0 and grow to z=height, while
 # cylinders, cones and spheres are centred in the two lateral directions.
 
-# TTF outline -> normalized, optionally scaled-to-fit and centered
+# TTF outline -> normalized, optionally scaled-to-fit and centered (§3)
+js.font_glyph(font_path, character, target_size=None, margin=0.0) -> Path2D
+js.font_text(font_path, text, target_size=None, margin=0.0) -> Path2D
 
 # Booleans
 js.union(*nodes) -> Node
@@ -49,6 +56,7 @@ js.Path2D
 js.Mesh
 js.read_stl(path) -> Mesh       # parse binary/ASCII STL (tests + viewers)
 js.read_obj(path) -> Mesh       # parse the OBJ subset we write (optional)
+js.__version__                  # str
 ```
 
 ### Authoring model
@@ -84,30 +92,27 @@ node.mesh(linear_deflection=None, angular_deflection=None, delaunay=False) -> Me
 node.export_stl(path, binary=True) -> None
 node.export_obj(path) -> None
 node.export_step(path, units="mm", name=None) -> None   # AP242 B-rep, not a mesh
+node.faces() -> list[dict]              # one per face of the compiled result
 node.num_solids() -> int
 node.contains(point) -> bool            # PIS: Inside or OnBoundary
 ```
 
 - Transforms compose in call order: `n.translate(...).rotate_z(...)` rotates the
   translated result.
-- `scale` with non-uniform factors works on cuboids, convex hulls, extrusions and
-  cylinders (a cylinder scaled differently in x and y, or an extrusion, becomes
-  an extrusion of an ellipse / the scaled profile); a cone keeps its shape only
-  when x and y are scaled alike. A sphere, an elliptic cone, an oblique extrusion
-  (the map shears the extrusion direction against its profile plane) and a reflection
-  raise `ValueError` naming the missing piece; see `geometry.md` §5. A reflection
-  (a negative scale factor) is exact for every primitive.
+- `scale` with non-uniform factors is exact. A cuboid stays planar; a
+  cylinder or extrusion becomes the extrusion of its scaled profile (a circle becomes an
+  ellipse); a sphere, cone or ring torus becomes an ellipsoid, elliptic cone or elliptic
+  torus (`geometry.md` §3.8), under any rotation and scale, and a convex hull
+  stays a hull. A rotation followed by a scale that shears a cuboid or pyramid, or makes a
+  cylinder, extrusion or rectangle-profile revolve oblique (its direction no longer
+  perpendicular to its profile plane), raises `ValueError` saying so; see `geometry.md` §5. A reflection (a negative scale factor) is exact for every primitive.
 - A transform of a **boolean or select result** maps the compiled b-rep (`geometry.md`
   §5): `union(a, b).rotate_z(0.4).translate(...)`, `difference(...).scale(-1, 1, 1)`
   work, and a selection chooses its solid in its own frame whatever the placement. The
   result equals the same part built at its place. Rotations, translations, uniform scales
-  and reflections are always exact. A non-uniform scale is exact when the map is diagonal in
-  the frame of every curved surface that is left in the result (a cylinder stretched along
-  or across its axis becomes an elliptic wall, an extrusion is mapped, a cone needs the same
-  scale across its axis); a sphere, torus, elliptic cone, or a rotation followed by a
-  scale that shears a circle's frame, raise `ValueError` naming the surface — but only if a
-  face of that kind is still in the result, so stretching `intersection(sphere, box)` works
-  when the sphere's faces were all removed. A pattern of placements compiles the part once.
+  and reflections are always exact. A non-uniform scale maps each face that is left in the result by the
+  rules above and in `geometry.md` §5; a face with no exact image raises `ValueError` naming
+  the surface or the reason. A pattern of placements compiles the part once.
 - `export_step` writes the compiled b-rep as an ISO 10303-21 AP242 file with exact surfaces
   and curves (`meshing-export.md` §6.4): a cuboid is six planes, a cylinder two cylindrical
   half faces and two planes, an extruded glyph planes and B-spline-swept walls. `units`
@@ -124,6 +129,10 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   locked b-rep boundaries, refreshed corner normals). It changes edge
   connectivity but not the vertex set; the default is `False` so `mesh()` stays
   a direct b-rep triangulation.
+- `faces()` compiles and describes each face, for picking a face to work on
+  (`jef_scad.dice`). Each dict has `index`, `solid` (which solid it belongs to), `surface`
+  (its kind, such as `"plane"`), `center` (a point), `normal` (the outward unit normal
+  there), and `loops` (each a list of 3D points, the outer loop first). It is read-only.
 - `num_solids()` compiles and returns the number of solids in the result (0, 1,
   or more). It does not mesh.
 - Compilation is memoized. Nodes are immutable handles over an append-only
@@ -238,15 +247,18 @@ Builder rules:
   be in `(0, 2π]` radians. The current point must already equal the arc’s start
   within tolerance, or raise `ValueError`.
 - `close() -> Path2D` closes the open contour with a straight line back to its
-  start if it is not already there; it returns a new path. `line_to_close()` is
-  an alias for the common case. With no open contour, raise
-  `RuntimeError("no open contour")`.
+  start if it is not already there; it returns a new path. With no
+  open contour, raise `RuntimeError("no open contour")`.
 - `finish() -> Path2D` validates that every contour is closed and has non-zero
   signed area. It returns the same handle (validation only, no new allocation).
   `extrude`/`revolve` call `finish()` internally; an unclosed or zero-area path
   raises `ValueError`.
 - `reverse(contour_index) -> Path2D` returns a new path with that contour’s
   orientation reversed (MAY; useful for author-created paths).
+- `translated(dx, dy)`, `scaled(s)` (uniform, about the origin) and `appended(other)`
+  (this path's contours, then `other`'s) return a new path.
+- `components() -> list[Path2D]` splits a path into one path per outer contour, each with
+  its own holes. `extrude` each one to build a multi-outer shape such as a word.
 - `area()` returns the sum of signed contour areas. It raises
   `RuntimeError("path has open contours")` if any contour is open; an empty path
   returns `0.0`.
@@ -255,12 +267,16 @@ Builder rules:
 - `contours()` returns a read-only list of dicts with keys `segments` (segment
   type names), `closed` (bool), and `signed_area` (float), for tests and viewers;
   it is not a mutation API.
-- `js.font_glyph(path, char, target_size=None, margin=0.0)` parses a TTF glyph,
+- `to_payload()` is the geometry `Path2DViewer` draws (§8.1).
+- `js.font_glyph(font_path, character, target_size=None, margin=0.0)` parses a TTF glyph,
   normalizes winding (CCW outers / CW holes), and, when `target_size` is given,
   uniformly scales so `max(width,height) = target_size*(1-2*margin)` and centers
   the bbox at the origin. With `target_size=None`, the em is normalized to 1.0.
   It returns a new `Path2D` handle. `path.area()` is then the model-scale
   footprint area, as used by the dice acceptance tests.
+- `js.font_text(font_path, text, target_size=None, margin=0.0)` lays out a string by the
+  font's horizontal advances, sized the same way over the whole block. A newline starts a
+  new line below, and each line is centered.
 - Winding: the builder does not silently reorder contours. `extrude` classifies
   nesting: outer contours must be CCW and holes CW; a mismatch raises
   `ValueError("contour winding does not match nesting")`.
@@ -281,7 +297,7 @@ holes. Author-created paths follow the same convention.
 
 - `union(a, b, ...)` requires at least one node; one node is returned unchanged.
 - `intersection(a, b, ...)` of disjoint solids returns an empty `Node`
-  (`num_solids() == 0`, `mesh()` raises `RuntimeError("empty result")`).
+  (`num_solids() == 0`, `mesh()` raises `RuntimeError("mesh is empty")`).
 - `difference(base, a, b, ...)` subtracts all listed solids from `base`; zero
   subtractors returns `base`.
 - A boolean result may contain multiple solids. `mesh()` meshes all of them into
@@ -317,11 +333,13 @@ mesh.refine(target_size=None, min_angle=5π/36, max_radius_edge=2.0,
             legalize_first=True, planar_only=True,
             legalize_curved=False, split_brep_edges=False) -> dict
 mesh.volume() -> float
+mesh.signed_volume() -> float            # negative if the mesh is inside out
 mesh.is_watertight() -> bool
 mesh.is_manifold() -> bool
 mesh.bounds() -> ((xmin,ymin,zmin), (xmax,ymax,zmax))
 mesh.export_stl(path, binary=True) -> None
 mesh.export_obj(path) -> None
+mesh.to_viewer_payload() -> dict         # what MeshViewer draws (§8.2)
 ```
 
 - `vertices`/`triangles` are copies or read-only views; mutating them must not
@@ -435,8 +453,8 @@ MeshViewer(mesh, width=700, height=500, camera=None, lighting="camera")
   JSON string trait is the fallback when MessagePack is unavailable. The
   payload is produced in one conversion pass; JS must not rebuild geometry on
   camera movement.
-- The Python side accepts a `Mesh`, a `Node` (meshed on demand), or the result
-  of `read_stl`; payload arrays are flat sequences rather than numpy arrays for
+- The Python side accepts a `Mesh`, a `Node` (meshed on demand), the result
+  of `read_stl`, or the path of an STL file; payload arrays are flat sequences rather than numpy arrays for
   anywidget portability.
 
 ### 8.3 Notebook and marimo smoke tests

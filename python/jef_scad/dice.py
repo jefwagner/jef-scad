@@ -8,6 +8,7 @@ points and nodes between face-local coordinates and world coordinates.
 from __future__ import annotations
 
 import math
+import os
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -417,7 +418,7 @@ def _ray_boundary_distance(poly: Sequence[Vec2], direction: Vec2) -> float | Non
     return best
 
 
-def _text_fit(frame: FaceFrame, font: str, text: Any) -> float | None:
+def _text_fit(frame: FaceFrame, font: str | os.PathLike[str], text: Any) -> float | None:
     """Largest slot size at which the text block fits inside the face outline.
 
     The slot is the ``target_size`` of ``font_text`` with ``margin=0``: the text
@@ -460,7 +461,7 @@ def _text_fit(frame: FaceFrame, font: str, text: Any) -> float | None:
 
 def _fitted_face_text(
     face: dict[str, Any],
-    font: str,
+    font: str | os.PathLike[str],
     text: Any,
     size: float | None,
     margin: float,
@@ -547,7 +548,7 @@ def _warn_if_too_deep(
 def engrave_labels(
     node: Node,
     labels: Mapping[int, Any] | Sequence[tuple[int, Any]],
-    font: str,
+    font: str | os.PathLike[str],
     *,
     size: float | Mapping[int, float] | None = None,
     depth: float = 1.0,
@@ -664,7 +665,7 @@ def _slot_fit(poly: Sequence[Vec2], hw: float, hh: float) -> float | None:
 def vertex_label_layout(
     node: Node,
     labels: Mapping[int, Any],
-    font: str,
+    font: str | os.PathLike[str],
     *,
     size: float | None = None,
     margin: float = 0.15,
@@ -735,7 +736,7 @@ def vertex_label_layout(
 def engrave_vertex_labels(
     node: Node,
     labels: Mapping[int, Any],
-    font: str,
+    font: str | os.PathLike[str],
     *,
     size: float | None = None,
     depth: float = 1.0,
@@ -807,7 +808,7 @@ def face_preview(
     node: Node,
     face_index: int,
     text: Any,
-    font: str,
+    font: str | os.PathLike[str],
     *,
     size: float | None = None,
     margin: float = 0.15,

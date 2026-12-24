@@ -24,5 +24,6 @@ Completed plans:
 
 Resolved issues:
 
+- `backlog-closed-2026-12.md` — the closed entries of `backlog.md`, whole.
 - `scale-sensitivity-booleans.md` — unit-scale engraving booleans failed where
   10×/20× worked; resolved 2026-11-24 (see its "Resolution").

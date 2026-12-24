@@ -184,7 +184,10 @@ Requirements:
   `.github/workflows/wheels.yml`: PR #36, green on five platforms, the sdist and the
   fast set. The full suites, run by manual dispatch, haven't been run in CI yet.
 - **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
-  (decision 2). The name `jef-scad` was free on PyPI on 2026-12-23 (jef checked).
+  (decision 2). The name `jef-scad` was free on PyPI on 2026-12-23 (jef checked). Settled
+  2026-12-24 (run `agent/2026-12-24-pre-release-cleanup`): what the sdist holds
+  (`tests/test_sdist.py`), and that the license notices match the wheel
+  (`tests/test_third_party_licenses.py`).
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.
@@ -475,7 +478,7 @@ Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
 
 - **Open — everything** (state 4): rustdoc (658 `missing_docs` warnings, no
   lint), `.pyi` stubs, Sphinx and ReadTheDocs, a README quickstart (with
-  LICENSE and DEVELOPMENT, `backlog.md`). Open decision (kept): republish the
+  DEVELOPMENT, `backlog.md`). Open decision (kept): republish the
   spec through Sphinx or only link it. Schedule after the API settles; keep doc
   comments and stubs incremental before then.
 

@@ -3,6 +3,27 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — Pre-release cleanup: path arguments, the sdist and the license check
+
+Goal: `goal-2026-12-24-pre-release-cleanup.md`, an unsupervised run on
+`agent/2026-12-24-pre-release-cleanup`
+(`notes/unsupervised-2026-12-24-pre-release-cleanup.md`). Small things that are cheaper to
+change before the first PyPI upload. No geometry changed.
+
+- **`pathlib.Path` works wherever a file path is taken:** the STEP, STL and OBJ exporters
+  and readers, the font functions, the dice helpers and `MeshViewer`.
+- **The source package is about half the size,** 1.0 MB. It holds the source, the tests and
+  what building needs, not the notes or the project's own tooling. A test checks it.
+- **Outdated license notices now fail a test:** when a linked crate or CI's Rust version
+  changes, it says what changed.
+- **`spec/python-api.md` matches the module again.** Comparing them turned up two bugs and
+  three smaller gaps, now in `backlog.md`; the main one is that a glyph made without a size
+  can't be extruded.
+- **`backlog.md` holds open entries only;** closed ones are in
+  `notes/backlog-closed-2026-12.md`. The compiled module's private `read_stl_py` and
+  `read_obj_py` are now `read_stl` and `read_obj`.
+- Next: the release (R8b).
+
 ## 2026-12-24 — Renamed: jefscad is now jef-scad
 
 Brief: `brief-2026-12-23-rename.md` (Part 2). Names only: no change to behaviour, the API,
