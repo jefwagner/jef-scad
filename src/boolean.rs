@@ -257,7 +257,17 @@ fn ensure_not_silent_noop(
                 continue;
             }
             let point = ctx.vertex(v).point;
-            if let Ok(Containment::Inside) = pis::classify_set(point, ctx, result, &tol) {
+            // A point on a box's side counts as inside or outside as rounding has it
+            // (`pis::classify_set` knows the caps' planes only): a tool that touches a wall
+            // cuts nothing.
+            let on_a_side = || {
+                ctx.faces_of_set(result)
+                    .into_iter()
+                    .any(|f| plane_of(ctx, f).is_some() && point_on_face(ctx, f, point))
+            };
+            if let Ok(Containment::Inside) = pis::classify_set(point, ctx, result, &tol)
+                && !on_a_side()
+            {
                 return Err(JefScadError::Degenerate(format!(
                     "Difference had no effect although subtracted operand B has a vertex \
                      strictly inside the minuend A at ({:.6e}, {:.6e}, {:.6e}); the tool is \
@@ -622,6 +632,7 @@ fn boolean_core(
     // ending on the section circle that touches the rim there) splits it: the
     // face's arrangement needs the vertex on both.
     split_cuts_at_cut_ends(&mut ctx, &mut cuts, snap);
+    use_operand_edges_for_cuts(&mut ctx, &a_faces, &b_faces, &mut cuts)?;
     // Split every face boundary at cut endpoints. Numeric arcs terminate on
     // seams and cap rims here; the analytic cuts may also have endpoints that
     // were not discovered by edge-face intersection.
@@ -2751,7 +2762,8 @@ fn edges_through_plane(
     out
 }
 
-/// The parameters at which boundary edges of the faces cross the line `origin + t * dir`.
+/// The parameters at which boundary edges of the faces cross, or end on, the line
+/// `origin + t * dir`.
 fn edge_crossings_of_line(
     ctx: &Context,
     faces: [FaceId; 2],
@@ -2773,9 +2785,19 @@ fn edge_crossings_of_line(
         return Vec::new();
     };
     let second = dir.cross(first);
+    // An edge that ends on the line doesn't pass through either plane: the edges have been split
+    // where they meet the other solid's faces, so most of the crossings are ends.
+    let ends = faces
+        .into_iter()
+        .flat_map(|f| face_boundary_edges(ctx, f))
+        .flat_map(|id| {
+            let e = ctx.edge(id);
+            [ctx.vertex(e.v0).point, ctx.vertex(e.v1).point]
+        });
     [first, second]
         .into_iter()
         .flat_map(|n| edges_through_plane(ctx, faces, &|p| (p - origin).dot(n)))
+        .chain(ends)
         .filter_map(|p| {
             let t = (p - origin).dot(dir);
             ((origin + dir * t).distance(p) <= 1e-6 * size).then_some(t)
@@ -2886,9 +2908,37 @@ fn clip_line_to_faces(
         intervals.push((s, tmax));
     }
     // A piece between two even steps has to be inside the faces, not only in their boundary's
-    // band: a line that touches a cap's rim is in the band for a millionth of the radius.
+    // band: a line that touches a cap's rim is in the band for a millionth of the radius. Or it
+    // runs along a straight edge of the face, which is in the band for its whole length.
+    let along_edge = |f: FaceId, s: f64, e: f64| {
+        let slack = 1e-9 * (tmax - tmin);
+        face_boundary_edges(ctx, f).into_iter().any(|id| {
+            let edge = ctx.edge(id);
+            if !matches!(ctx.curve3(edge.curve), Curve3::Line(_)) {
+                return false;
+            }
+            let ends = [edge.v0, edge.v1].map(|v| ctx.vertex(v).point);
+            let at = ends.map(|p| (p - origin).dot(dir));
+            (0..2).all(|k| (origin + dir * at[k]).distance(ends[k]) <= slack)
+                && at[0].min(at[1]) <= 0.5 * (s + e)
+                && at[0].max(at[1]) >= 0.5 * (s + e)
+                && (at[1] - at[0]).abs() > slack
+        })
+    };
+    let strictly_in = |f: FaceId, t: f64| {
+        let surface = ctx.surface(ctx.face(f).surface);
+        project_to_surface(surface, origin + dir * t).is_some_and(|uv| {
+            periodic_images(surface).iter().any(|shift| {
+                crate::brep::point_in_face(ctx, f, Point2::new(uv.u + shift, uv.v), tol)
+                    == Containment::Inside
+            })
+        })
+    };
     intervals.retain(|&(s, e)| {
-        tmin + step * ((s - tmin) / step).ceil() <= e || verdict(0.5 * (s + e), true)
+        tmin + step * ((s - tmin) / step).ceil() <= e
+            || [fa, fb]
+                .into_iter()
+                .all(|f| strictly_in(f, 0.5 * (s + e)) || along_edge(f, s, e))
     });
     intervals
 }
@@ -6826,6 +6876,54 @@ fn split_cuts_at_cut_ends(ctx: &mut Context, cuts: &mut Vec<CutSeg>, snap: f64) 
         });
         // `first` may hold another end vertex: look at it again.
     }
+}
+
+/// A straight cut that joins the two ends of an operand's straight edge is that edge: a piece of
+/// a longer cut can run along it (a part whose lower edge rests on a floor, in line with the
+/// front of a wall on that floor). With both in a face's arrangement, the face between them has
+/// no area, and the regions on either side are traced as one.
+fn use_operand_edges_for_cuts(
+    ctx: &mut Context,
+    a_faces: &[FaceId],
+    b_faces: &[FaceId],
+    cuts: &mut Vec<CutSeg>,
+) -> Result<()> {
+    let ends = |ctx: &Context, id: EdgeId| {
+        let e = ctx.edge(id);
+        (e.v0 != e.v1 && matches!(ctx.curve3(e.curve), Curve3::Line(_)))
+            .then(|| (e.v0.min(e.v1), e.v0.max(e.v1)))
+    };
+    let mut operand: BTreeMap<(VertexId, VertexId), EdgeId> = BTreeMap::new();
+    let mut in_use: BTreeSet<EdgeId> = BTreeSet::new();
+    for &f in a_faces.iter().chain(b_faces) {
+        for id in face_boundary_edges(ctx, f) {
+            in_use.insert(id);
+            if let Some(key) = ends(ctx, id) {
+                operand.entry(key).or_insert(id);
+            }
+        }
+    }
+    let mut out: Vec<CutSeg> = Vec::with_capacity(cuts.len());
+    for cut in cuts.drain(..) {
+        let twin = (!in_use.contains(&cut.edge))
+            .then(|| ends(ctx, cut.edge).and_then(|key| operand.get(&key).copied()))
+            .flatten();
+        let Some(edge) = twin else {
+            out.push(cut);
+            continue;
+        };
+        let mut face_pcurves = Vec::new();
+        for (f, _) in cut.face_pcurves {
+            if !face_has_edge(ctx, f, edge) {
+                face_pcurves.push((f, pcurve_for_edge_on_face(ctx, edge, f)?));
+            }
+        }
+        if !face_pcurves.is_empty() {
+            out.push(CutSeg { edge, face_pcurves });
+        }
+    }
+    *cuts = out;
+    Ok(())
 }
 
 /// A cut that runs along an operand's edge is that edge. If the edge has been split since (the
@@ -12292,5 +12390,84 @@ mod tests {
             let volume = component_volume(&ctx, &faces);
             assert!((volume - 24.0 - above).abs() < 1e-9, "{volume}");
         }
+    }
+
+    /// The volume of the union, in order, of the hulls of point sets.
+    fn hulls_united(parts: &[Vec<[f64; 3]>]) -> f64 {
+        let mut ctx = Context::new(Tolerance::default());
+        let mut set: Option<SolidSetId> = None;
+        for part in parts {
+            let points: Vec<Point3> = part.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect();
+            let next = crate::hull::build_convex_hull(&mut ctx, &points, Mat4::identity()).unwrap();
+            ctx.rebuild_indices();
+            set = Some(match set {
+                None => next,
+                Some(prev) => {
+                    let united;
+                    (ctx, united) = boolean(ctx, prev, next, BoolOp::Union).unwrap();
+                    united
+                }
+            });
+            ctx.rebuild_indices();
+        }
+        let mesh = mesh_solid_set(&ctx, set.unwrap(), &MeshParams::default()).unwrap();
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        mesh.volume()
+    }
+
+    fn block(size: [f64; 3], at: [f64; 3]) -> Vec<[f64; 3]> {
+        (0..8)
+            .map(|c| std::array::from_fn(|k| at[k] + if c >> k & 1 == 1 { size[k] } else { 0.0 }))
+            .collect()
+    }
+
+    #[test]
+    fn a_cut_along_an_operands_edge_is_that_edge() {
+        // The wedge's lower edge rests on the floor, in line with the wall's front, and ends
+        // outside the wall.
+        let wedge = [4.5, 6.0]
+            .into_iter()
+            .flat_map(|x| [[x, 1.0, 1.5], [x, 2.0, 2.5], [x, 3.0, 1.0]])
+            .collect();
+        let floor = block([6.0, 4.0, 1.0], [0.0; 3]);
+        let wall = block([5.0, 2.0, 4.0], [0.5, 3.0, -0.5]);
+        assert!((hulls_united(&[wedge, floor, wall]) - 60.875).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_cut_between_split_edges_is_found() {
+        // The hull leaves through the box's lower edge: 0.002 of its section with the box's
+        // bottom is inside the box, between two edges that were already split there.
+        let hull = vec![
+            [1.528152327566409, 0.5792731320899618, 0.8302201479523772],
+            [2.9945645482288796, -0.8437132054035792, 2.0393432839481083],
+            [4.772020576997605, 3.58035774715687, -0.026949131051936748],
+            [5.2515978480142875, 0.8435075520197364, 2.2329361940711747],
+        ];
+        let box_ = block(
+            [8.13051889578265, 3.486972833873049, 0.7826605522217968],
+            [0.0; 3],
+        );
+        let volume = hulls_united(&[hull, box_]);
+        assert!((volume - 22.918790092560144).abs() < 1e-9, "{volume}");
+    }
+
+    #[test]
+    fn a_short_cut_along_a_faces_edge_is_found() {
+        // The wedge's edge at the floor's top runs out of the hull after 0.0075.
+        let wedge = [1.5, 2.5]
+            .into_iter()
+            .flat_map(|x| [[x, -0.5, 2.5], [x, 0.5, 0.0], [x, 2.0, 1.0]])
+            .collect();
+        let hull = vec![
+            [-1.0, 2.5, 2.5],
+            [-1.0, 5.0, -0.5],
+            [5.0, 1.0, -0.5],
+            [6.5, 1.5, 1.5],
+            [7.0, -1.0, 0.0],
+            [7.0, 4.5, 3.5],
+        ];
+        let volume = hulls_united(&[wedge, hull, block([6.0, 4.0, 1.0], [0.0; 3])]);
+        assert!((volume - 53.59214823128612).abs() < 1e-9, "{volume}");
     }
 }

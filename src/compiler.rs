@@ -182,6 +182,7 @@ fn build_extrusion_impl(
     if !(height > 0.0) {
         return invalid("extrusion height must be positive");
     }
+    path.validate_apart()?;
     let outer_index = path.single_outer()?;
     let nesting = path.validate_winding()?;
     let prov = Provenance {

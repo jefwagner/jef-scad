@@ -323,8 +323,37 @@ impl Arrangement {
             return None;
         }
         let left = Point2::new(-d.v / len, d.u / len);
-        let delta = (0.25 * len).min(1e-3 * ref_scale).max(1e-9 * ref_scale);
-        Some((a + b) * 0.5 + left * delta)
+        let mid = (a + b) * 0.5;
+        // Never past the nearest other edge: two outlines can run closer to each other than
+        // any fixed step, and the point must be in the strip between them.
+        let delta = (0.25 * len)
+            .min(1e-3 * ref_scale)
+            .min(0.5 * self.clearance(h, mid, left))
+            .max(1e-9 * ref_scale);
+        Some(mid + left * delta)
+    }
+
+    /// How far a ray from half-edge `h`'s midpoint runs before it meets another edge.
+    fn clearance(&self, h: usize, mid: Point2, dir: Point2) -> f64 {
+        let own = h.min(self.halves[h].twin);
+        let mut nearest = f64::INFINITY;
+        for (i, other) in self.halves.iter().enumerate() {
+            if i > other.twin || i == own {
+                continue;
+            }
+            let c = self.verts[other.from].p;
+            let e = self.verts[other.to].p - c;
+            let denom = cross(dir, e);
+            if denom.abs() <= 1e-14 * e.length() {
+                continue;
+            }
+            let along = cross(c - mid, e) / denom;
+            let on = cross(c - mid, dir) / denom;
+            if along > 0.0 && (-1e-9..=1.0 + 1e-9).contains(&on) {
+                nearest = nearest.min(along);
+            }
+        }
+        nearest
     }
 
     /// Chain boundary half-edges into loop point lists. At a shared vertex the
@@ -499,5 +528,31 @@ mod tests {
         let u = combine(&a, &b, RegionOp::Union, &tol).unwrap().loops;
         assert!(approx(area(&u), 2.0), "union area {}", area(&u));
         assert_eq!(u.len(), 1, "abutting union is one loop: {u:?}");
+    }
+
+    #[test]
+    fn outlines_closer_than_the_probe_step_keep_their_strip() {
+        let rect = |u0: f64, v0: f64, u1: f64, v1: f64| {
+            vec![
+                Point2::new(u0, v0),
+                Point2::new(u1, v0),
+                Point2::new(u1, v1),
+                Point2::new(u0, v1),
+            ]
+        };
+        // a plate with a hole that ends just short of the second plate's border
+        for gap in [1e-2, 1e-3, 1e-5, 1e-7] {
+            let a = vec![rect(0.0, 0.0, 6.0, 4.0), rect(2.0, 1.0, 3.0, 3.0 - gap)];
+            let b = vec![rect(0.0, 3.0, 6.0, 4.0)];
+            let hole = 2.0 - gap;
+            for (op, want) in [
+                (RegionOp::Union, 24.0 - hole),
+                (RegionOp::Intersection, 6.0),
+                (RegionOp::Difference, 18.0 - hole),
+            ] {
+                let got = combine(&a, &b, op, &Tolerance::default()).unwrap();
+                assert!((area(&got.loops) - want).abs() < 1e-9, "{gap} {op:?}");
+            }
+        }
     }
 }

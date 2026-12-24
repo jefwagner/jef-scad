@@ -5,7 +5,9 @@ use std::path::Path;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 use crate::error::{JefScadError, Result, invalid};
-use crate::path::PathData;
+use crate::geom::Curve2;
+use crate::linalg::Point2;
+use crate::path::{Contour, PathData};
 
 fn read_font(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path)
@@ -94,7 +96,48 @@ fn outline_glyph(face: &Face<'_>, gid: GlyphId, scale: f64) -> Result<PathData> 
     if let Some(e) = sink.error {
         return Err(e);
     }
-    sink.data.finish()
+    // Some fonts keep an anchor for accents as a contour of one point ("u" in DejaVu Sans). It
+    // draws nothing, so it is no part of the outline.
+    let mut data = sink.data;
+    data.contours.retain(|c| !c.closed || !draws_nothing(c));
+    data.finish()
+}
+
+/// Whether a contour of a font encloses nothing because it is a point, lies on one straight line,
+/// or runs back along itself. A figure eight, whose two halves cancel, does enclose something.
+fn draws_nothing(contour: &Contour) -> bool {
+    // its control polygon, on-curve and off-curve points alike
+    let mut points: Vec<Point2> = Vec::new();
+    for segment in &contour.segments {
+        match segment {
+            Curve2::Line(l) => points.push(l.p0),
+            Curve2::Quad(q) => points.extend([q.p0, q.p1]),
+            Curve2::Cubic(c) => points.extend([c.p0, c.p1, c.p2]),
+            _ => return false,
+        }
+    }
+    let Some(&first) = points.first() else {
+        return true;
+    };
+    // Font coordinates are integers over the em, here at most 16384 to 1: anything smaller than
+    // this is rounding.
+    const SAME: f64 = 1e-9;
+    let far = points
+        .iter()
+        .copied()
+        .max_by(|p, q| p.distance(first).total_cmp(&q.distance(first)))
+        .unwrap_or(first);
+    let along = far - first;
+    if points
+        .iter()
+        .all(|&p| along.cross(p - first).abs() <= SAME * along.length())
+    {
+        return true;
+    }
+    let n = points.len();
+    (0..n).any(|turn| {
+        (1..n).all(|k| points[(turn + k) % n].distance(points[(turn + n - k) % n]) <= SAME)
+    })
 }
 
 struct PathSink {
@@ -211,6 +254,38 @@ mod tests {
         assert!(((hi.u - lo.u).max(hi.v - lo.v) - 20.0 * 0.7).abs() < 1e-9);
         assert!((0.5 * (lo.u + hi.u)).abs() < 1e-9);
         assert!((0.5 * (lo.v + hi.v)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_contours_that_draw_nothing_are_dropped() {
+        // "u" has an anchor of one point beside its outline
+        assert_eq!(glyph_path(&font(), 'u').unwrap().contours.len(), 1);
+        let contour = |points: &[(f64, f64)]| {
+            let mut p = PathData::new()
+                .start_contour(points[0].0, points[0].1)
+                .unwrap();
+            for &(u, v) in &points[1..] {
+                p = p.line_to(u, v).unwrap();
+            }
+            p.close().unwrap().contours.remove(0)
+        };
+        assert!(draws_nothing(&contour(&[(0.3, 0.5)])));
+        assert!(draws_nothing(&contour(&[
+            (0.0, 0.0),
+            (1.0, 0.5),
+            (0.4, 0.2)
+        ])));
+        // there and back along a bent line
+        let bent = [(0.0, 0.0), (0.5, 0.1), (0.7, 0.6), (0.5, 0.1)];
+        assert!(draws_nothing(&contour(&bent)));
+        assert!(!draws_nothing(&contour(&[
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (0.5, 0.001)
+        ])));
+        // a figure eight: no net area, but not nothing
+        let eight = [(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)];
+        assert!(!draws_nothing(&contour(&eight)));
     }
 
     #[test]
