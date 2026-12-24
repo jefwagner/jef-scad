@@ -44,7 +44,7 @@ viewer = [
 
 [project.urls]
 Homepage = "https://github.com/jefwagner/jef-scad"
-Documentation = "https://github.com/jefwagner/jef-scad/blob/main/spec/index.md"
+Documentation = "https://jefwagner.github.io/jef-scad/"
 Repository = "https://github.com/jefwagner/jef-scad"
 Issues = "https://github.com/jefwagner/jef-scad/issues"
 Changelog = "https://github.com/jefwagner/jef-scad/blob/main/changelog.md"

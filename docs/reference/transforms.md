@@ -1,6 +1,8 @@
 # Transforms and color
 
 Each of these returns a new `Node` and leaves the old one as it was.
+The guide is
+[Transforms and color](../guides/transforms.md).
 
 ## Move, turn and scale
 

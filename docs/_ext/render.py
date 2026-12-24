@@ -19,7 +19,7 @@ SAMPLES = 2  # per pixel, each way
 MARGIN = 0.04
 PART = (0.36, 0.58, 0.82)
 LINE = (0.07, 0.10, 0.16)
-CURVES = 0.08  # radians between the facets of a `Node`'s curved faces
+CURVES = 0.12  # radians between the facets of a `Node`'s curved faces
 
 
 def _axes(yaw: float, pitch: float) -> np.ndarray:
@@ -168,10 +168,14 @@ def _draw_path(path: Any) -> bytes:
     """A profile, filled, from above: a thin extrusion of each of its parts."""
     import jef_scad as js
 
+    if all(c["signed_area"] > 0 for c in path.contours()):
+        # `dice.face_preview`: text on a face's outline. Cut the text out.
+        for k in range(1, len(path.contours())):
+            path = path.reverse(k)
     (x0, y0), (x1, y1) = path.bounds()
     height = 1e-3 * max(x1 - x0, y1 - y0)
-    solid = js.union(*(js.extrude(part, height) for part in path.components()))
-    return _draw_mesh(solid.mesh(angular_deflection=CURVES), (-90.0, 90.0), False)
+    solids = [js.extrude(part, height) for part in path.components()]
+    return _draw_mesh(js.union(*solids).mesh(angular_deflection=CURVES), (-90.0, 90.0), False)
 
 
 def draw(shown: Any, target: Path, view: str = "", edges: str = "") -> None:

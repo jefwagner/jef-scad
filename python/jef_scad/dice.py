@@ -802,8 +802,9 @@ def print_mesh(
     and a slicer follows every short edge of a sliver. This refines the mesh
     in place with ``Mesh.refine(split_brep_edges=True)``: Delaunay refinement
     that may split b-rep edges (on both of their faces at once, so the mesh
-    stays watertight) until no triangle has an angle below ``min_angle``
-    (radians), apart from triangles in an input corner sharper than that.
+    stays watertight) until no triangle on a flat face has an angle below
+    ``min_angle`` (radians), apart from triangles in an input corner sharper than
+    that. The long triangles of a round wall or a ball may stay thinner.
     Returns the refined ``Mesh`` (call ``Mesh.refine`` yourself for the
     refinement's stats).
     """

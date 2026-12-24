@@ -1,6 +1,8 @@
 # Dice
 
 `from jef_scad import dice`. Text and shapes on the flat faces of a part, and meshes for printing.
+The tutorial
+is [A die](../tutorials/die.md), and the guide [Choosing faces](../guides/faces.md).
 
 ## Engrave
 

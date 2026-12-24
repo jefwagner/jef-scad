@@ -2,6 +2,8 @@
 
 `from jef_scad.viewers import MeshViewer, Path2DViewer`. They need the `viewer` extra:
 `pip install "jef-scad[viewer]"`.
+The guide is
+[Looking at parts](../guides/viewing.md).
 
 ```{eval-rst}
 .. autoapiclass:: jef_scad.viewers.MeshViewer

@@ -1,6 +1,8 @@
 # Booleans
 
 Combining solids, and picking one from a result that has several.
+The guide is
+[Booleans](../guides/booleans.md).
 
 ## Combine
 

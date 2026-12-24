@@ -1,6 +1,8 @@
 # Output
 
 STEP files from a `Node`; meshes, and STL and OBJ files, from a `Node` or a `Mesh`.
+The guides are
+[Files](../guides/files.md) and [Mesh quality](../guides/mesh-quality.md).
 
 ## Write a file
 
