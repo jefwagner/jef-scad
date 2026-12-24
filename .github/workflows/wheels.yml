@@ -51,7 +51,7 @@ jobs:
           args: --release --out dist
       - name: The wheel is abi3
         shell: bash
-        run: ls dist && test -f dist/jefscad-*-cp312-abi3-*.whl
+        run: ls dist && test -f dist/jef-scad-*-cp312-abi3-*.whl
       - name: Smoke test, Python 3.12
         shell: bash
         run: python scripts/smoke_wheel.py dist/*.whl
@@ -118,7 +118,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
       - &sync
-        name: Build and install jefscad with the dev group
+        name: Build and install jef-scad with the dev group
         run: uv sync --frozen
       # The OCP tests skip when it can't be imported, which would hide a missing package.
       - &import-ocp
