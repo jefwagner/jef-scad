@@ -2042,10 +2042,12 @@ fn font_glyph(
         .chars()
         .next()
         .ok_or_else(|| PyValueError::new_err("character must not be empty"))?;
-    let mut data = glyph_path(&font_path, ch).map_err(to_pyerr)?;
-    if let Some(size) = target_size {
-        data = data.prepare_glyph(size, margin).map_err(to_pyerr)?;
+    let data = glyph_path(&font_path, ch).map_err(to_pyerr)?;
+    let data = match target_size {
+        Some(size) => data.prepare_glyph(size, margin),
+        None => data.normalized_by_nesting(),
     }
+    .map_err(to_pyerr)?;
     Ok(PyPath2D::from_data(data))
 }
 
