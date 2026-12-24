@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 PI = math.pi
 TAU = 2 * PI
@@ -622,7 +622,7 @@ def _token_profile():
 
 @pytest.mark.parametrize("s", SCALES)
 def test_rounded_token_with_a_label_engraved_on_its_flat_face(s):
-    from jefscad import dice
+    from jef_scad import dice
 
     token = js.revolve(_token_profile()).scale(s)
     expected = PI * 400 * 6 - 2 * _fillet_removed(18, 2)

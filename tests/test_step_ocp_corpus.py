@@ -1,14 +1,14 @@
 """The STEP corpus of ``test_step_export.py`` read back by OCP, the OpenCascade kernel.
 
-Every corpus part, at the three scales of that file, is exported by jefscad and read by
+Every corpus part, at the three scales of that file, is exported by jef-scad and read by
 OCP's ``STEPControl_Reader``. The shape must be valid (``BRepCheck_Analyzer``), hold the
 part's number of solids, and have OCP's volume within 1e-6 relative of an oracle.
 
-Oracles (decision 6 of the 2026-12-15 goal; never jefscad's ``volume()``, which measures a
+Oracles (decision 6 of the 2026-12-15 goal; never jef-scad's ``volume()``, which measures a
 mesh): every part's volume is a closed form written out in ``ORACLES``. The parts with
 glyphs or Bezier outlines are a closed form too: an extrusion's volume is its height times
 its outline's area, and the area comes from Green's theorem over the outline's own segments
-(lines, arcs and Bezier curves, integrated exactly here, not by jefscad's ``Path2D.area``).
+(lines, arcs and Bezier curves, integrated exactly here, not by jef-scad's ``Path2D.area``).
 An engraving removes depth times the label's area from the box, since the label is placed
 by a rigid frame.
 """
@@ -27,7 +27,7 @@ from OCP.STEPControl import STEPControl_Reader  # noqa: E402
 from OCP.TopAbs import TopAbs_SOLID  # noqa: E402
 from OCP.TopExp import TopExp_Explorer  # noqa: E402
 
-import jefscad as js  # noqa: E402
+import jef_scad as js  # noqa: E402
 from oracles import outline_area  # noqa: E402
 from test_step_export import CORPUS, FONT, stadium  # noqa: E402
 

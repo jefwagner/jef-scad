@@ -5,7 +5,7 @@
 //! The representation is a tagged component vector so new spaces can be added
 //! without changing the b-rep, mesh, or viewer interfaces.
 
-use crate::error::{JefscadError, Result, invalid};
+use crate::error::{JefScadError, Result, invalid};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ColorSpace {
@@ -37,13 +37,13 @@ impl Color {
     pub fn from_hex(hex: &str) -> Result<Self> {
         let digits = hex
             .strip_prefix('#')
-            .ok_or_else(|| JefscadError::InvalidInput("color hex must start with '#'".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("color hex must start with '#'".into()))?;
         if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
             return invalid("color hex must be #RRGGBB");
         }
         let parse = |range: std::ops::Range<usize>| {
             u8::from_str_radix(&digits[range], 16)
-                .map_err(|_| JefscadError::InvalidInput("color hex must be #RRGGBB".into()))
+                .map_err(|_| JefScadError::InvalidInput("color hex must be #RRGGBB".into()))
         };
         Ok(Self::from_srgb8(parse(0..2)?, parse(2..4)?, parse(4..6)?))
     }

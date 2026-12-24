@@ -1000,7 +1000,7 @@ by a thin block” acceptance case.
 
 ```rust
 pub fn classify(point: Point3, model: &Context, solid: SolidId,
-                tol: &Tolerance) -> Result<Containment, JefscadError>;
+                tol: &Tolerance) -> Result<Containment, JefScadError>;
 pub fn contains(point: Point3, model: &Context, solid: SolidId,
                 tol: &Tolerance) -> bool;
 ```

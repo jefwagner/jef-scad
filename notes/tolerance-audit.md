@@ -36,7 +36,7 @@ pins it (fails with the bug at 2 of 4 scales).
 | `boolean.rs` `bbox_contains` margin `1e-9` | absolute | `1e-9 * diagonal` | |
 | `boolean.rs` `face_loops_uv` point dedup `1e-9` | absolute | `1e-9 * face diagonal` | |
 | `mesh.rs` triangle "zero area" `cross <= 1e-14` | absolute | `<= 1e-18 * longest_edge^2` | see note below |
-| `python/jefscad/dice.py` `_MIN_TOOL_OVERCUT = 1e-3` | absolute overcut | `1e-3 * depth` | 100% of a 1e-3-sized die, 0.001% of a 1e3 one; at 1e3 it caused a pcurve-consistency error exactly equal to the overcut |
+| `python/jef_scad/dice.py` `_MIN_TOOL_OVERCUT = 1e-3` | absolute overcut | `1e-3 * depth` | 100% of a 1e-3-sized die, 0.001% of a 1e3 one; at 1e3 it caused a pcurve-consistency error exactly equal to the overcut |
 
 Note on the `mesh.rs` check: a relative `1e-14` was tried first and failed
 existing tests (`test_engrave_one_face_volume`, 1e4 labels). The old absolute

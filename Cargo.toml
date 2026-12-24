@@ -1,12 +1,12 @@
 [package]
-name = "jefscad"
+name = "jef_scad"
 version = "0.1.0"
 edition = "2024"
 description = "Analytic b-rep CSG kernel with a Python authoring API"
 license = "MIT"
 
 [lib]
-name = "_jefscad"
+name = "_jef_scad"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

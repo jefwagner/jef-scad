@@ -1,6 +1,6 @@
-# jefscad — normative specification
+# jef-scad — normative specification
 
-This directory is the **sole source of truth** for the jefscad implementation
+This directory is the **sole source of truth** for the jef-scad implementation
 (the from-scratch rewrite formerly called jefscad2; the hand-written v1 is at
 the tag `archive/v1`).
 
@@ -48,7 +48,7 @@ The design is deliberately **STEP-mappable** (surface taxonomy in
 
 ```
 /workspace
-├── Cargo.toml                  # root package; [lib] name = "_jefscad"
+├── Cargo.toml                  # root package; [lib] name = "_jef_scad"
 ├── pyproject.toml              # tracked; maturin build config + pytest config
 ├── uv.lock                     # tracked
 ├── src/
@@ -74,10 +74,10 @@ The design is deliberately **STEP-mappable** (surface taxonomy in
 │   ├── curvefit.rs             # B-spline fit of numeric curves, for STEP only
 │   ├── font.rs                 # ttf-parser outline -> Path2D
 │   └── py.rs                   # PyO3 bindings
-├── python/jefscad/
-│   ├── __init__.py             # re-exports from ._jefscad + viewers
+├── python/jef_scad/
+│   ├── __init__.py             # re-exports from ._jef_scad + viewers
 │   ├── viewers.py              # Tier 1.5 anywidgets
-│   └── _jefscad/__init__.pyi   # generated stubs
+│   └── _jef_scad.pyi           # hand-written stub
 ├── tests/                      # Python acceptance tests (tier b)
 │   └── data/DejaVuSans.ttf
 ├── examples/dice.py

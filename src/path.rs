@@ -3,7 +3,7 @@
 //! `PathData` is immutable; every builder method clones and returns a new value.
 //! The authoring arena in `py.rs` stores these snapshots behind `PathId` handles.
 
-use crate::error::{JefscadError, Result, invalid, unsupported};
+use crate::error::{JefScadError, Result, invalid, unsupported};
 use crate::geom::Curve2;
 use crate::linalg::Point2;
 use crate::tolerance::Tolerance;
@@ -69,7 +69,7 @@ impl PathData {
         if let Some(last) = self.contours.last()
             && !last.closed
         {
-            return Err(JefscadError::InvalidInput(
+            return Err(JefScadError::InvalidInput(
                 "previous contour is not closed".into(),
             ));
         }
@@ -86,9 +86,9 @@ impl PathData {
         let contour = next
             .contours
             .last_mut()
-            .ok_or_else(|| JefscadError::InvalidInput("no open contour".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("no open contour".into()))?;
         if contour.closed {
-            return Err(JefscadError::InvalidInput("no open contour".into()));
+            return Err(JefScadError::InvalidInput("no open contour".into()));
         }
         let out = f(contour)?;
         Ok((next, out))
@@ -329,7 +329,7 @@ impl PathData {
         let contour = self
             .contours
             .get(index)
-            .ok_or_else(|| JefscadError::InvalidInput(format!("no contour {index}")))?;
+            .ok_or_else(|| JefScadError::InvalidInput(format!("no contour {index}")))?;
         let mut rev = Contour::new(contour.current_point());
         for seg in contour.segments.iter().rev() {
             rev.append(reverse_curve(seg));
@@ -427,7 +427,7 @@ impl PathData {
                 .segments
                 .first()
                 .map(|s| s.eval(s.domain().0))
-                .ok_or_else(|| JefscadError::InvalidInput("contour has no segments".into()))?;
+                .ok_or_else(|| JefScadError::InvalidInput("contour has no segments".into()))?;
             let owner = groups
                 .iter()
                 .enumerate()
@@ -584,13 +584,13 @@ fn representative_point(c: &Contour, diag: f64, tol: &Tolerance) -> Result<Point
     let seg = c
         .segments
         .first()
-        .ok_or_else(|| JefscadError::InvalidInput("contour has no segments".into()))?;
+        .ok_or_else(|| JefScadError::InvalidInput("contour has no segments".into()))?;
     let (t0, _) = seg.domain();
     let p = seg.eval(t0);
     let d = seg.dt(t0);
     let n = d
         .normalize()
-        .ok_or_else(|| JefscadError::InvalidInput("degenerate contour segment".into()))?;
+        .ok_or_else(|| JefScadError::InvalidInput("degenerate contour segment".into()))?;
     let area = c.signed_area();
     // Left normal for CCW contours, right normal for CW.
     let inward = if area >= 0.0 { n.perp() } else { -n.perp() };

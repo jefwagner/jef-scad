@@ -13,8 +13,8 @@ import warnings
 
 import pytest
 
-import jefscad as js
-from jefscad import dice
+import jef_scad as js
+from jef_scad import dice
 
 FONT = "tests/data/DejaVuSans.ttf"
 PHI = (1 + 5**0.5) / 2

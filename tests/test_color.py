@@ -3,7 +3,7 @@
 import msgpack
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 RED = js.Color.from_hex("#ff0000")
@@ -165,7 +165,7 @@ def test_mesh_face_colors_and_refinement_preserve_color():
 
 
 def test_viewer_payload_colors():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     colored = js.cuboid(2, 2, 2).color(RED).mesh()
     payload = msgpack.unpackb(MeshViewer(colored)._mesh_msgpack, raw=False)

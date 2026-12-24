@@ -15,7 +15,7 @@ use crate::compiler::{
     build_cone_exact, build_cuboid, build_cylinder_exact, build_extrusion, build_pyramid,
     build_sphere_exact,
 };
-use crate::error::{JefscadError, Result};
+use crate::error::{JefScadError, Result};
 use crate::export::{export_obj, export_stl, read_obj, read_stl};
 use crate::font::{glyph_path, text_path};
 use crate::hull::build_convex_hull;
@@ -121,7 +121,7 @@ fn with_path<T>(id: usize, f: impl FnOnce(&PathData) -> Result<T>) -> Result<T> 
     let path = a
         .paths
         .get(id)
-        .ok_or_else(|| JefscadError::InvalidInput("unknown Path2D handle".into()))?;
+        .ok_or_else(|| JefScadError::InvalidInput("unknown Path2D handle".into()))?;
     f(path)
 }
 
@@ -569,9 +569,9 @@ fn fmt_node_tree(arena: &AuthoringArena, id: usize) -> String {
 
 /// Builder-state errors are `RuntimeError` per `python-api.md`; validation
 /// errors (`arc start mismatch`, `zero area`) remain `ValueError`.
-fn to_pyerr_path(e: JefscadError) -> PyErr {
+fn to_pyerr_path(e: JefScadError) -> PyErr {
     match &e {
-        JefscadError::InvalidInput(m)
+        JefScadError::InvalidInput(m)
             if m.contains("previous contour is not closed")
                 || m.contains("no open contour")
                 || m.contains("path has open contours")
@@ -583,10 +583,10 @@ fn to_pyerr_path(e: JefscadError) -> PyErr {
     }
 }
 
-fn to_pyerr(e: JefscadError) -> PyErr {
+fn to_pyerr(e: JefScadError) -> PyErr {
     match e {
-        JefscadError::InvalidInput(m) | JefscadError::Unsupported(m) => PyValueError::new_err(m),
-        JefscadError::Degenerate(m) | JefscadError::Topology(m) | JefscadError::Io(m) => {
+        JefScadError::InvalidInput(m) | JefScadError::Unsupported(m) => PyValueError::new_err(m),
+        JefScadError::Degenerate(m) | JefScadError::Topology(m) | JefScadError::Io(m) => {
             PyRuntimeError::new_err(m)
         }
     }
@@ -845,7 +845,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
         a.nodes
             .get(id)
             .cloned()
-            .ok_or_else(|| JefscadError::InvalidInput("unknown Node handle".into()))?
+            .ok_or_else(|| JefScadError::InvalidInput("unknown Node handle".into()))?
     };
     let NodeEntry { data: node, color } = entry;
     if matches!(node, NodeData::Primitive(_)) && crate::geom::AffineInfo::of(&xform).reflects() {
@@ -874,7 +874,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
                         a.paths
                             .get(path)
                             .cloned()
-                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                            .ok_or_else(|| JefScadError::InvalidInput("unknown path".into()))?
                     };
                     build_extrusion(&mut ctx, &operand_path(data, operand), height, xform)?
                 }
@@ -884,7 +884,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
                         a.paths
                             .get(path)
                             .cloned()
-                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                            .ok_or_else(|| JefScadError::InvalidInput("unknown path".into()))?
                     };
                     build_pyramid(&mut ctx, &operand_path(data, operand), height, xform)?
                 }
@@ -894,7 +894,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
                         a.paths
                             .get(path)
                             .cloned()
-                            .ok_or_else(|| JefscadError::InvalidInput("unknown path".into()))?
+                            .ok_or_else(|| JefScadError::InvalidInput("unknown path".into()))?
                     };
                     crate::revolve::build_revolve(
                         &mut ctx,
@@ -979,7 +979,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
                         }
                     }
                     if hits.len() > 1 {
-                        return Err(JefscadError::Topology(
+                        return Err(JefScadError::Topology(
                             "point lies in multiple solids".into(),
                         ));
                     }
@@ -995,7 +995,7 @@ fn compile_node_uncached(id: usize, xform: Mat4, operand: bool) -> Result<Compil
         }
         NodeData::Transform { child, op } => {
             let inner = op.to_matrix().ok_or_else(|| {
-                JefscadError::InvalidInput("rotation axis must be non-zero".into())
+                JefScadError::InvalidInput("rotation axis must be non-zero".into())
             })?;
             compile_node(child, xform * inner, operand).map(|shared| (*shared).clone())
         }
@@ -1043,7 +1043,7 @@ fn compile(id: usize) -> Result<Arc<CompiledNode>> {
 // Color
 // ---------------------------------------------------------------------------
 
-#[pyclass(name = "Color", module = "jefscad._jefscad")]
+#[pyclass(name = "Color", module = "jef_scad._jef_scad")]
 #[derive(Clone)]
 pub struct PyColor {
     color: Color,
@@ -1114,7 +1114,7 @@ impl PyColor {
 // Path2D
 // ---------------------------------------------------------------------------
 
-#[pyclass(name = "Path2D", module = "jefscad._jefscad")]
+#[pyclass(name = "Path2D", module = "jef_scad._jef_scad")]
 #[derive(Clone, Copy)]
 pub struct PyPath2D {
     id: usize,
@@ -1344,7 +1344,7 @@ impl PyPath2D {
 // Node
 // ---------------------------------------------------------------------------
 
-#[pyclass(name = "Node", module = "jefscad._jefscad")]
+#[pyclass(name = "Node", module = "jef_scad._jef_scad")]
 #[derive(Clone, Copy)]
 pub struct PyNode {
     id: usize,
@@ -1605,7 +1605,7 @@ impl PyNode {
 // Mesh
 // ---------------------------------------------------------------------------
 
-#[pyclass(name = "Mesh", module = "jefscad._jefscad")]
+#[pyclass(name = "Mesh", module = "jef_scad._jef_scad")]
 pub struct PyMesh {
     mesh: Mesh,
     /// Present for meshes produced from a `Node`; required for surface-aware
@@ -2079,9 +2079,9 @@ fn read_obj_py(path: String) -> PyResult<PyMesh> {
     })
 }
 
-/// The `jefscad._jefscad` extension module.
+/// The `jef_scad._jef_scad` extension module.
 #[pymodule]
-fn _jefscad(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _jef_scad(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", crate::VERSION)?;
     m.add_class::<PyColor>()?;
     m.add_class::<PyPath2D>()?;

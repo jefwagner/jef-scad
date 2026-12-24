@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 PI = math.pi
 FONT = "tests/data/DejaVuSans.ttf"
@@ -235,7 +235,7 @@ def test_stretched_plate_with_rounded_ends_and_an_oval_hole(s):
 def test_flattened_boss_on_a_block_and_a_label_on_its_side(s):
     """A cylinder flattened to an oval standing on a block; a label engraved in the
     block's side face."""
-    from jefscad import dice
+    from jef_scad import dice
 
     block = js.cuboid(4.0 * s, 4.0 * s, 1.0 * s).translate(-2.0 * s, -2.0 * s, 0.0)
     boss = js.cylinder(0.8, 1.0).scale(1.0 * s, 0.5 * s, 0.6 * s).translate(0.0, 0.0, 0.7 * s)

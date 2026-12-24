@@ -14,7 +14,7 @@ try:
     import traitlets
 except ImportError as error:
     raise ImportError(
-        'jefscad.viewers needs the "viewer" extra: pip install "jefscad[viewer]"'
+        'jef_scad.viewers needs the "viewer" extra: pip install "jef-scad[viewer]"'
     ) from error
 
 try:
@@ -22,7 +22,7 @@ try:
 except ImportError:  # pragma: no cover - fallback path is tested explicitly
     msgpack = None
 
-import jefscad as js
+import jef_scad as js
 
 _PATH_JS = r"""
 function esc(x){return x.toFixed(4)}
@@ -428,7 +428,7 @@ function compileShader(gl, type, source){
   gl.shaderSource(sh, source);
   gl.compileShader(sh);
   if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
-    console.error("jefscad viewer shader:", gl.getShaderInfoLog(sh));
+    console.error("jef-scad viewer shader:", gl.getShaderInfoLog(sh));
     gl.deleteShader(sh);
     return null;
   }
@@ -445,7 +445,7 @@ function makeProgram(gl, vsSource, fsSource){
   gl.linkProgram(program);
   gl.deleteShader(vs); gl.deleteShader(fs);
   if(!gl.getProgramParameter(program, gl.LINK_STATUS)){
-    console.error("jefscad viewer program:", gl.getProgramInfoLog(program));
+    console.error("jef-scad viewer program:", gl.getProgramInfoLog(program));
     gl.deleteProgram(program);
     return null;
   }

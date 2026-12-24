@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def cube_points(size=1.0, offset=(0.0, 0.0, 0.0)):

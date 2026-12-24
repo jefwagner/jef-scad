@@ -10,8 +10,8 @@ def _():
 
     import marimo as mo
 
-    import jefscad as js
-    from jefscad.viewers import DEFAULT_CAMERA, MeshViewer
+    import jef_scad as js
+    from jef_scad.viewers import DEFAULT_CAMERA, MeshViewer
 
     return DEFAULT_CAMERA, MeshViewer, js, math, mo
 

@@ -6,8 +6,8 @@ whether a compiled node was served from the cache.
 
 import numpy as np
 
-import jefscad as js
-from jefscad import dice
+import jef_scad as js
+from jef_scad import dice
 
 FONT = "tests/data/DejaVuSans.ttf"
 

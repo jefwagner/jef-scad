@@ -1,6 +1,6 @@
-"""jefscad's compiled kernel: CSG nodes, 2D paths, meshes and colors.
+"""jef-scad's compiled kernel: CSG nodes, 2D paths, meshes and colors.
 
-Import these names from `jefscad`, which re-exports them. All angles are radians,
+Import these names from `jef_scad`, which re-exports them. All angles are radians,
 lengths are model units, and points are `(x, y, z)` tuples. Errors are `ValueError`
 (invalid or unsupported input) and `RuntimeError` (a degenerate case, topology, I/O).
 
@@ -214,7 +214,7 @@ class Path2D:
         """A read-only description of each contour: segment types, closed, signed area."""
 
     def to_payload(self) -> dict[str, Any]:
-        """The geometric payload for `jefscad.viewers.Path2DViewer`."""
+        """The geometric payload for `jef_scad.viewers.Path2DViewer`."""
 
 @final
 class Node:
@@ -282,7 +282,7 @@ class Node:
         """Write the exact b-rep as an AP242 STEP file, not a mesh.
 
         `units` labels the numbers and never scales them. `name` is the product name
-        (printable ASCII; default `"jefscad"`).
+        (printable ASCII; default `"jef-scad"`).
         """
 
     def export_stl(self, path: str, binary: bool = True) -> None:
@@ -367,7 +367,7 @@ class Mesh:
         """Write OBJ."""
 
     def to_viewer_payload(self) -> dict[str, Any]:
-        """The payload for `jefscad.viewers.MeshViewer`."""
+        """The payload for `jef_scad.viewers.MeshViewer`."""
 
 def cuboid(dx: float, dy: float, dz: float) -> Node:
     """A box spanning (0, 0, 0) to (dx, dy, dz)."""
@@ -436,7 +436,7 @@ def font_text(
     """A string's outline, sized like `font_glyph`; a newline starts a new line."""
 
 def read_stl_py(path: str) -> Mesh:
-    """Read a binary or ASCII STL file; exported as `jefscad.read_stl`."""
+    """Read a binary or ASCII STL file; exported as `jef_scad.read_stl`."""
 
 def read_obj_py(path: str) -> Mesh:
-    """Read an OBJ file as jefscad writes it; exported as `jefscad.read_obj`."""
+    """Read an OBJ file as jef-scad writes it; exported as `jef_scad.read_obj`."""

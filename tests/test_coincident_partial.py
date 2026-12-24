@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_plane_arc_extrusion import stadium_path
 from test_revolve import _partial_tube
 
@@ -300,7 +300,7 @@ def test_stepped_bracket_with_a_flush_slot_and_an_overhanging_boss(s):
 def test_label_engraved_on_a_stepped_body(s):
     """A label engraved into the lower level of a step (the face next to a riser that
     is flush with the body's side)."""
-    from jefscad import dice
+    from jef_scad import dice
 
     _S[0] = s
     try:

@@ -3,7 +3,7 @@
 Each of the four vertices carries a number. On each face, three glyphs sit
 near that face's three vertices, each with its top toward its vertex, so the
 three faces meeting at a vertex show that vertex's number and the number at
-the top is the roll. Layout in ``jefscad.dice`` (``engrave_vertex_labels``),
+the top is the roll. Layout in ``jef_scad.dice`` (``engrave_vertex_labels``),
 not a kernel change.
 """
 
@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-from jefscad import dice
+from jef_scad import dice
 from test_dice_standard_set import FONT, _die
 
 FLOOR = math.pi / 180

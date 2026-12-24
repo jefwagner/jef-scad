@@ -23,7 +23,7 @@ import math
 import pytest
 from scipy.integrate import quad
 
-import jefscad as js
+import jef_scad as js
 
 pytest.importorskip("OCP")
 from ocp_support import is_valid, read_step  # noqa: E402

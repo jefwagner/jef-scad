@@ -3,7 +3,7 @@
 import math
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def test_cylinder_volume():

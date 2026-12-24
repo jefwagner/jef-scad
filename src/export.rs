@@ -4,12 +4,12 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
-use crate::error::{JefscadError, Result, invalid};
+use crate::error::{JefScadError, Result, invalid};
 use crate::linalg::Point3;
 use crate::mesh::{IndexedMesh, Mesh};
 
-fn io_err(e: impl std::fmt::Display) -> JefscadError {
-    JefscadError::Io(e.to_string())
+fn io_err(e: impl std::fmt::Display) -> JefScadError {
+    JefScadError::Io(e.to_string())
 }
 
 fn facet_normal(a: Point3, b: Point3, c: Point3) -> Point3 {
@@ -28,7 +28,7 @@ pub fn export_stl(mesh: &Mesh, path: &Path, binary: bool) -> Result<()> {
 fn write_stl_binary(mesh: &IndexedMesh, path: &Path) -> Result<()> {
     let mut file = File::create(path).map_err(io_err)?;
     let mut header = [0u8; 80];
-    let text = b"jefscad binary STL";
+    let text = b"jef-scad binary STL";
     header[..text.len()].copy_from_slice(text);
     file.write_all(&header).map_err(io_err)?;
     file.write_all(&(mesh.triangles.len() as u32).to_le_bytes())
@@ -51,7 +51,7 @@ fn write_stl_binary(mesh: &IndexedMesh, path: &Path) -> Result<()> {
 
 fn write_stl_ascii(mesh: &IndexedMesh, path: &Path) -> Result<()> {
     let mut file = File::create(path).map_err(io_err)?;
-    writeln!(file, "solid jefscad").map_err(io_err)?;
+    writeln!(file, "solid jef-scad").map_err(io_err)?;
     for t in &mesh.triangles {
         let a = mesh.vertices[t[0] as usize];
         let b = mesh.vertices[t[1] as usize];
@@ -65,7 +65,7 @@ fn write_stl_ascii(mesh: &IndexedMesh, path: &Path) -> Result<()> {
         writeln!(file, "    endloop").map_err(io_err)?;
         writeln!(file, "  endfacet").map_err(io_err)?;
     }
-    writeln!(file, "endsolid jefscad").map_err(io_err)?;
+    writeln!(file, "endsolid jef-scad").map_err(io_err)?;
     Ok(())
 }
 
@@ -235,7 +235,7 @@ mod tests {
     fn stl_binary_round_trip() {
         let mesh = cube();
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("jefscad-test-{}.stl", std::process::id()));
+        let path = dir.join(format!("jef-scad-test-{}.stl", std::process::id()));
         export_stl(&mesh, &path, true).unwrap();
         let re = read_stl(&path).unwrap();
         let _ = std::fs::remove_file(&path);
@@ -247,7 +247,7 @@ mod tests {
     fn stl_ascii_round_trip() {
         let mesh = cube();
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("jefscad-test-ascii-{}.stl", std::process::id()));
+        let path = dir.join(format!("jef-scad-test-ascii-{}.stl", std::process::id()));
         export_stl(&mesh, &path, false).unwrap();
         let re = read_stl(&path).unwrap();
         let _ = std::fs::remove_file(&path);
@@ -259,7 +259,7 @@ mod tests {
     fn obj_round_trip() {
         let mesh = cube();
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("jefscad-test-{}.obj", std::process::id()));
+        let path = dir.join(format!("jef-scad-test-{}.obj", std::process::id()));
         export_obj(&mesh, &path).unwrap();
         let re = read_obj(&path).unwrap();
         let _ = std::fs::remove_file(&path);

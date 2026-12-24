@@ -788,7 +788,7 @@ impl Mesh {
         let c = self.half_edges[h0_prev.0].origin;
         let face0 = self.half_edges[h0.0]
             .face
-            .ok_or_else(|| crate::error::JefscadError::Topology("split edge has no face".into()))?;
+            .ok_or_else(|| crate::error::JefScadError::Topology("split edge has no face".into()))?;
         let uv_c = self.half_edges[h0_prev.0].uv;
         let h1 = self.half_edges[h0.0].twin;
         let (d, face1, uv_d, h1_next, h1_prev) = if let Some(h1) = h1 {

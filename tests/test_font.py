@@ -2,7 +2,7 @@
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 FONT = "tests/data/DejaVuSans.ttf"
 

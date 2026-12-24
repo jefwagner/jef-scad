@@ -4,7 +4,7 @@
 //! are sampled to polylines (32 samples per segment); the caller controls the
 //! sampling resolution. On-boundary is checked first by segment distance.
 
-use crate::error::{JefscadError, Result};
+use crate::error::{JefScadError, Result};
 use crate::geom::{Curve2, point_segment_distance_2d};
 use crate::linalg::Point2;
 use crate::path::PathData;
@@ -132,7 +132,7 @@ pub fn classify_sampled(
             });
         }
     }
-    Err(JefscadError::Degenerate(
+    Err(JefScadError::Degenerate(
         "pip2d: no non-degenerate ray".into(),
     ))
 }

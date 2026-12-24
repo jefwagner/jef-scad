@@ -3,7 +3,7 @@ requires = ["maturin>=1.15,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "jefscad"
+name = "jef-scad"
 version = "0.1.0"
 description = "Exact solid modeling in Python: CSG on a Rust b-rep kernel, with STEP and mesh export"
 readme = "README.md"
@@ -33,7 +33,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
-# The package itself needs nothing; jefscad.viewers needs the viewer extra.
+# The package itself needs nothing; jef_scad.viewers needs the viewer extra.
 dependencies = []
 
 [project.optional-dependencies]
@@ -43,23 +43,23 @@ viewer = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/jefwagner/jefscad"
-Documentation = "https://github.com/jefwagner/jefscad/blob/main/spec/index.md"
-Repository = "https://github.com/jefwagner/jefscad"
-Issues = "https://github.com/jefwagner/jefscad/issues"
-Changelog = "https://github.com/jefwagner/jefscad/blob/main/changelog.md"
+Homepage = "https://github.com/jefwagner/jef-scad"
+Documentation = "https://github.com/jefwagner/jef-scad/blob/main/spec/index.md"
+Repository = "https://github.com/jefwagner/jef-scad"
+Issues = "https://github.com/jefwagner/jef-scad/issues"
+Changelog = "https://github.com/jefwagner/jef-scad/blob/main/changelog.md"
 
 [dependency-groups]
 dev = [
     # The viewer extra, for tests/test_viewers*.py and the example notebooks.
     "anywidget",
     "msgpack>=1.2.3",
-    # OCP reads jefscad's STEP files back in tests (pytest.importorskip("OCP")).
+    # OCP reads jef-scad's STEP files back in tests (pytest.importorskip("OCP")).
     "cadquery-ocp-novtk",
     # The notebooks in examples/ are marimo notebooks.
     "marimo",
     "maturin",
-    # mypy.stubtest checks python/jefscad/_jefscad.pyi against the built module (tests/test_stubs.py).
+    # mypy.stubtest checks python/jef_scad/_jef_scad.pyi against the built module (tests/test_stubs.py).
     "mypy",
     "numpy",
     "pytest",
@@ -69,7 +69,7 @@ dev = [
 
 [tool.maturin]
 python-source = "python"
-module-name = "jefscad._jefscad"
+module-name = "jef_scad._jef_scad"
 features = ["extension-module"]
 # The kernel is numerically heavy: an unoptimised extension makes the test suite
 # about five times slower (steinmetz truncated: 9.4 s -> 1.9 s).

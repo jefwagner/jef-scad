@@ -5,7 +5,7 @@ import math
 import msgpack
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def sphere_mesh():
@@ -55,7 +55,7 @@ def test_surface_aware_refine_and_payload():
     assert m.corner_normals is not None
     assert len(m.corner_normals) == 3 * len(m.triangles)
 
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     w = MeshViewer(m)
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)

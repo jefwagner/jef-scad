@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 from test_plane_arc_extrusion import rounded_rect_path, stadium_path
 
 PI = math.pi
@@ -281,7 +281,7 @@ def test_plate_with_boss_and_a_hole_through_both(s):
 @pytest.mark.parametrize("s", [1.0, 1e-3, 1e3])
 def test_boss_on_a_boss_and_a_label_on_the_top(s):
     """A cube with a cylindrical boss; a label engraved into the boss top."""
-    from jefscad import dice
+    from jef_scad import dice
 
     body = sc(js.cuboid(4.0, 4.0, 2.0).translate(-2.0, -2.0, 0.0), s)
     boss = sc(cyl(1.0, 2.0, 2.8, (0.0, 0.0)), s)

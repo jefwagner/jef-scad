@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 # The box covers the first octant of the sphere: 7/8 of the ball is left.
 EXPECTED = 7 / 8 * 4 / 3 * math.pi

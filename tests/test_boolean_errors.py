@@ -9,7 +9,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def failure(build):
@@ -85,7 +85,7 @@ def test_uv_domain_failure_has_operand_context():
 
 def test_multi_tool_engraving_failure_has_operand_context():
     """A failing many-tool engraving reports the operation and operand extents."""
-    from jefscad import dice
+    from jef_scad import dice
 
     # Currently fails: eight tools cut deeper than the part is thick overlap in the
     # middle (was a 1e-7-scale case before the small-scale thresholds were fixed).

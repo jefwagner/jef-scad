@@ -64,15 +64,15 @@ pub fn build_extrusion(
     let u = xform
         .transform_vector(Point3::new(1.0, 0.0, 0.0))
         .normalize()
-        .ok_or_else(|| crate::error::JefscadError::InvalidInput("degenerate transform".into()))?;
+        .ok_or_else(|| crate::error::JefScadError::InvalidInput("degenerate transform".into()))?;
     let v = xform
         .transform_vector(Point3::new(0.0, 1.0, 0.0))
         .normalize()
-        .ok_or_else(|| crate::error::JefscadError::InvalidInput("degenerate transform".into()))?;
+        .ok_or_else(|| crate::error::JefScadError::InvalidInput("degenerate transform".into()))?;
     let w = xform
         .transform_vector(Point3::new(0.0, 0.0, 1.0))
         .normalize()
-        .ok_or_else(|| crate::error::JefscadError::InvalidInput("degenerate transform".into()))?;
+        .ok_or_else(|| crate::error::JefScadError::InvalidInput("degenerate transform".into()))?;
     let scaled = path.scaled(scale);
     let scaled = scaled.finish()?;
     let origin = xform.transform_point(Point3::ZERO);
@@ -90,7 +90,7 @@ pub(crate) fn build_extrusion_affine(
     height: f64,
     xform: Mat4,
 ) -> Result<SolidSetId> {
-    let degenerate = || crate::error::JefscadError::InvalidInput("degenerate transform".into());
+    let degenerate = || crate::error::JefScadError::InvalidInput("degenerate transform".into());
     let cx = xform.transform_vector(Point3::new(1.0, 0.0, 0.0));
     let cy = xform.transform_vector(Point3::new(0.0, 1.0, 0.0));
     let cz = xform.transform_vector(Point3::new(0.0, 0.0, 1.0));
@@ -403,7 +403,7 @@ fn build_extrusion_impl(
     for (ci, k, lid) in lateral_loops {
         let seg = path.contours[ci].segments[k].clone();
         let profile = Profile2::from_curve2(&seg).ok_or_else(|| {
-            crate::error::JefscadError::InvalidInput(
+            crate::error::JefScadError::InvalidInput(
                 "extrusion profile contains a non-authored curve".into(),
             )
         })?;

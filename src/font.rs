@@ -4,18 +4,18 @@ use std::path::Path;
 
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-use crate::error::{JefscadError, Result, invalid};
+use crate::error::{JefScadError, Result, invalid};
 use crate::path::PathData;
 
 /// Read a glyph outline and return it with the em normalized to 1.0 and y up.
 pub fn glyph_path(font_path: &Path, character: char) -> Result<PathData> {
     let data =
-        std::fs::read(font_path).map_err(|e| JefscadError::Io(format!("cannot read font: {e}")))?;
+        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
     let face = Face::parse(&data, 0)
-        .map_err(|e| JefscadError::InvalidInput(format!("cannot parse font: {e}")))?;
+        .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let gid = face
         .glyph_index(character)
-        .ok_or_else(|| JefscadError::InvalidInput(format!("glyph not found: {character:?}")))?;
+        .ok_or_else(|| JefScadError::InvalidInput(format!("glyph not found: {character:?}")))?;
     let scale = 1.0 / face.units_per_em().max(1) as f64;
     let data = outline_glyph(&face, gid, scale)?;
     if data.contours.is_empty() {
@@ -37,9 +37,9 @@ pub fn text_path(
     margin: f64,
 ) -> Result<PathData> {
     let data =
-        std::fs::read(font_path).map_err(|e| JefscadError::Io(format!("cannot read font: {e}")))?;
+        std::fs::read(font_path).map_err(|e| JefScadError::Io(format!("cannot read font: {e}")))?;
     let face = Face::parse(&data, 0)
-        .map_err(|e| JefscadError::InvalidInput(format!("cannot parse font: {e}")))?;
+        .map_err(|e| JefScadError::InvalidInput(format!("cannot parse font: {e}")))?;
     let scale = 1.0 / face.units_per_em().max(1) as f64;
     let line_height = {
         let h = face.height() as f64 * scale;
@@ -53,7 +53,7 @@ pub fn text_path(
         let mut pen = 0.0;
         for character in line.chars() {
             let gid = face.glyph_index(character).ok_or_else(|| {
-                JefscadError::InvalidInput(format!("glyph not found: {character:?}"))
+                JefScadError::InvalidInput(format!("glyph not found: {character:?}"))
             })?;
             let glyph = outline_glyph(&face, gid, scale)?;
             if !glyph.contours.is_empty() {
@@ -95,7 +95,7 @@ fn outline_glyph(face: &Face<'_>, gid: GlyphId, scale: f64) -> Result<PathData> 
 struct PathSink {
     data: PathData,
     scale: f64,
-    error: Option<JefscadError>,
+    error: Option<JefScadError>,
 }
 
 impl PathSink {

@@ -596,7 +596,7 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Sign;
 pub enum Containment { Inside, Outside, OnBoundary }
 
 pub fn classify(point: Point2, path: &PathData, tol: &Tolerance)
-    -> Result<Containment, JefscadError>;
+    -> Result<Containment, JefScadError>;
 pub fn contains(point: Point2, path: &PathData, tol: &Tolerance) -> bool;
 ```
 

@@ -21,7 +21,7 @@ import math
 import numpy as np
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 FONT = "tests/data/DejaVuSans.ttf"
 SCALES = [1e-3, 1.0, 1e3]

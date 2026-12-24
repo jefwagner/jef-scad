@@ -18,7 +18,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 pytest.importorskip("OCP")
 from ocp_support import is_valid, read_step  # noqa: E402

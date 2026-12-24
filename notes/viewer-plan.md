@@ -71,7 +71,7 @@ an offline canvas fallback."
 
 ## Root causes in the current viewer
 
-`python/jefscad/viewers.py` currently:
+`python/jef_scad/viewers.py` currently:
 
 - re-reads the full `_mesh` payload on every redraw;
 - recomputes the bounding box, projections, face normals, and depth keys;

@@ -1,4 +1,4 @@
-"""Reading jefscad's STEP files back with OCP, the OpenCascade kernel, for the tests.
+"""Reading jef-scad's STEP files back with OCP, the OpenCascade kernel, for the tests.
 
 Import it after ``pytest.importorskip("OCP")``: it imports OCP at load time.
 """

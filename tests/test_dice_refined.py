@@ -5,14 +5,14 @@ minimum angle above the floor π/180 rad, and the die stays closed, manifold
 and a single solid with the expected volume. Where a die reaches the quality
 target π/9 rad (measured away from input corners sharper than π/9, as decision
 2 defines it), that is pinned too. Refinement is opt-in (decision 4):
-``jefscad.dice.print_mesh``. Results: ``notes/dice-2026-12-print-ready.md``.
+``jef_scad.dice.print_mesh``. Results: ``notes/dice-2026-12-print-ready.md``.
 """
 
 import math
 
 import pytest
 
-from jefscad import dice
+from jef_scad import dice
 from test_dice_standard_set import _engrave
 
 FLOOR = math.pi / 180

@@ -16,7 +16,7 @@ import math
 
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 SCALES = (1e-6, 1e-4, 1e-3, 1e-2, 0.1, 1.0, 4.0, 1e2, 1e3, 1e4, 1e6)
 

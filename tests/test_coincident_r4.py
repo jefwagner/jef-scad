@@ -4,7 +4,7 @@
 flush) and cylindrical (an equal-radius peg in a hole, a partial coaxial overlap), each
 also under an oblique rotation and a mirror. Each case is checked three ways:
 
-- **Volume** (decision 7 of the 2026-12-15 geometry-grid goal): never jefscad's own
+- **Volume** (decision 7 of the 2026-12-15 geometry-grid goal): never jef-scad's own
   ``volume()``. Every result is exported to STEP and read back by OCP, valid, with the
   kernel's solid count, and OCP's volume is held to a closed form within 1e-6 relative.
   The intersection is computed too, and the three ops obey inclusion-exclusion:
@@ -28,7 +28,7 @@ from OCP.BRepClass3d import BRepClass3d_SolidClassifier  # noqa: E402
 from OCP.gp import gp_Pnt  # noqa: E402
 from OCP.TopAbs import TopAbs_IN, TopAbs_ON, TopAbs_OUT  # noqa: E402
 
-import jefscad as js  # noqa: E402
+import jef_scad as js  # noqa: E402
 from ocp_support import read_step  # noqa: E402
 
 PI = math.pi

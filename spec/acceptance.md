@@ -42,7 +42,7 @@ independently from the triangle list.
 - `cargo test` runs and reports at least one passing unit test.
 - `pytest -v` runs and reports at least one passing test after
   `maturin develop --features extension-module`.
-- `python -c "import jefscad; print(jefscad.__all__)"` works.
+- `python -c "import jef_scad; print(jef_scad.__all__)"` works.
 - `anywidget` is installed and importable.
 - `tests/data/DejaVuSans.ttf` exists with a license note.
 
@@ -189,7 +189,7 @@ and poke-through.**
   serializable; contains the same contour count as the path.
 - `MeshViewer(mesh)` constructs; `_mesh` payload has `len(vertices) ==
   len(mesh.vertices)` and `len(triangles) == len(mesh.triangles)`.
-- Importing `jefscad.viewers` does not require a browser or network.
+- Importing `jef_scad.viewers` does not require a browser or network.
 - The JS asset/string is non-empty.
 
 Manual checklist (recorded in `notes/run-status.md`, not automated):

@@ -13,7 +13,7 @@ use crate::brep::{
     Context, EdgeClass, EdgeId, FaceSense, Orientation, Provenance, SolidSetId, VertexId,
     add_single_solid,
 };
-use crate::error::{JefscadError, Result, invalid};
+use crate::error::{JefScadError, Result, invalid};
 use crate::geom::{Curve2, Curve3, Surface};
 use crate::linalg::{Aabb, Mat4, Point2, Point3};
 
@@ -68,11 +68,11 @@ pub fn build_convex_hull(ctx: &mut Context, points: &[Point3], xform: Mat4) -> R
 
     for polygon in &facets {
         let normal = facet_normal(&points, polygon)
-            .ok_or_else(|| JefscadError::InvalidInput("degenerate hull facet".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("degenerate hull facet".into()))?;
         let p0 = points[polygon[0]];
         let u_dir = (points[polygon[1]] - p0)
             .normalize()
-            .ok_or_else(|| JefscadError::InvalidInput("degenerate hull edge".into()))?;
+            .ok_or_else(|| JefScadError::InvalidInput("degenerate hull edge".into()))?;
         let v_dir = normal.cross(u_dir);
         let plane = ctx.add_surface(Surface::plane(p0, u_dir, v_dir));
 
@@ -245,7 +245,7 @@ fn facet_polygon(points: &[Point3], group: &PlaneGroup, eps: f64, diag: f64) -> 
     let u_dir = candidate
         .cross(normal)
         .normalize()
-        .ok_or_else(|| JefscadError::InvalidInput("degenerate hull plane".into()))?;
+        .ok_or_else(|| JefScadError::InvalidInput("degenerate hull plane".into()))?;
     let v_dir = normal.cross(u_dir);
     let anchor = points[group.point_indices[0]];
 

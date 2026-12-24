@@ -6,7 +6,7 @@ import math
 import msgpack
 import pytest
 
-import jefscad as js
+import jef_scad as js
 
 
 def glyph():
@@ -14,7 +14,7 @@ def glyph():
 
 
 def test_path_viewer_payload():
-    from jefscad.viewers import Path2DViewer
+    from jef_scad.viewers import Path2DViewer
 
     path = glyph()
     w = Path2DViewer(path)
@@ -26,7 +26,7 @@ def test_path_viewer_payload():
 
 
 def test_mesh_viewer_payload():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     mesh = js.cuboid(20, 20, 20).mesh()
     w = MeshViewer(mesh)
@@ -51,14 +51,14 @@ def test_mesh_viewer_payload():
 
 
 def test_mesh_viewer_can_force_canvas_fallback():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     w = MeshViewer(js.cuboid(2, 2, 2), force_canvas=True)
     assert w.force_canvas is True
 
 
 def test_mesh_viewer_json_fallback(monkeypatch):
-    from jefscad import viewers
+    from jef_scad import viewers
 
     monkeypatch.setattr(viewers, "msgpack", None)
     mesh = js.cuboid(2, 2, 2).mesh()
@@ -72,7 +72,7 @@ def test_mesh_viewer_json_fallback(monkeypatch):
 
 
 def test_mesh_viewer_accepts_node():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     w = MeshViewer(js.cuboid(2, 2, 2))
     payload = msgpack.unpackb(w._mesh_msgpack, raw=False)
@@ -80,7 +80,7 @@ def test_mesh_viewer_accepts_node():
 
 
 def test_mesh_viewer_accepts_stl_path(tmp_path):
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     p = tmp_path / "cube.stl"
     js.cuboid(2, 2, 2).export_stl(str(p))
@@ -90,7 +90,7 @@ def test_mesh_viewer_accepts_stl_path(tmp_path):
 
 
 def test_mesh_viewer_camera_defaults_and_get_camera():
-    from jefscad.viewers import DEFAULT_CAMERA, MeshViewer
+    from jef_scad.viewers import DEFAULT_CAMERA, MeshViewer
 
     mesh = js.cuboid(2, 2, 2).mesh()
     viewer = MeshViewer(mesh)
@@ -110,7 +110,7 @@ def test_mesh_viewer_camera_defaults_and_get_camera():
 
 
 def test_mesh_viewer_camera_validation_and_independence():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     mesh = js.cuboid(2, 2, 2).mesh()
     with pytest.raises(ValueError):
@@ -132,7 +132,7 @@ def test_mesh_viewer_camera_validation_and_independence():
 
 
 def test_mesh_viewer_accepts_frontend_camera_messages():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     viewer = MeshViewer(js.cuboid(2, 2, 2).mesh())
     viewer._handle_camera_message(
@@ -147,7 +147,7 @@ def test_mesh_viewer_accepts_frontend_camera_messages():
 
 
 def test_mesh_viewer_lighting_trait():
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     mesh = js.cuboid(2, 2, 2).mesh()
     assert MeshViewer(mesh).lighting == "camera"
@@ -155,7 +155,7 @@ def test_mesh_viewer_lighting_trait():
 
 
 def test_viewers_import_without_browser():
-    import jefscad.viewers as v
+    import jef_scad.viewers as v
 
     assert v.Path2DViewer is not None
     assert v.MeshViewer is not None
@@ -166,7 +166,7 @@ def test_viewers_import_without_browser():
 def test_marimo_anywidget_constructs():
     import marimo as mo
 
-    from jefscad.viewers import MeshViewer
+    from jef_scad.viewers import MeshViewer
 
     w = mo.ui.anywidget(MeshViewer(js.cuboid(2, 2, 2).mesh()))
     assert w is not None

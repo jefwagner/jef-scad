@@ -26,7 +26,7 @@ This page defines the Rust data model and lifecycle. Geometry details are in
 | `py` | PyO3 conversion and errors | kernel logic |
 
 The public Rust API is re-exported from `lib.rs`. Python sees only `py.rs` and the
-thin `python/jefscad/` wrapper.
+thin `python/jef_scad/` wrapper.
 
 ## 2. Identity and arenas
 
@@ -333,7 +333,7 @@ resulting `Context` is temporary and is never stored in the authoring node.
 
 ## 9. Errors
 
-Kernel errors are a `JefscadError` enum (thiserror-free; implement `Display` by
+Kernel errors are a `JefScadError` enum (thiserror-free; implement `Display` by
 hand or derive manually):
 
 - `InvalidInput(String)` — bad dimensions, open path, wrong winding, unsupported

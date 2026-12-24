@@ -2,7 +2,7 @@
 
 Each case is the grid's minimal failing cell for that cause, built here outside the grid
 (``tests/grid_cells.py`` stays the grid's own). It is checked the way the grid checks a
-group (decision 7 of the 2026-12-15 geometry-grid goal), never with jefscad's own
+group (decision 7 of the 2026-12-15 geometry-grid goal), never with jef-scad's own
 ``volume()``: every op's result is exported to STEP and read back by OCP, valid, with the
 kernel's solid count, and each op's estimate of vol(A n B) (the intersection itself,
 A + B - union, A - (A - B), B - (B - A)) is held to the others within 1e-6 of the larger
@@ -16,7 +16,7 @@ import pytest
 
 OCP = pytest.importorskip("OCP")
 
-import jefscad as js  # noqa: E402
+import jef_scad as js  # noqa: E402
 from ocp_support import is_valid, read_step  # noqa: E402
 from oracles import outline_area, revolve_volume  # noqa: E402
 

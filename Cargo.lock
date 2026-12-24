@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jefscad"
+name = "jef_scad"
 version = "0.1.0"
 dependencies = [
  "pyo3",

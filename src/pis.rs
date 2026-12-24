@@ -1,7 +1,7 @@
 //! Point-in-solid by ray casting with a deterministic direction sequence.
 
 use crate::brep::{Context, FaceId, SolidId, SolidSetId};
-use crate::error::{JefscadError, Result};
+use crate::error::{JefScadError, Result};
 use crate::linalg::{Point3, Point3 as V3};
 use crate::pip2d::Containment;
 use crate::raycast::{face_contains_uv, face_outward_normal, ray_face};
@@ -127,7 +127,7 @@ fn classify_faces(
             Containment::Inside
         });
     }
-    Err(JefscadError::Degenerate(
+    Err(JefScadError::Degenerate(
         "pis: no non-degenerate ray".into(),
     ))
 }

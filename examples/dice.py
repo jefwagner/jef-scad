@@ -5,7 +5,7 @@ import argparse
 import math
 import sys
 
-import jefscad as js
+import jef_scad as js
 
 
 def main(argv=None):

@@ -3,7 +3,7 @@
 //! Parameterizations and domains follow `spec/geometry.md`. Curves are
 //! parameterized on their natural domain; an `Edge` stores a sub-range.
 
-use crate::error::{JefscadError, Result, unsupported};
+use crate::error::{JefScadError, Result, unsupported};
 use crate::linalg::{Aabb, Mat4, Point2, Point3};
 use crate::numeric::NumericCurve;
 use std::sync::Arc;
@@ -2060,7 +2060,7 @@ impl Surface {
                 let lv = info.vector(p.v_dir);
                 let su = lu.length();
                 let u = lu.normalize().ok_or_else(|| {
-                    JefscadError::Unsupported("a map collapses a plane direction".into())
+                    JefScadError::Unsupported("a map collapses a plane direction".into())
                 })?;
                 let mut along = lv.dot(u);
                 if along.abs() <= 1e-13 * lv.length() {
@@ -2070,7 +2070,7 @@ impl Surface {
                 let sv = w.length();
                 let v = w
                     .normalize()
-                    .ok_or_else(|| JefscadError::Unsupported("a map collapses a plane".into()))?;
+                    .ok_or_else(|| JefScadError::Unsupported("a map collapses a plane".into()))?;
                 let remap = UvRemap {
                     a: su,
                     b: along,
@@ -2216,7 +2216,7 @@ impl Surface {
                     let range = v_range
                         .filter(|r| r.0.is_finite() && r.1.is_finite() && r.1 > r.0)
                         .ok_or_else(|| {
-                            JefscadError::Unsupported(
+                            JefScadError::Unsupported(
                                 "non-uniform scale of a cone (the range of its faces is unknown)"
                                     .into(),
                             )
@@ -2480,7 +2480,7 @@ impl Profile2 {
 
 fn similarity_or_err(info: &AffineInfo, what: &str) -> Result<f64> {
     info.similarity
-        .ok_or_else(|| JefscadError::Unsupported(format!("non-uniform scale of a {what}")))
+        .ok_or_else(|| JefScadError::Unsupported(format!("non-uniform scale of a {what}")))
 }
 
 impl Profile2 {
@@ -2839,7 +2839,7 @@ impl Curve2 {
             }
             Self::Ssi(p) => {
                 let surface = ProjectSurface::from_surface(new_surface).ok_or_else(|| {
-                    JefscadError::Unsupported("a projected pcurve on this surface".into())
+                    JefScadError::Unsupported("a projected pcurve on this surface".into())
                 })?;
                 let (curve, _) = p.curve.transformed_shifted(m)?;
                 Self::Ssi(SsiPcurve2 { surface, curve })
@@ -2849,7 +2849,7 @@ impl Curve2 {
                     return unsupported("a numeric pcurve on an edge whose parameter shifts");
                 }
                 let surface = ProjectSurface::from_surface(new_surface).ok_or_else(|| {
-                    JefscadError::Unsupported("a projected pcurve on this surface".into())
+                    JefScadError::Unsupported("a projected pcurve on this surface".into())
                 })?;
                 let curve = Arc::new(p.curve.transformed(m)?);
                 // The seam branch belongs to the face's side of the chart: it stays under a map
