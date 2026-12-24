@@ -449,3 +449,31 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       but `tests/test_third_party_licenses.py` fails when it is out of date. Was: made for `Cargo.lock` and Rust 1.100.1
       (`notes/third-party-licenses.md`); nothing fails when either changes. Check it
       at each release.
+
+## From the pre-release cleanup (2026-12-24)
+
+Found while comparing `spec/python-api.md` with the module. Closed by the first-use fixes, the same day.
+
+- [x] **A glyph without `target_size` keeps the font's winding.** Fixed 2026-12-24 (run `agent/2026-12-24-first-use-fixes`): normalized with or
+      without a size; `tests/test_font_unsized.py`. Was: The spec (§3) says
+      `font_glyph` normalizes it (outer contours counterclockwise). It does only when
+      `target_size` is given (`PathData::prepare_glyph`, `src/path.rs`), and `font_text` is
+      the same, so `extrude(font_glyph(DejaVuSans, "I"), 1)` raises "contour 0 winding does
+      not match nesting". With `target_size=1` it works. The dice always give a size.
+- [x] **A sphere minus a box with corners exactly on it fails:** Fixed 2026-12-24 (same run): four causes, `notes/first-try-survey-2026-12.md`;
+      `tests/test_sphere_box_corners.py`. Was:
+      `difference(sphere(1), cuboid(1, 1, 1))` raises `RuntimeError` ("open result: edge 2
+      has 1 coedges"). `cuboid(2, 2, 2)`, whose corners are off the sphere, works.
+- [x] **`export_step` of an empty result writes a file with no solid** Done 2026-12-24 (same run): it raises;
+      `tests/test_export_empty.py`. Was: and raises nothing;
+      `mesh()` raises "mesh is empty". Decide whether it should raise too.
+- [x] **File errors don't name the file,** Fixed 2026-12-24 (same run); `tests/test_file_errors.py`. Was: except `export_step`'s: `export_stl`,
+      `export_obj`, `read_stl`, `read_obj` and the font functions give only the system's
+      message, such as "No such file or directory (os error 2)".
+- [x] **`spec/geometry.md` §5, "What still has no exact form",** Corrected 2026-12-24 (same run). Was: still lists a cone, sphere
+      or torus under a map that isn't a similarity; the table above it says those are exact.
+- [x] **One README test fails inside an unpacked sdist:** Fixed 2026-12-24 (same run): links into `notes/` are skipped where it is
+      absent. Was: `README.md` links to
+      `notes/grid-2026-12.md`, which the sdist leaves out, so
+      `test_readme_links_name_files_in_the_repo` can't find it there. In the repo it
+      passes. Skip that link where `notes/` is absent, or link elsewhere.

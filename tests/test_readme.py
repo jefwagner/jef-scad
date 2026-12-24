@@ -40,5 +40,7 @@ def test_pyproject_uses_the_readme():
 def test_readme_links_name_files_in_the_repo():
     paths = REPO_LINK.findall(README.read_text(encoding="utf-8"))
     assert paths, "no links into the repo"
+    if not (ROOT / "notes").exists():  # an unpacked sdist, which leaves the notes out
+        paths = [p for p in paths if not p.startswith("notes/")]
     missing = [p for p in paths if not (ROOT / p.rstrip("/")).exists()]
     assert not missing, f"README links to paths that don't exist: {missing}"

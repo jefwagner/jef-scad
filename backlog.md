@@ -206,29 +206,42 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (unscaled it passes). The plane cuts across those walls come out as
       sampled SSI pieces rather than one ellipse.
 
-## From the pre-release cleanup (2026-12-24)
+## From the first-use fixes (2026-12-24)
 
-Found while comparing `spec/python-api.md` with the module. Neither was changed.
+What the survey of first-try models still finds: 99 of 588 results, by likely cause. The
+table and method are in `notes/first-try-survey-2026-12.md`; `python
+tests/first_try_survey.py` reruns it. In every kind some change of 0.01 to one shape's place or
+size works. Causes named "likely" were not traced.
 
-- [ ] **A glyph without `target_size` keeps the font's winding.** The spec (§3) says
-      `font_glyph` normalizes it (outer contours counterclockwise). It does only when
-      `target_size` is given (`PathData::prepare_glyph`, `src/path.rs`), and `font_text` is
-      the same, so `extrude(font_glyph(DejaVuSans, "I"), 1)` raises "contour 0 winding does
-      not match nesting". With `target_size=1` it works. The dice always give a size.
-- [ ] **A sphere minus a box with corners exactly on it fails:**
-      `difference(sphere(1), cuboid(1, 1, 1))` raises `RuntimeError` ("open result: edge 2
-      has 1 coedges"). `cuboid(2, 2, 2)`, whose corners are off the sphere, works.
-- [ ] **`export_step` of an empty result writes a file with no solid** and raises nothing;
-      `mesh()` raises "mesh is empty". Decide whether it should raise too.
-- [ ] **File errors don't name the file,** except `export_step`'s: `export_stl`,
-      `export_obj`, `read_stl`, `read_obj` and the font functions give only the system's
-      message, such as "No such file or directory (os error 2)".
-- [ ] **`spec/geometry.md` §5, "What still has no exact form",** still lists a cone, sphere
-      or torus under a map that isn't a similarity; the table above it says those are exact.
-- [ ] **One README test fails inside an unpacked sdist:** `README.md` links to
-      `notes/grid-2026-12.md`, which the sdist leaves out, so
-      `test_readme_links_name_files_in_the_repo` can't find it there. In the repo it
-      passes. Skip that link where `notes/` is absent, or link elsewhere.
+- [ ] **A box edge along a cylinder's side, with both ends flush** (16 results). All four
+      operations of `cylinder(1, 1)` and `cuboid(1, 1, 1)`: "open result". A box of height 2
+      works, and so does one 2 x 2 x 1. Likely the flush caps, whose rims are tangent at the
+      shared corners.
+- [ ] **A cylinder standing on a sphere's equator, same radius** (16). All four of `sphere(1)` and
+      `cylinder(1, 1)`: "open result: edge 0", the shared rim. Radius 0.5 works, and so does a
+      radius-1 cylinder that runs right through.
+- [ ] **Two round solids on the same base circle** (10). Union and intersection of `cylinder(1, 1)`
+      and `cylinder(1, 2)`; intersection and difference of `cylinder(1, 1)` and `cone(1, 1)`.
+      Different base radii work.
+- [ ] **A cylinder or cone whose flat base lies in the plane of a sphere's equator, off centre** (24).
+      All four of `sphere(1)` and `cylinder(1, 2).translate(1, 0, 0)`, and at 0.7 too. With the base
+      0.3 lower it works.
+- [ ] **A box corner on a cone's apex** (9). `difference(cuboid(1, 1, 1), cone(1, 1))`: "cannot project
+      onto face". The apex has no angle; `pcurve_for_edge_on_face` needs a fallback there.
+- [ ] **A round solid that just fits inside a box** (6). `cuboid(2, 2, 2)` with, at (1, 1, 1),
+      `cylinder(1, 1)` (union doesn't mesh; intersection and difference "open result"),
+      `cylinder(1, 2)` (union: "mesh vertex 72 is isolated"), and `sphere(1)` or `cone(1, 1)`
+      (OCP reads the difference's STEP file as 2 solids). Radius 0.9 works.
+- [ ] **A cylinder or cone and a sphere at (1, 1, 1)** (16). `cylinder(1, 1)` with `sphere(1)` or
+      `sphere(2)`: "open result". `cylinder(1, 2)` or `cone(1, 1)` with `sphere(2)`: "edge
+      endpoints do not match", 2e-9 apart, just over the tolerance.
+- [ ] **A sphere minus a cone inscribed in it exports inside out** (2). The solid and its mesh are right,
+      but OCP reads the STEP file of `difference(sphere(1), cone(1, 1))` with volume -pi.
+      The two parts of the result meet along the whole base circle. A cone of radius 0.99 works;
+      the same cone lowered by 0.01, whose rim then sticks out by 5e-5, raises "open result".
+- [ ] **A cylinder and a cone crossing at a rim take half a minute**, `cylinder(1, 1)` with
+      `cone(1, 1).translate(1, 0, 0)`, about 27 s per operation; at 0.9 it is under 3 s. The
+      results are right.
 
 ## Wanted
 

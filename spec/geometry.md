@@ -405,8 +405,7 @@ unequal scale makes them oblique; the principal-axis form `c + A' cos tau + B' s
 numeric pcurve cannot shift (they only sit on edges whose shift is 0). The surfaces shift their natural
 `u` the same way (`UvRemap::e`): an extrusion wall's profile (`Profile2::mapped`), a cylinder stretched
 into an elliptic `Extrusion` whose profile range is `[shift, 2 pi + shift]`. What still has no exact
-form: a cylinder whose axis is sheared against its cross-section, a cone, sphere or torus that is not a
-similarity, a curved-curved (numeric) intersection curve ending up on an elliptic wall (its
+form: a cylinder whose axis is sheared against its cross-section, a curved-curved (numeric) intersection curve ending up on an elliptic wall (its
 closest-point correction is only good to about 1e-5), a conic pcurve under a uv map that reverses its
 orientation. A cylinder stretched unequally across its axis becomes an `Extrusion` of an ellipse over
 the height range its faces use. The sense of a face flips exactly when `det(M) * det(R) < 0`, `R` being

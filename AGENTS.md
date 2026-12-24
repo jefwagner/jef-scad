@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the pre-release cleanup; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the first-use fixes; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
 hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
-`pytest` 3781 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+`pytest` 3912 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -58,7 +58,10 @@ all give a named error. 8383 of 8388 cells pass. **Clear overlaps inside the
 beta's supported matrix all pass, 1956 of 1956** (the beta's 100% bar), and
 **other placements 3493 of 3498 (99.9%)**, past the beta's ≥95% gate. The 5
 failing cells (mapped revolves whose walls coincide, `equal-radii:scale`) are
-strict xfails in `tests/grid_xfail.toml` naming backlog G-6. Next
+strict xfails in `tests/grid_xfail.toml` naming backlog G-6. **Round-number models are
+weaker than the grid shows:** a survey of plain shapes at default positions
+(`tests/first_try_survey.py`, `notes/first-try-survey-2026-12.md`) has 489 of 588 right;
+most of the rest raise an error (`backlog.md`, the README's limits). Next
 (`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
 R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
 10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
