@@ -481,8 +481,12 @@ impl Job<'_> {
                 if pv > 0.0 {
                     uv.v += pv * ((reference.v - uv.v) / pv).round();
                 }
-                // at a pole or apex `u` is undefined: keep the reference's
-                if self.surface.normal(uv.u, uv.v).is_none() {
+                // at a pole or apex `u` is undefined, and rounding gives it any value where the
+                // point is nearer to the axis than the fit's accuracy: keep the reference's,
+                // the angle the curve arrives at
+                if self.surface.normal(uv.u, uv.v).is_none()
+                    || self.surface.du(uv.u, uv.v).length() <= 1e-3 * self.fit_target
+                {
                     uv.u = reference.u;
                 }
                 uv

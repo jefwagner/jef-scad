@@ -85,6 +85,9 @@ Shared b-rep edges MUST be sampled once and reused by both adjacent faces. Do th
      nearly straight in 3D can still bound a thin region of a curved face, whose
      uv loop collapses onto its other edge with the two ends alone (gap 2: a
      plane cutting a groove's lip next to its corner circle).
+   - of several edges with the same two vertices that are sampled at their ends alone (a line
+     and a nearly straight arc, or two lines where a cavity touches a wall), all but one get
+     a midpoint: each needs a mesh edge of its own (2026-12-24).
 2. Create one mesh vertex per `(EdgeId, t)` sample. Store
    `edge_samples: HashMap<EdgeId, Vec<(f64, u32)>>`.
 3. For each face, its boundary loops are assembled from these shared vertices in
@@ -166,7 +169,8 @@ normal to the boundary). If a triangle’s interior deviates more than
    The grid's boundary row MUST be exactly the boundary edge samples from §3;
    only interior rows are free. Resolution along the curved direction therefore
    comes from the boundary sampling (which already honours
-   `angular_deflection`), not from an independently chosen count.
+   `angular_deflection`), not from an independently chosen count. A face with an edge inside
+   its uv rectangle (a notch at a cone's tip) takes step 1 instead (2026-12-24).
 
 1. Start from the same boundary-loop triangulation in uv (ear clipping). Ears are
    taken in index order, avoiding a diagonal another face already used (both of its
@@ -190,6 +194,15 @@ normal to the boundary). If a triangle’s interior deviates more than
      (the chord between the two ends of a half-circle arc passes through its axis,
      where every point of the arc is closest) the uv midpoint is used (gap 1,
      2026-12-17).
+   - The uv midpoint is also used on a cylinder or cone between ends π apart in `u`, whose
+     chord meets the axis; and on a ball or ellipsoid between two samples of the face's
+     boundary when the projected midpoint is within `linear_deflection` of the boundary. If
+     that is a great circle, the midpoint is one of its samples and would get a second vertex
+     (2026-12-24).
+   - A cone is split by the two deflections alone, with no length target near its tip, and an
+     edge that ends at the tip is a straight ruling and is not split (2026-12-24).
+   - Legalizing never flips an edge into one that is a boundary segment of a face still to be
+     meshed (2026-12-24).
    - On a torus both `u` and `v` are angles and both are periodic: an edge's far end
      and its projected midpoint are unwrapped to within π of its first end, in `v` as
      in `u` (an edge from the outer equator, v = 0, to the inner one, v = π, keeps its
@@ -331,6 +344,14 @@ Conventions that matter and were checked by an independent reader (`tests/step_r
   point twice through two vertices by merging them, and only in the faces whose wires it heals: OCP
   then leaves an edge outside that face on the old vertex and the wire next to it open (R3,
   2026-12-17). Vertices of separate solids are never merged.
+- **Cavities that touch the outside (2026-12-24).** OCP decides whether an inner shell is a void
+  or a second solid by its first vertices, and one that lies on an outer face says neither. An
+  inner shell with a vertex within `U` (below) of an outer *face* is written starting from the
+  vertex farthest from the outer faces; if all of them touch, an edge that leaves the
+  outside is written in two pieces to give one. If no edge leaves the outside, the export
+  raises `RuntimeError`, which says that the cavity touches the outside and suggests a slightly
+  smaller or larger cut, and writes nothing. The booleans join shells that share an edge
+  (`boolean-ops.md` §9), so no such solid is known to come out of them.
 - Reals always contain a `.`; the numbers are never scaled by `units`.
 - **Declared uncertainty.** The context's `UNCERTAINTY_MEASURE_WITH_UNIT` is the length the kernel
   snaps vertices at, `U = 1e-6 x L` (`tolerance::VERTEX_SNAP_REL`), so every vertex in the file lies
