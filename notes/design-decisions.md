@@ -625,3 +625,18 @@ torus. When it is built:
   a branch-expression display issue, and `marimo export html` executes every
   cell headlessly. Use `mo.stop` for invalid point/label input so the notebook
   reports the error instead of cascading.
+
+## The rename to jef-scad (jef, 2026-12-23)
+
+From `brief-2026-12-23-rename.md`, with jef's answers in the planning session.
+
+- **Why, and why then:** to match `jef-cut` (imported as `jef_cut`) and the planned
+  `jef-flint`, before the first PyPI upload fixes the name.
+- **Names:** repo, folder, PyPI package and prose `jef-scad`; import and Cargo package
+  `jef_scad`; compiled module `_jef_scad`; Rust error type `JefScadError`. Names written to
+  users' files (STEP and STL headers, the default STEP product name) are `jef-scad`.
+- **No compatibility alias:** nothing had been released.
+- **History keeps the old name:** changelog entries, dated and finished notes, tags, old
+  branches.
+- **`jefwagner/jefscad` is never reused on GitHub:** a new repo there would break the
+  redirect from the old URLs.

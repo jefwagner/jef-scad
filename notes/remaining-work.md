@@ -184,7 +184,7 @@ Requirements:
   `.github/workflows/wheels.yml`: PR #36, green on five platforms, the sdist and the
   fast set. The full suites, run by manual dispatch, haven't been run in CI yet.
 - **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
-  (decision 2); check that the name `jef-scad` is free on PyPI (order item 12).
+  (decision 2). The name `jef-scad` was free on PyPI on 2026-12-23 (jef checked).
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.

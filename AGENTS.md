@@ -28,7 +28,7 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-23, after R8a, packaging and CI for the beta):** the
+**Status (2026-12-24, after the rename to jef-scad; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
 hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,

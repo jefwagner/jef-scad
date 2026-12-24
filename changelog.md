@@ -3,6 +3,24 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — Renamed: jefscad is now jef-scad
+
+Brief: `brief-2026-12-23-rename.md` (Part 2). Names only: no change to behaviour, the API,
+the version or any dependency.
+
+- **The name now matches jef's other packages** (`jef-cut`), and changes before anything is
+  on PyPI. The package and the repo are `jef-scad`, the import is `jef_scad`, and the
+  compiled module is `_jef_scad`. There is no alias: `import jefscad` fails.
+- **Exported files say jef-scad:** the STEP header and default product name, and the STL
+  headers.
+- **Every test gives the same result as before the rename,** compared one by one against a
+  base recorded first (`notes/rename-base.md`): `cargo test` 281 passed, 2 ignored; `pytest`
+  3700 passed, 23 skipped; the grid 8383 passed, 5 xfailed. Tests changed names only.
+- **An older checkout needs a clean-up:** delete `python/jefscad/` and uninstall `jefscad`
+  (`AGENTS.md`, "Build and test"). Entries below, and dated notes, keep the old name.
+- CI needs jef's edit to `.github/workflows/wheels.yml`, which looks for the old wheel name.
+  Next: the release (R8b).
+
 ## 2026-12-23 — R8a done: CI builds the wheels on five platforms
 
 Roadmap order item 12, the CI half (PR #36); R8a is closed.
