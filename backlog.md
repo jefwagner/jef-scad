@@ -85,48 +85,6 @@ From `agent/2026-12-18-gap4-cone-torus` (`notes/unsupervised-2026-12-18-gap4-con
       stay the next STEP item. (2026-12-18: written since run
       `agent/2026-12-18-step-pcurves`; OCP keeps the written ones and reads the
       elliptic cone and torus cut by a plane 5e-10 and 1.4e-9 off.)
-- [ ] **Slow meshes of a cone cut off its axis** (found 2026-12-18, gap 4
-      run 2). A cone whose face is trimmed by a curve that is not a row of
-      constant `v` (a tilted plane, an elliptic cone cut by a plane that the
-      map tilts in its frame) is meshed by Delaunay and refined; refinement
-      near the apex reaches its pass cap. A circular cone cut by a tilted
-      plane: 16,564 triangles in 0.66 s; the elliptic cone under the shear map
-      minus a box: 25,946 in 2.2 s (126 triangles, 0.01 s, when the cut is a
-      row). Valid, watertight meshes; only the cost.
-
-## From the gap-4 ellipsoid run (2026-12-18)
-
-From `agent/2026-12-18-gap4-ellipsoid` (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`).
-
-- [ ] **A ruled wall with a curved side, meshed as a strip**: fixed in
-      `try_mesh_ruled` (a side with samples between its ends is not a ruling);
-      `try_mesh_strip` takes such sides as chains already. No other case found.
-
-## From the gap-2 torus-plane run (2026-12-17)
-
-From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
-
-- [ ] **A face meshed by the patch grid, a ruled wall or a strip can't avoid
-      a chord another face took first.** Only ear clipping looks at
-      `used_diagonals`; the order of faces decides. Every face's edges are
-      recorded since this run, so a strip meshed *before* an ear-clipped face
-      is safe; one meshed after isn't. No case found.
-- [ ] **A spiric section's STEP edges are `INTERSECTION_CURVE`s, not the
-      exact quartic.** STEP has no spiric entity; the Villarceau circles
-      (bitangent plane) are circles but are marched like any other section.
-      Exact circles there would be a special case with its own tests.
-
-## From the gap-1 extrusion run (2026-12-17)
-
-From `agent/2026-12-17-gap1-extrusion`
-(`notes/unsupervised-2026-12-17-gap1-extrusion.md`).
-
-- [ ] **A crossing tool whose edge touches a wall's apex** (the pillow tool
-      at y = 0.1: its corner line at y = 0.5 against the pillow wall's apex
-      at y = 0.5) works at scale 1 and fails at 1e-3 and 1e3 ("mesh edge is
-      on an open boundary", "loop is self-intersecting"). A tangent contact
-      of an edge with a curved wall (R3 handled surfaces) hasn't been
-      looked at.
 
 ## From the geometry-grid run (2026-12-15)
 
@@ -141,7 +99,7 @@ fixed on 2026-12-16 (run `agent/2026-12-16-grid-kernel-bugs`,
 `notes/unsupervised-2026-12-16-grid-kernel-bugs.md`): eight commits, each with
 a regression test in `tests/test_grid_kernel_causes.py`.
 
-- [ ] **G-6. Flush or stacked faces with curved outlines: 5 cells left** (2026-12-19,
+- [ ] **G-6. Flush or stacked faces with curved outlines: 1 cell left** (2026-12-19,
       run `agent/2026-12-19-g6-flush-faces`, `notes/g6-causes.md`; 668 of 673 pass).
       Fixed, by cause: coplanar rims weren't split where they cross (284 alone), a
       flush Bézier rim was rebuilt as a sampled cut (162 alone, 637 with the first), a
@@ -149,7 +107,9 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       two vertices each (9), a plane face's own elliptic rim was clipped as a section on a
       mapped wall (4). Left, all `equal-radii:scale` (mapped revolves moved 0.3 up their
       axis, walls on one elliptic surface):
-      - `rv-angled:rv-angled:*:equal-radii:scale` (4), and the minimal case below: the
+      - `rv-angled:rv-angled:*:equal-radii:scale` (4) **pass since 2026-12-24** (run
+        `agent/2026-12-24-shared-edges`, which wasn't after them; which change did it wasn't
+        traced). The minimal case they gave **still fails**, checked on that kernel: the
         stepped revolve (0.15, -0.5), (0.5, -0.5), (0.5, 0), (0.3, 0), (0.3, 0.5),
         (0.15, 0.5) scaled (1, 1.3, 0.7), with itself moved up 0.3 before the scale,
         "open result: edge has 1 coedges" on the inner rim (radius 0.15). Evidence: B's
@@ -206,42 +166,28 @@ a regression test in `tests/test_grid_kernel_causes.py`.
       (unscaled it passes). The plane cuts across those walls come out as
       sampled SSI pieces rather than one ellipse.
 
-## From the first-use fixes (2026-12-24)
+## From the shared edges (2026-12-24)
 
-What the survey of first-try models still finds: 99 of 588 results, by likely cause. The
-table and method are in `notes/first-try-survey-2026-12.md`; `python
-tests/first_try_survey.py` reruns it. In every kind some change of 0.01 to one shape's place or
-size works. Causes named "likely" were not traced.
+From `agent/2026-12-24-shared-edges` (`notes/unsupervised-2026-12-24-shared-edges.md`). The survey of first-try
+models has no failure left. These are what random models and probes still find.
 
-- [ ] **A box edge along a cylinder's side, with both ends flush** (16 results). All four
-      operations of `cylinder(1, 1)` and `cuboid(1, 1, 1)`: "open result". A box of height 2
-      works, and so does one 2 x 2 x 1. Likely the flush caps, whose rims are tangent at the
-      shared corners.
-- [ ] **A cylinder standing on a sphere's equator, same radius** (16). All four of `sphere(1)` and
-      `cylinder(1, 1)`: "open result: edge 0", the shared rim. Radius 0.5 works, and so does a
-      radius-1 cylinder that runs right through.
-- [ ] **Two round solids on the same base circle** (10). Union and intersection of `cylinder(1, 1)`
-      and `cylinder(1, 2)`; intersection and difference of `cylinder(1, 1)` and `cone(1, 1)`.
-      Different base radii work.
-- [ ] **A cylinder or cone whose flat base lies in the plane of a sphere's equator, off centre** (24).
-      All four of `sphere(1)` and `cylinder(1, 2).translate(1, 0, 0)`, and at 0.7 too. With the base
-      0.3 lower it works.
-- [ ] **A box corner on a cone's apex** (9). `difference(cuboid(1, 1, 1), cone(1, 1))`: "cannot project
-      onto face". The apex has no angle; `pcurve_for_edge_on_face` needs a fallback there.
-- [ ] **A round solid that just fits inside a box** (6). `cuboid(2, 2, 2)` with, at (1, 1, 1),
-      `cylinder(1, 1)` (union doesn't mesh; intersection and difference "open result"),
-      `cylinder(1, 2)` (union: "mesh vertex 72 is isolated"), and `sphere(1)` or `cone(1, 1)`
-      (OCP reads the difference's STEP file as 2 solids). Radius 0.9 works.
-- [ ] **A cylinder or cone and a sphere at (1, 1, 1)** (16). `cylinder(1, 1)` with `sphere(1)` or
-      `sphere(2)`: "open result". `cylinder(1, 2)` or `cone(1, 1)` with `sphere(2)`: "edge
-      endpoints do not match", 2e-9 apart, just over the tolerance.
-- [ ] **A sphere minus a cone inscribed in it exports inside out** (2). The solid and its mesh are right,
-      but OCP reads the STEP file of `difference(sphere(1), cone(1, 1))` with volume -pi.
-      The two parts of the result meet along the whole base circle. A cone of radius 0.99 works;
-      the same cone lowered by 0.01, whose rim then sticks out by 5e-5, raises "open result".
-- [ ] **A cylinder and a cone crossing at a rim take half a minute**, `cylinder(1, 1)` with
-      `cone(1, 1).translate(1, 0, 0)`, about 27 s per operation; at 0.9 it is under 3 s. The
-      results are right.
+- [ ] **OCP adds the volume of one lens-shaped cavity instead of removing it.**
+      `difference(cuboid(6, 6, 4), lens)` with the lens of two unit balls exactly 1 apart, each
+      through the other's centre, anywhere inside the box: the file reads as invalid with volume
+      144 + 1.309. The solid and its mesh are right. At 0.9998 or 1.0002 apart, or with the balls
+      turned so that their seams miss the lens's middle, it reads right. It touches nothing
+      and is as old as the exporter. Not traced inside OCP; what was tried is in
+      `notes/shared-edges-diagnosis.md`. Decision 3's error doesn't cover it, so it is the one
+      known STEP file that is misread without a word.
+- [ ] **Slivers thinner than the vertex snap** raise an error: a ball on a rod's end turned 0.003
+      rad off the rod's axis (sweep `rod` 526: "classification sample lies on the other solid's
+      boundary"), 0.006 rad (`rod` 93), and a box corner on a cone whose cut leaves the box's edge
+      by 5e-7. Traced: two curves are within 1e-6 of the model of each other for longer than
+      the piece between them.
+- [ ] **The default mesh can't fit between a rim and an edge nearer than its chords.** Sweep
+      `corner-on-wall` 100, a box corner 0.002 inside a cylinder's rim of radius 1.6: `mesh()`
+      raises "loop 0 is self-intersecting". `linear_deflection=0.005` works. Traced: the rim is
+      sampled without looking at what is near it.
 
 ## Wanted
 

@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the first-use fixes; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the shared edges; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
-hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 281 passed / 2 ignored,
-`pytest` 3912 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 283 passed / 2 ignored,
+`pytest` 4003 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -54,14 +54,17 @@ grid measures the kernel** (`tests/test_grid.py`, `notes/grid-2026-12.md`): 16
 shapes × 4 ops × 7 placements × 3 transforms, 8388 cells, each read back
 through OCP, checked by closed forms and inclusion–exclusion, and meshed
 watertight, manifold and outward. No crash or broken file; out-of-matrix cells
-all give a named error. 8383 of 8388 cells pass. **Clear overlaps inside the
+all give a named error. 8387 of 8388 cells pass. **Clear overlaps inside the
 beta's supported matrix all pass, 1956 of 1956** (the beta's 100% bar), and
-**other placements 3493 of 3498 (99.9%)**, past the beta's ≥95% gate. The 5
-failing cells (mapped revolves whose walls coincide, `equal-radii:scale`) are
-strict xfails in `tests/grid_xfail.toml` naming backlog G-6. **Round-number models are
-weaker than the grid shows:** a survey of plain shapes at default positions
-(`tests/first_try_survey.py`, `notes/first-try-survey-2026-12.md`) has 489 of 588 right;
-most of the rest raise an error (`backlog.md`, the README's limits). Next
+**other placements 3497 of 3498**, past the beta's ≥95% gate. The one
+failing cell (mapped revolves whose walls coincide, `equal-radii:scale`) is a
+strict xfail in `tests/grid_xfail.toml` naming backlog G-6. **Shapes that
+line up at round numbers work too:** shared edges, rims, corners and points of contact (a ball on
+a rod's end, a cylinder that just fits a box). A survey of plain shapes at default positions
+(`tests/first_try_survey.py`, `notes/first-try-survey-2026-12.md`) has 588 of 588 right and, with
+the round ones turned, 764 of 764; 1600 random models of eight such contacts
+(`tests/shared_edge_sweep.py`, `notes/shared-edges-sweeps.md`), 6397 of 6400 results. What is left
+is in `backlog.md` and the README's limits. Next
 (`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
 R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
 10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
@@ -78,7 +81,7 @@ they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
 earlier runs: the mesher causes (G-8), STEP pcurves (G-5), gap 4 (the ellipsoid,
 elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
-`changelog.md`. Next: the release (R8b); G-6's last 5 cells are not on the path.
+`changelog.md`. Next: the release (R8b); G-6's last cell is not on the path.
 
 ## System layout
 
@@ -123,7 +126,7 @@ cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
 pytest -m "not slow and not grid"   # the fast set (~1.5 min; bar 2 min): a test from every file
 pytest -v                    # Python acceptance tests (~12.5 min; bar 15 min), with the grid's sample
-pytest -m grid               # the full geometry grid, 8388 cells, meshed (~14 min; bar 15 min)
+pytest -m grid               # the full geometry grid, 8388 cells, meshed (~7.5 min; bar 15 min)
 pytest tests/test_stubs.py   # the .pyi stub against the module (mypy.stubtest; mypy is in the dev group)
 maturin build --release --out /tmp/dist   # the wheel; then its smoke test, on a Python with ensurepip (the container's has none):
 uv run --no-project --managed-python --python 3.12 scripts/smoke_wheel.py /tmp/dist/*.whl

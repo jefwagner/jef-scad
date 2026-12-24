@@ -149,23 +149,21 @@ fn count_crossings(
     let mut count = 0usize;
     for c in contours {
         for i in 0..c.len() {
-            let a = map(c[i]);
-            let b = map(c[(i + 1) % c.len()]);
-            let e = b - a;
-            if d.cross(e).abs() <= 1e-14 * scale {
-                // Parallel to the ray: degenerate only when collinear with it.
-                if (a - p).cross(d).abs() <= eps * scale {
-                    return None;
-                }
+            // Across the ray's line (positive on its left) and along it, from the point.
+            let a = map(c[i]) - p;
+            let b = map(c[(i + 1) % c.len()]) - p;
+            let (a_off, b_off) = (d.cross(a), d.cross(b));
+            if (a_off - b_off).abs() <= 1e-14 * scale && a_off.abs() <= eps * scale {
+                // Collinear with the ray.
+                return None;
+            }
+            // Half-open rule: count a crossing when exactly one endpoint is strictly on the
+            // left of the ray line. This handles vertices consistently.
+            if (a_off > 0.0) == (b_off > 0.0) {
                 continue;
             }
-            // Half-open rule: count a crossing when exactly one endpoint is
-            // strictly above the ray line. This handles vertices consistently.
-            if (a.v > p.v) == (b.v > p.v) {
-                continue;
-            }
-            let u = a.u + (p.v - a.v) / (b.v - a.v) * (b.u - a.u);
-            if u > p.u {
+            let at = d.dot(a) + a_off / (a_off - b_off) * d.dot(b - a);
+            if at > 0.0 {
                 count += 1;
             }
         }
@@ -176,6 +174,28 @@ fn count_crossings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A point level with a triangle's bottom edge: the first ray runs along that edge, and the
+    /// second is parallel to the long side of any right triangle in its own box.
+    #[test]
+    fn point_on_the_line_of_a_triangles_edge_is_outside() {
+        let triangle = vec![
+            Point2::new(0.6, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(1.0, 0.4),
+        ];
+        let tol = Tolerance::default();
+        for (u, v, want) in [
+            (0.2, 0.0, Containment::Outside),
+            (1.3, 0.0, Containment::Outside),
+            (0.9, 0.1, Containment::Inside),
+            (0.7, 0.3, Containment::Outside),
+        ] {
+            let got =
+                classify_sampled(Point2::new(u, v), std::slice::from_ref(&triangle), &tol).unwrap();
+            assert_eq!(got, want, "({u}, {v})");
+        }
+    }
 
     fn square(lo: f64, hi: f64) -> Vec<Point2> {
         vec![

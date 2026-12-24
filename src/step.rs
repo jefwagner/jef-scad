@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::brep::{
-    CoEdgeId, Context, Curve3Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, SolidSetId,
-    SurfaceId, VertexId,
+    CoEdgeId, Context, Curve3Id, EdgeId, FaceId, FaceSense, LoopId, Orientation, ShellId,
+    SolidSetId, SurfaceId, VertexId,
 };
 use crate::curvefit::{BSpline, fit_numeric};
 use crate::error::{JefScadError, Result, invalid, topology, unsupported};
@@ -1061,6 +1061,133 @@ fn face_bounds(w: &mut Writer, ctx: &Context, face: FaceId, flip: bool) -> Resul
     Ok(bounds)
 }
 
+/// The distance from a point to a set of faces.
+fn distance_to_faces(ctx: &Context, faces: &[FaceId], p: Point3) -> f64 {
+    let mut best = f64::INFINITY;
+    for &f in faces {
+        let surface = ctx.surface(ctx.face(f).surface);
+        let foot = crate::boolean::project_to_surface(surface, p);
+        let to_surface = foot.map_or(0.0, |uv| surface.eval(uv.u, uv.v).distance(p));
+        if to_surface >= best {
+            continue;
+        }
+        let inside =
+            foot.is_some_and(|uv| crate::raycast::face_contains_uv(ctx, f, uv, &ctx.tolerance));
+        best = best.min(if inside {
+            to_surface
+        } else {
+            let q = crate::boolean::project_to_face_boundary(ctx, &[f], p, f64::INFINITY);
+            q.distance(p)
+        });
+    }
+    best
+}
+
+/// A reader decides whether a cavity is inside the outer shell by its vertices, and OCP by the
+/// first few of them. A cavity that touches the outside can have those there (a ball that just
+/// fits in a box: its poles and the ends of its equator are the points of contact), and is then
+/// read as a second solid. Such a cavity is written starting from a vertex off the outside. If it
+/// has none, an edge that leaves the outside gets one: the same surfaces and curves, one of them
+/// in two pieces. `None` when no cavity touches.
+///
+/// A cavity none of whose edges leaves the outside has no such point, and is an error.
+fn mark_touching_cavities(ctx: &Context, set: SolidSetId, near: f64) -> Result<Option<Context>> {
+    let mut out: Option<Context> = None;
+    for &sid in &ctx.solid_set(set).solids {
+        let solid = ctx.solid(sid);
+        let outside = ctx.shell(solid.outer).faces.clone();
+        let gap = |p: Point3| distance_to_faces(ctx, &outside, p);
+        for &cavity in &solid.inners {
+            let edges: Vec<EdgeId> = ctx
+                .edges_of_shell(cavity)
+                .iter()
+                .copied()
+                .filter(|&e| ctx.edge(e).v0 != ctx.edge(e).v1)
+                .collect();
+            // the vertex farthest from the outside, and whether any touches it
+            let mut touches = false;
+            let mut vertex: Option<(f64, EdgeId, VertexId)> = None;
+            for &eid in &edges {
+                let e = ctx.edge(eid);
+                for v in [e.v0, e.v1] {
+                    let d = gap(ctx.vertex(v).point);
+                    touches |= d <= near;
+                    if vertex.is_none_or(|b| d > b.0) {
+                        vertex = Some((d, eid, v));
+                    }
+                }
+            }
+            if !touches {
+                continue;
+            }
+            let free = vertex.filter(|b| b.0 > near).map(|b| (b.1, b.2));
+            // or else the point of the edges farthest from the outside
+            let mut point: Option<(f64, EdgeId, f64)> = None;
+            if free.is_none() {
+                for &eid in &edges {
+                    let e = ctx.edge(eid);
+                    for k in 1..16 {
+                        let t = e.t0 + (e.t1 - e.t0) * k as f64 / 16.0;
+                        let d = gap(ctx.curve3(e.curve).eval(t));
+                        if point.is_none_or(|b| d > b.0) {
+                            point = Some((d, eid, t));
+                        }
+                    }
+                }
+            }
+            let new = out.get_or_insert_with(|| ctx.clone());
+            let (edge, start) = match (free, point) {
+                (Some(found), _) => found,
+                (None, Some((d, eid, t))) if d > near => {
+                    let faces = ctx.shell(cavity).faces.clone();
+                    (eid, crate::boolean::split_edge_at(new, &faces, eid, t))
+                }
+                _ => {
+                    return topology(
+                        "a cavity touches the outside of the solid along all of its edges, which \
+                         a STEP file can't say reliably: make the cut slightly smaller, or larger so \
+                         that it breaks through (the solid still meshes)",
+                    );
+                }
+            };
+            start_shell_at(new, cavity, edge, start);
+        }
+    }
+    if let Some(ctx) = &mut out {
+        ctx.rebuild_indices();
+    }
+    Ok(out)
+}
+
+/// Reorder the shell's faces, and the loop of the first one, to start with the edge `e` at its
+/// end `v`. Nothing but the order changes.
+fn start_shell_at(ctx: &mut Context, shell: ShellId, e: EdgeId, v: VertexId) {
+    let faces = ctx.shell(shell).faces.clone();
+    for (i, &f) in faces.iter().enumerate() {
+        let lid = ctx.face(f).outer;
+        let coedges = ctx.loop_(lid).coedges.clone();
+        if !coedges.iter().any(|&c| ctx.coedge(c).edge == e) {
+            continue;
+        }
+        // the coedge leaving `v`
+        let first = coedges.iter().position(|&c| {
+            let c = ctx.coedge(c);
+            let e = ctx.edge(c.edge);
+            let from = if c.orientation == Orientation::Forward {
+                e.v0
+            } else {
+                e.v1
+            };
+            from == v && e.v0 != e.v1
+        });
+        if let Some(k) = first {
+            ctx.loop_mut(lid).coedges.rotate_left(k);
+            ctx.shell_mut(shell).faces.swap(0, i);
+            return;
+        }
+    }
+}
+
 /// Write the solid set of `ctx` as an AP242 STEP file.
 pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result<String> {
     if ctx.solid_set(set).solids.is_empty() {
@@ -1080,6 +1207,8 @@ pub fn export_step(ctx: &Context, set: SolidSetId, opts: &StepOptions) -> Result
     // fit tolerance. A vertex may be that far off its curve and surfaces; the fitted
     // curve ends at the vertex's projection onto the exact curve.
     let uncertainty_value = ctx.vertex_snap_length(set).max(2.0 * fit_tolerance);
+    let marked = mark_touching_cavities(ctx, set, uncertainty_value)?;
+    let ctx = marked.as_ref().unwrap_or(ctx);
     let mut w = Writer::new(fit_tolerance, uncertainty_value);
     for &sid in &ctx.solid_set(set).solids {
         let solid = ctx.solid(sid);
@@ -1284,6 +1413,40 @@ mod tests {
         assert_eq!(t.len(), 19, "{t}");
         assert_eq!(&t[4..5], "-");
         assert_eq!(&t[10..11], "T");
+    }
+
+    /// A cube with a smaller one's shell as its cavity.
+    fn cube_with_cavity(size: f64, at: f64) -> Result<String> {
+        use crate::linalg::Mat4;
+        let mut ctx = Context::new(crate::tolerance::Tolerance::default());
+        let mut shell = |s: f64, at: f64| {
+            let place = Mat4::translation(at, at, at);
+            let set = crate::compiler::build_cuboid(&mut ctx, s, s, s, place).unwrap();
+            ctx.solid(ctx.solid_set(set).solids[0]).outer
+        };
+        let (outer, cavity) = (shell(1.0, 0.0), shell(size, at));
+        let solid = ctx.add_solid(outer, vec![cavity]);
+        let set = ctx.add_solid_set(vec![solid], 0);
+        ctx.rebuild_indices();
+        export_step(&ctx, set, &StepOptions::default())
+    }
+
+    #[test]
+    fn a_cavity_with_every_edge_on_the_outside_is_an_error() {
+        // The booleans join shells along a shared edge, so only a hand-made solid has one.
+        let message = cube_with_cavity(1.0, 0.0).unwrap_err().to_string();
+        assert!(
+            message.contains("a cavity touches the outside"),
+            "{message}"
+        );
+        assert!(message.contains("slightly smaller, or larger"), "{message}");
+        for (size, at) in [(0.5, 0.25), (0.5, 0.0)] {
+            assert!(
+                cube_with_cavity(size, at)
+                    .unwrap()
+                    .contains("BREP_WITH_VOIDS")
+            );
+        }
     }
 
     #[test]

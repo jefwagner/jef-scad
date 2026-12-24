@@ -477,3 +477,102 @@ Found while comparing `spec/python-api.md` with the module. Closed by the first-
       `notes/grid-2026-12.md`, which the sdist leaves out, so
       `test_readme_links_name_files_in_the_repo` can't find it there. In the repo it
       passes. Skip that link where `notes/` is absent, or link elsewhere.
+
+## From the gap-4 cone and torus run (2026-12-18), closed by the shared edges
+
+- [x] **Slow meshes of a cone cut off its axis** (found 2026-12-18, gap 4
+      run 2). A cone whose face is trimmed by a curve that is not a row of
+      constant `v` (a tilted plane, an elliptic cone cut by a plane that the
+      map tilts in its frame) is meshed by Delaunay and refined; refinement
+      near the apex reaches its pass cap. A circular cone cut by a tilted
+      plane: 16,564 triangles in 0.66 s; the elliptic cone under the shear map
+      minus a box: 25,946 in 2.2 s (126 triangles, 0.01 s, when the cut is a
+      row). Valid, watertight meshes; only the cost.
+
+## From the gap-4 ellipsoid run (2026-12-18)
+
+From `agent/2026-12-18-gap4-ellipsoid` (`notes/unsupervised-2026-12-18-gap4-ellipsoid.md`).
+
+- [ ] **A ruled wall with a curved side, meshed as a strip**: fixed in
+      `try_mesh_ruled` (a side with samples between its ends is not a ruling);
+      `try_mesh_strip` takes such sides as chains already. No other case found.
+
+## From the gap-2 torus-plane run (2026-12-17)
+
+From `agent/2026-12-17-gap2-torus-plane` (`notes/unsupervised-2026-12-17-gap2-torus-plane.md`).
+
+- [ ] **A face meshed by the patch grid, a ruled wall or a strip can't avoid
+      a chord another face took first.** Only ear clipping looks at
+      `used_diagonals`; the order of faces decides. Every face's edges are
+      recorded since this run, so a strip meshed *before* an ear-clipped face
+      is safe; one meshed after isn't. No case found.
+- [ ] **A spiric section's STEP edges are `INTERSECTION_CURVE`s, not the
+      exact quartic.** STEP has no spiric entity; the Villarceau circles
+      (bitangent plane) are circles but are marched like any other section.
+      Exact circles there would be a special case with its own tests.
+
+## From the gap-1 extrusion run (2026-12-17)
+
+From `agent/2026-12-17-gap1-extrusion`
+(`notes/unsupervised-2026-12-17-gap1-extrusion.md`).
+
+- [ ] **A crossing tool whose edge touches a wall's apex** (the pillow tool
+      at y = 0.1: its corner line at y = 0.5 against the pillow wall's apex
+      at y = 0.5) works at scale 1 and fails at 1e-3 and 1e3 ("mesh edge is
+      on an open boundary", "loop is self-intersecting"). A tangent contact
+      of an edge with a curved wall (R3 handled surfaces) hasn't been
+      looked at.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): a cone has no length target near its tip. A cone's tip
+      cut off by a tilted plane, 7282 triangles to 126; an elliptic one, 9850 to 4090 in 0.09 s.
+
+## From the first-use fixes (2026-12-24)
+
+The survey's failures by likely cause, all closed by the shared edges, the same day.
+
+- [x] **A box edge along a cylinder's side, with both ends flush** (16 results). All four
+      operations of `cylinder(1, 1)` and `cuboid(1, 1, 1)`: "open result". A box of height 2
+      works, and so does one 2 x 2 x 1. Likely the flush caps, whose rims are tangent at the
+      shared corners.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): the box's edge and the seam or rim are welded, and the caps' rims split at the crossing.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A cylinder standing on a sphere's equator, same radius** (16). All four of `sphere(1)` and
+      `cylinder(1, 1)`: "open result: edge 0", the shared rim. Radius 0.5 works, and so does a
+      radius-1 cylinder that runs right through.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): the rim no cut runs along is welded to the cylinder's.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **Two round solids on the same base circle** (10). Union and intersection of `cylinder(1, 1)`
+      and `cylinder(1, 2)`; intersection and difference of `cylinder(1, 1)` and `cone(1, 1)`.
+      Different base radii work.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): as for the equator.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A cylinder or cone whose flat base lies in the plane of a sphere's equator, off centre** (24).
+      All four of `sphere(1)` and `cylinder(1, 2).translate(1, 0, 0)`, and at 0.7 too. With the base
+      0.3 lower it works.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): rims are split where they cross an edge of a ball.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A box corner on a cone's apex** (9). `difference(cuboid(1, 1, 1), cone(1, 1))`: "cannot project
+      onto face". The apex has no angle; `pcurve_for_edge_on_face` needs a fallback there.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): a tip takes the angle of the section's other end.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A round solid that just fits inside a box** (6). `cuboid(2, 2, 2)` with, at (1, 1, 1),
+      `cylinder(1, 1)` (union doesn't mesh; intersection and difference "open result"),
+      `cylinder(1, 2)` (union: "mesh vertex 72 is isolated"), and `sphere(1)` or `cone(1, 1)`
+      (OCP reads the difference's STEP file as 2 solids). Radius 0.9 works.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): four causes: section sampling, the tangent line's ends, and where a STEP cavity starts.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A cylinder or cone and a sphere at (1, 1, 1)** (16). `cylinder(1, 1)` with `sphere(1)` or
+      `sphere(2)`: "open result". `cylinder(1, 2)` or `cone(1, 1)` with `sphere(2)`: "edge
+      endpoints do not match", 2e-9 apart, just over the tolerance.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): rounding where two surfaces touch to a high order isn't a crossing, and traced ends are exact.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A sphere minus a cone inscribed in it exports inside out** (2). The solid and its mesh are right,
+      but OCP reads the STEP file of `difference(sphere(1), cone(1, 1))` with volume -pi.
+      The two parts of the result meet along the whole base circle. A cone of radius 0.99 works;
+      the same cone lowered by 0.01, whose rim then sticks out by 5e-5, raises "open result".
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): the two pieces are joined along the circle where they meet.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+- [x] **A cylinder and a cone crossing at a rim take half a minute**, `cylinder(1, 1)` with
+      `cone(1, 1).translate(1, 0, 0)`, about 27 s per operation; at 0.9 it is under 3 s. The
+      results are right.
+      Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): 0.2 s: the tracer no longer goes round the tip.
+      `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.

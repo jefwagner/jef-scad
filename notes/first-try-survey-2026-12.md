@@ -114,3 +114,11 @@ operation of the pair succeeded to check them against. Moving or resizing one sh
 made all four operations work and mesh in the twelve cases tried, at least one of each kind that
 raises an error or doesn't mesh. For the results OCP misreads, making the inner shape 0.99 as wide
 works; lowering the inscribed cone by 0.01 doesn't.
+
+## After the shared edges: 588 of 588 right
+
+Run `agent/2026-12-24-shared-edges`, the same day, went after the causes above
+(`notes/shared-edges-diagnosis.md`). None of the 588 results is wrong, and none got worse. A
+second set, `--set turned`, repeats the round pairs with the second shape turned about its own axis
+by 0.7 and by a quarter turn, and adds round-ended rods and stacked and equal walls: 483 of 764
+before, 764 of 764 after. Random models of the same contacts: `notes/shared-edges-sweeps.md`.

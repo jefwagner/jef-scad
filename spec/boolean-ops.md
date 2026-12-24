@@ -57,7 +57,9 @@ whose boxes overlap. AABB overlap must be conservative: expand by
 holds a 33 × 33 sample grid of the face's uv rectangle, padded by the grid's
 largest spacing, because a torus face's boundary need not reach its bulge (a half
 torus whose corner circles have radius 0.3 reaches 0.5 from its axis between them;
-a plane there was culled, gap 2).
+a plane there was culled, gap 2). A face with curved edges is padded by 1% of its box
+(`BOX_SAG_REL`), since those edges' boxes are of sample points, and a ball's face takes the
+whole ball's box: a patch of a tilted ball bulges out of the box of its edges (2026-12-24).
 
 ### 3.1.1 Independent groups
 
@@ -454,6 +456,18 @@ Every rim piece then lies wholly inside or outside the other face, and the piece
 two operands meet at shared vertices (§7.4's identity), so the coplanar rim paths of
 §7.6 and Phase 2 see whole pieces.
 
+**Edges that cross off a common plane (2026-12-24).** The pass above is for two plane faces. A
+rim can cross an edge of a face that isn't plane: a cylinder's base circle and a ball's
+equator. For every pair of edges, one of each operand, of which one is a circular or
+elliptical arc, the other is followed to where it meets the arc's plane; a point there within
+the snap of the arc splits both. An edge that lies in that plane goes through the pass above.
+
+**Edges that start on the surface (2026-12-24).** A distance within rounding (`1e-14` of the
+coordinates' size) is zero: where an edge touches a surface to a high order its sign is noise.
+An edge with an end on the surface is looked at by halves up to that end, since it can cross
+again before the first sample. A sample exactly on the surface is a crossing only if the
+distance changes sign around it.
+
 ## 4. Phase 2 — clip SSI to both face domains
 
 An SSI curve is between **surfaces**; a face is a bounded subset. A real new edge
@@ -473,7 +487,11 @@ For an SSI curve candidate:
    bisected; for an extrusion of a curved profile, the distance in the
    profile's plane to the profile's closest point). Every piece of the section
    inside both faces ends at such points, so a piece shorter than the sampling
-   step is still found (2026-12-16).
+   step is still found (2026-12-16). Where the surfaces only touch along the section, no edge
+   crosses the other *surface*; the points where the faces' edges cross the section itself
+   are samples too, and so are its passes by the faces' corners. A piece found only from these
+   counts if its middle is strictly inside both faces: a line that touches a cap's rim is
+   within the boundary's band for a short way (2026-12-24).
 4. Keep only intervals where both are `Inside`. Treat `OnBoundary` as inside for
    clipping, but record it: an endpoint on the boundary is expected; a long
    stretch on the boundary signals coincidence and is deferred to Phase 4.5.
@@ -481,7 +499,9 @@ For an SSI curve candidate:
    compute the exact intersection with the face boundary edge. Snap to an
    existing vertex within tolerance. A numeric branch that stops at a face
    boundary ends at the nearest boundary crossing (step 2) within
-   `2e-3 · scale`: the polygon test leaves it up to its sagitta off.
+   `2e-3 · scale`: the polygon test leaves it up to its sagitta off. The crossings include the
+   vertices of the faces' edges that lie on the other surface: an edge already split there
+   has no sign change left (2026-12-24).
    The face's polygon for `pip2d` keeps a pcurve's end where it doesn't meet
    the next pcurve's start in uv (a cone's apex, between its two seams), so
    the gap is closed along the domain's singular side, not by a chord that
@@ -499,6 +519,21 @@ Each surviving interval becomes a new `Edge`:
 
 Distinct SSI candidates that produce coincident endpoints MUST share the same
 `VertexId` after snapping. Endpoint identity is by ID, not coordinate.
+
+**Sections along an edge that exists (2026-12-24).** A section can run along an edge of either
+operand: a cylinder's cap on another's wall, a ball's equator in a cap's plane.
+
+- A cut may reuse an edge only while a face or another cut still has it. An edge that has been
+  split is replaced by its pieces, also in the cuts made before the split.
+- A section along a rim that is in pieces is cut at the rim's own vertices and joined to those
+  pieces, not built again over them.
+- At a cone's tip, a section takes the angle of its other end: a generator has one. In the
+  face's chart the tip is a row of nodes, one per angle, as a ball's pole is.
+- A trace on a ball that ends at a pole takes the angle it arrives at.
+
+**Traced curves (2026-12-24).** The marcher that follows closed curves gives up at the first
+open piece and leaves the pair to the branch marcher, which starts from the seeds. A seed on a
+line already traced, not only near one of its points, is not traced again.
 
 ## 5. Phase 3 — split existing edges and build the uv arrangement
 
@@ -991,6 +1026,14 @@ detail.
 
 ## 9. Phase 6 — shell reassembly
 
+0. **Weld edges in one place (2026-12-24).** Two faces that only touch leave no section, so an
+   edge of one operand can lie along an edge of the other with nothing to make them one (a dome
+   on a rod of its radius). Before step 2, two edges that each lack a partner and have the same
+   ends and the same middle, within the snap, become one edge. Then a loop that walks an edge
+   out and straight back, where no other face uses it, loses it: it bounds nothing. Before step
+   5, a cavity whose rim lies along edges of the outer shell is joined to it there, and the
+   solid is assembled again: a cone cut from the ball it is inscribed in leaves two pieces that
+   meet in a circle, not a ball with a cavity.
 1. Collect all surviving faces. Build `edge -> coedges` over the result.
 2. Every edge MUST have exactly two coedges. More or fewer is
    `Topology("open result")`; report the edge and the operation.
@@ -1002,7 +1045,9 @@ detail.
    - positive → outer shell,
    - negative → inner shell (void boundary).
 5. For each inner shell, find the outer shell that contains a sample point of the
-   inner shell. Assign it as a void of that solid.
+   inner shell. Assign it as a void of that solid. The containment is by point-in-solid (§10),
+   not by bounding boxes: a tilted ball's is a little small, and a cavity was dropped without
+   an error (2026-12-24).
 6. Emit one `Solid` per outer shell, with its assigned inner shells. The result
    `SolidSet` may contain zero, one, or many solids.
 7. Set `source_csg_id` from the boolean node’s provenance.
@@ -1051,6 +1096,10 @@ user queries; classification’s assertion relies on it.
 - Degeneracy: a hit within tolerance of a face boundary edge or vertex, two hits
   within tolerance of each other, or a tangent hit (discriminant near zero).
   Retry the next direction.
+- A hit counts as near a rim within the band that a curved outline's polygon is given (1e-4 of
+  the face): two hits within 1e-3 of the solid's size (`RIM_HIT_REL`), or one hit in the band,
+  can be one crossing seen on two faces, or a miss seen on one. Such a ray is used only if no
+  other one is clear (2026-12-24).
 - Odd unique crossings → `Inside`, even → `Outside`.
 - All eight directions degenerate → `Degenerate("pis: no non-degenerate ray")`.
 

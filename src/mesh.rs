@@ -1167,7 +1167,12 @@ impl Mesh {
             // quality matter, not a topology error.
             let longest = (b - a).length().max((c - a).length()).max((c - b).length());
             if (b - a).cross(c - a).length() <= 1e-18 * longest * longest {
-                return topology(format!("mesh face {face_index} has zero area"));
+                return topology(format!(
+                    "mesh face {face_index} has zero area (corners {}, {}, {})",
+                    crate::brep::fmt_pt(a),
+                    crate::brep::fmt_pt(b),
+                    crate::brep::fmt_pt(c)
+                ));
             }
         }
 

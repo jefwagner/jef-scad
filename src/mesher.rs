@@ -5,7 +5,7 @@
 //! triangles are emitted into the internal DCEL, and an indexed triangle list is
 //! produced only at output boundaries.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::brep::{CoEdgeId, Context, EdgeId, FaceId, FaceSense, LoopId, SolidSetId, VertexId};
 use crate::error::{Result, degenerate, topology};
@@ -357,10 +357,33 @@ impl<'a> MeshBuilder<'a> {
                     .collect();
             }
         }
-        for (i, &(eid, curve_id, t0, t1, v0, v1, class)) in edges.iter().enumerate() {
+        // Edges with the same ends that sample to those ends alone would be one mesh edge: the
+        // two sides of a line where a cavity touches a wall, or a line and an arc so flat that
+        // its chord is within the deflection. All but one get a vertex in their middle; a
+        // straight one goes without, since only the curve's middle is off the chord.
+        let mut same_ends: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (i, &(_, _, _, _, v0, v1, _)) in edges.iter().enumerate() {
+            if sampled[i].len() == 2 && v0 != v1 {
+                let key = (v0.0.min(v1.0), v0.0.max(v1.0));
+                same_ends.entry(key).or_default().push(i);
+            }
+        }
+        for group in same_ends.values().filter(|g| g.len() > 1) {
+            let straight =
+                |i: usize| matches!(ctx.curve3(edges[i].1), crate::geom::Curve3::Line(_));
+            let without = group
+                .iter()
+                .copied()
+                .find(|&i| straight(i))
+                .unwrap_or(group[0]);
+            for &i in group.iter().filter(|&&i| i != without) {
+                let (t0, t1) = (edges[i].2, edges[i].3);
+                sampled[i].insert(1, 0.5 * (t0 + t1));
+            }
+        }
+        for (i, &(eid, curve_id, _, _, v0, v1, class)) in edges.iter().enumerate() {
             let curve = ctx.curve3(curve_id);
             let ts = std::mem::take(&mut sampled[i]);
-            let _ = (t0, t1);
             let mut samples = Vec::with_capacity(ts.len());
             for (i, &t) in ts.iter().enumerate() {
                 let vid = if i == 0 {
@@ -618,7 +641,12 @@ impl<'a> MeshBuilder<'a> {
                     uv_u_scale,
                     ..LegalizeOptions::default()
                 };
-                let stats = delaunayize_face_uv(self.dcel.mesh_mut(), seed, &opts)?;
+                let stats = delaunayize_face_uv(
+                    self.dcel.mesh_mut(),
+                    seed,
+                    &opts,
+                    &self.boundary_segments,
+                )?;
                 let _ = stats;
             }
             let refined_faces = self.refine_curved_faces(face_id, *surface)?;
@@ -679,11 +707,14 @@ impl<'a> MeshBuilder<'a> {
         let params = *self.params;
         let mesh = self.dcel.mesh_mut();
         let mut faces = faces_for_source(mesh, source_face);
+        let rim = FaceRim::new(mesh, &faces, surface, params.linear_deflection);
         for _ in 0..MAX_PASSES {
             let mut to_split: BTreeMap<MeshEdgeId, (Point3, Point2)> = BTreeMap::new();
             for &face in &faces {
                 for edge in face_edges(mesh, face) {
-                    if let Some((position, uv)) = edge_split_data(mesh, edge, surface, &params) {
+                    if let Some((position, uv)) =
+                        edge_split_data(mesh, edge, surface, &params, &rim)
+                    {
                         to_split.entry(edge).or_insert((position, uv));
                     }
                 }
@@ -781,6 +812,19 @@ impl<'a> MeshBuilder<'a> {
             } else {
                 return Ok(None);
             }
+        }
+
+        // Every edge has to lie on the outline of the uv rectangle. One inside it bounds a notch
+        // (a cone with a box's corner cut out at its tip), which the grid would mesh over.
+        let on_outline = |x: f64, lo: f64, hi: f64, tol: f64| x - lo <= tol || hi - x <= tol;
+        if horiz
+            .iter()
+            .any(|l| !on_outline(l[0].0.v, vmin, vmax, tol_v))
+            || vert
+                .iter()
+                .any(|l| !on_outline(l[0].0.u, umin, umax, tol_u))
+        {
+            return Ok(None);
         }
 
         // Combine same-level horizontal lines into full rows.
@@ -1334,6 +1378,25 @@ fn meet_at_coincident_vertices(a: Point2, b: Point2, c: Point2, d: Point2) -> bo
         && (point_on_segment(q2, p, q1) || point_on_segment(q1, p, q2)))
 }
 
+/// Whether the loop's segments `i` and `j` are the two sides of a slit: it goes out along a line
+/// and straight back (a cut that touches the wall along a line). All the points on the loop
+/// between them, one way round or the other, are then on that line.
+fn walks_a_slit(loop_: &[(Point2, u32)], i: usize, j: usize) -> bool {
+    let n = loop_.len();
+    let at = |k: usize| loop_[k % n].0;
+    let d = at(i + 1) - at(i);
+    let e = at(j + 1) - at(j);
+    if d.u * e.u + d.v * e.v >= 0.0 {
+        return false;
+    }
+    let len = d.u.hypot(d.v);
+    let on_line = |p: Point2| {
+        let w = p - at(i);
+        d.cross(w).abs() <= 1e-12 * len * (1.0 + p.u.abs().max(p.v.abs()))
+    };
+    (i + 2..=j + 1).all(|k| on_line(at(k))) || (j..=i + n).all(|k| on_line(at(k)))
+}
+
 fn validate_domain_loops(
     loops: &[Vec<(Point2, u32)>],
     face_id: FaceId,
@@ -1368,6 +1431,9 @@ fn validate_domain_loops(
                         continue;
                     }
                     if meet_at_coincident_vertices(a.0, b.0, c.0, d.0) {
+                        continue;
+                    }
+                    if walks_a_slit(loop_, i, j) {
                         continue;
                     }
                     if segments_conflict(a.0, b.0, c.0, d.0) {
@@ -1645,10 +1711,61 @@ fn edge_is_splittable(mesh: &Mesh, edge: MeshEdgeId) -> bool {
         && mesh.half_edge(data.half_edge).twin.is_some()
 }
 
+/// The sampled boundary of a ball's or an ellipsoid's face; empty for the other surfaces.
+struct FaceRim {
+    vertices: HashSet<crate::mesh::MeshVertexId>,
+    segments: Vec<(Point3, Point3)>,
+    /// How far the true boundary may be from the segments.
+    deflection: f64,
+}
+
+impl FaceRim {
+    fn new(
+        mesh: &Mesh,
+        faces: &[MeshFaceId],
+        surface: crate::geom::Surface,
+        deflection: f64,
+    ) -> Self {
+        let mut rim = Self {
+            vertices: HashSet::new(),
+            segments: Vec::new(),
+            deflection,
+        };
+        let ball = match surface {
+            crate::geom::Surface::Sphere(_) => true,
+            crate::geom::Surface::Nurbs(n) => n.is_ellipsoid(),
+            _ => false,
+        };
+        if !ball {
+            return rim;
+        }
+        for edge in faces.iter().flat_map(|&f| face_edges(mesh, f)) {
+            if edge_is_splittable(mesh, edge) {
+                continue;
+            }
+            if let Some((a, b)) = mesh.edge_endpoints(edge) {
+                rim.vertices.extend([a, b]);
+                rim.segments
+                    .push((mesh.vertex(a).position, mesh.vertex(b).position));
+            }
+        }
+        rim
+    }
+
+    fn is_near(&self, p: Point3) -> bool {
+        self.segments.iter().any(|&(a, b)| {
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.dot(ab)).clamp(0.0, 1.0);
+            p.distance(a + ab * t) <= self.deflection
+        })
+    }
+}
+
 fn edge_split_metrics(
     mesh: &Mesh,
     edge: MeshEdgeId,
     surface: crate::geom::Surface,
+    rim: &FaceRim,
 ) -> Option<(Point3, Point2, f64, f64)> {
     if !edge_is_splittable(mesh, edge) {
         return None;
@@ -1726,6 +1843,32 @@ fn edge_split_metrics(
     {
         mid_uv = uv_mid;
     }
+    // The same between the opposite seams of a half cylinder or cone: the chord meets the axis,
+    // or its midpoint lies over one of the ends. Not at a cone's tip, which has no angle.
+    let ruled = match surface {
+        crate::geom::Surface::Cylinder(_) | crate::geom::Surface::Cone(_) => true,
+        crate::geom::Surface::Nurbs(n) => n.is_cone(),
+        _ => false,
+    };
+    if ruled && ((u1 - uv0.u).abs() - std::f64::consts::PI).abs() <= 1e-6 {
+        let (r0, r1) = (
+            surface.du(uv0.u, uv0.v).length(),
+            surface.du(uv1.u, uv1.v).length(),
+        );
+        if r0.min(r1) > 1e-6 * r0.max(r1) {
+            mid_uv = uv_mid;
+        }
+    }
+    // On a ball, an edge that joins two samples of a rim and skips one between them has its
+    // midpoint on the rim, if that is a great circle: at the skipped sample, which would then
+    // have a second vertex. The uv midpoint is inside the face. (A pole has no `u`.)
+    if rim.vertices.contains(&mesh.half_edge(h0).origin)
+        && rim.vertices.contains(&mesh.half_edge(h0_next).origin)
+        && uv0.v.cos().abs().min(uv1.v.cos().abs()) > 1e-9
+        && rim.is_near(surface.eval(mid_uv.u, mid_uv.v))
+    {
+        mid_uv = uv_mid;
+    }
     // On a torus, a chord across the tube (from the outer equator to the inner one)
     // passes near the core circle, where every tube angle is about as close: the
     // projection lands anywhere around the tube, off the face (gap 2). Within half
@@ -1775,8 +1918,9 @@ fn edge_split_data(
     edge: MeshEdgeId,
     surface: crate::geom::Surface,
     params: &MeshParams,
+    rim: &FaceRim,
 ) -> Option<(Point3, Point2)> {
-    let (surface_mid, mid_uv, deviation, angle) = edge_split_metrics(mesh, edge, surface)?;
+    let (surface_mid, mid_uv, deviation, angle) = edge_split_metrics(mesh, edge, surface, rim)?;
     let h0 = mesh.edge(edge).half_edge;
     let h0_next = mesh.half_edge(h0).next;
     let uv0 = mesh.half_edge(h0).uv?;
@@ -1784,6 +1928,23 @@ fn edge_split_data(
     // The mesh deflection is 1e-3 of the bbox diagonal; a diagonal of 3 is the
     // reference (a unit cone) at which the historical absolute 0.15 was tuned.
     let length_scale = params.linear_deflection * 1e3 / 3.0;
+    let cone = match surface {
+        crate::geom::Surface::Cone(_) => true,
+        crate::geom::Surface::Nurbs(n) => n.is_cone(),
+        _ => false,
+    };
+    if cone {
+        // An edge that reaches the tip is a ruling, which is straight. (Its own angle there is
+        // arbitrary, so the normals say nothing.) Everywhere else on a cone the deviation and
+        // the angle are exact, however near the tip: they don't need the length target below,
+        // which cut a slender cone's rulings into thousands of pieces.
+        let at_tip = |v: f64, other: f64| v.abs() <= 1e-9 * other.abs();
+        if at_tip(uv0.v, uv1.v) || at_tip(uv1.v, uv0.v) {
+            return None;
+        }
+        return (deviation > params.linear_deflection || angle > params.angular_deflection)
+            .then_some((surface_mid, mid_uv));
+    }
     if uv_is_parameter_singularity(&surface, uv0, length_scale)
         || uv_is_parameter_singularity(&surface, uv1, length_scale)
     {
@@ -1792,16 +1953,10 @@ fn edge_split_data(
         let target = match surface {
             crate::geom::Surface::Sphere(s) => (8.0 * s.radius * params.linear_deflection).sqrt(),
             // the smallest radius of curvature anywhere on the ellipsoid
-            // (the elliptic cone's on its section at the larger `v`)
             crate::geom::Surface::Nurbs(n) => {
                 let v = uv0.v.abs().max(uv1.v.abs());
                 let radius = n.min_curvature_radius_at(v).max(1e-12);
                 (8.0 * radius * params.linear_deflection).sqrt()
-            }
-            crate::geom::Surface::Cone(c) => {
-                let v = uv0.v.max(uv1.v).max(1e-12);
-                let local_radius = (v * c.half_angle.tan()).abs().max(1e-12);
-                (8.0 * local_radius * params.linear_deflection).sqrt()
             }
             _ => return None,
         };
@@ -2226,6 +2381,40 @@ fn ear_clip_avoiding_used(
     Ok(tris)
 }
 
+/// The vertices whose images in the polygon make two or more separate rows (stretches of `u` at
+/// one `v`), with those rows. A vertex with images at one uv point only is no tip.
+fn split_rows(poly: &[(Point2, u32)], tol: f64) -> HashMap<u32, Vec<(f64, f64)>> {
+    let mut rows: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
+    let n = poly.len();
+    for i in 0..n {
+        let ((p, id), (q, next)) = (poly[i], poly[(i + 1) % n]);
+        if id == next && (p.u - q.u).abs() > tol && (p.v - q.v).abs() <= tol {
+            rows.entry(id)
+                .or_default()
+                .push((p.u.min(q.u), p.u.max(q.u)));
+        }
+    }
+    for &(p, id) in poly {
+        if let Some(rows) = rows.get_mut(&id)
+            && !rows.iter().any(|r| p.u >= r.0 - tol && p.u <= r.1 + tol)
+        {
+            rows.push((p.u, p.u));
+        }
+    }
+    for rows in rows.values_mut() {
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.dedup_by(|b, a| {
+            let touch = b.0 <= a.1 + tol;
+            if touch {
+                a.1 = a.1.max(b.1);
+            }
+            touch
+        });
+    }
+    rows.retain(|_, r| r.len() > 1);
+    rows
+}
+
 /// Ear clipping in uv. Also says whether it had to take a diagonal another face
 /// already used.
 fn ear_clip(
@@ -2273,6 +2462,26 @@ fn ear_clip(
     let mut tris = Vec::new();
     let mut local: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
     let mut guard = 0usize;
+    // A face that reaches a tip or pole in several stretches (a cone with a notch at its tip)
+    // has several rows of images of that one point.
+    let tips = split_rows(poly, near_tol);
+    let tip_row = |k: usize| {
+        let (p, id) = poly[k];
+        let rows = tips.get(&id)?;
+        rows.iter()
+            .copied()
+            .find(|r| p.u >= r.0 - near_tol && p.u <= r.1 + near_tol)
+    };
+    // The segment from a tip to a vertex is the vertex's own meridian, whichever image of the
+    // tip it starts at. From an image in another stretch it would cross the notch.
+    let crosses_notch = |a: usize, b: usize| {
+        [(a, b), (b, a)].into_iter().any(|(tip, k)| {
+            poly[tip].1 != poly[k].1
+                && tip_row(tip).is_some_and(|(lo, hi)| {
+                    poly[k].0.u < lo - near_tol || poly[k].0.u > hi + near_tol
+                })
+        })
+    };
     while idx.len() > 3 {
         guard += 1;
         if guard > poly.len() * poly.len() + 16 {
@@ -2329,7 +2538,7 @@ fn ear_clip(
                 {
                     continue;
                 }
-                if (b - a).cross(c - a).abs() <= area_eps {
+                if (b - a).cross(c - a).abs() <= area_eps || crosses_notch(prev, next) {
                     continue;
                 }
                 let mut contains = false;
@@ -2338,9 +2547,10 @@ fn ear_clip(
                         continue;
                     }
                     // Duplicated bridge vertices carry the same mesh id.
-                    if poly[other].1 == poly[prev].1
-                        || poly[other].1 == poly[cur].1
-                        || poly[other].1 == poly[next].1
+                    if !tips.contains_key(&poly[other].1)
+                        && (poly[other].1 == poly[prev].1
+                            || poly[other].1 == poly[cur].1
+                            || poly[other].1 == poly[next].1)
                     {
                         continue;
                     }

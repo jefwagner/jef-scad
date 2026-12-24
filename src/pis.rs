@@ -4,7 +4,7 @@ use crate::brep::{Context, FaceId, SolidId, SolidSetId};
 use crate::error::{JefScadError, Result};
 use crate::linalg::{Point3, Point3 as V3};
 use crate::pip2d::Containment;
-use crate::raycast::{face_contains_uv, face_outward_normal, ray_face};
+use crate::raycast::{face_contains_uv, face_outward_normal, hit_is_near_curved_edge, ray_face};
 use crate::tolerance::Tolerance;
 
 // sqrt(3) still has no stable standard-library constant.
@@ -21,6 +21,12 @@ const RAY_DIRS: [(f64, f64, f64); 8] = [
     (-std::f64::consts::SQRT_2, -SQRT_3, -1.0),
 ];
 
+/// Two hits of one ray closer than this, relative to the solid's size, may be one crossing seen
+/// twice: a face with a curved outline takes hits up to 1e-4 of its size beyond its edge
+/// (`face_contains_uv`), so a ray passing just inside a rim hits the wall and the cap as well.
+/// Such a ray is not counted if another one is clear.
+const RIM_HIT_REL: f64 = 1e-3;
+
 /// Classify a point against one solid.
 pub fn classify(
     point: Point3,
@@ -30,6 +36,16 @@ pub fn classify(
 ) -> Result<Containment> {
     let faces = faces_of_solid(ctx, solid);
     classify_faces(point, ctx, &faces, tol)
+}
+
+/// Classify a point against the solid one closed shell bounds.
+pub fn classify_shell(
+    point: Point3,
+    ctx: &Context,
+    faces: &[FaceId],
+    tol: &Tolerance,
+) -> Result<Containment> {
+    classify_faces(point, ctx, faces, tol)
 }
 
 /// Classify a point against every solid in a set. A point inside more than one
@@ -99,33 +115,46 @@ fn classify_faces(
         }
     }
 
+    // The verdict of the first ray whose hits are far enough apart to be separate for certain, and
+    // clear of their faces' curved edges. A solid with walls thinner than that may have none:
+    // then the first ray whose hits are at least apart, or else the first without a double hit.
+    let mut doubtful: [Option<Containment>; 2] = [None; 2];
     for dir in RAY_DIRS {
         let d = match (V3::new(dir.0, dir.1, dir.2)).normalize() {
             Some(d) => d,
             None => continue,
         };
         let mut hits: Vec<Point3> = Vec::new();
-        let mut degenerate = false;
+        let mut nearest = f64::INFINITY;
+        let mut at_edge = false;
         for &f in faces {
             for h in ray_face(ctx, f, point, d) {
-                if hits.iter().any(|p| p.distance(h.point) <= eps) {
-                    degenerate = true;
-                    break;
+                for p in &hits {
+                    nearest = nearest.min(p.distance(h.point));
                 }
                 hits.push(h.point);
+                at_edge = at_edge || hit_is_near_curved_edge(ctx, f, h.uv);
             }
-            if degenerate {
+            if nearest <= eps {
                 break;
             }
         }
-        if degenerate {
+        if nearest <= eps {
             continue;
         }
-        return Ok(if hits.len().is_multiple_of(2) {
+        let verdict = if hits.len().is_multiple_of(2) {
             Containment::Outside
         } else {
             Containment::Inside
-        });
+        };
+        let apart = nearest > RIM_HIT_REL * scale;
+        if apart && !at_edge {
+            return Ok(verdict);
+        }
+        doubtful[usize::from(!apart)].get_or_insert(verdict);
+    }
+    if let Some(verdict) = doubtful[0].or(doubtful[1]) {
+        return Ok(verdict);
     }
     Err(JefScadError::Degenerate(
         "pis: no non-degenerate ray".into(),
@@ -177,7 +206,7 @@ fn project_uv(ctx: &Context, f: FaceId, p: Point3) -> crate::linalg::Point2 {
         }
         crate::geom::Surface::Sphere(sph) => {
             let local = p - sph.center;
-            let v = (local.dot(sph.axis) / sph.radius).asin();
+            let v = (local.dot(sph.axis) / sph.radius).clamp(-1.0, 1.0).asin();
             let cos_v = v.cos();
             let u = if cos_v.abs() < 1e-12 {
                 0.0

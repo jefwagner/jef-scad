@@ -119,7 +119,8 @@ node.contains(point) -> bool            # PIS: Inside or OnBoundary
   (`"mm"` by default, `"cm"`, `"m"`, `"in"`) only labels the numbers, it never scales them;
   anything else raises `ValueError`. `name` is the product name (printable ASCII, default
   `"jef-scad"`). An empty result raises `RuntimeError`, as `mesh()` and the mesh exporters
-  do, and nothing is written: an existing file stays as it was. Face colors are written as styled items. A numeric curved-curved
+  do, and nothing is written: an existing file stays as it was. A cavity that touches the outside
+  along all of its edges raises it too (`meshing-export.md` §6.4). Face colors are written as styled items. A numeric curved-curved
   intersection curve (for example an edge of two crossing cylinders) has no closed form; it
   is written as an `INTERSECTION_CURVE` naming its two surfaces, with a B-spline fitted
   within half the file's declared uncertainty. An edge the fit can't follow within that

@@ -285,7 +285,8 @@ class Node:
 
         `units` labels the numbers and never scales them. `name` is the product name
         (printable ASCII; default `"jef-scad"`). An empty result raises `RuntimeError`
-        and writes nothing, as in the other exporters.
+        and writes nothing, as in the other exporters. So does a cavity that touches the
+        outside along all of its edges, which STEP readers misplace.
         """
 
     def export_stl(self, path: _Path, binary: bool = True) -> None:

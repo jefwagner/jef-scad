@@ -502,6 +502,10 @@ impl Context {
         &mut self.coedges.items[id.0]
     }
 
+    pub fn shell_mut(&mut self, id: ShellId) -> &mut Shell {
+        &mut self.shells.items[id.0]
+    }
+
     pub fn loop_mut(&mut self, id: LoopId) -> &mut Loop {
         &mut self.loops.items[id.0]
     }
@@ -967,10 +971,15 @@ impl Context {
                 let p2 = pcurve.eval(t);
                 let p3 = surface.eval(p2.u, p2.v);
                 let want = curve3.eval(t);
-                let r = (curve3.eval(e.t1) - curve3.eval(e.t0))
+                let mut r = (curve3.eval(e.t1) - curve3.eval(e.t0))
                     .length()
                     .max(want.length())
                     .max(crate::tolerance::MIN_SCALE);
+                // A pole or an apex is an edge of no length: at the origin nothing but its face
+                // says how large an error is (a sphere resting on z = 0).
+                if e.v0 == e.v1 {
+                    r = r.max(self.face_bbox(face_id).diagonal());
+                }
                 let err = p3.distance(want);
                 if err > 1e-7 * r {
                     if std::env::var("JEF_DEBUG").is_ok() {
@@ -1202,7 +1211,7 @@ pub fn face_area_in_uv(ctx: &Context, loop_id: LoopId) -> f64 {
     area
 }
 
-fn fmt_pt(p: Point3) -> String {
+pub(crate) fn fmt_pt(p: Point3) -> String {
     format!("({:.9e}, {:.9e}, {:.9e})", p.x, p.y, p.z)
 }
 

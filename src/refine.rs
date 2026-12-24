@@ -172,13 +172,18 @@ pub fn delaunayize_face(
 /// This is the initial-mesh cleaning pass for trimmed faces: the face already
 /// carries per-half-edge UVs from its pcurves, and all boundary/feature edges
 /// stay locked. It adds no vertices and does not depend on the 3D metric.
+///
+/// `taken` holds vertex pairs that may not become an edge (smaller first): the boundary segments
+/// of faces that aren't meshed yet, as the straight side of a sliver whose other side is an arc
+/// of this face.
 pub(crate) fn delaunayize_face_uv(
     mesh: &mut Mesh,
     face: MeshFaceId,
     opts: &LegalizeOptions,
+    taken: &HashSet<(u32, u32)>,
 ) -> Result<LegalizeStats> {
     let patch = collect_patch(mesh, face);
-    legalize_patch_with_chart(mesh, &patch, opts, DelaunayChart::Uv)
+    legalize_patch_with_chart(mesh, &patch, opts, DelaunayChart::Uv, taken)
 }
 
 /// Surface-aware legalization for b-rep meshes.
@@ -328,6 +333,15 @@ fn candidate_edges(
     out
 }
 
+/// The two vertices the edge would join after a flip, smaller first.
+fn flipped_ends(mesh: &Mesh, edge: MeshEdgeId) -> Option<(u32, u32)> {
+    let h0 = mesh.edge(edge).half_edge;
+    let h1 = mesh.half_edge(h0).twin?;
+    let across = |h: HalfEdgeId| mesh.half_edge(mesh.half_edge(h).prev).origin.0 as u32;
+    let (a, b) = (across(h0), across(h1));
+    Some((a.min(b), a.max(b)))
+}
+
 fn edge_incident_faces(mesh: &Mesh, edge: MeshEdgeId) -> Option<(MeshFaceId, MeshFaceId)> {
     let h0 = mesh.edge(edge).half_edge;
     let twin = mesh.half_edge(h0).twin?;
@@ -468,7 +482,7 @@ fn legalize_patch(
     patch: &[MeshFaceId],
     opts: &LegalizeOptions,
 ) -> Result<LegalizeStats> {
-    legalize_patch_with_chart(mesh, patch, opts, DelaunayChart::Surface3D)
+    legalize_patch_with_chart(mesh, patch, opts, DelaunayChart::Surface3D, &HashSet::new())
 }
 
 fn legalize_patch_with_chart(
@@ -476,6 +490,7 @@ fn legalize_patch_with_chart(
     patch: &[MeshFaceId],
     opts: &LegalizeOptions,
     chart: DelaunayChart,
+    taken: &HashSet<(u32, u32)>,
 ) -> Result<LegalizeStats> {
     let mut stats = LegalizeStats::default();
     if patch.is_empty() {
@@ -502,6 +517,10 @@ fn legalize_patch_with_chart(
             break;
         }
         if !is_flippable_edge(mesh, edge) || !should_flip(mesh, edge, chart, opts)? {
+            continue;
+        }
+        if !taken.is_empty() && flipped_ends(mesh, edge).is_some_and(|e| taken.contains(&e)) {
+            stats.rejected += 1;
             continue;
         }
         match mesh.flip_edge(edge) {
@@ -1814,8 +1833,13 @@ mod tests {
     fn uv_legalization_flips_a_non_delaunay_diagonal() {
         let mut mesh = non_delaunay_quad();
         assert!(has_edge(&mesh, 0, 2));
-        let stats =
-            delaunayize_face_uv(&mut mesh, MeshFaceId(0), &LegalizeOptions::default()).unwrap();
+        let stats = delaunayize_face_uv(
+            &mut mesh,
+            MeshFaceId(0),
+            &LegalizeOptions::default(),
+            &HashSet::new(),
+        )
+        .unwrap();
         assert_eq!(stats.flips, 1);
         assert_eq!(stats.illegal_remaining, 0);
         assert!(has_edge(&mesh, 1, 3));
@@ -1827,8 +1851,8 @@ mod tests {
     fn uv_legalization_is_idempotent() {
         let mut mesh = non_delaunay_quad();
         let opts = LegalizeOptions::default();
-        delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts).unwrap();
-        let stats = delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts).unwrap();
+        delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts, &HashSet::new()).unwrap();
+        let stats = delaunayize_face_uv(&mut mesh, MeshFaceId(0), &opts, &HashSet::new()).unwrap();
         assert_eq!(stats.flips, 0);
         assert_eq!(stats.illegal_remaining, 0);
     }
