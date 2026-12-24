@@ -39,8 +39,8 @@ __all__ = [
     "difference",
     "union",
     "intersection",
-    "read_stl_py",
-    "read_obj_py",
+    "read_stl",
+    "read_obj",
 ]
 
 __version__: str
@@ -438,8 +438,8 @@ def font_text(
 ) -> Path2D:
     """A string's outline, sized like `font_glyph`; a newline starts a new line."""
 
-def read_stl_py(path: _Path) -> Mesh:
-    """Read a binary or ASCII STL file; exported as `jef_scad.read_stl`."""
+def read_stl(path: _Path) -> Mesh:
+    """Read a binary or ASCII STL file."""
 
-def read_obj_py(path: _Path) -> Mesh:
-    """Read an OBJ file as jef-scad writes it; exported as `jef_scad.read_obj`."""
+def read_obj(path: _Path) -> Mesh:
+    """Read an OBJ file as jef-scad writes it."""

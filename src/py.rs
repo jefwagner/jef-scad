@@ -2061,7 +2061,9 @@ fn font_text(
     Ok(PyPath2D::from_data(data))
 }
 
+// The Rust names keep `_py`: `read_stl` and `read_obj` are the crate's own readers.
 #[pyfunction]
+#[pyo3(name = "read_stl")]
 fn read_stl_py(path: PathBuf) -> PyResult<PyMesh> {
     let mesh = read_stl(&path).map_err(to_pyerr)?;
     Ok(PyMesh {
@@ -2071,6 +2073,7 @@ fn read_stl_py(path: PathBuf) -> PyResult<PyMesh> {
 }
 
 #[pyfunction]
+#[pyo3(name = "read_obj")]
 fn read_obj_py(path: PathBuf) -> PyResult<PyMesh> {
     let mesh = read_obj(&path).map_err(to_pyerr)?;
     Ok(PyMesh {
