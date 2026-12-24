@@ -3,6 +3,25 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — The docs site: tutorials, guides and an API reference
+
+Goal: `goal-2026-12-24-docs-site.md`, an unsupervised run on `agent/2026-12-24-docs-site`
+(`notes/unsupervised-2026-12-24-docs-site.md`). The first release needs documentation online, and
+a PyPI page can't be edited after the upload.
+
+- **A site in `docs/`,** for someone who knows Python and has never seen jef-scad: four tutorials (a
+  bracket, a knob, a nameplate, a die), seven guides, the limits with what the errors mean, and
+  every public name, grouped by purpose.
+- **Every example runs as a test,** and the build draws every picture from the code beside it.
+- **The reference comes from the stub and the docstrings,** and the quickstart and the limits
+  from the README, so nothing is written twice.
+- **Not online yet:** jef installs `notes/ci/docs.yml`, and merging `dev` into `main` publishes it.
+- Writing it found five kernel bugs or gaps, now in `backlog.md`. Two are ordinary models: a rib in
+  the corner of two united boxes, and text with an "a" in the test font. The README says how to get
+  round both.
+- No kernel change, and no function's behaviour or signature changed.
+- Next: the release (R8b).
+
 ## 2026-12-24 — Shared edges: round-ended rods, touching cavities, and shapes that line up
 
 Goal: `goal-2026-12-24-shared-edges.md`, an unsupervised run on `agent/2026-12-24-shared-edges`

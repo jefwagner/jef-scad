@@ -1,5 +1,6 @@
 # jef-scad
 
+<!-- docs:intro -->
 jef-scad is a solid-modelling kernel written in Rust, with a Python API for building parts
 in code. You describe a part from primitives, 2D profiles, extrusions, revolves and
 booleans. jef-scad computes an exact boundary representation: a circle stays a circle,
@@ -10,9 +11,11 @@ resolved exactly, without the thin slivers floating-point CSG leaves. Its first
 application is engraved D&D dice.
 
 **Status:** beta, version 0.1.0, not yet on PyPI. The API may still change before 1.0.
+<!-- docs:end-intro -->
 
 ## Install
 
+<!-- docs:install -->
 From the beta release on:
 
 ```sh
@@ -35,6 +38,7 @@ pip install .                # or, for development, in a virtual environment:
 pip install maturin
 maturin develop --release --features extension-module
 ```
+<!-- docs:end-install -->
 
 ## Quickstart
 
@@ -96,6 +100,7 @@ not supported". A boolean that can't be completed raises a `RuntimeError`.
 
 ## What's supported
 
+<!-- docs:supported -->
 | | |
 |---|---|
 | Solids | `cuboid`, `sphere`, `cylinder`, `cone`, a torus (a revolved circle), `convex_hull`, `pyramid` |
@@ -111,11 +116,15 @@ through OpenCascade, and meshed watertight. In the beta's supported matrix, clea
 overlaps pass 1956 of 1956 (100%). Other placements pass 3497 of 3498 (99.97%):
 touching, flush, contained, coincident and equal-radius. The details are in
 [the grid notes](https://github.com/jefwagner/jef-scad/blob/main/notes/grid-2026-12.md).
+<!-- docs:end-supported -->
 
+<!-- docs:limits -->
 These raise a named error in the beta:
 
 - revolves of quadratic or cubic Bézier profiles;
 - a curved extrusion wall against a torus;
+- a torus against another torus, or against a cylinder, a cone or a sphere that isn't on its
+  axis (flat cuts work anywhere);
 - an elliptic torus (a scaled torus) against a curved surface that isn't affinely
   coaxial with it;
 - horn and spindle tori;
@@ -134,10 +143,16 @@ that just fits in a box, a corner on a cone's tip. A few things still go wrong:
   `linear_deflection`;
 - a lens-shaped cavity made from two equal balls, each exactly through the other's centre, may be
   misread from its STEP file by other CAD programs (its mesh is right). Change the distance
-  between the balls by a thousandth.
+  between the balls by a thousandth;
+- a rib that fits flush into the corner between two united plates can raise a `RuntimeError`,
+  "open result". Unite the rib with one of the plates first, or draw the plates' L as one profile;
+- a few lowercase letters can't be used in some fonts, such as "a" and "u" in DejaVu Sans: `mesh()`
+  or `font_text` raises an error. Use capitals or another font.
+<!-- docs:end-limits -->
 
 ## Learn more
 
+- [The documentation](https://jefwagner.github.io/jef-scad/): tutorials, guides and the API reference.
 - [The specification](https://github.com/jefwagner/jef-scad/blob/main/spec/index.md),
   starting with [the Python API](https://github.com/jefwagner/jef-scad/blob/main/spec/python-api.md).
 - [Examples](https://github.com/jefwagner/jef-scad/tree/main/examples), including the

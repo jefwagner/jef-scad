@@ -1,0 +1,67 @@
+# Draft: to be installed by jef as .github/workflows/docs.yml (agents can't push workflows).
+#
+# Builds the documentation site, with warnings as errors, on pull requests into `dev`. On a push
+# to `main` it also publishes the site to https://jefwagner.github.io/jef-scad/. Before the first
+# publish: Settings > Pages > Source: "GitHub Actions".
+name: docs
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A newer commit replaces a pull request's build, but never stops a publish halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.100.1" # as in wheels.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Build and install jef-scad with the docs group
+        run: uv sync --frozen --group docs
+      - name: Build the site
+        run: uv run --no-sync sphinx-build -W --keep-going -d "$RUNNER_TEMP/doctrees" docs "$RUNNER_TEMP/html"
+      # The reference holds every public name; wheels.yml has no Sphinx, so it skips this.
+      - name: Test the site
+        run: uv run --no-sync pytest tests/test_docs_examples.py tests/test_docs_site.py
+      # Kept on pull requests too, to download and read.
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/html
+
+  publish:
+    # A manual run publishes only from `main`.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

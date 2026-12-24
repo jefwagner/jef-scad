@@ -44,6 +44,7 @@ __all__ = [
 ]
 
 __version__: str
+"""The package's version, such as `"0.1.0"`."""
 
 class _Face(TypedDict):
     index: int
@@ -92,7 +93,8 @@ class _RefineStats(TypedDict):
 class Color:
     """An immutable color, kept in the space it was authored in.
 
-    The spaces are sRGB, OKLab and OKLCh. `repr` is a constructor expression that
+    `Color(r, g, b)` is an 8-bit sRGB color; the static methods make one from a hex string,
+    OKLab or OKLCh. `repr` is a constructor expression that
     round-trips through `eval`.
     """
 
@@ -214,7 +216,12 @@ class Path2D:
         """Split into single-outer components, each carrying its own holes."""
 
     def contours(self) -> list[_Contour]:
-        """A read-only description of each contour: segment types, closed, signed area."""
+        """A read-only description of each contour, as a list of dicts.
+
+        - `segments`: the types of its segments, in order.
+        - `closed`: whether it is closed.
+        - `signed_area`: positive for a counterclockwise contour, negative for a clockwise one.
+        """
 
     def to_payload(self) -> dict[str, Any]:
         """The geometric payload for `jef_scad.viewers.Path2DViewer`."""
@@ -261,13 +268,27 @@ class Node:
     ) -> Mesh:
         """Compile and triangulate the result.
 
-        The deflections default to values from the part's size; `angular_deflection`
-        is in radians. `delaunay=True` flips edges toward a Delaunay triangulation.
+        `linear_deflection` is the farthest the triangles may be from the true surface, in
+        model units; by default, a thousandth of the diagonal of the part's bounding box.
+        `angular_deflection` is the largest turn between neighbouring facets of a curved
+        face, in radians; by default π/12, 15°. Smaller values give more triangles.
+        `delaunay=True` flips edges toward a Delaunay triangulation, without new vertices.
         Raises `RuntimeError` if a boolean can't be completed or the result is empty.
         """
 
     def faces(self) -> list[_Face]:
-        """A read-only description of each face of the compiled result."""
+        """A read-only description of each face of the compiled result, as a list of dicts.
+
+        - `index`: its position in the list, which the functions in `jef_scad.dice` take.
+        - `solid`: the index of the solid it belongs to.
+        - `surface`: its kind, such as `"plane"`, `"cylinder"` or `"sphere"`. The flat sides
+          of a box or of an extruded polygon say `"extrusion"`.
+        - `center`: the middle of a flat face, a point `(x, y, z)`.
+        - `normal`: the unit vector out of the solid, for a flat face.
+        - `loops`: its outline, then any holes, each a list of points.
+
+        `center` and `normal` say nothing useful about a curved face.
+        """
 
     def num_solids(self) -> int:
         """Compile and count the result's solids (0, 1 or more)."""
@@ -290,10 +311,14 @@ class Node:
         """
 
     def export_stl(self, path: _Path, binary: bool = True) -> None:
-        """Mesh with the default parameters and write STL."""
+        """Mesh with the default parameters and write STL, binary or ASCII.
+
+        To choose the parameters, call `mesh` and export the `Mesh`. STL has no unit and
+        no color.
+        """
 
     def export_obj(self, path: _Path) -> None:
-        """Mesh with the default parameters and write OBJ."""
+        """Mesh with the default parameters and write OBJ, without colors."""
 
 @final
 class Mesh:
@@ -329,22 +354,32 @@ class Mesh:
         """Whether every edge is shared by exactly two triangles."""
 
     def is_manifold(self) -> bool:
-        """Whether the mesh is a 2-manifold."""
+        """Whether the triangles are consistently oriented: each edge is used once each way."""
 
     def bounds(self) -> tuple[_Point3, _Point3]:
         """`((xmin, ymin, zmin), (xmax, ymax, zmax))`."""
 
     def quality(self, sharp_corner: float | None = None) -> _Quality:
-        """Triangle quality metrics; angles are in radians.
+        """Triangle quality, as a dict; angles are in radians.
 
-        With `sharp_corner=θ`, also the smallest angle away from b-rep corners
-        sharper than θ.
+        The keys are `triangle_count`, `degenerate_triangles` (with no area), `min_angle`,
+        `max_angle`, `min_edge_length`, `max_edge_length`, `max_aspect_ratio`,
+        `max_circumradius_to_shortest_edge` and `total_area`.
+
+        With `sharp_corner=θ` there are three more: `sharp_corners`, the number of corners
+        of the part's own faces sharper than θ; `sharp_corner_triangles`, the triangles in
+        them; and `min_angle_away_from_sharp_corners`, the smallest angle of the others.
         """
 
     def legalize(
         self, max_passes: int = 64, max_flips: int = 1000000, planar_only: bool = True
     ) -> _LegalizeStats:
-        """Flip interior edges toward Delaunay, in place, without adding vertices."""
+        """Flip interior edges toward Delaunay, in place, without adding vertices.
+
+        Only flat faces are changed, unless `planar_only=False`. Returns a dict that counts
+        the `flips`, the flips `rejected`, the edges left (`illegal_remaining`) and the
+        faces left out (`skipped_patches`).
+        """
 
     def refine(
         self,
@@ -358,10 +393,25 @@ class Mesh:
         legalize_curved: bool = False,
         split_brep_edges: bool = False,
     ) -> _RefineStats:
-        """Refine the mesh in place by inserting vertices.
+        """Refine the mesh in place by inserting vertices, until its triangles are good.
 
-        `min_angle` is in radians (default 5π/36, 25°). Curved-surface refinement and
-        `split_brep_edges` need a mesh from `Node.mesh()`.
+        For a part to print, call `jef_scad.dice.print_mesh`, which chooses these options.
+
+        - `target_size`: the longest edge to leave, in model units; no limit by default.
+        - `min_angle`: the smallest angle to accept, in radians (default 5π/36, 25°).
+        - `max_radius_edge`: the largest ratio of a triangle's circumradius to its shortest
+          edge to accept.
+        - `max_insertions`: when to stop adding vertices.
+        - `allow_boundary_split`: whether edges on a face's boundary may be split.
+        - `legalize_first`: whether to call `legalize` first.
+        - `planar_only`: whether to leave curved faces alone.
+        - `legalize_curved`: whether to flip edges on curved faces too.
+        - `split_brep_edges`: refine all faces together and split the part's own edges where
+          that is needed, which keeps the mesh watertight.
+
+        Curved faces and `split_brep_edges` need a mesh from `Node.mesh()`. Returns a dict of
+        counts; `remaining_bad` is the number of triangles that still miss the limits, and
+        `inserted` the number of new vertices.
         """
 
     def export_stl(self, path: _Path, binary: bool = True) -> None:
@@ -389,7 +439,11 @@ def convex_hull(points: Sequence[_Point3]) -> Node:
     """The convex hull of the points."""
 
 def extrude(path: Path2D, height: float) -> Node:
-    """Extrude a profile in the xy plane from z = 0 to z = height."""
+    """Extrude a profile in the xy plane from z = 0 to z = height.
+
+    The profile is one outline, with any holes. For several outlines, such as a word,
+    extrude each of the path's `components()` and unite them.
+    """
 
 def revolve(path: Path2D, angle_rad: float = ...) -> Node:
     """Revolve a profile, drawn as (x, y) = (r, z), about the z axis.
@@ -414,13 +468,13 @@ def difference(base: Node, *subtractors: Node) -> Node:
     """`base` minus every subtractor."""
 
 def select_largest(node: Node) -> Node:
-    """The solid with the largest volume."""
+    """The one solid of a result with the largest volume."""
 
 def select_closest_to(node: Node, point: _Point3) -> Node:
-    """The solid whose bounding box is closest to the point."""
+    """The one solid of a result whose bounding box is closest to the point."""
 
 def select_contains(node: Node, point: _Point3) -> Node:
-    """The solid that contains the point, or an empty node.
+    """The one solid of a result that contains the point, or an empty node.
 
     Raises `RuntimeError` if the point lies in more than one solid.
     """
@@ -428,16 +482,21 @@ def select_contains(node: Node, point: _Point3) -> Node:
 def font_glyph(
     font_path: _Path, character: str, target_size: float | None = None, margin: float = 0.0
 ) -> Path2D:
-    """A TTF glyph's outline, with outer contours counterclockwise and holes clockwise.
+    """The outline of one character of a TrueType font, given the path of its file.
 
     With `target_size`, it is scaled so its larger side is
     `target_size * (1 - 2 * margin)` and centred at the origin; otherwise the em is 1.
+    Outer contours run counterclockwise and holes clockwise, as `extrude` needs.
     """
 
 def font_text(
     font_path: _Path, text: str, target_size: float | None = None, margin: float = 0.0
 ) -> Path2D:
-    """A string's outline, sized like `font_glyph`; a newline starts a new line."""
+    """The outline of a string, sized like `font_glyph` over the whole block.
+
+    A newline starts a new line below; lines are centred. A character is an outline of its
+    own, so extrude each of the path's `components()` and unite them.
+    """
 
 def read_stl(path: _Path) -> Mesh:
     """Read a binary or ASCII STL file."""

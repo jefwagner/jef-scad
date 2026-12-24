@@ -193,6 +193,12 @@ Requirements:
   489 of 588 right. The shared edges (run `agent/2026-12-24-shared-edges`) fixed the other 99 at
   their causes: round-ended rods, STEP files of touching cavities, and shapes that line up at
   round numbers. What that run found and left is in `backlog.md` and the README's limits.
+  **The site is published when `dev` is merged into `main`** (run `agent/2026-12-24-docs-site`), if jef has
+  installed `notes/ci/docs.yml` as `.github/workflows/docs.yml` and set Pages' source to
+  "GitHub Actions". The package's `Documentation` link already points there, and a PyPI page
+  can't be edited, so publish the site before the upload. Whether the two ordinary models the
+  site's examples found failing (a rib in a corner, the letter "a"; `backlog.md`) are fixed first
+  is jef's call.
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.
@@ -481,11 +487,11 @@ Landed in the run `agent/2026-12-18-gap4-cone-torus` (2026-12-18), with evidence
 
 ### Documentation (track 7)
 
-- **Open — everything** (state 4): rustdoc (658 `missing_docs` warnings, no
-  lint), `.pyi` stubs, Sphinx and ReadTheDocs, a README quickstart (with
-  DEVELOPMENT, `backlog.md`). Open decision (kept): republish the
-  spec through Sphinx or only link it. Schedule after the API settles; keep doc
-  comments and stubs incremental before then.
+- **The site exists** (run `agent/2026-12-24-docs-site`): Sphinx, furo and MyST in `docs/`, tutorials, guides and
+  an API reference made from the stub by sphinx-autoapi; every example runs as a test. Decided
+  by jef 2026-12-24: GitHub Pages, not ReadTheDocs, and `spec/` is linked, not republished.
+- **Open:** rustdoc (658 `missing_docs` warnings, no lint), Rust `///` docstrings for `help()`
+  and `DEVELOPMENT.md` (`backlog.md`).
 
 
 ## Completed

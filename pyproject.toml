@@ -44,7 +44,7 @@ viewer = [
 
 [project.urls]
 Homepage = "https://github.com/jefwagner/jef-scad"
-Documentation = "https://github.com/jefwagner/jef-scad/blob/main/spec/index.md"
+Documentation = "https://jefwagner.github.io/jef-scad/"
 Repository = "https://github.com/jefwagner/jef-scad"
 Issues = "https://github.com/jefwagner/jef-scad/issues"
 Changelog = "https://github.com/jefwagner/jef-scad/blob/main/changelog.md"
@@ -67,6 +67,17 @@ dev = [
     "scipy",
 ]
 
+# The documentation site (docs/): `uv sync --group docs`, then docs/README.md's command.
+docs = [
+    "furo",
+    "myst-parser",
+    # docs/_ext/render.py draws the pictures of parts with numpy.
+    "numpy",
+    "sphinx",
+    # Reads the .pyi stub; the compiled module has no docstrings for autodoc.
+    "sphinx-autoapi",
+]
+
 [tool.maturin]
 python-source = "python"
 module-name = "jef_scad._jef_scad"
@@ -80,6 +91,7 @@ exclude = [
     { path = ".devcontainer/**/*", format = "sdist" },
     { path = ".github/**/*", format = "sdist" },
     { path = "notes/**/*", format = "sdist" },
+    { path = "docs/**/*", format = "sdist" },
     { path = "scripts/**/*", format = "sdist" },
     { path = ".gitignore", format = "sdist" },
     { path = "AGENTS.md", format = "sdist" },

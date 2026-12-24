@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the shared edges; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the docs site; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
 hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 283 passed / 2 ignored,
-`pytest` 4003 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+`pytest` 4022 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -75,7 +75,11 @@ the source, the tests and what building needs. CI builds and
 checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
 hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstrings
-editors show and which `mypy.stubtest` checks against the module. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
+editors show and which `mypy.stubtest` checks against the module. **The docs site** is in
+`docs/`: tutorials, guides and an API reference made from the stub, whose examples all run
+as tests. It goes to `https://jefwagner.github.io/jef-scad/` when `dev` is merged into `main`,
+once jef installs `notes/ci/docs.yml`. Writing it found two ordinary models that fail, a rib in
+the corner of two united boxes and the letter "a" (`backlog.md`). The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
 curved outlines resolve from the operands' exact curves (coplanar rims split where
 they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
@@ -98,6 +102,10 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
   `python/jef_scad/` is the thin Python package, `tests/` the black-box
   acceptance tests, `examples/` the dice scripts and notebooks. The test
   font is vendored at `tests/data/DejaVuSans.ttf` with a licence note.
+- `docs/` — the documentation site (Sphinx, furo, MyST; the `docs` dependency group).
+  `docs/README.md` says how to build it and write an example; `notes/docs-site-tools.md` why
+  these tools. Never commit built HTML or a picture of a part.
+- `notes/ci/docs.yml` — the draft workflow that builds and publishes it, for jef to install.
 - `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
 - `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
   `notes/third-party-licenses.md` says how the second was made. Update it when
@@ -125,8 +133,11 @@ cargo clippy
 cargo fmt --check
 maturin develop --features extension-module   # rebuild + install the extension (release profile)
 pytest -m "not slow and not grid"   # the fast set (~1.5 min; bar 2 min): a test from every file
-pytest -v                    # Python acceptance tests (~12.5 min; bar 15 min), with the grid's sample
+pytest -v                    # Python acceptance tests (~13 min; bar 15 min), with the grid's sample
 pytest -m grid               # the full geometry grid, 8388 cells, meshed (~7.5 min; bar 15 min)
+uv sync --group docs         # the site's tools (all groups: add --all-groups), then build it, output outside the repo:
+sphinx-build -W --keep-going -j auto -d /tmp/docs/doctrees docs /tmp/docs/html   # ~40 s; open /tmp/docs/html/index.html
+pytest tests/test_docs_examples.py tests/test_docs_site.py   # every example; the site and its reference (skips without the group)
 pytest tests/test_stubs.py   # the .pyi stub against the module (mypy.stubtest; mypy is in the dev group)
 maturin build --release --out /tmp/dist   # the wheel; then its smoke test, on a Python with ensurepip (the container's has none):
 uv run --no-project --managed-python --python 3.12 scripts/smoke_wheel.py /tmp/dist/*.whl

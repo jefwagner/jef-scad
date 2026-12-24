@@ -1,0 +1,30 @@
+/* Pictures of parts are drawn at twice the size they are shown at. */
+img.part {
+  display: block;
+  margin: 1.25rem auto;
+  max-width: min(100%, 600px);
+  max-height: 380px;
+  width: auto;
+}
+
+/* What an example prints, or the error it raises, follows its code. */
+.example-result {
+  margin-top: -0.75rem;
+}
+.example-result::before {
+  color: var(--color-foreground-secondary);
+  content: "Output";
+  font-size: var(--font-size--small);
+}
+.example-result.error::before {
+  content: "Error";
+}
+.example-result .highlight {
+  border-left: 3px solid var(--color-background-border);
+}
+.example-result.error .highlight {
+  border-left-color: #c0504d;
+}
+.example-result pre {
+  white-space: pre-wrap;
+}
