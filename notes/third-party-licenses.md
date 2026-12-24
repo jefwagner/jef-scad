@@ -23,7 +23,8 @@ crate has a copyleft, missing or unclear license.
 `cargo tree` also lists crates that run only at build time and leave no code of their
 own in the extension: `heck`, `indoc`, `proc-macro2`, `pyo3-build-config`,
 `pyo3-macros`, `pyo3-macros-backend`, `quote`, `syn`, `target-lexicon` and
-`unicode-ident`. All are MIT or Apache-2.0, `target-lexicon` with the LLVM exception,
+`unicode-ident`. `Cargo.lock` also has `autocfg` and `rustversion`, which only those and
+build scripts use. All are MIT or Apache-2.0, `target-lexicon` with the LLVM exception,
 and `unicode-ident` also under Unicode-3.0.
 
 ## The Rust standard library
@@ -54,6 +55,12 @@ note (`tests/data/README.md`). `libgcc_s`, `libm` and `libc` are the system's.
   `library/std/Cargo.toml` at the compiler's commit (`rustc -vV`), and match the
   symbols in the built extension.
 - Each notice is the crate's own license file, copied whole.
+
+`tests/test_third_party_licenses.py`, in the fast set, fails when a linked crate is added,
+removed or changes version in `Cargo.lock`, or when CI's `RUST_VERSION` isn't the Rust the
+notices are for. `Cargo.lock` doesn't say which crates only build, so the test lists them
+(`BUILD_ONLY`): add a crate there only if `cargo tree` shows it leaves no code in the
+extension. The test can't see one of those become linked.
 
 Redo this when `Cargo.lock` changes. The standard library's versions follow the Rust
 toolchain that builds the wheels: CI pins it (`RUST_VERSION` in
