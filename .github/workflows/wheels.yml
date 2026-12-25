@@ -1,13 +1,14 @@
-# Draft: installed by jef as .github/workflows/wheels.yml (notes/ci/README.md).
+# Installed by jef as .github/workflows/wheels.yml: agents can't push workflows.
 #
 # Builds and smoke-tests the abi3 wheels on five platforms and the sdist, and runs the
-# tests on Linux. It publishes nothing: the release is R8b.
+# tests on Linux. It publishes nothing: release.yml calls it, then uploads what it built.
 name: wheels
 
 on:
   pull_request:
     branches: [dev]
   workflow_dispatch:
+  workflow_call: # release.yml builds and tests with these jobs
 
 permissions:
   contents: read
