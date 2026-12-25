@@ -18,7 +18,7 @@ Items 1–3 are one PR into `dev`; item 4 is a second, after the upload.
       - Both files go in `notes/ci/`: agents can't push to `.github/`, so jef installs them.
 
       Done when `actionlint` is clean and the checks are tested locally.
-- [ ] **3. Write `notes/releasing.md`, so that this and later releases follow one list.** jef's steps
+- [x] **3. Write `notes/releasing.md`, so that this and later releases follow one list.** jef's steps
       below, how to check the published package, and what to do if one is bad (yank it, then
       release 0.1.1).
 - [ ] **4. After the upload: check the release and close the chunk.** Install from PyPI in a clean
@@ -26,6 +26,8 @@ Items 1–3 are one PR into `dev`; item 4 is a second, after the upload.
       `AGENTS.md`'s status and `notes/remaining-work.md`.
 
 ## jef's steps, between items 3 and 4
+
+The details, with commands, are in `notes/releasing.md`.
 
 1. PyPI and TestPyPI: an account with 2FA on each, and a pending publisher for the project
    `jef-scad` (`jefwagner/jef-scad`, workflow `release.yml`, environment `pypi` or `testpypi`).
