@@ -3,6 +3,24 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-25 — 0.1.0, the first release
+
+jef-scad is on PyPI: `pip install jef-scad`, for Python 3.12 or later, on Linux (x86_64 and ARM),
+macOS (Intel and ARM) and Windows. It is a beta: the API may still change before 1.0.
+
+- **What it does:** exact solid modelling in Python. Primitives, 2D profiles, extrusions, revolves
+  and booleans keep their exact surfaces until export, to STEP for CAD and CNC, or to a mesh at the
+  resolution you choose for 3D printing. Engraved dice are its first application.
+- **What it can't do yet** normally raises a named error. The README and the docs' limits page list
+  the cases, and the few known results that are wrong without one.
+- **The docs are online:** <https://jefwagner.github.io/jef-scad/>.
+- **How it is released:** a tag on `main` builds, tests and checks the files, and uploads them once
+  jef approves, with no stored token. A rehearsal on TestPyPI came first. `notes/releasing.md` is
+  the guide for later releases.
+- **Checked after the upload:** the six files on PyPI are the ones CI built and tested, byte for
+  byte, and the README's examples run on a clean install from PyPI.
+- This completes the beta's gates, R1–R8b. Next: plan 0.1.1, starting with `backlog.md`.
+
 ## 2026-12-24 — Sloped parts on flush unions, and every letter of a font
 
 Goal: `goal-2026-12-24-flush-unions.md`, an unsupervised run on `agent/2026-12-24-flush-unions`
