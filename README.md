@@ -10,13 +10,13 @@ the resolution you choose, for STL and 3D printing. Flush and coincident faces a
 resolved exactly, without the thin slivers floating-point CSG leaves. Its first
 application is engraved D&D dice.
 
-**Status:** beta, version 0.1.0, not yet on PyPI. The API may still change before 1.0.
+**Status:** beta. The API may still change before 1.0.
 <!-- docs:end-intro -->
 
 ## Install
 
 <!-- docs:install -->
-From the beta release on:
+With Python 3.12 or later, on Linux, macOS or Windows:
 
 ```sh
 pip install jef-scad

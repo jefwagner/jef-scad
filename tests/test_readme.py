@@ -8,6 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 REPO_LINK = re.compile(r"https://github\.com/jefwagner/jef-scad/(?:blob|tree)/main/([^)\s#\"'>]+)")
+# PyPI shows the README as it was at the upload, for good: it can't be edited there.
+BEFORE_THE_RELEASE = re.compile(
+    r"not yet (?:on PyPI|published|released)|from the (?:beta|first) release on|"
+    r"(?:coming soon|will be (?:on PyPI|published|released))",
+    re.I,
+)
 
 
 def _python_blocks() -> list[str]:
@@ -44,3 +50,16 @@ def test_readme_links_name_files_in_the_repo():
         paths = [p for p in paths if not p.startswith("notes/")]
     missing = [p for p in paths if not (ROOT / p.rstrip("/")).exists()]
     assert not missing, f"README links to paths that don't exist: {missing}"
+
+
+def test_readme_is_true_once_released():
+    text = " ".join(README.read_text(encoding="utf-8").split())
+    assert not BEFORE_THE_RELEASE.findall(text)
+
+
+def test_readme_names_the_python_the_package_needs():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    needed = project["requires-python"].removeprefix(">=")
+    install = README.read_text(encoding="utf-8").split("<!-- docs:install -->")[1]
+    before_pip = install.split("pip install jef-scad")[0]
+    assert f"Python {needed} or later" in before_pip
