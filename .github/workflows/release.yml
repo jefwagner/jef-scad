@@ -1,0 +1,91 @@
+# Installed by jef as .github/workflows/release.yml: agents can't push workflows.
+#
+# Publishes jef-scad. A pushed tag v<version> uploads to PyPI, once jef approves the `pypi`
+# environment. Started by hand, it is a rehearsal and uploads to TestPyPI. Both upload the
+# files that wheels.yml built and tested in the same run, by trusted publishing: there is no
+# stored token. PyPI and TestPyPI know this file by its name, so don't rename it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No `concurrency` here: wheels.yml's group has the caller's name, and would cancel this run.
+
+jobs:
+  check:
+    name: check the commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # origin/main, to see that the commit is on it
+      - name: The versions agree, the tag is the version, the commit is on main
+        if: github.event_name == 'push'
+        run: python3 scripts/check_release.py source --tag "$GITHUB_REF_NAME"
+      - name: The versions agree, the commit is on main
+        if: github.event_name != 'push'
+        run: python3 scripts/check_release.py source
+
+  # Started by hand, this runs the full suites and the grid too (wheels.yml's `full`).
+  build:
+    needs: check
+    uses: ./.github/workflows/wheels.yml
+
+  files:
+    name: check the files
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Five wheels and the sdist, and nothing else
+        run: python3 scripts/check_release.py files dist
+
+  # The two upload jobs can get a PyPI credential, so they run none of the repo's code.
+  testpypi:
+    name: upload to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/jef-scad/
+    permissions:
+      id-token: write
+    steps:
+      - *download
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          # A second rehearsal of a version: TestPyPI keeps the files it got first.
+          skip-existing: true
+
+  pypi:
+    name: upload to PyPI
+    if: github.event_name == 'push'
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/jef-scad/
+    permissions:
+      id-token: write
+    steps:
+      - *download
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

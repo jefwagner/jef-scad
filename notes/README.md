@@ -10,6 +10,11 @@ Active roadmap:
 - `state-2026-12.md` — the 2026-12 evaluation: what works, judged from code
   and tests, with jef's verdicts; probes in `probes-2026-12/`.
 
+How-tos:
+
+- `releasing.md` — how a version gets to PyPI: setup, steps, checks, and what to do
+  when something goes wrong.
+
 Active multi-step plans:
 
 - `viewer-plan.md` — WebGL-primary mesh viewer with canvas fallback.
