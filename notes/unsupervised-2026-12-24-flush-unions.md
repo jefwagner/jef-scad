@@ -41,6 +41,7 @@ Goal: `goal-2026-12-24-flush-unions.md`. Branch: `agent/2026-12-24-flush-unions`
 | the docs site | builds | builds with `-W`; its examples pass |
 | `tests/` | | new files only |
 | the version, `Cargo.lock`, `uv.lock` | | unchanged |
+| the PR | | #43; its CI passes on all five platforms |
 
 ## What was wrong
 
@@ -68,6 +69,9 @@ it had before. No existing tolerance changed; the new ones are listed in `flush-
 - 39 other fonts: 136 more characters work than before and none fewer. In them, plain letters and digits all work,
   but for the "N" of a font of mathematical symbols.
 - The comment at the top of `.github/workflows/docs.yml` still calls it a draft. I can't change that file.
+
+- Both worktrees and the scratch files of this run are deleted. `goal.md` in the main checkout is yours to
+  delete; a copy is in `notes/`.
 
 ## Next steps
 
