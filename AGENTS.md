@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the docs site; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the flush unions; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
-hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 283 passed / 2 ignored,
-`pytest` 4022 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 294 passed / 2 ignored,
+`pytest` 4090 passed, 24 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
