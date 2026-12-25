@@ -1,7 +1,8 @@
 # Remaining work
 
 Status: active roadmap  
-Last updated: 2026-12-18, after the run `agent/2026-12-18-mesher-causes`
+Last updated: 2026-12-25, after the release of 0.1.0 (R8b), which completes the beta. Next:
+plan 0.1.1, starting with `backlog.md`. Before that: 2026-12-18, after the run `agent/2026-12-18-mesher-causes`
 (order item 10b, done: G-8's last cause and five mesher and boolean causes fixed;
 the grid's clear overlaps pass 1956 of 1956, 100%:
 `notes/unsupervised-2026-12-18-mesher-causes.md`); before that the same day,
@@ -182,24 +183,13 @@ Requirements:
   `scripts/smoke_wheel.py`: run `agent/2026-12-22-r8a-local` (PR #35;
   `notes/unsupervised-2026-12-22-r8a-local.md`). The CI half,
   `.github/workflows/wheels.yml`: PR #36, green on five platforms, the sdist and the
-  fast set. The full suites, run by manual dispatch, haven't been run in CI yet.
-- **R8b. New** — the release: sdist, trusted publishing from a tag on `main`
-  (decision 2). The name `jef-scad` was free on PyPI on 2026-12-23 (jef checked). Settled
-  2026-12-24 (run `agent/2026-12-24-pre-release-cleanup`): what the sdist holds
-  (`tests/test_sdist.py`), and that the license notices match the wheel
-  (`tests/test_third_party_licenses.py`). The first-use fixes (run
-  `agent/2026-12-24-first-use-fixes`) closed the cleanup's six findings, among them text
-  without a size and a unit sphere minus a unit box. Their survey of first-try models had
-  489 of 588 right. The shared edges (run `agent/2026-12-24-shared-edges`) fixed the other 99 at
-  their causes: round-ended rods, STEP files of touching cavities, and shapes that line up at
-  round numbers. What that run found and left is in `backlog.md` and the README's limits.
-  **The site is published when `dev` is merged into `main`** (run `agent/2026-12-24-docs-site`) by
-  `.github/workflows/docs.yml`, which jef has installed; Pages' source must be
-  "GitHub Actions". The package's `Documentation` link already points there, and a PyPI page
-  can't be edited, so publish the site before the upload. The two ordinary models the site's
-  examples found failing, a rib in a corner and the letter "a", work since the run
-  `agent/2026-12-24-flush-unions` (`notes/flush-unions.md`). What is left is
-  rare, and in `backlog.md`.
+  fast set. The full suites run by manual dispatch, and in a release's rehearsal.
+- **R8b. Done, 2026-12-25** — the release: 0.1.0 is on PyPI, five wheels and the sdist, by
+  trusted publishing from the tag `v0.1.0` on `main` (decision 2), after a rehearsal on TestPyPI.
+  PR #44; `.github/workflows/release.yml`, `scripts/check_release.py`, and `releasing.md`, the
+  guide for later releases. The docs site went live with the merge into `main` (PR #45). Before
+  it: the pre-release cleanup, the first-use fixes, the shared edges, the docs site and the flush
+  unions, all 2026-12-24 (`changelog.md`).
 
 R2–R5, R7, R8a, R8b and the gap work each get their own goal or brief from
 control, in the Suggested order below.
@@ -341,7 +331,7 @@ Order after 10a, set in control (2026-12-18):
     five platforms and the smoke test, no publishing; LICENSE; the dependency cleanup;
     a fast/full split of the tests. `.github/workflows/wheels.yml` runs on pull
     requests into `dev`.
-13. **[beta: R8b]** **The release.**
+13. **Done, 2026-12-25** (PR #44) — **[beta: R8b]** **The release:** 0.1.0 on PyPI.
 
 Order set with jef on 2026-12-16 (the goal of item 4, decision 7): the
 grid's kernel bugs first, then R2, R3, the gaps, docs, CI wheels and the
@@ -349,8 +339,8 @@ release. G-6 (454 other-placement cells, 520 with gap 1's 66) and G-7 (42)
 are placed once the gap goals land. The grid (`notes/grid-2026-12.md`,
 regenerated 2026-12-19 after the G-6 flush-faces run): clear overlaps in the
 matrix pass 1956 of 1956, the beta's 100% bar (10b); other placements 3493 of
-3498 (99.9%), past the ≥95% gate (10c). Docs (R7, 11) and CI wheels (R8a, 12) done.
-Next: R8b.
+3498 (99.9%), past the ≥95% gate (10c). Docs (R7, 11) and CI wheels (R8a, 12) done,
+and the release (R8b, 13), 2026-12-25.
 
 After the beta, not ordered:
 
@@ -360,7 +350,7 @@ After the beta, not ordered:
   manipulation, STEP import (state 4).
 - **STEP beyond the beta:** the Tier 3 surfaces and `Mesh` export (state 4).
   jef's manual FreeCAD read on the host stays possible any time (decision 5).
-- **Documentation beyond R7:** rustdoc, Sphinx / ReadTheDocs (state 4).
+- **Documentation beyond R7 and the docs site:** rustdoc (state 4).
 - **The small-text d100 target** (Dice MVP, below).
 
 
