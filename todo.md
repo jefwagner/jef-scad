@@ -9,7 +9,7 @@ Items 1–3 are one PR into `dev`; item 4 is a second, after the upload.
       after the upload. Remove "not yet on PyPI" and "From the beta release on"; the docs site
       includes the same text.
       Done when a test refuses such phrases, and the README and docs tests pass.
-- [ ] **2. Draft `release.yml`, so that a tag `v0.1.0` on `main` publishes to PyPI.** It reuses the
+- [x] **2. Draft `release.yml`, so that a tag `v0.1.0` on `main` publishes to PyPI.** It reuses the
       jobs of `wheels.yml` (which needs a `workflow_call` trigger) and uploads exactly the files
       those jobs tested, by trusted publishing, with no stored token.
       - It stops if the tag isn't the version in `pyproject.toml` and `Cargo.toml`, if the commit
