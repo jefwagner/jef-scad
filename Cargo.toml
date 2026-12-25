@@ -1,6 +1,22 @@
-[workspace]
-members = [
-    "flint",
-    "jefscad",
-]
-resolver = "2"
+[package]
+name = "jef_scad"
+version = "0.1.0"
+edition = "2024"
+description = "Analytic b-rep CSG kernel with a Python authoring API"
+license = "MIT"
+
+[lib]
+name = "_jef_scad"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ttf-parser = "0.25"
+# abi3-py312: one wheel per platform serves every Python from 3.12 on.
+pyo3 = { version = "0.27", optional = true, features = ["extension-module", "abi3-py312"] }
+ryu = "1.0.23"
+
+[features]
+extension-module = ["dep:pyo3"]
+
+[profile.release]
+lto = "thin"

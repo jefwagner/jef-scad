@@ -1,230 +1,231 @@
-# AGENTS.md
+# AGENTS.md — jef-scad
 
-This file provides guidance for agentic coding agents (AI assistants, automated tools) working in
-this repository.
+## Project summary
 
----
+**jef-scad** is a code-based solid-modelling language for constructive solid
+geometry: an analytic boundary-representation (b-rep) kernel in Rust, exposed
+to Python through maturin + PyO3. CSG is authored in Python (primitives,
+`Path2D` extrusions and revolutions, transforms, union / intersection /
+difference) and compiled to a b-rep that is meshed only at export time. It
+targets three OpenSCAD pain points: faceting fixed at creation time, no STEP
+export, and slivers from coincident faces.
 
-## Project Overview
+It exists to produce one concrete deliverable, and that is the minimum viable
+product: a 3D-printable D&D die, a convex polytope with a font glyph (or a
+short string) engraved into each face. The cuboid with one glyph-engraved face
+that this aim started from is out of date. The polytope workflow is in the
+tree (`convex_hull`, `jef_scad.dice.engrave_labels`,
+`examples/dice-polytope.py`, `tests/test_dice_polytope_workflow.py`); making it
+robust for real dice is the current measure of whether the kernel works. The
+surface and boolean coverage beyond what dice need is in service of that.
 
-`jefscad` is an early-stage personal Rust project implementing a solid modeler. The repository
-currently contains one crate:
+The design rests on keeping primitives analytic until export: a circle stays
+a circle (or an exact ellipse under non-uniform scale), mesh smoothness is a
+mesh-time parameter, and the surface taxonomy maps onto STEP's native entities
+(`Node.export_step` writes AP242). Booleans (splitting, coincidence,
+classification, shell reassembly) are the risk concentration, so their parts
+are built and tested standalone first. The Python API is value-based: `Node`
+and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
+the normative design; start at `spec/index.md`.
 
-- **`flint/`** — Rounded floating-point interval arithmetic library. Provides `Flint<T>` (a pair
-  of lower/upper `f32`/`f64` bounds) and associated types (`FlintRef`, `FlintArray`, `FlintVec`,
-  `FlintSlice`). Many types and operations are planned but not yet implemented.
-- **`kb/`** — Personal knowledge-base in Markdown; not source code, do not modify.
+**Status (2026-12-24, after the flush unions; R8a, packaging and CI, is done):** the
+code is the agent-built rewrite formerly called jefscad2, absorbed as the
+primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
+hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 294 passed / 2 ignored,
+`pytest` 4090 passed, 24 skipped, 0 xfailed, 0 failed. Planar, curved and
+coincident booleans, revolve and torus, STEP export, booleans between parallel
+ruled walls, curved extrusion walls against cylinders, cones, spheres and each
+other, a torus against any plane, and non-uniform scale of every primitive the
+grid uses work (`notes/state-2026-12.md`): a sphere, cone or ring torus under
+any affine map is an ellipsoid, elliptic cone or elliptic torus, the
+constrained rational NURBS surface kind (`spec/geometry.md` §3.8); one map's
+images of coaxial revolved surfaces meet in exact ellipses; an elliptic torus
+against any other curved surface is a named error. **The dice MVP is
+print-ready:** every die of the standard set, d4–d20 and d100, regular and
+oblique, engraves single- and multi-digit labels into a correct solid, a real d4
+carries a number per vertex, and `dice.print_mesh` refines the mesh for printing
+(`notes/dice-2026-12-print-ready.md`). Angles are radians at every public
+boundary. OCP, the OpenCascade kernel, reads every part of the STEP corpus back
+as a valid solid of exact volume; curved × curved edges export as
+`INTERSECTION_CURVE`s, the NURBS surfaces as rational B-spline surfaces, and every
+edge carries a pcurve on each of its faces, which OCP uses; each file declares
+the kernel's real vertex snap as its uncertainty. **The geometry
+grid measures the kernel** (`tests/test_grid.py`, `notes/grid-2026-12.md`): 16
+shapes × 4 ops × 7 placements × 3 transforms, 8388 cells, each read back
+through OCP, checked by closed forms and inclusion–exclusion, and meshed
+watertight, manifold and outward. No crash or broken file; out-of-matrix cells
+all give a named error. 8387 of 8388 cells pass. **Clear overlaps inside the
+beta's supported matrix all pass, 1956 of 1956** (the beta's 100% bar), and
+**other placements 3497 of 3498**, past the beta's ≥95% gate. The one
+failing cell (mapped revolves whose walls coincide, `equal-radii:scale`) is a
+strict xfail in `tests/grid_xfail.toml` naming backlog G-6. **Shapes that
+line up at round numbers work too:** shared edges, rims, corners and points of contact (a ball on
+a rod's end, a cylinder that just fits a box). A survey of plain shapes at default positions
+(`tests/first_try_survey.py`, `notes/first-try-survey-2026-12.md`) has 588 of 588 right and, with
+the round ones turned, 764 of 764; 1600 random models of eight such contacts
+(`tests/shared_edge_sweep.py`, `notes/shared-edges-sweeps.md`), 6397 of 6400 results. What is left
+is in `backlog.md` and the README's limits. Next
+(`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
+R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
+10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
+(`LICENSE`), the linked crates' notices (`THIRD-PARTY-LICENSES`), no required
+dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3` wheel
+per platform, which `scripts/smoke_wheel.py` checks in a clean venv. The sdist holds only
+the source, the tests and what building needs. CI builds and
+checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
+`tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
+hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstrings
+editors show and which `mypy.stubtest` checks against the module. **The docs site** is in
+`docs/`: tutorials, guides and an API reference made from the stub, whose examples all run
+as tests. It goes to `https://jefwagner.github.io/jef-scad/` when `dev` is merged into `main`,
+by `.github/workflows/docs.yml`. **Sloped parts on flush unions work** (a rib in the corner of two
+united boxes, in any order; `notes/flush-unions.md`): of 3000 random flat-faced models
+(`tests/flush_union_sweep.py`), 17,993 of 18,000 results are right and none is wrong without an error (10,400
+and 7 before). Every letter of the test font up to U+024F is a solid too, but for 15 that the font
+draws as overlapping outlines, a named error. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
+curved outlines resolve from the operands' exact curves (coplanar rims split where
+they cross, flush Bézier rims, stacked rings, shared corners) and coincident
+quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
+earlier runs: the mesher causes (G-8), STEP pcurves (G-5), gap 4 (the ellipsoid,
+elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
+`changelog.md`. Next: the release (R8b); G-6's last cell is not on the path.
 
----
+## System layout
 
-## Critical: Nightly Rust Required
+- `agentkit.toml` — this container's setup, with the extras `python-notebook`,
+  `rust` and `gh`. `.devcontainer/` is generated from
+  it by `agentkit render` and is never edited by hand. The container starts
+  with `agentkit up` and is entered with `agentkit shell` (`-- claude` or
+  `-- pi` to start an agent). Git pushes through
+  `.devcontainer/git-askpass.sh` with the repo-scoped PAT; Claude Code's login
+  lives in the volume `jef-scad-claude-config`.
+- `spec/` — the normative design. Start at `spec/index.md`; the module map
+  is there.
+- `Cargo.toml` + `src/` — one Rust crate (`jef_scad`, lib `_jef_scad`).
+  `python/jef_scad/` is the thin Python package, `tests/` the black-box
+  acceptance tests, `examples/` the dice scripts and notebooks. The test
+  font is vendored at `tests/data/DejaVuSans.ttf` with a licence note.
+- `docs/` — the documentation site (Sphinx, furo, MyST; the `docs` dependency group).
+  `docs/README.md` says how to build it and write an example; `notes/docs-site-tools.md` why
+  these tools. Never commit built HTML or a picture of a part.
+- `.github/workflows/docs.yml` — builds it on pull requests into `dev`, and publishes it from `main`.
+- `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
+- `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
+  `notes/third-party-licenses.md` says how the second was made. Update it when
+  `Cargo.lock` or the Rust toolchain that builds the wheels changes;
+  `tests/test_third_party_licenses.py` fails until you do.
+- `.github/workflows/wheels.yml` — CI, on pull requests into `dev`: the five wheels and
+  the sdist, smoke-tested, and the fast test set; the full suites by manual dispatch.
+  It publishes nothing. Only jef can change it: the agents' PAT has no Workflows
+  permission.
+- `notes/` — working notes, run reports, coverage matrices
+  (`notes/coverage/`) and design records (`design-decisions.md`,
+  `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.
+- `todo.md`, `backlog.md`, `changelog.md` — session items, parked ideas,
+  milestones. `backlog.md` holds open entries only; closed ones move, whole, to
+  `notes/backlog-closed-2026-12.md`.
+- `goal.md` — the prompt for an unsupervised run; only exists while one is
+  underway or recently completed.
 
-The `flint` crate uses two nightly-only features and **will not compile on stable Rust**:
-
-```toml
-#![feature(portable_simd)]      # std::simd for vectorised next_up/next_down
-#![feature(macro_metavar_expr)] # ${count(...)}, ${index()} in declarative macros
-```
-
-**Always prefix Cargo commands with `+nightly`** when there is no `rust-toolchain.toml` present.
-
----
-
-## Build, Check, Lint, and Test Commands
-
-All commands should be run from the `flint/` directory, or use `--manifest-path flint/Cargo.toml`
-from the repo root.
-
-### Build
+## Build and test
 
 ```bash
-cargo +nightly build
+cargo check
+cargo test                   # Rust unit + integration tests
+cargo clippy
+cargo fmt --check
+maturin develop --features extension-module   # rebuild + install the extension (release profile)
+pytest -m "not slow and not grid"   # the fast set (~1.5 min; bar 2 min): a test from every file
+pytest -v                    # Python acceptance tests (~13 min; bar 15 min), with the grid's sample
+pytest -m grid               # the full geometry grid, 8388 cells, meshed (~7.5 min; bar 15 min)
+uv sync --group docs         # the site's tools (all groups: add --all-groups), then build it, output outside the repo:
+sphinx-build -W --keep-going -j auto -d /tmp/docs/doctrees docs /tmp/docs/html   # ~40 s; open /tmp/docs/html/index.html
+pytest tests/test_docs_examples.py tests/test_docs_site.py   # every example; the site and its reference (skips without the group)
+pytest tests/test_stubs.py   # the .pyi stub against the module (mypy.stubtest; mypy is in the dev group)
+maturin build --release --out /tmp/dist   # the wheel; then its smoke test, on a Python with ensurepip (the container's has none):
+uv run --no-project --managed-python --python 3.12 scripts/smoke_wheel.py /tmp/dist/*.whl
+uv run python examples/dice.py --font tests/data/DejaVuSans.ttf --char A --out /tmp/a.stl
 ```
 
-### Check (fast, no linking)
+The geometry grid (`tests/test_grid.py`, `notes/grid-2026-12.md`) runs each
+group of cells in worker subprocesses and reads every result back through OCP.
+Its failing cells are strict xfails in `tests/grid_xfail.toml`, one line each
+with what it waits on: when work makes a cell pass, delete its line. From
+`tests/`: `python grid_runner.py report` prints the counts from that file;
+`python grid_runner.py run --all --out /tmp/g.json` then `propose /tmp/g.json`
+lists cells that changed.
 
-```bash
-cargo +nightly check
-```
+The `slow` marker only leaves a test out of the fast set; the default run and the grid
+run are the bar for a change. Mark a new test function `slow` if its cases together take
+over about 2 s. In a worktree, set `UV_PROJECT_ENVIRONMENT=$PWD/.venv` before any `uv`
+command: the container points it at the main checkout's venv.
 
-### Lint
+**After pulling the rename (2026-12-24),** clean up an older checkout: `git pull` leaves the
+ignored build files behind, so delete `python/jefscad/`, run `uv pip uninstall jefscad`, and
+rebuild. Until then `import jefscad` still succeeds and can hide a missed rename.
 
-```bash
-cargo +nightly clippy
-```
+The Python API's types are the hand-written `python/jef_scad/_jef_scad.pyi`
+(`spec/python-api.md` §9): a change to an exported name, signature or class goes into
+the stub in the same commit, or `tests/test_stubs.py` fails. `README.md`'s Python
+blocks are run by `tests/test_readme.py`.
 
-### Run all tests
+`pyproject.toml` and `uv.lock` are tracked, so a fresh clone is reproducible.
 
-```bash
-cargo +nightly test
-```
+The sdist's contents are set by `[tool.maturin] exclude` in `pyproject.toml`.
+`tests/test_sdist.py` checks its top level against an exact list, so a new top-level file
+in the repo, even an untracked one, fails there until it is excluded or added to the list.
 
-### Run a single test by name
+## Modes of work
 
-Pass a substring of the test path; Cargo will run every test whose full name contains it:
+The modes and their rules come from the global instructions and the skills:
+`pair`, `tdd-plan` then `tdd-implement`, `unsupervised-goal` then
+`unsupervised-run`. The default is **pair**; all three are allowed here when
+jef says so.
 
-```bash
-cargo +nightly test <substring>
+## What this repo adds
 
-# Examples:
-cargo +nightly test f32_nu_nd                  # next_up_down::test::f32_nu_nd
-cargo +nightly test test_equality_flint        # cmp::test::test_equality_flint
-cargo +nightly test test_from_float            # conv::test::test_from_float
-cargo +nightly test fmt                        # all fmt tests
-```
+- **Read-only checks:** `cargo check`, `cargo test`, `cargo clippy`,
+  `cargo fmt --check`, `pytest -v`. `maturin develop` reinstalls the
+  extension into `.venv`, so in pair mode it needs approval.
+- **`tests/` is the contract.** Inline Rust unit tests may be rewritten in a
+  refactor; the acceptance tests in `tests/` may not. If a refactor seems to
+  need one changed, the public contract is changing — say so explicitly.
+- **Unsupervised work** branches from `dev`, onto `agent/<date>-<slug>`, and
+  is pushed there — never merged, never pushed to `dev` or `main`.
+- **Budget.** pi's OpenRouter spend is checked with
+  `uv run ~/tools/spend.py --cap <cap>`. Claude Code runs on jef's plan, where
+  dollars aren't observable, so `goal.md` also sets countable limits: ordered
+  steps each ending green and committed, a maximum commit count, a wall-clock
+  limit, and a stall rule (two failed attempts at one sub-problem → record it
+  in `notes/` and move on or stop). If a usage-limit message appears, stop
+  new work and commit.
 
-### Run all tests in a module
+## Git
 
-```bash
-cargo +nightly test cmp::
-cargo +nightly test conv::
-cargo +nightly test next_up_down::
-cargo +nightly test fmt::
-```
+- Remote: `jefwagner/jef-scad` over HTTPS. Pushes use the repo-scoped PAT at
+  `~/.config/jef/jef-scad-pat` through the container's askpass; never put a
+  token in a URL.
+- `dev` is the primary branch; `main` holds releases. Both are protected
+  (no force-push), and that binds jef too.
+- Work goes on `agent/<desc>` branches and reaches `dev` by a PR. Never
+  commit to `dev` directly. An unsupervised run opens its own PR with `gh`
+  (`gh pr create`, into `dev`), through agent-kit's wrapper, which supplies
+  the repo's PAT for each call (the PAT needs *Pull requests: read and
+  write*); jef reviews and merges it. Agents never merge (the wrapper refuses
+  `gh pr merge`) and never run `gh auth`.
+- Commit style: a short summary line, then a body saying what and why.
+- **jef's host clone.** On the host, jef does his own git and test work in a
+  separate clone, `~/src/jef-scad`, never in this working tree
+  (`~/projects/jef-scad`), which the container can write. Agent work reaches
+  his clone only as a pushed branch he has reviewed. So nothing in `.git/`
+  here (hooks, config) ever runs on the host, and a change is "done" when it
+  is pushed, not when it is in this working tree. Why: agent-kit's
+  `SECURITY.md`, "jef's host practice".
 
-### Build documentation
+## Wiki
 
-```bash
-cargo +nightly doc --open
-```
-
----
-
-## Repository Layout
-
-```
-flint/
-├── Cargo.toml          # Edition 2024; deps: num-traits, ryu
-├── src/
-│   ├── lib.rs          # Crate root: type definitions, feature flags, top-level tests
-│   ├── next_up_down.rs # NextUpDown trait: scalar, SIMD, array, Vec impls
-│   ├── fmt.rs          # Display/Debug formatting for Flint scalars
-│   ├── conv.rs         # From/Into conversions + creation macros
-│   └── cmp.rs          # PartialEq / PartialOrd implementations
-kb/                     # Personal knowledge-base (Markdown) — do not modify
-notes.md                # Top-level project TODO — checkbox style [x]/[_]
-flint/notes.md          # Crate-level TODO
-```
-
----
-
-## Code Style
-
-### Formatting
-
-- Rust edition **2024**.
-- Use `rustfmt` defaults (no `rustfmt.toml` exists); run `cargo +nightly fmt` before committing.
-- 4-space indentation; no tabs.
-- Trailing commas in multi-line struct literals, function arguments, and match arms.
-- `where` clauses on their own line when trait bounds are complex or numerous.
-
-### Comments
-
-- Use `///` doc-comments for all public items (types, traits, methods, macros, constants).
-- Use `//` line comments for inline notes; avoid `/* */` block comments.
-- Section dividers inside large `impl` blocks use `// ----` dash lines.
-
-### Imports
-
-- Order: `std` / core imports first, then external crates, then `crate::` intra-crate imports.
-- Use `use std::simd::prelude::*;` for SIMD imports; import additional SIMD items individually
-  (e.g., `use std::simd::Select;`).
-- Each module's test submodule brings parent items in scope with `use super::*;`.
-- External crates (`num_traits`, `ryu`) are imported directly without aliasing.
-- Use `#[allow(unused_imports)]` only when items are required solely for macro expansion.
-
----
-
-## Naming Conventions
-
-| Construct | Convention | Examples |
-|-----------|-----------|---------|
-| Types / Structs | `PascalCase` | `Flint`, `FlintRef`, `FlintArray`, `FlintVec` |
-| Traits | `PascalCase` | `NextUpDown`, `GenNumConsts`, `FloatStringParts` |
-| Methods / Functions | `snake_case` | `next_up`, `as_ref`, `to_owned`, `from_str_parts` |
-| Constants | `SCREAMING_SNAKE_CASE` | `F32_SIGN_MASK`, `MAX_F32_EXACT_INT` |
-| Macros | `snake_case!` | `flint32!`, `flint64!`, `impl_small_int!` |
-| Type parameters | Single uppercase letter | `T` (float type), `N` (array lane count) |
-| Lifetimes | `'a`, `'b` | `FlintRef<'a, T>` |
-| Struct fields | `snake_case`, private | `lb` (lower bound), `ub` (upper bound) |
-| Test modules | `mod test` (preferred) or `mod tests` | — |
-
-Domain abbreviations `lb` (lower bound) and `ub` (upper bound) are canonical — use them
-consistently rather than spelling out the full words.
-
----
-
-## Error Handling
-
-- This is a **pure numeric library**; the public API is infallible or panics on programmer error.
-- Use `.expect("descriptive message")` inside formatting/internal helpers where failure indicates a
-  bug, not a runtime condition.
-- Use `unsafe { std::str::from_utf8_unchecked(...) }` only for known-ASCII buffers, and add a
-  comment explaining why the invariant holds.
-- For `PartialOrd` implementations, return `None` from `partial_cmp` whenever either operand
-  contains a `NaN` bound — never silently discard NaN information.
-- No `Result` types in the public API currently. When adding fallible operations in the future,
-  prefer returning `Option<T>` for domain-level "not representable" cases and `Result<T, E>` for
-  I/O or parsing.
-
----
-
-## Testing
-
-- All tests live as inline `#[cfg(test)] mod test { ... }` (or `mod tests`) blocks at the bottom
-  of each source file. There are no separate integration test files yet.
-- Test module name is `test` (singular) in most modules; `tests` (plural) appears in `lib.rs` and
-  `fmt.rs`. Prefer `mod test` for consistency in new files.
-- Tests use plain `assert_eq!` / `assert!` / `assert_ne!`; no external test framework.
-- Each test function should test one logical behaviour; name it `test_<what_is_being_tested>`.
-
----
-
-## Patterns and Conventions
-
-### Generic float types
-
-Functions and `impl` blocks that are generic over the float type `T` typically require:
-
-```rust
-where T: num_traits::Float + Copy + ...
-```
-
-Keep trait bounds minimal — only add what the body actually uses.
-
-### SIMD
-
-SIMD impls target `std::simd` (portable SIMD, nightly only). Lane counts `N` are always `const`
-generic. Prefer `SIMDf32xN = Simd<f32, N>` style local type aliases for readability within an
-`impl` block.
-
-### Macros
-
-Declarative macros (`macro_rules!`) are preferred over proc-macros for repetitive `impl` blocks
-(e.g., `impl_small_int!`, `impl_large_int!`, `impl_partial_cmp!`). Use `${count(...)}` and
-`${index()}` meta-variable expressions (nightly `macro_metavar_expr` feature) to avoid manual
-indexing.
-
-### TODO tracking
-
-Use the checkbox notation found in `notes.md` and `flint/notes.md`:
-
-```
-[x] completed task
-[_] pending task
-```
-
-Do not create separate GitHub issues or PR descriptions for in-progress work; update the relevant
-`notes.md` file instead.
-
----
-
-## Things to Avoid
-
-- Do not run `cargo build` or `cargo test` without `+nightly` — it will fail.
-- Do not modify files under `kb/`; it is a read-only knowledge base.
-- Do not add `unwrap()` in library code visible to users; use `expect("reason")` or return
-  `Option`/`Result`.
-- Do not introduce `std::process::exit` or panics in the public API.
-- Do not add dependencies without checking that they support `no_std` if that becomes a goal
-  (tracked in `flint/notes.md`).
+`~/wiki/` is mounted read-only; `~/wiki/projects/jefscad/` has the project's
+pages and `~/wiki/kb/` the fundamentals (b-rep, CSG, NURBS). Those pages were
+written against v1: where they disagree with `spec/` or the code, say so rather
+than silently picking one. Never write to `~/wiki/`. Knowledge goes in
+`notes/`, `changelog.md` and the Project summary.

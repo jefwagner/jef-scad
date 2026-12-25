@@ -1,34 +1,112 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.15,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "jefscad"
+name = "jef-scad"
 version = "0.1.0"
-description = "Solid modeling language exposed as a Python package"
-requires-python = ">=3.9"
-license = { text = "MIT" }
+description = "Exact solid modeling in Python: CSG on a Rust b-rep kernel, with STEP and mesh export"
+readme = "README.md"
+license = "MIT"
+# THIRD-PARTY-LICENSES holds the notices of the Rust crates compiled into the wheel
+# (notes/third-party-licenses.md says how it was made).
+license-files = ["LICENSE", "THIRD-PARTY-LICENSES"]
+requires-python = ">=3.12"
+authors = [{ name = "Jef Wagner" }]
+keywords = ["cad", "csg", "solid-modeling", "b-rep", "step", "3d-printing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+# The package itself needs nothing; jef_scad.viewers needs the viewer extra.
+dependencies = []
 
 [project.optional-dependencies]
-dev = [
-    "pytest",
-    "jupyterlab",
-    "ipykernel",
+viewer = [
+    "anywidget",
+    "msgpack>=1.2.3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/jefwagner/jef-scad"
+Documentation = "https://jefwagner.github.io/jef-scad/"
+Repository = "https://github.com/jefwagner/jef-scad"
+Issues = "https://github.com/jefwagner/jef-scad/issues"
+Changelog = "https://github.com/jefwagner/jef-scad/blob/main/changelog.md"
+
+[dependency-groups]
+dev = [
+    # The viewer extra, for tests/test_viewers*.py and the example notebooks.
+    "anywidget",
+    "msgpack>=1.2.3",
+    # OCP reads jef-scad's STEP files back in tests (pytest.importorskip("OCP")).
+    "cadquery-ocp-novtk",
+    # The notebooks in examples/ are marimo notebooks.
+    "marimo",
+    "maturin",
+    # mypy.stubtest checks python/jef_scad/_jef_scad.pyi against the built module (tests/test_stubs.py).
+    "mypy",
+    "numpy",
+    "pytest",
+    # tests/ checks some volumes and curves with numpy and scipy.
+    "scipy",
+]
+
+# The documentation site (docs/): `uv sync --group docs`, then docs/README.md's command.
 docs = [
-    "sphinx>=7",
     "furo",
+    "myst-parser",
+    # docs/_ext/render.py draws the pictures of parts with numpy.
+    "numpy",
+    "sphinx",
+    # Reads the .pyi stub; the compiled module has no docstrings for autodoc.
+    "sphinx-autoapi",
 ]
 
 [tool.maturin]
-# Which Rust crate to build
-manifest-path = "jefscad/Cargo.toml"
-# Dotted module path: Python package "jefscad", Rust submodule "_jefscad"
-module-name = "jefscad._jefscad"
-# The pure-Python package lives here; maturin merges it with the compiled extension
 python-source = "python"
-# Activate the pyo3 extension-module feature when building for Python
+module-name = "jef_scad._jef_scad"
 features = ["extension-module"]
+# The kernel is numerically heavy: an unoptimised extension makes the test suite
+# about five times slower (steinmetz truncated: 9.4 s -> 1.9 s).
+profile = "release"
+# The sdist is the source, the tests and what building needs. tests/test_sdist.py checks
+# the result; spec/ and examples/ stay because tests/test_readme.py checks links to them.
+exclude = [
+    { path = ".devcontainer/**/*", format = "sdist" },
+    { path = ".github/**/*", format = "sdist" },
+    { path = "notes/**/*", format = "sdist" },
+    { path = "docs/**/*", format = "sdist" },
+    { path = "scripts/**/*", format = "sdist" },
+    { path = ".gitignore", format = "sdist" },
+    { path = "AGENTS.md", format = "sdist" },
+    { path = "CLAUDE.md", format = "sdist" },
+    { path = "agentkit.toml", format = "sdist" },
+    { path = "backlog.md", format = "sdist" },
+    { path = "changelog.md", format = "sdist" },
+    { path = "goal.md", format = "sdist" },
+    { path = "todo.md", format = "sdist" },
+    { path = "uv.lock", format = "sdist" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "slow: left out of the fast set (`pytest -m \"not slow and not grid\"`), still in the default run",
+]

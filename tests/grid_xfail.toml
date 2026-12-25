@@ -1,0 +1,12 @@
+# The geometry grid's pinned failures: cell id -> reason (strict xfails).
+#
+# Read by tests/test_grid.py. A reason names what the cell waits on: an order item
+# of notes/remaining-work.md (gap 1, 2, 4; R2, R3) or a backlog entry (backlog G-n,
+# in backlog.md's "From the geometry-grid run"), then the coverage ids and the error.
+# When later work makes a cell pass, its strict xfail fails: delete its line.
+# Written by `python tests/grid_runner.py pin <results.json>`; counts by
+# `python tests/grid_runner.py report`. See notes/grid-2026-12.md.
+
+[xfail]
+
+"rv-arc-off:rv-arc-off:union:equal-radii:scale" = "backlog G-6 (flush or stacked faces with curved outlines): S-TO-TO, X-COCY: RuntimeError: open result: edge # has 1 coedges"

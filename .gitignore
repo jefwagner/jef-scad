@@ -1,29 +1,28 @@
-# Cargo build artifacts
-target/
-**/target/
-
-# Cargo.lock — omitted for libraries (generated per consumer project)
-Cargo.lock
-**/Cargo.lock
-
-# Personal knowledge base (may be a symlink to ../kb)
-kb
-flint/tmp-old-flint-link
-
-# Python environment and build artifacts
+# Python
 .venv/
-python/jefscad/*.so
 __pycache__/
 *.pyc
-.pytest_cache/
-**/.ipynb_checkpoints/
 
-# Editor and OS files
-.vscode/
-.idea/
-*.swp
-*.swo
-.DS_Store
+# Python build config (pyproject.toml, uv.lock) is tracked for reproducibility;
+# the generated .devcontainer/setup-python.sh never writes either.
 
-# Python doc build artifacts
-docs/_build/
+# pi's session transcripts (PI_CODING_AGENT_SESSION_DIR)
+.pi-sessions/
+
+# Rust
+/target/
+
+# Compiled extension + local notebook caches
+*.so
+__marimo__/
+notes/__marimo__/
+
+# Secrets
+.devcontainer/.env
+.devcontainer/.pi-env
+
+# Agent worktrees (unsupervised runs)
+worktree/
+
+# Built wheels and sdists
+/dist/
