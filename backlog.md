@@ -189,26 +189,41 @@ models has no failure left. These are what random models and probes still find.
       raises "loop 0 is self-intersecting". `linear_deflection=0.005` works. Traced: the rim is
       sampled without looking at what is near it.
 
+## From the flush unions (2026-12-24)
+
+Found by the run `agent/2026-12-24-flush-unions` (`notes/flush-unions.md`). Each raises an error; none gives a
+wrong solid. The first three come from the sweep: `F` is `tests/flush_union_sweep.py`, and `F.run(base, seed)`
+repeats a model.
+
+- [ ] **Two tools, one of which just reaches the box's outside from within.** `cuboid(6, 4, 1)` minus the
+      hulls of (1.5, -1, -0.5), (1.5, 1.5, 3), (1.5, 2.5, 3), the same at x = 2.5, and (1.5, 5, 0),
+      (2, 0, 0.5), (3.5, 1.5, 4), (5.5, 0, -0.5), (6, 2, -1): "failed to triangulate face with holes" when
+      turned. The second one's corner (2, 0, 0.5) is on the box's front. One tool that does this works. Also
+      `box corner` 255 and `floor and wall` 178 (an edge, not a corner) and `not flush` 0 ("two Forward
+      coedges").
+- [ ] **An edge that rests on a wall, half covered by another part.** `box corner` 275, base first and base
+      last: a hull's edge from (1, 3, 3) to (3, 3, 3) is on the wall's front, a second hull covers it from
+      x = 1.85. The union touches itself along the rest: "more than two incident faces".
+- [ ] **Two sloped tools whose edges pass 1.4e-5 apart**, on a model 9 across: `not flush` 10, only turned:
+      "endpoints do not match its vertices". The gap is near the vertex snap, 1e-6 of the model.
+- [ ] **Uniting 2D outlines.** A letter that a font draws as overlapping outlines (15 of the test font's 525
+      characters up to U+024F: ÇçęŞşŲƠơƯưǪǫǬǭȩ) can't be extruded: a `ValueError` that says so. A union of
+      `Path2D`s would allow it, and text with touching letters as one outline. Extruding the outlines apart
+      and uniting the solids is the way round, once a path can be taken apart by contour.
+- [ ] **A path drawn with a repeated point can't be meshed.** `line_to(4, 0).line_to(4, 0)`: `finish()` takes it,
+      `mesh()` says "failed to triangulate face with holes". Refuse it in `finish()`, or drop it, as the font
+      reader does since this run.
+- [ ] **Letters of other fonts.** "Ư" in DejaVu Serif Italic: its outlines overlap by less than the check can
+      tell, so `mesh()` says "loops 0 and 1 intersect". "N" in cmsy10: an edge very near a curve,
+      "self-intersecting" at the default deflection. 8 characters in 6 DejaVu fonts (Ɩ, Ƨ, Ɔ, ƹ, ƺ) can't be
+      read: "degenerate contour segment", a first curve whose control point is its start.
+      `LastResortHE-Regular`, a font of placeholders, can't be meshed at all.
+
 ## From the docs site (2026-12-24)
 
-Found by writing the site's examples (run `agent/2026-12-24-docs-site`), on the kernel of `09e2d88`. The first two
-are ordinary models, in the README's limits with a way round. None was traced.
+Found by writing the site's examples (run `agent/2026-12-24-docs-site`), on the kernel of `09e2d88`. None was
+traced. The two ordinary models, a rib in a corner and the letter "a", are closed.
 
-- [ ] **A wedge flush in the corner of two united boxes: "open result".** A bracket's rib.
-      `floor = cuboid(6, 4, 1)`, `wall = cuboid(6, 1, 4).translate(0, 3, 0)`, `rib` the hull of
-      x in (2, 3) with (y, z) in (1, 1), (3, 1), (3, 3): `union(floor, wall, rib)` raises "edge 24
-      has 1 coedges", and so does `difference(union(floor, wall), rib)`, a wall that stands on the
-      floor, a rib level with their ends, and one sunk into both. Every face is flat.
-      `union(floor, rib, wall)` works, as does the rib on an L extruded as one profile, and a box in
-      place of the wedge. `union(floor, wall)` keeps coplanar faces apart at the ends and the
-      back, which the L doesn't have; that may be where to look.
-- [ ] **Some lowercase letters can't be used.** In DejaVu Sans, at every size: "a" (and á, à, â, ä,
-      å), `extrude(font_glyph(font, "a", 10), 1).mesh()` raises "mesh edge 493 is on an open
-      boundary", though OCP reads its STEP file as valid with the right volume, so it is the mesher;
-      and "u" and "ü", `font_glyph` raises "contour 1 has zero area", a stray contour in the font that
-      could be skipped. The same on `9a1d646`, before the shared edges. In 18 other fonts of the
-      DejaVu, STIX and Computer Modern families, "a" fails in 4, and "g" and "q" in 1; no capital or
-      digit fails in any.
 - [ ] **A torus against a cylinder, cone, sphere or torus off its axis is unsupported,** a
       `ValueError` that names the pair. So a round hole or a drilled grip can't cut a rounded edge
       that a revolved arc made: the usual way to make one, since there are no fillets. The README

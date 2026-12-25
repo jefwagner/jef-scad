@@ -442,7 +442,8 @@ def extrude(path: Path2D, height: float) -> Node:
     """Extrude a profile in the xy plane from z = 0 to z = height.
 
     The profile is one outline, with any holes. For several outlines, such as a word,
-    extrude each of the path's `components()` and unite them.
+    extrude each of the path's `components()` and unite them. Outlines that overlap (some
+    letters with a mark, such as "Ç") are a `ValueError` when the solid is needed.
     """
 
 def revolve(path: Path2D, angle_rad: float = ...) -> Node:
@@ -486,7 +487,8 @@ def font_glyph(
 
     With `target_size`, it is scaled so its larger side is
     `target_size * (1 - 2 * margin)` and centred at the origin; otherwise the em is 1.
-    Outer contours run counterclockwise and holes clockwise, as `extrude` needs.
+    Outer contours run counterclockwise and holes clockwise, as `extrude` needs. What a
+    font holds beside its outlines, such as a single point, is left out.
     """
 
 def font_text(

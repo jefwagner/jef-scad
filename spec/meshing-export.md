@@ -121,7 +121,10 @@ A planar face is triangulated from its boundary loops:
    diagonal of a face meshed before) goes through a Steiner vertex at its uv
    midpoint instead, a point of the surface there: the segment would otherwise
    take a third triangle. Two piercing points of a straight edge, one on the outer
-   loop and one on a hole, made that bridge (G-8, 2026-12-18).
+   loop and one on a hole, made that bridge (G-8, 2026-12-18). A bridge that would run
+   through a third vertex (a side of the hole, prolonged, ends in a corner of the outline: the
+   letter "a") is taken only when there is no other: a later ear would fold the polygon over that
+   vertex and lose a triangle.
 3. Ear-clip the resulting simple polygon into triangles. Skip ears whose diagonal
    crosses an edge or lies outside the polygon, and avoid a diagonal that is a
    b-rep edge's sample segment (another face's side: a chord across a cylinder
@@ -134,6 +137,9 @@ A planar face is triangulated from its boundary loops:
    an ear there would repeat an edge that is already a triangle's side (G-8,
    2026-12-18).
 4. Lift all vertices to 3D. Planar faces need no interior refinement.
+
+A straight extrusion wall is meshed as a strip between its two rims only if its other two sides have
+no vertex between their ends; one that has (another part ends there) is triangulated like any planar face.
 
 Before triangulating, the loops are checked: no zero-length edge, no loop crossing
 itself or another, every hole inside the outer loop. Two boundary segments that meet

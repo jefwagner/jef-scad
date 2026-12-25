@@ -576,3 +576,28 @@ The survey's failures by likely cause, all closed by the shared edges, the same 
       results are right.
       Fixed 2026-12-24 (run `agent/2026-12-24-shared-edges`): 0.2 s: the tracer no longer goes round the tip.
       `notes/shared-edges-diagnosis.md`, `tests/test_shared_edges.py`.
+
+## From the docs site (2026-12-24)
+
+- [x] **A wedge flush in the corner of two united boxes: "open result".** A bracket's rib.
+      `floor = cuboid(6, 4, 1)`, `wall = cuboid(6, 1, 4).translate(0, 3, 0)`, `rib` the hull of
+      x in (2, 3) with (y, z) in (1, 1), (3, 1), (3, 3): `union(floor, wall, rib)` raises "edge 24
+      has 1 coedges", and so does `difference(union(floor, wall), rib)`, a wall that stands on the
+      floor, a rib level with their ends, and one sunk into both. Every face is flat.
+      `union(floor, rib, wall)` works, as does the rib on an L extruded as one profile, and a box in
+      place of the wedge. `union(floor, wall)` keeps coplanar faces apart at the ends and the
+      back, which the L doesn't have; that may be where to look.
+      Fixed 2026-12-24 (run `agent/2026-12-24-flush-unions`). The guess above was wrong: the union has 8 faces,
+      as the L has, one where the boxes' faces are level. The merged end keeps the surface of one box's wall, and
+      a ray that asks whether a point is inside stopped at that wall's own size, so points beside the wall
+      counted as inside. Other causes came with it: `notes/flush-unions.md`, `tests/test_flush_unions.py`.
+- [x] **Some lowercase letters can't be used.** In DejaVu Sans, at every size: "a" (and á, à, â, ä,
+      å), `extrude(font_glyph(font, "a", 10), 1).mesh()` raises "mesh edge 493 is on an open
+      boundary", though OCP reads its STEP file as valid with the right volume, so it is the mesher;
+      and "u" and "ü", `font_glyph` raises "contour 1 has zero area", a stray contour in the font that
+      could be skipped. The same on `9a1d646`, before the shared edges. In 18 other fonts of the
+      DejaVu, STIX and Computer Modern families, "a" fails in 4, and "g" and "q" in 1; no capital or
+      digit fails in any.
+      Fixed 2026-12-24 (run `agent/2026-12-24-flush-unions`): the way from a hole to the outline ran through a
+      third corner ("a"), and a font's contours and segments that draw nothing are left out ("u").
+      `tests/test_font_letters.py`. "ş", "Ç" and the like are now a clear error; see "Uniting 2D outlines".

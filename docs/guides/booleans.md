@@ -41,22 +41,14 @@ print(rod.num_solids())
 Line shapes up exactly, or keep them clearly apart. Edges that almost meet, within a few millionths
 of the part's size, can raise an error. Use `math.pi` and the like, not rounded numbers.
 
-A rib that fits flush into the corner between two plates can fail with "open result" if the plates
-are united first:
-
-```{example}
-:raises: RuntimeError
-floor, wall = js.cuboid(6, 4, 1), js.cuboid(6, 1, 4).translate(0, 3, 0)
-rib = js.convex_hull([(x, y, z) for x in (2, 3) for y, z in ((1, 1), (3, 1), (3, 3))])
-js.union(floor, wall, rib).mesh()
-```
-
-Unite the rib with one plate, then with the other:
+Parts can fit flush against several others at once, like a rib in the corner between two plates:
 
 ```{example}
 :show: corner
 :alt: Two plates that meet in a corner, with a triangular rib
-corner = js.union(floor, rib, wall)
+floor, wall = js.cuboid(6, 4, 1), js.cuboid(6, 1, 4).translate(0, 3, 0)
+rib = js.convex_hull([(x, y, z) for x in (2, 3) for y, z in ((1, 1), (3, 1), (3, 3))])
+corner = js.union(floor, wall, rib)
 ```
 
 ## Results in several pieces

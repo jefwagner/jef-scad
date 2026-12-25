@@ -37,8 +37,9 @@ couldn't be read or written.
 |---|---|
 | `mesh is empty` | The result has nothing in it: check positions and sizes. |
 | `open result`, `edge endpoints do not match its vertices`, `classification sample` | Two edges or faces almost coincide. Line them up exactly, or move them apart; or unite the parts in another order. |
+| `contours … overlap` | Two outlines of one path overlap, as in "Ç" in many fonts. Extrude them apart and unite the solids, or use another letter. |
 | `self-intersecting`, `loops … intersect` | An edge is very close to a curved one. Pass a smaller `linear_deflection` to `mesh`. |
-| `mesh edge … is on an open boundary` | The solid is fine, but its mesh isn't. Its STEP file can still be written. If it has text, try another font. |
+| `mesh edge … is on an open boundary` | The solid is fine, but its mesh isn't. Its STEP file can still be written. |
 
 Errors appear where the result is first needed, on the line with `mesh`, `faces` or an export, not
 where the boolean was written.

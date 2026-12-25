@@ -1119,10 +1119,17 @@ impl<'a> MeshBuilder<'a> {
         }
         let eps = 1e-9 * du;
         let mut curves: Vec<Vec<(Point2, u32)>> = Vec::new();
+        let mut sides: Vec<f64> = Vec::new();
         for c in chains {
             let first = c[0].0.u;
             if c.iter().all(|p| (p.0.u - first).abs() <= eps) {
-                continue; // a vertical side
+                // A vertical side: no triangle of the strip uses it. One with a vertex between
+                // its ends (two edges, where a flush operand's corner was) needs that vertex.
+                if c.len() > 2 || sides.iter().any(|u| (u - first).abs() <= eps) {
+                    return Ok(None);
+                }
+                sides.push(first);
+                continue;
             }
             let mut c = c;
             if c[0].0.u > c[c.len() - 1].0.u {
@@ -2235,7 +2242,10 @@ fn bridge_hole(
     // is taken only when no other bridge is visible.
     let hid = hole[h].1;
     let used = |id: u32| used_diagonals.contains(&if hid < id { (hid, id) } else { (id, hid) });
-    let find_with = |restrict_outer: bool, avoid_used: bool| -> Option<(usize, f64)> {
+    // A bridge through a third vertex (corners of an outline and a hole on one line, as in many
+    // letters) leaves that vertex on the side of a later ear, which then folds the polygon over
+    // itself and loses a triangle: it too is taken only when there is no other.
+    let find_with = |restrict_outer: bool, avoid_used: bool, clear: bool| -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
         for (k, &(c, _)) in poly.iter().enumerate() {
             if restrict_outer && !outer_ids.contains(&poly[k].1) {
@@ -2253,6 +2263,9 @@ fn bridge_hole(
             if !bridge_visible(hp, c, poly, hole, k) {
                 continue;
             }
+            if clear && passes_through_a_vertex(hp, c, poly, hole) {
+                continue;
+            }
             let d = c.distance(hp);
             if best.map(|(_, bd)| d < bd).unwrap_or(true) {
                 best = Some((k, d));
@@ -2260,14 +2273,18 @@ fn bridge_hole(
         }
         best
     };
-    let find = |restrict_outer: bool| {
-        find_with(restrict_outer, true).or_else(|| find_with(restrict_outer, false))
+    let find = |clear: bool| {
+        let to = |restrict_outer: bool| {
+            find_with(restrict_outer, true, clear)
+                .or_else(|| find_with(restrict_outer, false, clear))
+        };
+        match mode {
+            BridgeMode::OuterThenAny => to(true).or_else(|| to(false)),
+            BridgeMode::Any => to(false),
+            BridgeMode::OuterOnly => to(true),
+        }
     };
-    let best = match mode {
-        BridgeMode::OuterThenAny => find(true).or_else(|| find(false)),
-        BridgeMode::Any => find(false),
-        BridgeMode::OuterOnly => find(true),
-    };
+    let best = find(true).or_else(|| find(false));
     let k = match best {
         Some((k, _)) => k,
         None => return degenerate("no visible bridge from hole to outer loop"),
@@ -2320,6 +2337,20 @@ fn bridge_visible(
         }
     }
     true
+}
+
+/// Whether a vertex of either loop lies on the open segment `a`-`b`, to rounding. Another copy of
+/// an end (an earlier bridge starts or ends there) is no third vertex.
+fn passes_through_a_vertex(
+    a: Point2,
+    b: Point2,
+    poly: &[(Point2, u32)],
+    hole: &[(Point2, u32)],
+) -> bool {
+    let tol = 1e-12 * a.distance(b);
+    poly.iter().chain(hole).any(|&(p, _)| {
+        p.distance(a) > tol && p.distance(b) > tol && point_near_segment(p, a, b, tol)
+    })
 }
 
 fn segments_properly_intersect(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
@@ -3356,5 +3387,38 @@ mod tests {
             Point2::new(0.0, 0.0),
             1.0
         ));
+    }
+
+    fn plate(outline: &[(f64, f64)], hole: &[(f64, f64)]) -> Mesh {
+        let mut path = PathData::new();
+        for contour in [outline, hole] {
+            if contour.is_empty() {
+                continue;
+            }
+            path = path.start_contour(contour[0].0, contour[0].1).unwrap();
+            for &(u, v) in &contour[1..] {
+                path = path.line_to(u, v).unwrap();
+            }
+            path = path.close().unwrap();
+        }
+        let mut ctx = Context::new(Tolerance::default());
+        let set = build_extrusion(&mut ctx, &path, 1.0, Mat4::identity()).unwrap();
+        ctx.rebuild_indices();
+        mesh_solid_set(&ctx, set, &MeshParams::default()).unwrap()
+    }
+
+    #[test]
+    fn a_holes_bridge_does_not_run_through_a_third_corner() {
+        // One side of the hole, prolonged, ends in a corner of the outline: from the hole's far
+        // corner on that side, the way there runs through its near one.
+        let outline = [(3.0, 3.9), (-3.3, 4.3), (2.5, -3.3)];
+        let hole = [(0.9, 0.0), (2.5, 0.0), (2.5, -0.3)];
+        let mesh = plate(&outline, &hole);
+        assert!(mesh.is_watertight() && mesh.is_manifold());
+        assert!(
+            (mesh.volume() - (22.78 - 0.24)).abs() < 1e-9,
+            "{}",
+            mesh.volume()
+        );
     }
 }

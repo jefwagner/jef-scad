@@ -437,6 +437,8 @@ impl PathData {
                 .min_by(|(ia, _), (ib, _)| outer_areas[*ia].total_cmp(&outer_areas[*ib]))
                 .map(|(gi, _)| gi);
             let Some(owner) = owner else {
+                // most often it lies partly outside: say that, if so
+                self.validate_apart()?;
                 return invalid(format!("cannot assign contour {i} to an outer contour"));
             };
             groups[owner].push(i);
@@ -493,6 +495,64 @@ impl PathData {
             });
         }
         Ok(out)
+    }
+
+    /// An error if two contours overlap: each must be apart from the others, or inside or around
+    /// them. A letter and its mark can overlap in a font ("Ç", "ş").
+    ///
+    /// Two contours overlap when one has points clearly inside and points clearly outside the
+    /// other. "Clearly" is farther than the chords of the sampled curves can be from the curves,
+    /// so contours that touch, or run close to each other, pass.
+    pub fn validate_apart(&self) -> Result<()> {
+        if self.contours.len() < 2 {
+            return Ok(());
+        }
+        // 32 chords to a segment of up to a full turn: less than 0.5% of its size off
+        let tol = Tolerance {
+            eps_rel: 5e-3,
+            ..Tolerance::default()
+        };
+        let outlines = crate::pip2d::sampled_path(self);
+        let points: Vec<Vec<Point2>> = self
+            .contours
+            .iter()
+            .map(|c| {
+                let at = |s: &Curve2, i: u32| {
+                    let (t0, t1) = s.domain();
+                    s.eval(t0 + (t1 - t0) * f64::from(i) / 16.0)
+                };
+                c.segments
+                    .iter()
+                    .flat_map(|s| (0..16).map(move |i| at(s, i)))
+                    .collect()
+            })
+            .collect();
+        for (i, own) in points.iter().enumerate() {
+            for (j, other) in outlines.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                let other = std::slice::from_ref(other);
+                let (mut inside, mut outside) = (false, false);
+                for &p in own {
+                    match crate::pip2d::classify_sampled(p, other, &tol) {
+                        Ok(crate::pip2d::Containment::Inside) => inside = true,
+                        Ok(crate::pip2d::Containment::Outside) => outside = true,
+                        _ => {}
+                    }
+                    if inside && outside {
+                        return invalid(format!(
+                            "contours {} and {} overlap: the outlines of a path must be apart, or \
+                             one inside the other (some letters with a mark, such as \"Ç\", are \
+                             drawn as two that overlap)",
+                            i.min(j),
+                            i.max(j)
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Validate outer CCW / hole CW against nesting depth.
@@ -1080,5 +1140,28 @@ mod tests {
                 assert_eq!(p.components().unwrap().len(), glyphs, "{text:?} at {size}");
             }
         }
+    }
+
+    #[test]
+    fn overlapping_contours_are_told_from_touching_and_nested_ones() {
+        let rect = |u0: f64, v0: f64, u1: f64, v1: f64| {
+            let p = PathData::new().start_contour(u0, v0).unwrap();
+            let p = p.line_to(u1, v0).unwrap().line_to(u1, v1).unwrap();
+            p.line_to(u0, v1).unwrap().close().unwrap()
+        };
+        let with = |other: PathData| rect(0.0, 0.0, 4.0, 4.0).appended(&other).unwrap();
+        for apart in [
+            rect(5.0, 0.0, 6.0, 1.0),
+            rect(1.0, 1.0, 2.0, 2.0),
+            rect(4.0, 1.0, 5.0, 2.0),
+            rect(-1.0, -1.0, 5.0, 5.0),
+        ] {
+            with(apart).validate_apart().unwrap();
+        }
+        let error = with(rect(3.0, 1.0, 6.0, 2.0)).validate_apart().unwrap_err();
+        assert!(
+            error.to_string().contains("contours 0 and 1 overlap"),
+            "{error}"
+        );
     }
 }

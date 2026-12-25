@@ -27,7 +27,11 @@ Steps:
 5. Close every contour: `OutlineBuilder::close()` ends the current contour; if
    the last emitted point is not the start, add a line to the start before
    closing.
-6. Return the `PathData`; do not normalize winding here (the dice layer does it,
+6. Leave out what draws nothing: a closed contour that is one point (an anchor for accents, "u" in
+   DejaVu Sans), lies on one straight line, or runs back along itself, and a line from a point to
+   itself ("a" in DejaVu Serif Italic). This holds for fonts only: `Path2D.finish()` still refuses a
+   contour without area that a user draws. A figure eight, whose halves cancel, is not left out.
+7. Return the `PathData`; do not normalize winding here (the dice layer does it,
    or a shared `normalize_winding` helper can be used by both).
 
 ### 1.2 `OutlineBuilder` mapping

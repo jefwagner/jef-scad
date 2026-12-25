@@ -3,6 +3,23 @@
 Milestones, newest first: coarser than `git log`. v1's history is at
 `archive/v1:CHANGELOG.md`.
 
+## 2026-12-24 — Sloped parts on flush unions, and every letter of a font
+
+Goal: `goal-2026-12-24-flush-unions.md`, an unsupervised run on `agent/2026-12-24-flush-unions`
+(`notes/unsupervised-2026-12-24-flush-unions.md`). It fixed the two ordinary models that the docs
+site's examples found failing.
+
+- **A rib in the corner of two united boxes works,** in any order, and so do sloped parts on, through
+  or cut from boxes that line up flush. A ray that asks whether a point is inside a solid stopped at
+  the size of one box's wall, not at the edge of the merged face. Seven smaller causes are fixed too
+  (`notes/flush-unions.md`).
+- **It was sometimes silently wrong:** in 2 of 3000 random models a union lost a part's volume without
+  an error. Now none does, and 17,993 of 18,000 results are right (10,400 before).
+- **Every letter of DejaVu Sans up to U+024F is a solid,** "a" and "u" among them, but for 15, like "Ç",
+  whose mark overlaps the letter in the font. Those are a `ValueError` that says so; until now
+  `export_step` wrote them as wrong STEP files.
+- Next: the release (R8b).
+
 ## 2026-12-24 — The docs site: tutorials, guides and an API reference
 
 Goal: `goal-2026-12-24-docs-site.md`, an unsupervised run on `agent/2026-12-24-docs-site`

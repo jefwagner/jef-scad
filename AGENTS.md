@@ -28,11 +28,11 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the docs site; R8a, packaging and CI, is done):** the
+**Status (2026-12-24, after the flush unions; R8a, packaging and CI, is done):** the
 code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
-hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 283 passed / 2 ignored,
-`pytest` 4022 passed, 23 skipped, 0 xfailed, 0 failed. Planar, curved and
+hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 294 passed / 2 ignored,
+`pytest` 4090 passed, 24 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -78,8 +78,11 @@ hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstr
 editors show and which `mypy.stubtest` checks against the module. **The docs site** is in
 `docs/`: tutorials, guides and an API reference made from the stub, whose examples all run
 as tests. It goes to `https://jefwagner.github.io/jef-scad/` when `dev` is merged into `main`,
-once jef installs `notes/ci/docs.yml`. Writing it found two ordinary models that fail, a rib in
-the corner of two united boxes and the letter "a" (`backlog.md`). The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
+by `.github/workflows/docs.yml`. **Sloped parts on flush unions work** (a rib in the corner of two
+united boxes, in any order; `notes/flush-unions.md`): of 3000 random flat-faced models
+(`tests/flush_union_sweep.py`), 17,993 of 18,000 results are right and none is wrong without an error (10,400
+and 7 before). Every letter of the test font up to U+024F is a solid too, but for 15 that the font
+draws as overlapping outlines, a named error. The G-6 flush-faces run (2026-12-19) made flush and stacked faces with
 curved outlines resolve from the operands' exact curves (coplanar rims split where
 they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
@@ -105,7 +108,7 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
 - `docs/` — the documentation site (Sphinx, furo, MyST; the `docs` dependency group).
   `docs/README.md` says how to build it and write an example; `notes/docs-site-tools.md` why
   these tools. Never commit built HTML or a picture of a part.
-- `notes/ci/docs.yml` — the draft workflow that builds and publishes it, for jef to install.
+- `.github/workflows/docs.yml` — builds it on pull requests into `dev`, and publishes it from `main`.
 - `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
 - `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
   `notes/third-party-licenses.md` says how the second was made. Update it when
