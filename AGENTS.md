@@ -28,11 +28,12 @@ are built and tested standalone first. The Python API is value-based: `Node`
 and `Path2D` are immutable handles over a hidden append-only arena. `spec/` is
 the normative design; start at `spec/index.md`.
 
-**Status (2026-12-24, after the flush unions; R8a, packaging and CI, is done):** the
-code is the agent-built rewrite formerly called jefscad2, absorbed as the
+**Status (2026-12-25): 0.1.0, a beta, is on PyPI** (`pip install jef-scad`; tag `v0.1.0` on
+`main`), and the docs site is live at `https://jefwagner.github.io/jef-scad/`. **Next: plan
+0.1.1**, starting with `backlog.md`. The code is the agent-built rewrite formerly called jefscad2, absorbed as the
 primary line on 2026-12-12 and renamed `jefscad`, then jef-scad on 2026-12-24; the
 hand-written v1 is at the tag `archive/v1`. About 42k lines of Rust; `cargo test` 294 passed / 2 ignored,
-`pytest` 4090 passed, 24 skipped, 0 xfailed, 0 failed. Planar, curved and
+`pytest` 4111 passed, 25 skipped, 0 xfailed, 0 failed. Planar, curved and
 coincident booleans, revolve and torus, STEP export, booleans between parallel
 ruled walls, curved extrusion walls against cylinders, cones, spheres and each
 other, a torus against any plane, and non-uniform scale of every primitive the
@@ -64,20 +65,19 @@ a rod's end, a cylinder that just fits a box). A survey of plain shapes at defau
 (`tests/first_try_survey.py`, `notes/first-try-survey-2026-12.md`) has 588 of 588 right and, with
 the round ones turned, 764 of 764; 1600 random models of eight such contacts
 (`tests/shared_edge_sweep.py`, `notes/shared-edges-sweeps.md`), 6397 of 6400 results. What is left
-is in `backlog.md` and the README's limits. Next
-(`notes/remaining-work.md`, "Beta release"): a beta on PyPI, gated on R1–R8b;
-R1–R7, gaps 1, 2, 4 and 5, the grid's G-1 to G-5, G-7 and G-8, and order items
-10c and 11 are done, and R8a (12). **The package is ready to build:** MIT
+is in `backlog.md` and the README's limits. The beta's gates, R1–R8b, are all done
+(`notes/remaining-work.md`, "Beta release"). **The package:** MIT
 (`LICENSE`), the linked crates' notices (`THIRD-PARTY-LICENSES`), no required
 dependencies (the notebook viewers are the `viewer` extra), and one `cp312-abi3` wheel
 per platform, which `scripts/smoke_wheel.py` checks in a clean venv. The sdist holds only
 the source, the tests and what building needs. CI builds and
-checks them on five platforms, on every pull request into `dev`. **The docs exist:** `README.md` (install, a quickstart that
+checks them on five platforms, on every pull request into `dev`; a tag `v<version>` on `main` publishes what CI built, once jef
+approves (`notes/releasing.md`). **The docs:** `README.md` (install, a quickstart that
 `tests/test_readme.py` runs, the supported matrix; PyPI's long description) and a
 hand-written stub, `python/jef_scad/_jef_scad.pyi` with `py.typed`, whose docstrings
 editors show and which `mypy.stubtest` checks against the module. **The docs site** is in
 `docs/`: tutorials, guides and an API reference made from the stub, whose examples all run
-as tests. It goes to `https://jefwagner.github.io/jef-scad/` when `dev` is merged into `main`,
+as tests. It is published when `dev` is merged into `main`,
 by `.github/workflows/docs.yml`. **Sloped parts on flush unions work** (a rib in the corner of two
 united boxes, in any order; `notes/flush-unions.md`): of 3000 random flat-faced models
 (`tests/flush_union_sweep.py`), 17,993 of 18,000 results are right and none is wrong without an error (10,400
@@ -88,7 +88,7 @@ they cross, flush Bézier rims, stacked rings, shared corners) and coincident
 quadratic and cubic walls one surface (`notes/unsupervised-2026-12-19-g6-flush-faces.md`);
 earlier runs: the mesher causes (G-8), STEP pcurves (G-5), gap 4 (the ellipsoid,
 elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
-`changelog.md`. Next: the release (R8b); G-6's last cell is not on the path.
+`changelog.md`.
 
 ## System layout
 
@@ -110,14 +110,19 @@ elliptic cone and torus), R2, R3, gaps 1 and 2, the grid mesh check; see
   these tools. Never commit built HTML or a picture of a part.
 - `.github/workflows/docs.yml` — builds it on pull requests into `dev`, and publishes it from `main`.
 - `scripts/smoke_wheel.py` — installs a built wheel in a clean venv and checks it.
+- `scripts/check_release.py` — checks a release's versions, tag, branch and files before the upload.
 - `LICENSE`, `THIRD-PARTY-LICENSES` — both ship in the wheel and the sdist;
   `notes/third-party-licenses.md` says how the second was made. Update it when
   `Cargo.lock` or the Rust toolchain that builds the wheels changes;
   `tests/test_third_party_licenses.py` fails until you do.
 - `.github/workflows/wheels.yml` — CI, on pull requests into `dev`: the five wheels and
   the sdist, smoke-tested, and the fast test set; the full suites by manual dispatch.
-  It publishes nothing. Only jef can change it: the agents' PAT has no Workflows
-  permission.
+  It publishes nothing itself.
+- `.github/workflows/release.yml` — publishes: a tag `v<version>` on `main` to PyPI, after jef's
+  approval; a run started by hand to TestPyPI. It calls `wheels.yml` for the files.
+  `notes/releasing.md` is the guide. PyPI trusts it by its filename: don't rename it.
+- Only jef can change the workflows: the agents' PAT has no Workflows permission. Drafts go in
+  `notes/ci/`.
 - `notes/` — working notes, run reports, coverage matrices
   (`notes/coverage/`) and design records (`design-decisions.md`,
   `spec-decisions.md`). `notes/remaining-work.md` is the roadmap.

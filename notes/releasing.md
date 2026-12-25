@@ -1,14 +1,15 @@
 # Releasing jef-scad
 
-How a version gets to PyPI. Written for 0.1.0 (2026-12-25); replace `0.1.0` with the version.
+How a version gets to PyPI. 0.1.0 was released this way on 2026-12-25; replace `0.1.0` with the
+version.
 jef does the steps on GitHub and PyPI: agents can't push workflows, merge or approve.
 
 A pushed tag `v0.1.0` starts `.github/workflows/release.yml`. It checks the commit, builds and
 tests the wheels with `wheels.yml`, checks the files, waits for jef's approval, and uploads them to
 PyPI. Started by hand, the same workflow is a rehearsal and uploads to TestPyPI.
 
-**PyPI never takes a different file under a used filename,** even after the first is deleted. So rehearse first, and
-look before approving.
+**PyPI never takes a different file under a used filename,** even after the first is deleted. So
+rehearse first, and look before approving.
 
 ## One-time setup
 
